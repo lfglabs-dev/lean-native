@@ -75,7 +75,7 @@
   },
   "machine-code": {
    "title": "machine code from Lean, by hand",
-   "how": "no command of `lean-native` goes this way. The packages in `verification/machine-code/` have own commands: `x86-entry offer`, `accept`, `check` and `image object`, `check`. A person must link the program",
+   "how": "no command of `lean-native` goes this way. The packages in `verification/machine-code/` have own commands: `x86-entry offer`, `accept`, `check`, `arm64-code object`, `check` and `image object`, `check`. A person must link the program",
    "ci": "no build. CI checks the manifests of the CPU models (`manifest.py`), not the theorems"
   }
  },
@@ -2297,7 +2297,16 @@
      "file": "verification/machine-code/arm64/lower/ArmLower/Search.lean",
      "symbol": "compile",
      "entry": true,
-     "note": "arm64; no command calls it"
+     "note": "arm64; no command calls it. The entry has its own compiler (`mc-entry`), which takes only the search for registers from here"
+    },
+    {
+     "file": "verification/machine-code/arm64/lower/ArmLower/Search.lean",
+     "symbol": "search",
+     "called_from": {
+      "file": "verification/machine-code/arm64/entry/Entry/Rule.lean",
+      "symbol": "compile"
+     },
+     "note": "arm64, the search for registers; not trusted, the checker of the entry looks at the bytes"
     }
    ],
    "theorems": [
@@ -2358,8 +2367,20 @@
     {
      "file": "verification/machine-code/arm64/entry/Entry/Rule.lean",
      "symbol": "compile",
-     "entry": true,
-     "note": "arm64; no command calls it"
+     "note": "arm64",
+     "called_from": {
+      "file": "verification/machine-code/arm64/plans/Plans/Moved.lean",
+      "symbol": "compileMoved"
+     }
+    },
+    {
+     "file": "verification/machine-code/arm64/plans/Plans/Moved.lean",
+     "symbol": "compileMoved",
+     "called_from": {
+      "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
+      "symbol": "codeFor"
+     },
+     "note": "arm64, the additions for Lean objects in front of the entry"
     }
    ],
    "checkers": [
@@ -2424,7 +2445,7 @@
    ],
    "not_covered": [
     "x86-64: one plan, `filterPlan`, for one function, `multiplesOf3`. arm64: also the plans that `arm64/plans` makes from terms, up to a size limit.",
-    "No command writes an entry for arm64."
+    "`arm64-code` makes the entry for arm64 from the name of a plan. A person must run it. It does not ask whether a function of the program is the one of the plan."
    ],
    "tests": [
     {
@@ -2433,6 +2454,10 @@
     },
     {
      "file": "verification/machine-code/arm64/entry/test/run.sh",
+     "ci": false
+    },
+    {
+     "file": "verification/machine-code/arm64/plans/test/linked.py",
      "ci": false
     }
    ]
@@ -2467,6 +2492,24 @@
       "file": "verification/machine-code/x86-64/entry/Main.lean",
       "symbol": "check"
      }
+    },
+    {
+     "file": "verification/machine-code/image/Image/Object.lean",
+     "symbol": "object",
+     "called_from": {
+      "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
+      "symbol": "object"
+     },
+     "note": "the same for arm64"
+    },
+    {
+     "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
+     "symbol": "checked",
+     "called_from": {
+      "file": "verification/machine-code/arm64/plans/Main.lean",
+      "symbol": "main"
+     },
+     "note": "arm64"
     }
    ],
    "checkers": [
@@ -2502,6 +2545,11 @@
      "note": "The same with `Entry.check` as the checker of the entry. So the bytes fit the task."
     },
     {
+     "name": "arm64-plans:Entry.Files.answer_checked",
+     "role": "support",
+     "note": "An answer of `arm64-code check` means that both checkers have accepted, the one of the entry for the plan of the name, and that the file is for arm64."
+    },
+    {
      "name": "x86:Entry.program_accepted",
      "role": "instance"
     },
@@ -2512,7 +2560,7 @@
    ],
    "not_covered": [
     "The check is about the entry and the calls from the objects that it is given. Nothing says that no other code in the program goes to the entry, or into it.",
-    "No command runs the check on arm64. There the linked file is a premise, except for one example (`arm64:Entry.program_accepted`).",
+    "No build runs the check on arm64: a person must run `arm64-code check`. So the linked file is a premise there, except for one example (`arm64:Entry.program_accepted`).",
     "image/BUILD-EXE.md: ThinLTO must be off, and the linker needs `-z separate-loadable-segments`."
    ],
    "tests": [
@@ -2522,6 +2570,10 @@
     },
     {
      "file": "verification/machine-code/image/test/tamper.py",
+     "ci": false
+    },
+    {
+     "file": "verification/machine-code/arm64/plans/test/linked.py",
      "ci": false
     }
    ]
@@ -2649,6 +2701,21 @@
      "note": "For each sum, minimum, maximum and fold of bits that is made from terms."
     },
     {
+     "name": "arm64-plans:Entry.Files.answer_emit_correct",
+     "role": "general",
+     "note": "`emit_correct`, from an answer of `arm64-code check`. The array is the result below 2^57 elements; from there on the call gives status 0 and no array."
+    },
+    {
+     "name": "arm64-plans:Entry.Files.answer_total_correct",
+     "role": "general",
+     "note": "`mixed_correct` for a sum, from an answer of `arm64-code check`."
+    },
+    {
+     "name": "arm64-plans:Entry.Files.answer_joined_correct",
+     "role": "general",
+     "note": "`mixed_correct` for a minimum, a maximum or a fold of bits, from an answer of `arm64-code check`."
+    },
+    {
      "name": "x86:Entry.call_total",
      "role": "general",
      "note": "With threads and the end of the run. RESULT.md: no state is shown that satisfies all premises."
@@ -2686,6 +2753,10 @@
     },
     {
      "file": "verification/machine-code/arm64/entry/test/example.sh",
+     "ci": false
+    },
+    {
+     "file": "verification/machine-code/arm64/plans/test/linked.py",
      "ci": false
     }
    ]
@@ -3099,7 +3170,7 @@
   },
   "step": {
    "by": "step",
-   "states": "The step itself gave this result. If it gives another, there is nothing to prove. For arm64 and `arm64-plans` no command runs these steps: there the premise only says what a run would have to give."
+   "states": "The step itself gave this result. If it gives another, there is nothing to prove. For `arm64` and `arm64-plans` no build runs these steps: there the premise only says what a run has to give."
   },
   "run": {
    "by": "run",
@@ -3144,7 +3215,7 @@
   },
   "mc-arm-fits": {
    "by": "nobody",
-   "states": "The bytes are an entry for the task. `check_fits` gives this from the checker, but no command runs the checker on arm64. For one example the Lean kernel has run it (`entry_accepted`)."
+   "states": "The bytes are an entry for the task. `check_fits` gives this from the checker, but no build runs the checker on arm64, only `arm64-code object` and `arm64-code check`, by hand. For one example the Lean kernel has run it (`entry_accepted`)."
   },
   "mc-term": {
    "by": "nobody",
@@ -3152,15 +3223,15 @@
   },
   "mc-arm-entry-check": {
    "by": "nobody",
-   "states": "The checker accepts the bytes of the arm64 entry for the plan. No command runs it on arm64."
+   "states": "The checker accepts the bytes of the arm64 entry for the plan. No build runs it on arm64; `arm64-code object` and `arm64-code check` do, by hand."
   },
   "mc-arm-image-check": {
    "by": "nobody",
-   "states": "The checker accepts the linked file, as in `mc-image-check`, and the file is for arm64. No command runs it on arm64."
+   "states": "The checker accepts the linked file, as in `mc-image-check`, and the file is for arm64. No build runs it on arm64; `arm64-code check` does, by hand."
   },
   "mc-entry-check-arm": {
    "by": "nobody",
-   "states": "The checker accepts the bytes: first one addition for each move of the plan, then the entry. A plan that writes an array (`objectMoves`) has two: to the elements of the first array object and to the size field of the second. A plan that gives a word (`wordMoves`) has one. No command runs it on arm64."
+   "states": "The checker accepts the bytes: first one addition for each move of the plan, then the entry. A plan that writes an array (`objectMoves`) has two: to the elements of the first array object and to the size field of the second. A plan that gives a word (`wordMoves`) has one. No build runs it on arm64; `arm64-code object` and `arm64-code check` do, by hand."
   },
   "mc-image-check": {
    "by": "checked per program",
@@ -3218,7 +3289,11 @@
   },
   "mc-arm-program-check": {
    "by": "nobody",
-   "states": "The checker of the linked file accepts, the file is for arm64, and a checker of the entry accepts. In `arm64:Entry.receipt_checked` the second one is any function that is handed over, and may accept everything; only `arm64:Entry.receipt_fits` takes `Entry.check` for it. No command runs them on arm64."
+   "states": "The checker of the linked file accepts, the file is for arm64, and a checker of the entry accepts. In `arm64:Entry.receipt_checked` the second one is any function that is handed over, and may accept everything; only `arm64:Entry.receipt_fits` takes `Entry.check` for it. No build runs them on arm64; `arm64-code check` does, by hand."
+  },
+  "mc-arm-answer": {
+   "by": "nobody",
+   "states": "`arm64-code check` has an answer for this name, this linked file and these objects: the checkers of `mc-entry-check-arm` and `mc-arm-image-check` have accepted the bytes made for the plan of the name. No build runs the command."
   },
   "mc-program-check": {
    "by": "checked per program",
@@ -8461,6 +8536,234 @@
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
    "statement": "fa086402606c10e3d2e304956a3747617e3336729687216e5a953b813c0ce90f"
   },
+  "arm64-plans:Entry.Files.answer_checked": {
+   "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
+   "package": "arm64-plans",
+   "premises": [
+    {
+     "law": "mc-arm-answer",
+     "name": "h",
+     "in": "",
+     "type": "Entry.Files.answer file callers name = Except.ok a"
+    }
+   ],
+   "gives": "Entry.Files.planFor name = some (a.code.moves, a.code.plan) ∧ Entry.checkMoved a.code.moves (Entry.check a.code.plan a.code.base a.code.sve) (Installed.bits a.code.bytes) = true ∧ ∃ rep, Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ a.address = rep.addr ∧ a.calls = rep.sites",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
+   "statement": "8303e72f6b362813d6a6f4848b7056498a808ecf556e711f51136fbd33b46ef4"
+  },
+  "arm64-plans:Entry.Files.answer_emit_correct": {
+   "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
+   "package": "arm64-plans",
+   "premises": [
+    {
+     "law": "mc-term",
+     "name": "e",
+     "in": "",
+     "type": "∀ (xs : Array UInt32), prog xs = Entry.emit c g xs"
+    },
+    {
+     "law": "step",
+     "name": "hn",
+     "in": "",
+     "type": "Entry.Spec.read name = some (Entry.Spec.emit c g)"
+    },
+    {
+     "law": "mc-arm-answer",
+     "name": "h",
+     "in": "",
+     "type": "Entry.Files.answer file callers name = Except.ok a"
+    },
+    {
+     "law": "mc-arm-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view b m"
+    },
+    {
+     "law": "run",
+     "name": "hsite",
+     "in": "",
+     "type": "site ∈ a.calls"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hpc",
+     "in": "",
+     "type": "s.pc Unit Unit = BitVec.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree m (s.mem Unit Unit)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "Entry.ObjectCall cpu xs s"
+    }
+   ],
+   "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.ObjectAnswer xs (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
+   "statement": "15ee0ea687d2f70880148922b6a90238e69650a97a65afb7b8d441ee6da4118a"
+  },
+  "arm64-plans:Entry.Files.answer_total_correct": {
+   "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
+   "package": "arm64-plans",
+   "premises": [
+    {
+     "law": "run",
+     "name": "inst",
+     "in": "",
+     "type": "Entry.Word α n"
+    },
+    {
+     "law": "run",
+     "name": "inst",
+     "in": "",
+     "type": "Entry.Word β w"
+    },
+    {
+     "law": "mc-term",
+     "name": "e",
+     "in": "",
+     "type": "∀ (xs : Array α), prog xs = Entry.mixed Entry.Mix.add g i xs"
+    },
+    {
+     "law": "step",
+     "name": "hn",
+     "in": "",
+     "type": "Entry.Spec.read name = some (Entry.Spec.total n g i)"
+    },
+    {
+     "law": "mc-arm-answer",
+     "name": "h",
+     "in": "",
+     "type": "Entry.Files.answer file callers name = Except.ok a"
+    },
+    {
+     "law": "mc-arm-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view b m"
+    },
+    {
+     "law": "run",
+     "name": "hsite",
+     "in": "",
+     "type": "site ∈ a.calls"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hpc",
+     "in": "",
+     "type": "s.pc Unit Unit = BitVec.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree m (s.mem Unit Unit)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "Entry.WordCall cpu xs s"
+    }
+   ],
+   "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.WordAnswer (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
+   "statement": "3693292da11c4db6d137c7222ae132c9322bd2c79008796edeaa3a3adcb490ec"
+  },
+  "arm64-plans:Entry.Files.answer_joined_correct": {
+   "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
+   "package": "arm64-plans",
+   "premises": [
+    {
+     "law": "run",
+     "name": "inst",
+     "in": "",
+     "type": "Entry.Word α n"
+    },
+    {
+     "law": "run",
+     "name": "inst",
+     "in": "",
+     "type": "Entry.Word β w"
+    },
+    {
+     "law": "mc-term",
+     "name": "e",
+     "in": "",
+     "type": "∀ (xs : Array α), prog xs = Entry.mixed (Entry.Mix.join op) g i xs"
+    },
+    {
+     "law": "step",
+     "name": "hn",
+     "in": "",
+     "type": "Entry.Spec.read name = some (Entry.Spec.joined n op g i)"
+    },
+    {
+     "law": "mc-arm-answer",
+     "name": "h",
+     "in": "",
+     "type": "Entry.Files.answer file callers name = Except.ok a"
+    },
+    {
+     "law": "mc-arm-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view b m"
+    },
+    {
+     "law": "run",
+     "name": "hsite",
+     "in": "",
+     "type": "site ∈ a.calls"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hpc",
+     "in": "",
+     "type": "s.pc Unit Unit = BitVec.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree m (s.mem Unit Unit)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "Entry.WordCall cpu xs s"
+    }
+   ],
+   "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.WordAnswer (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
+   "statement": "ad9bef836a077092d95458090b5870a111f7159a2d0ee3a0c4ce96b8d18cde07"
+  },
   "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom": {
    "file": "LeanNative/Proofs/Passes/PipelineUp.lean",
    "package": "main",
@@ -11038,7 +11341,7 @@
    "statement": "The machine-code route is part of a program that `lean-native` builds.",
    "where": "Route `machine-code`.",
    "if_false": "Nothing goes wrong. The theorems are true and are about no program that `build-exe` makes.",
-   "today": "False today: no command of `lean-native` calls `x86-entry` or `image`, and CI does not build the packages.",
+   "today": "False today: no command of `lean-native` calls `x86-entry`, `arm64-code` or `image`, and CI does not build the packages.",
    "close": "image/BUILD-EXE.md lists what is missing. The first step is a CI job that builds the packages and runs `--check-premises` on them; the owner must add it.",
    "effort": "S for the job, L for the route",
    "edges": [
@@ -11085,16 +11388,17 @@
    "statement": "The entry for arm64 has passed its checker in the program at hand, and the function there is the one of the plan.",
    "where": "`mc-entry`, `mc-link`, `mc-call` on arm64.",
    "if_false": "Wrong result, without a message or crash, if other bytes were linked.",
-   "today": "For the example, a theorem. For another program, nothing: there is no command.",
-   "close": "A command like `x86-entry check` for arm64. Checker and theorem exist.",
-   "effort": "S",
+   "today": "For the example, a theorem. For another program, `arm64-code check` runs both checkers if a person calls it; no build does. That the function is the one of the plan is a premise.",
+   "close": "Let the build call `arm64-code check` after the link and refuse the program without an answer, and let the Lean kernel check the equation for the function (`Entry.Gate.acceptAll`).",
+   "effort": "M",
    "laws": [
     "mc-arm-fits",
     "mc-arm-entry-check",
     "mc-arm-image-check",
     "mc-arm-program-check",
     "mc-entry-check-arm",
-    "mc-term"
+    "mc-term",
+    "mc-arm-answer"
    ]
   },
   {
