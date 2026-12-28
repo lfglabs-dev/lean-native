@@ -213,7 +213,7 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 972 lines\
+`LeanNative/IR/LCNFIngest.lean`, 1153 lines\
 `LeanNative/Driver/BuildExe.lean`, 1404 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
@@ -232,6 +232,26 @@ the runtime.
   of the program itself. The compiler's table must hold each piece of code under that code's own name:
   otherwise ingestion stops the build, because the check finds code by the key and ingestion takes the name.
   The code of the copy is then read and checked like any other. The proofs speak about runs that end; for a loop that does not end they say nothing.
+  A declaration that Lean marks safe can hold code of an `unsafe` definition: a specialized copy, or a definition
+  into which `implemented_by` or `csimp` brings it. `LCNFIngest.policyDecls`, which ingest and its validator share,
+  refuses each definition from which an `unsafe` definition of the program or of a library can be reached along these
+  steps: the constants that a non-theorem definition's body names, `implemented_by`, `init`, a
+  `partial`-marked definition `f._unsafe_rec` beside `f` and the definition that such a name stands for, the constructors
+  of a type, and every constant whose type is an equation `f = g`, whether `csimp` is in force or not. It does not ask
+  whether the compiler really moves the code. Types and proofs inside a definition's body count too, so it also
+  refuses definitions that hold no such code. It refuses every definition in three cases: an equation for a function
+  of the toolchain, or a definition under a name that the compiler gives to its own parts, leads to `unsafe` code; it
+  cannot read a library; or the program or a library has a constant `f._unsafe_rec` that is not a `partial`-marked
+  definition beside `f` in the same module, the form that Lean gives it. When none of the three holds, and no
+  definition of the program or of a library is `unsafe` or itself leads by one of those steps to an `unsafe` definition
+  of the toolchain, nothing is refused. If anything is refused, then so is each definition under a name that the compiler gives to its own
+  parts, and a part that the compiler made is accepted only if accepted code calls it and the definition whose name it
+  bears is not refused, or if it is the `_boxed` part of an accepted function and calls no other function. The
+  check does not follow the steps into a definition of the toolchain. `unsafe` code of the toolchain that a definition
+  reaches only through other definitions of the toolchain is therefore accepted, as far as Lean's own marks allow: a
+  copy that the compiler made of a safe definition of the toolchain can hold such code and be compiled natively. A
+  definition of the program or of a library that itself leads by one of those steps to an `unsafe` definition of the
+  toolchain is refused.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
@@ -239,6 +259,12 @@ the runtime.
   definition again with the toolchain's own passes: for dataflow and the replacement gate below
   (`stockCandidates`), and for `while` loops (`whileCopies`).
 - **Trusted:**
+  - Lean's compiler puts code into a definition only along the steps that `policyDecls` follows. This was read off the
+    sources of the pinned toolchain, and nothing proves it. What can deceive the check: a compiler pass of the program or
+    of a library, a metaprogram that changes the compiler's own records (its code for a declaration, its `csimp` table),
+    a library file that does not come from Lean, and another version of Lean with a new step or with new names for
+    compiled parts (`isMadeName` lists them). The check is about code that is compiled into native functions. A native
+    function can still call stock C that holds `unsafe` code, through an `extern` name for example.
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
     closed term, and the global `sym` (set by the module initializer) otherwise.

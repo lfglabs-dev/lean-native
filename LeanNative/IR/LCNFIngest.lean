@@ -10,6 +10,8 @@ import Lean.Compiler.LCNF.SimpleGroundExpr
 import Lean.Compiler.LCNF.Specialize
 import Lean.Compiler.LCNF.ToExpr
 import Lean.Compiler.CSimpAttr
+import Lean.Compiler.ImplementedByAttr
+import Lean.Util.ForEachExpr
 import Lean.Elab.Term
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
@@ -921,13 +923,192 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
     return some { sym, keep, params, retTy, arity, isExtern, constRead? := some constRead }
   return some { sym, keep, params, retTy, arity, isExtern, packed, whileCopy }
 
+/-! ## Code of `unsafe` definitions
+
+Lean marks a copy of a safe function safe also when an `unsafe` function asked for it and its own code went into it, and so is a
+safe definition into which `implemented_by` brings `unsafe` code. The code itself does not show it. So `policyDecls` follows the
+definitions, and refuses every one from which an `unsafe` definition of the program or of a library can be reached. It does not
+ask whether the compiler really moves the code: types and proofs in a definition's body count too. It does not look into the
+toolchain's definitions: their `implemented_by` brings `unsafe` code into almost every program. So a definition that reaches such
+code only through them is accepted, and one that itself names an `unsafe` definition of the toolchain is refused. A compiler pass
+or a metaprogram that changes the compiler's records can deceive this check. -/
+
+/-- The last variable's type and the body of a function. -/
+def lastBinder (type : Expr) : Expr → Expr × Expr
+  | .lam _ d b _ => lastBinder d b
+  | e => (type, e)
+
+/-- Whether `info` is `T.ctorIdx._impl`, which Lean itself defines for an inductive type `T`: it is marked `unsafe` and only
+    reads the tag of its last argument. Decided by its whole content. -/
+def isCtorIdxImpl (env : Environment) (info : ConstantInfo) : Bool := Id.run do
+  let .str (.str t "ctorIdx") "_impl" := info.name | return false
+  let some (.inductInfo i) := env.find? t | return false
+  if i.isUnsafe || i.numCtors ≤ 1 || isRuntimeBuiltinType t then return false
+  let some (type, body) := info.value?.map (lastBinder (.bvar 0)) | return false
+  return type.isAppOf t && body.isAppOfArity ``getObjTagNat 2 && body.appArg! == .bvar 0
+
+/-- Whether the compiler gives such names to the parts that it makes of a definition (Lean 4.37.1). -/
+def isMadeName : Name → Bool
+  | .str p s =>
+    s.front == '_' && ["_redArg", "_at_", "_boxed", "_lam_", "_elam_", "_closed_"].any (s.startsWith ·) || isMadeName p
+  | .num p _ => isMadeName p
+  | .anonymous => false
+
+/-- What the guard reads of the program and its libraries. -/
+structure UserCode where
+  /-- The environment of the file, and which of the imported modules are the toolchain's. If the file is a `module`, libraries
+      hide code from it: then its environment, without that list, counts only for its own definitions, and a second one, which
+      hides nothing, for the imported ones. -/
+  views : List (Environment × Option (Array Bool))
+  /-- For `f` the right sides of all constants with a type `f = g`: an attribute `csimp` can have been in force for a part of the
+      file. The toolchain counts as one definition, with the name `.anonymous`, which no definition has. -/
+  equations : NameMap (Array Name) := {}
+  /-- Whether there is an `unsafe` definition. -/
+  hasUnsafe : Bool := false
+  /-- Whether every definition is refused: a part of a library cannot be read, or a constant `f._unsafe_rec` does not have the
+      form that Lean gives it. -/
+  refuseAll : Bool := false
+
+/-- What the views have under a name, and whether it is the toolchain's. -/
+def UserCode.find (user : UserCode) (fn : Name) : List (Environment × ConstantInfo × Bool) :=
+  user.views.filterMap fun (env, toolchain?) => do
+    let info ← env.find? fn
+    let some i := env.getModuleIdxFor? fn | return (env, info, false)
+    return (env, info, (← toolchain?)[i.toNat]!)
+
+def UserCode.isToolchain (user : UserCode) (fn : Name) : Bool :=
+  let found := user.find fn
+  !found.isEmpty && found.all (·.2.2)
+
+def isUnsafeInfo (env : Environment) (info : ConstantInfo) : Bool :=
+  info.isUnsafe && !isCtorIdxImpl env info
+
+/-- Whether `info` has a name `f._unsafe_rec`, but not the form that Lean gives it for a recursive `f`: a definition with the mark
+    `partial` beside `f`, in the same module. The compiler takes any constant with such a name for the code of `f`. -/
+def isForgedRec (env : Environment) (info : ConstantInfo) : Bool :=
+  match Compiler.isUnsafeRecName? info.name, info with
+  | none, _ => false
+  | some f, .defnInfo d =>
+    !(d.safety == .partial && env.contains f && env.getModuleIdxFor? f == env.getModuleIdxFor? info.name)
+  | some _, _ => true
+
+/-- A definition that is not found counts as `unsafe`. -/
+def UserCode.isUnsafe (user : UserCode) (fn : Name) : Bool :=
+  let found := user.find fn
+  found.isEmpty || found.any fun (env, info, _) => isUnsafeInfo env info
+
+def UserCode.read (env : Environment) : IO UserCode := do
+  let env := env.setExporting false
+  let toolchain (env : Environment) : IO (Array Bool) := env.header.moduleNames.mapM (isToolchainModule ·)
+  let own ← toolchain env
+  let mut user : UserCode := { views := [(env, some own)] }
+  if env.header.isModule && !own.all (·) then
+    try -- fails if a part of a library is missing
+      let full ← importModules env.header.imports {}
+      user := { views := [(full, some (← toolchain full)), (env, none)] }
+    catch _ => user := { user with refuseAll := true }
+  let add (user : UserCode) (env : Environment) (info : ConstantInfo) : UserCode := Id.run do
+    let mut user := user
+    if isUnsafeInfo env info then user := { user with hasUnsafe := true }
+    if isForgedRec env info then user := { user with refuseAll := true }
+    let link (user : UserCode) (f g : Name) :=
+      { user with equations := user.equations.insert f ((user.equations.getD f #[]).push g) }
+    -- the compiler can take the code under such a name for a part that it made of any definition
+    if isMadeName info.name then user := link user .anonymous info.name
+    if let some (_, .const f _, .const g _) := info.type.eq? then
+      user := link user (if user.isToolchain f then .anonymous else f) g
+    return user
+  for (env, toolchain?) in user.views do
+    for (_, info) in env.constants.map₂.toList do user := add user env info
+    for data in env.header.moduleData, toolchain in toolchain?.getD #[] do
+      unless toolchain do user := data.constants.foldl (add · env) user
+  return user
+
+/-- The definitions whose code the compiler can put into code that uses `fn`: what its body names, and what takes its place. -/
+def UserCode.brings (user : UserCode) (fn : Name) : IO (Array Name) := do
+  let next ← IO.mkRef (user.equations.getD fn #[])
+  for (env, info, _) in user.find fn do
+    next.modify (· ++ (Compiler.getImplementedBy? env fn).toArray ++ (getInitFnNameFor? env fn).toArray)
+    -- a recursive definition is compiled from the first of these, which `isForgedRec` has checked
+    next.modify (· ++ #[Compiler.mkUnsafeRecName fn].filter env.contains ++ (Compiler.isUnsafeRecName? fn).toArray)
+    if isCtorIdxImpl env info || info matches .thmInfo _ then continue
+    if let .inductInfo i := info then next.modify (· ++ i.ctors.toArray)
+    if let some value := info.value? (allowOpaque := true) then next.modify (· ++ value.getUsedConstants)
+  next.get
+
+/-- The definitions among `roots`, and among those that they lead to, from which an `unsafe` definition can be reached. If one can
+    be reached from the toolchain, because an equation replaces one of its functions, then from every definition. -/
+def UserCode.reachUnsafe (user : UserCode) (roots : Array Name) : IO (Std.HashSet Name) := do
+  let mut usedBy : Std.HashMap Name (Array Name) := {}
+  let mut seen : Std.HashSet Name := {}
+  let mut found := if user.refuseAll then #[.anonymous] else #[]
+  let mut todo := roots
+  while !todo.isEmpty do
+    let fn := todo.back!
+    todo := todo.pop
+    if seen.contains fn then continue
+    seen := seen.insert fn
+    if !fn.isAnonymous && user.isUnsafe fn then found := found.push fn
+    for n in (← user.brings fn).push .anonymous do
+      let toolchain := user.isToolchain n
+      if toolchain && user.isUnsafe n then found := found.push fn
+      let n := if toolchain then .anonymous else n
+      usedBy := usedBy.insert n ((usedBy.getD n #[]).push fn)
+      todo := todo.push n
+  let mut all : Std.HashSet Name := {}
+  todo := found
+  while !todo.isEmpty do
+    let fn := todo.back!
+    todo := todo.pop
+    if all.contains fn then continue
+    all := all.insert fn
+    todo := todo ++ usedBy.getD fn #[]
+  return all
+
+/-- The nearest definition in whose name the name `fn` begins. -/
+def nameOwner? (env : Environment) : Name → Option Name
+  | .str p _ | .num p _ => if env.contains p then some p else nameOwner? env p
+  | .anonymous => none
+
+/-- The local declarations as ingest and its validator read them, where every one that can hold code of an `unsafe` definition of
+    the program or of a library is marked `unsafe`. Nothing changes if there is no such definition and no other leads by one step
+    to one of the toolchain's, every library can be read, and `isForgedRec` holds of no constant. Otherwise a definition is accepted if
+    `reachUnsafe` does not give it and its name is none that the compiler makes. A part that the compiler made has no definition: it
+    is accepted if accepted code calls it and the definition in whose name it begins is not refused, or if it is the `_boxed` part
+    of an accepted function and calls no other. -/
+def policyDecls : CoreM (List (Lean.Compiler.LCNF.Decl .impure)) := do
+  let env := (← getEnv).setExporting false
+  let decls := ConstFold.localImpureDecls env
+  let user ← UserCode.read env
+  let (defined, made) := decls.partition (env.contains ·.name)
+  let bad ← user.reachUnsafe (defined.map (·.name)).toArray
+  if !user.hasUnsafe && bad.isEmpty then return decls
+  let refused (fn : Name) := isMadeName fn || bad.contains fn
+  let calls (d : Lean.Compiler.LCNF.Decl .impure) :=
+    match d.value with | .code code => collectCalleeNames 16384 code | _ => []
+  let table : Std.HashMap Name _ := .ofList (made.map fun d => (d.name, d))
+  let accepted := defined.filter (!refused ·.name)
+  let mut ok : NameSet := .ofList (accepted.map (·.name))
+  let mut todo := accepted.flatMap calls
+  while !todo.isEmpty do
+    let fn := todo.head!
+    todo := todo.tail
+    let some d := table[fn]? | continue
+    if ok.contains fn || (nameOwner? env fn).any refused then continue
+    ok := ok.insert fn
+    todo := calls d ++ todo
+  return decls.map fun d =>
+    let wrapper := table.contains d.name && d.name matches .str _ "_boxed" && ok.contains d.name.getPrefix &&
+      calls d == [d.name.getPrefix]
+    { d with safe := d.safe && (ok.contains d.name || wrapper) }
+
 /-- Extract and lower all local impure LCNF declarations in the current `CoreM` environment,
-    recording both accepted `LNIR0.Decl`s and explicit per-declaration fallback reasons. Unsafe declarations
-    are refused unless they are in `loops`. -/
+    recording both accepted `LNIR0.Decl`s and explicit per-declaration fallback reasons. Unsafe declarations, as
+    `policyDecls` marks them, are refused unless they are in `loops`. -/
 def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
     (pkgPfx : String := "") (loops : List Lean.Name := []) : Lean.CoreM (LNIR0.Module × List (String × String)) := do
   let env ← getEnv
-  let impureDecls := ConstFold.localImpureDecls env
+  let impureDecls ← policyDecls
   let localNames := impureDecls.map (·.name)
   let mut calleeNames : List Lean.Name := []
   for d in impureDecls do
