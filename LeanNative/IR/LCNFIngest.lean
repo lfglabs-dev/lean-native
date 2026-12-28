@@ -964,7 +964,8 @@ structure UserCode where
   equations : NameMap (Array Name) := {}
   /-- Whether there is an `unsafe` definition. -/
   hasUnsafe : Bool := false
-  /-- Whether every definition is refused: a part of a library cannot be read, or a name `_unsafe_rec` is not Lean's. -/
+  /-- Whether every definition is refused: a part of a library cannot be read, or a constant `f._unsafe_rec` does not have the
+      form that Lean gives it. -/
   refuseAll : Bool := false
 
 /-- What the views have under a name, and whether it is the toolchain's. -/
@@ -981,8 +982,8 @@ def UserCode.isToolchain (user : UserCode) (fn : Name) : Bool :=
 def isUnsafeInfo (env : Environment) (info : ConstantInfo) : Bool :=
   info.isUnsafe && !isCtorIdxImpl env info
 
-/-- Whether `info` has a name `f._unsafe_rec`, but is not what Lean makes for a recursive `f`: a definition with the mark `partial`
-    beside `f`, in the same module. The compiler takes any constant with such a name for the code of `f`. -/
+/-- Whether `info` has a name `f._unsafe_rec`, but not the form that Lean gives it for a recursive `f`: a definition with the mark
+    `partial` beside `f`, in the same module. The compiler takes any constant with such a name for the code of `f`. -/
 def isForgedRec (env : Environment) (info : ConstantInfo) : Bool :=
   match Compiler.isUnsafeRecName? info.name, info with
   | none, _ => false
@@ -1027,9 +1028,9 @@ def UserCode.brings (user : UserCode) (fn : Name) : IO (Array Name) := do
   let next ← IO.mkRef (user.equations.getD fn #[])
   for (env, info, _) in user.find fn do
     next.modify (· ++ (Compiler.getImplementedBy? env fn).toArray ++ (getInitFnNameFor? env fn).toArray)
-    if isCtorIdxImpl env info || info matches .thmInfo _ then continue
     -- a recursive definition is compiled from the first of these, which `isForgedRec` has checked
     next.modify (· ++ #[Compiler.mkUnsafeRecName fn].filter env.contains ++ (Compiler.isUnsafeRecName? fn).toArray)
+    if isCtorIdxImpl env info || info matches .thmInfo _ then continue
     if let .inductInfo i := info then next.modify (· ++ i.ctors.toArray)
     if let some value := info.value? (allowOpaque := true) then next.modify (· ++ value.getUsedConstants)
   next.get
@@ -1070,10 +1071,10 @@ def nameOwner? (env : Environment) : Name → Option Name
 
 /-- The local declarations as ingest and its validator read them, where every one that can hold code of an `unsafe` definition of
     the program or of a library is marked `unsafe`. Nothing changes if there is no such definition and none of the toolchain's can
-    be reached, every library can be read, and Lean made every definition under a name `_unsafe_rec`. Otherwise a definition is
-    accepted if `reachUnsafe` does not give it and its name is none that the compiler makes. A part that the compiler made has no
-    definition: it is accepted if accepted code calls it and the definition in whose name it begins is not refused, or if it is the
-    `_boxed` part of an accepted function and calls no other. -/
+    be reached, every library can be read, and `isForgedRec` holds of no constant. Otherwise a definition is accepted if
+    `reachUnsafe` does not give it and its name is none that the compiler makes. A part that the compiler made has no definition: it
+    is accepted if accepted code calls it and the definition in whose name it begins is not refused, or if it is the `_boxed` part
+    of an accepted function and calls no other. -/
 def policyDecls : CoreM (List (Lean.Compiler.LCNF.Decl .impure)) := do
   let env := (← getEnv).setExporting false
   let decls := ConstFold.localImpureDecls env

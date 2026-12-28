@@ -213,7 +213,7 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1151 lines\
+`LeanNative/IR/LCNFIngest.lean`, 1152 lines\
 `LeanNative/Driver/BuildExe.lean`, 1404 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
@@ -235,14 +235,14 @@ the runtime.
   A declaration that Lean marks safe can hold code of an `unsafe` definition: a specialized copy, or a definition
   into which `implemented_by` or `csimp` brings it. `LCNFIngest.policyDecls`, which ingest and its validator share,
   refuses each definition from which an `unsafe` definition of the program or of a library can be reached along these
-  steps: the constants that a non-theorem definition's body names, `implemented_by`, `init`, the body
-  `f._unsafe_rec` that Lean makes for a recursive `f` and the definition that such a name stands for, the constructors
+  steps: the constants that a non-theorem definition's body names, `implemented_by`, `init`, a
+  `partial`-marked definition `f._unsafe_rec` beside `f` and the definition that such a name stands for, the constructors
   of a type, and every constant whose type is an equation `f = g`, whether `csimp` is in force or not. It does not ask
   whether the compiler really moves the code. Types and proofs inside a definition's body count too, so it also
   refuses definitions that hold no such code. It refuses every definition in three cases: an equation for a function
   of the toolchain, or a definition under a name that the compiler gives to its own parts, leads to `unsafe` code; it
-  cannot read a library; or the program or a library has a constant `f._unsafe_rec` that is not a definition with
-  Lean's mark `partial` beside an `f` in the same module, as Lean makes it. When none of the three holds, and no
+  cannot read a library; or the program or a library has a constant `f._unsafe_rec` that is not a `partial`-marked
+  definition beside `f` in the same module, the form that Lean gives it. When none of the three holds, and no
   definition of the program or of a library is `unsafe` or reaches an `unsafe` definition along those steps, nothing
   is refused. If anything is refused, then so is each definition under a name that the compiler gives to its own
   parts, and a part that the compiler made is accepted only if accepted code calls it and the definition whose name it

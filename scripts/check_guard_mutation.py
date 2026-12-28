@@ -73,6 +73,7 @@ CATALOG: tuple[Mutant, ...] = (
     Mutant("ingest-unsafe-safe-rec-accepted", INGEST, "d.safety == .partial && env.contains f", "env.contains f"),
     Mutant("ingest-unsafe-rec-without-owner", INGEST, "env.contains f && env.getModuleIdxFor?", "env.getModuleIdxFor?"),
     Mutant("ingest-unsafe-rec-of-other-module", INGEST, " && env.getModuleIdxFor? f == env.getModuleIdxFor? info.name)", ")"),
+    Mutant("ingest-unsafe-rec-beside-theorem", INGEST, "#[Compiler.mkUnsafeRecName fn].filter env.contains", "#[Compiler.mkUnsafeRecName fn].filter (fun g => env.contains g && !(info matches .thmInfo _))"),
     Mutant("ingest-unsafe-constructors-ignored", INGEST, "next.modify (· ++ i.ctors.toArray)", "pure ()"),
     Mutant("ingest-unsafe-opaque-value-ignored", INGEST, "info.value? (allowOpaque := true)", "info.value?"),
     Mutant("ingest-unsafe-of-toolchain-ignored", INGEST, "if toolchain && user.isUnsafe n then", "if false then"),

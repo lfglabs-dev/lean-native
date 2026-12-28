@@ -249,6 +249,18 @@ def good (n : Nat) : Nat := n + 1
 run_cmd Lean.Elab.Command.liftCoreM <| LeanNative.Tests.GuardMutation.FailClosedGuards.policyIs [`good] []
 "
 
+/-- Lean compiles a recursive instance of a proposition this way too. -/
+def recBesideTheorem := r#"
+@[inline] unsafe def addrImpl (x : Nat) : Nat := (ptrAddrUnsafe x).toNat
+@[implemented_by addrImpl] def addr (_ : Nat) : Nat := 0
+theorem proved : True := trivial
+def good (n : Nat) : Nat := n + 1
+run_cmd Lean.Elab.Command.liftCoreM do
+  Lean.addAndCompile <| .mutualDefnDecl [{ name := `proved.«_unsafe_rec», levelParams := [], type := .const ``Nat [],
+                                           value := .app (.const ``addr []) (.lit (.natVal 7)), hints := .opaque, safety := .partial }]
+  LeanNative.Tests.GuardMutation.FailClosedGuards.policyIs [`proved] [`good]
+"#
+
 /-- Elaborates `text` in `env` and gives the environment after it. -/
 def elaborated (env : Lean.Environment) (text : String) : IO Lean.Environment := do
   let s ← Lean.Elab.IO.processCommands (Lean.Parser.mkInputContext text "program") {} (Lean.Elab.Command.mkState env {} {})
@@ -256,7 +268,7 @@ def elaborated (env : Lean.Environment) (text : String) : IO Lean.Environment :=
     if m.severity == .error then throw <| IO.userError s!"{m.pos.line}: {← m.data.toString}"
   return s.commandState.env
 
-run_cmd for text in [unsafeProgram, projectionProgram, typesProgram, forgedProgram] ++ forgedRecs.map forgedRecProgram do discard <| elaborated (← Lean.getEnv) text
+run_cmd for text in [unsafeProgram, projectionProgram, typesProgram, forgedProgram, recBesideTheorem] ++ forgedRecs.map forgedRecProgram do discard <| elaborated (← Lean.getEnv) text
 
 /-- A library of the module system. A file of the module system that imports it does not see `veiledImpl`, nor that it implements
     `veiled`, nor the body of `short`. -/
