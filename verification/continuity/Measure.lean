@@ -161,7 +161,7 @@ def ownFailures (callees : Callees) (ds : List Source) (d : Source) : List Strin
     | .extern _ => true
   failing [
     ("simFragW", sim), ("declInFragB", Semantics.LCNFImpure.declInFragB d), ("CalleesCovered", CalleesCovered ds callees d),
-    ("declCallsOK", declCallsOK ds callees d)]
+    ("declCallsOK", declCallsOK ds callees d), ("refusedUnsafe", !refusedUnsafe callees d)]
 
 /-- `ownership.json`. Each row is an assumption about the runtime; nothing here proves one. -/
 def readTable (text : String) : Except String (List OwnRow) := do

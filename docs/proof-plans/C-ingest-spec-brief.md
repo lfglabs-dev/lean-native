@@ -31,7 +31,7 @@
 ## 1. Accepted fragment, as a predicate
 
 The new file adds `def InFragment : Lean.Compiler.LCNF.Code .impure → Bool` (fuel-bounded, total), lifted
-to declarations by `DeclInFragment d := d.safe ∧ d.value = .code c ∧ InFragment c`. It accepts exactly:
+to declarations by `DeclInFragment d := d.safe ∧ d.value = .code c ∧ InFragment c`. (Since 2026-12-28 the condition on `unsafe` is in `ProgInFragment`: `!refusedUnsafe callees d`, so that an accepted copy of the toolchain's `while` loop passes.) It accepts exactly:
 
 | LCNF construct | Accepted when | Ingest image |
 | :--- | :--- | :--- |

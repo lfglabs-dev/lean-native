@@ -2684,6 +2684,10 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.untabled_part_rejected
   , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.wrong_class_rejected
   , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.polymorphic_world_rejected
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.unmarked_copy_rejected
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.unmarked_safe_ok
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.spin_inFragment
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.spin_no_run
   , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world
   , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn
   , ``LeanNative.Proofs.Passes.Own.extOwnSig_tableSig
