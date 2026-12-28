@@ -2511,6 +2511,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_frees
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_shared
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_wrong_number_stuck
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_closure_stuck
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_inFragment
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_checked_rejected
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_token_rejected

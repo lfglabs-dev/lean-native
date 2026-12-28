@@ -13,8 +13,9 @@ import LeanNative.Proofs.Ingest.IngestSimTyped
 - Refuted mutant: the same body with `UInt64.sub` cannot meet the `x + 1` postcondition.
 - `del` fidelity witness: `lean_del_object` frees only the cell, so a field projected before `del`
   stays live (why both `InFragment` and ingest reject `del`).
-- `dec` with known fields (`lean_dec_ref_known`): the last count frees the cell and its fields, a shared cell only
-  loses a count, and a wrong number of fields has no evaluation.
+- `dec` with known fields (`lean_dec_ref_known`): the last count of a constructor object frees the cell and
+  decrements its fields; there a wrong number of fields, or a closure, has no evaluation. A shared cell only loses a
+  count, and the number is ignored.
 -/
 
 namespace LeanNative.Proofs.Ingest.LCNFEvalWit
@@ -136,10 +137,10 @@ def sharedHeap : Heap :=
   { cells := [(0, { rc := 2, tag := 0, objs := [.ptr 1], scalars := [] }),
               (1, { rc := 1, tag := 0, objs := [], scalars := [] })], nextAddr := 2 }
 
-/-- The last count: the cell and its field are freed. -/
+/-- The last count: the cell is freed, and here its field too, which had one owner. -/
 theorem known_frees (prog : LProg) :
     LCNFEval prog knownEnv [] delHeap (knownBody 1) (fun v h => v = .imm 0 ∧ h.cells = []) :=
-  .decKnown (o := { rc := 1, tag := 0, objs := [.ptr 1], scalars := [] }) rfl rfl (fun _ => rfl)
+  .decKnown (o := { rc := 1, tag := 0, objs := [.ptr 1], scalars := [] }) rfl rfl (fun _ => ⟨by decide, rfl⟩)
     (show heapRcDec delHeap (.ptr 0) 1 = some { cells := [], nextAddr := 2 } by
       simp [heapRcDec, heapRcDecAux, heapRcDecList, delHeap, Heap.lookup?, Heap.eraseCell])
     (.ret rfl rfl ⟨rfl, rfl⟩)
@@ -161,7 +162,24 @@ theorem known_wrong_number_stuck (prog : LProg) (n : Nat) (hn : n ≠ 1) (Q : Va
   | decKnown hx ho hlen =>
     cases hx
     cases ho
-    exact hn (hlen rfl).symm
+    exact hn (hlen rfl).2.symm
+
+/-- `delHeap` with a closure in place of the constructor object. -/
+def closureHeap : Heap :=
+  { cells := [(0, { rc := 1, tag := Wave1Specs.closureTag, objs := [.ptr 1],
+                    scalars := Wave1Specs.closureScalars 3 2 }),
+              (1, { rc := 1, tag := 0, objs := [], scalars := [] })], nextAddr := 2 }
+
+/-- Refuted mutant: the last count of a closure has no evaluation, although the number of captured values fits. C would
+    read the function pointer of the closure as its first field. -/
+theorem known_closure_stuck (prog : LProg) (n : Nat) (Q : Val → Heap → Prop) :
+    ¬ LCNFEval prog knownEnv [] closureHeap (knownBody n) Q := by
+  intro hE
+  cases hE with
+  | decKnown hx ho hlen =>
+    cases hx
+    cases ho
+    exact absurd (hlen rfl).1 (by decide)
 
 /-- The fragment takes the form that Lean emits, and neither a checked one nor the release of a `reset` token. -/
 theorem known_inFragment : inFragAux 2 [] (knownBody 1) = true := by decide

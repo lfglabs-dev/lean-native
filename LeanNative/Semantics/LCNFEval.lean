@@ -36,8 +36,9 @@ syntactic fragment classifiers (`InFragment`/`inFragAux`) share the primitive/ty
 - `inc`/`dec` (`lean_inc{,_ref}{,_n}`, `lean_dec{,_ref}`): an unchecked (`check = false`) RC operation on a
   scalar is UB, so it has no rule; persistent RC operations (a no-op in `EmitC`) have no rule; `del` is
   `lean_del_object` (frees the cell without touching its fields);
-- `dec` with `objs? = some n` (`lean_dec_ref_known`): if the count is 1, C releases the first `n` fields and
-  frees the cell, so the rule asks that the cell has exactly `n` fields; otherwise C runs `lean_dec_ref`;
+- `dec` with `objs? = some n` (`lean_dec_ref_known`): if the count is 1, C decrements the first `n` fields of a
+  constructor object and frees the cell, so the rule asks for a constructor (tag at most `LeanMaxCtorTag` = 243)
+  with exactly `n` fields; otherwise C ignores `n` and runs `lean_dec_ref`;
 - `oset`/`uset`/`setTag` through `Wave1Specs.heapObjSet`/`heapScalarSet`/`heapTagSet`, and `sset`
   through little-endian byte-granular `writeLcnfScalar?`;
 - `cases` takes the first `ctorAlt` whose `cidx` is the scrutinee tag, else the `default` branch, else
@@ -444,7 +445,7 @@ inductive LCNFEval (prog : LProg) :
   | decKnown {ρ jps h h' y n a o k Q} :
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
-      (o.rc = 1 → o.objs.length = n) →
+      (o.rc = 1 → o.tag < 244 ∧ o.objs.length = n) →
       heapRcDec h (.ptr a) 1 = some h' →
       LCNFEval prog ρ jps h' k Q →
       LCNFEval prog ρ jps h (.dec y 1 false false (some n) k) Q
