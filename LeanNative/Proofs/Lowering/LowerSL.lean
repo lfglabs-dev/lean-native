@@ -352,8 +352,8 @@ theorem sl_decl_sim {localSigs ext fuel d fn exts vals args env prog h Q} (R : R
           applyLatchMarks_nil, Option.some.injEq, Prod.mk.injEq] at hl
         obtain ⟨rfl, rfl⟩ := hl
         rw [h4] at hbl
-        refine ⟨markBlock d.name { label := "entry", phis := [], body := more, term := .ret (some (llvmTypeOfLNIR d.retTy, op)) },
-          σ, _, σ'.mem, v, ty, by simp [markFn, hbl], by simpa [markFn, h1] using h2, ?_, hQ, hv, ht⟩
+        refine ⟨markBlock _ { label := "entry", phis := [], body := more, term := .ret (some (llvmTypeOfLNIR d.retTy, op)) },
+          σ, _, σ'.mem, v, ty, markFn_blocks (bs := []) hbl, by simpa [markFn, h1] using h2, ?_, hQ, hv, ht⟩
         refine (execBlockBy_markFn ..).trans ?_
         simp [execBlockBy, evalPhis, commitPhis, hx]
 

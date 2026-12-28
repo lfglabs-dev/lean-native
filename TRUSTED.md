@@ -21,11 +21,13 @@ Each entry names its files with their exact line counts, which `lean-native lint
 The Lean 4 (`v4.37.1`) kernel, elaborator, LCNF compiler frontend, and runtime (`lean.h`,
 `libleanshared` with `libLake_shared`, or the static link of the toolchain's `leanc`),
 `clang` / LLVM (`llc`, `lld`, `objcopy`, `nm`), the operating system, and the host CPU hardware.
-Constant stack for a self call in tail position is LLVM's documented guarantee for `musttail`: the call reuses the frame of its
-caller, at every optimization level, or LLVM refuses the module. `lowerDeclToFn_musttail` proves which calls carry the word; the
-semantics (`LLVMAst.Eval`) has no stack and reads such a call as a plain one, so no theorem speaks about stack use. LLVM also requires
-that the callee uses no stack slot of its caller; the lowering emits no `alloca` (read, not proved). LLVM 18 refuses the word for
-RISC-V when arguments go on the stack (`riscv64`: nine or more words): there such a function is a build error.
+LLVM guarantees that a recursive cycle of `musttail` calls does not cause unbounded stack growth; that a self call in tail position takes
+constant stack rests on this. `lowerDeclToFn_musttail` proves which calls carry the word. Our semantics (`LLVMAst.Eval`) has no stack and
+treats the mark as computationally inert, so no theorem speaks about stack use. LLVM also requires that both sides have the same prototype
+and ABI attributes (`isSelfTail` checks it, and `selfTail_attrs` proves that the attributes stay equal; LLVM need not report a violation),
+and that the callee uses no stack slot of its caller; the lowering emits no `alloca` (read, not proved). LLVM 18's RISC-V backend can
+reject a surviving `musttail` call when arguments are passed on the stack, as observed at `-O0` with nine `i64` arguments on `riscv64`
+and eight on `riscv32`. Optimization may eliminate the call before instruction selection.
 A program built with `--cpu` runs correctly only on a CPU of that level: glibc 2.37 or newer refuses to
 start it on a lower x86-64 level (2.33 to 2.36 may overlook missing BMI1 and BMI2); elsewhere it can end with an illegal instruction.
 On the static link `leanc` chooses what is linked: the toolchain's start-up objects, `libleancpp`,

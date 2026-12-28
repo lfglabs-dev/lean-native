@@ -983,13 +983,13 @@ private theorem lowerDeclToFnRaw_sigSwap {cl : String → Bool} {tp : LNIRType �
             (attachJPPhis_callsIn (hPost2 st2 h2).2.1 ha)
 
 /-- The `musttail` mark keeps the callee. -/
-private theorem markLast_callsIn {P : String → Bool} (self : String) (t : Terminator) : ∀ is : List LLVMInstr,
-    is.all (InstrCallsIn P) = true → (markLast self t is).all (InstrCallsIn P) = true
+private theorem markLast_callsIn {P : String → Bool} (f : LLVMFn) (t : Terminator) : ∀ is : List LLVMInstr,
+    is.all (InstrCallsIn P) = true → (markLast f t is).all (InstrCallsIn P) = true
   | [], h => h
   | [i], h => by cases i <;> exact h
   | i :: j :: is, h => by
     simp only [List.all_cons, Bool.and_eq_true] at h
-    have ih := markLast_callsIn self t (j :: is) (by simpa using h.2)
+    have ih := markLast_callsIn f t (j :: is) (by simpa using h.2)
     have hi : InstrCallsIn P (setMust false i) = true := by cases i <;> exact h.1
     simp [markLast, hi, ih]
 
@@ -1586,15 +1586,10 @@ theorem annotateExtAttrs_eq_of_wide (arch : TargetArch) (ll : LLVMModule)
       have h := List.all_eq_true.mp hExtsAll e he
       simp only [Bool.and_eq_true] at h
       exact h
-    have hMapFns : (ll.fns.map fun fn : LLVMFn =>
-        { fn with
-          retExtAttr := fn.retExtAttr <|> PP.extAttrOfTy fn.retTy
-          params := fn.params.map fun p =>
-            if p.attrs.isEmpty then { p with attrs := (PP.extAttrOfTy p.ty).toList } else p
-          blocks := fn.blocks.map annotateBlock }) =
-        ll.fns := by
+    have hMapFns : ll.fns.map annotateFn = ll.fns := by
       apply list_map_eq_self
       intro fn hfn
+      unfold annotateFn
       obtain ⟨⟨hRet, hPsAll⟩, hBlksAll⟩ := hFns fn hfn
       have hPs := List.all_eq_true.mp hPsAll
       have hBlks := List.all_eq_true.mp hBlksAll

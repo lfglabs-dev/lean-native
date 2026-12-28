@@ -80,17 +80,19 @@ def annotateCallInstr (ins : LLVMInstr) : LLVMInstr :=
 def annotateBlock (b : LLVMBlock) : LLVMBlock :=
   { b with body := b.body.map annotateCallInstr }
 
+/-- Function annotation: narrow parameters and returns without an explicit attribute get `zeroext`, and so do the call sites. -/
+def annotateFn (fn : LLVMFn) : LLVMFn :=
+  { fn with
+    retExtAttr := fn.retExtAttr <|> PP.extAttrOfTy fn.retTy
+    params := fn.params.map fun p =>
+      if p.attrs.isEmpty then { p with attrs := (PP.extAttrOfTy p.ty).toList } else p
+    blocks := fn.blocks.map annotateBlock }
+
 /-- On an extending target, every narrow parameter or return of a `declare`/`define` without an
     explicit extension attribute gets `zeroext`, and so does every non-intrinsic call site; on
     `.arm64` the module is returned unchanged. -/
 def annotateExtAttrs (arch : TargetArch) (m : LLVMModule) : LLVMModule :=
   if !extendsNarrowArgs arch then m else
-  let widenFn (fn : LLVMFn) : LLVMFn :=
-    { fn with
-      retExtAttr := fn.retExtAttr <|> PP.extAttrOfTy fn.retTy
-      params := fn.params.map fun p =>
-        if p.attrs.isEmpty then { p with attrs := (PP.extAttrOfTy p.ty).toList } else p
-      blocks := fn.blocks.map annotateBlock }
   let widenExt (e : LLVMExtern) : LLVMExtern :=
     let pa :=
       (e.paramTys.zip (e.paramExtAttrs ++ List.replicate e.paramTys.length none)).map
@@ -98,7 +100,7 @@ def annotateExtAttrs (arch : TargetArch) (m : LLVMModule) : LLVMModule :=
     { e with
       retExtAttr := e.retExtAttr <|> PP.extAttrOfTy e.retTy
       paramExtAttrs := if pa.all (fun a => a.isNone) then [] else pa }
-  { m with externs := m.externs.map widenExt, fns := m.fns.map widenFn }
+  { m with externs := m.externs.map widenExt, fns := m.fns.map annotateFn }
 
 /-- The annotated module re-verified by `verifyModuleRoundtrip`; `none` on `.hostUnknown` (unknown
     extension convention) or if the annotated module does not roundtrip. -/

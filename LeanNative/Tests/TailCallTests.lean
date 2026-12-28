@@ -47,6 +47,37 @@ private def g := fn "g" (.ret 0)
 -- more arguments than registers
 #guard calls [fn "f" (arity := 12) (.call 20 i64 "f" (List.range 12) (.ret 20))] == some [("f", true)]
 
+-- A call with the name of the function but another prototype is not marked: other argument types, another arity, another result
+-- type, another convention, or an attribute on one side only.
+private def self : LLVMFn :=
+  { name := "f", retTy := .int .i64, params := [{ name := "a", ty := .int .i64 }], blocks := [] }
+private def tail (ty := LLVMType.int .i64) (args := [(LLVMType.int .i64, Operand.reg "a")]) (cc := CallingConv.ccc)
+    (ra : Option ParamAttr := none) (aa : List (Option ParamAttr) := []) (fn := self) : Bool :=
+  isSelfTail fn (.ret (some (ty, .reg "r"))) (.call (some "r") ty "f" args cc ra aa)
+#guard tail
+#guard !tail (args := [(.int .i32, .reg "a")])
+#guard !tail (args := [])
+#guard !tail (args := [(.int .i64, .reg "a"), (.int .i64, .reg "a")])
+#guard !tail (ty := .int .i32)
+#guard !tail (cc := .fastcc)
+#guard !tail (fn := { self with cc := .fastcc })
+#guard !tail (ra := some .zeroext)
+#guard !tail (aa := [some .zeroext])
+#guard !tail (fn := { self with retExtAttr := some .zeroext })
+#guard !tail (fn := { self with params := [{ name := "a", ty := .int .i64, attrs := [.zeroext] }] })
+
+/-- The text of a function with a narrow result and a narrow argument that calls itself. -/
+private def narrow (ty : LNIRType) (arch : TargetArch) : Option String :=
+  let ps := [{ id := 0, name := "a", ty := ty }, { id := 1, name := "b", ty := i64 }]
+  ExtAttrs.emitModuleLLVMExtAttr? { moduleName := "T", decls := [{ name := "f", params := ps, retTy := ty, body := .call 2 ty "f" [0, 1] (.ret 2) }] } arch
+
+-- Definition and call have the same attributes, on every target (`LowerTail.selfTail_attrs`).
+#guard [(LNIRType.scalar .i8, "i8"), (.scalar .i16, "i16")].all fun (ty, w) =>
+  [(TargetArch.x86_64, "zeroext "), (.macosArm64, "zeroext "), (.macosX86_64, "zeroext "), (.riscv64, "zeroext "), (.arm64, "")].all fun (arch, z) =>
+    match narrow ty arch with
+    | some text => [s!"define ccc {z}{w} @f({w} {z}%", s!"= musttail call {z}{w} @f({w} {z}%"].all fun l => (text.splitOn l).length == 2
+    | none => false
+
 /-- The word is written and read with and without a result. -/
 private def printed (i : LLVMInstr) : Bool :=
   let f : LLVMFn := { name := "f", retTy := .void, params := [], blocks := [{ label := "entry", body := [i], term := .ret none }] }
@@ -106,5 +137,18 @@ run_cmd withHarness fun h => do
       env := #[("LEAN_STACK_SIZE_KB", some "8192"), ("LEAN_BACKTRACE", some "0")] }
     unless out.exitCode == 0 && out.stdout == want.stdout do
       h.fail s!"{opt} {lto}: {out.exitCode} {(out.stdout ++ out.stderr).take 400}, want {want.stdout}"
+
+-- LLVM leaves no call at `-O0`, on x86-64 and on both kinds of ARM64. A mismatch of the attributes would leave one or stop the build.
+run_cmd withHarness fun h => do
+  let clang := (← resolveLeanSysroot) / "bin" / "clang"
+  for (arch, triple) in [(TargetArch.x86_64, "x86_64-unknown-linux-gnu"), (.arm64, "aarch64-unknown-linux-gnu"),
+      (.macosArm64, "arm64-apple-macosx")] do
+    for ty in [LNIRType.scalar .i8, .scalar .i16] do
+      let some text := narrow ty arch | h.fail s!"{triple}: no text"
+      IO.FS.writeFile (h.path "narrow.ll") text
+      let r ← IO.Process.output { cmd := clang.toString, args := #[s!"--target={triple}", "-O0", "-w", "-S", h.path "narrow.ll", "-o", "-"] }
+      let ops := (r.stdout.splitOn "\n").filterMap fun l => ((l.replace "\t" " ").splitOn " ").find? (· != "")
+      unless r.exitCode == 0 && ops.any (["jmp", "b"].contains ·) && !ops.any (["call", "callq", "bl"].contains ·) do
+        h.fail s!"{triple}: {r.stderr.take 400}{r.stdout}"
 
 end LeanNative.Tests.TailCall

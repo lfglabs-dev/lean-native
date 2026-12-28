@@ -50,7 +50,7 @@ def annotated (arch : TargetArch) (f : LLVMFn) : LLVMFn :=
 theorem functions_eq (arch : TargetArch) (m : LLVMModule) :
     (annotateExtAttrs arch m).fns = m.fns.map (annotated arch) := by
   unfold annotateExtAttrs annotated
-  cases h : extendsNarrowArgs arch <;> simp [annotParam, h]
+  cases h : extendsNarrowArgs arch <;> simp [annotateFn, annotParam, h]
 
 theorem globals_eq (arch : TargetArch) (m : LLVMModule) :
     initGlobals (annotateExtAttrs arch m) = initGlobals m := by

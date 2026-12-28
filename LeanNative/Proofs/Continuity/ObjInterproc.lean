@@ -577,8 +577,8 @@ theorem obj_decl_simN {localSigs ext fuel d fn exts vals args env prog h Q} {ora
           applyLatchMarks_nil, Option.some.injEq, Prod.mk.injEq] at hl
         obtain ⟨rfl, rfl⟩ := hl
         rw [h4] at hbl
-        refine ⟨markBlock d.name { label := "entry", phis := [], body := more, term := .ret (some (llvmTypeOfLNIR d.retTy, op)) },
-          σ, evalTypedOperand σ' (llvmTypeOfLNIR d.retTy) op, σ'.mem, v, ty, h', φ', by simp [markFn, hbl], by simpa [markFn, h1] using h2, ?_, hQ, ?_, H', ht⟩
+        refine ⟨markBlock _ { label := "entry", phis := [], body := more, term := .ret (some (llvmTypeOfLNIR d.retTy, op)) },
+          σ, evalTypedOperand σ' (llvmTypeOfLNIR d.retTy) op, σ'.mem, v, ty, h', φ', markFn_blocks (bs := []) hbl, by simpa [markFn, h1] using h2, ?_, hQ, ?_, H', ht⟩
         · intro j; refine (execBlockBy_markFn ..).trans ?_; simp [execBlockBy, evalPhis, commitPhis, hx]
         · exact hv
 

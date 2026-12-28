@@ -1126,25 +1126,28 @@ def setMust (must : Bool) : LLVMInstr → LLVMInstr
   | .call dst? ty callee args cc ra aa _ => .call dst? ty callee args cc ra aa must
   | i => i
 
-/-- Does this last instruction of a block call `self`, and does the block return its result? Both sides of such a call are the same
-function, so LLVM's conditions for `musttail` (same convention, same parameter and return types, `ret` next) hold. -/
-def isSelfTail (self : GlobalSym) (term : Terminator) : LLVMInstr → Bool
-  | .call (some d) ty callee _ .ccc _ _ _ => callee == self && term == .ret (some (ty, .reg d))
+/-- Does this last instruction of a block call `fn` itself with the prototype of `fn`, and does the block return its result? LLVM
+demands for `musttail`: the same convention, the same parameter and return types, the same ABI attributes, and `ret` next. No side has an
+attribute here; `ExtAttrs.annotateExtAttrs` later gives both sides the same ones (`LowerTail.selfTail_attrs`). -/
+def isSelfTail (fn : LLVMFn) (term : Terminator) : LLVMInstr → Bool
+  | .call (some d) ty callee args .ccc ra aa _ =>
+    callee == fn.name && fn.cc == .ccc && ty == fn.retTy && args.map (·.1) == fn.params.map (·.ty) &&
+      ra.isNone && fn.retExtAttr.isNone && aa.isEmpty && fn.params.all (·.attrs.isEmpty) && term == .ret (some (ty, .reg d))
   | _ => false
 
 /-- `musttail` for a self call in tail position and for no other call. -/
-def markLast (self : GlobalSym) (term : Terminator) : List LLVMInstr → List LLVMInstr
+def markLast (fn : LLVMFn) (term : Terminator) : List LLVMInstr → List LLVMInstr
   | [] => []
-  | [i] => [setMust (isSelfTail self term i) i]
-  | i :: is => setMust false i :: markLast self term is
+  | [i] => [setMust (isSelfTail fn term i) i]
+  | i :: is => setMust false i :: markLast fn term is
 
-def markBlock (self : GlobalSym) (b : LLVMBlock) : LLVMBlock :=
-  { b with body := markLast self b.term b.body }
+def markBlock (fn : LLVMFn) (b : LLVMBlock) : LLVMBlock :=
+  { b with body := markLast fn b.term b.body }
 
 /-- **A self call in tail position is a `musttail` call.** Stock C jumps back to the start of the function (`EmitC.emitTailCall`);
 without the mark the constant stack would hang on an optional pass of LLVM. -/
 def markFn (fn : LLVMFn) : LLVMFn :=
-  { fn with blocks := fn.blocks.map (markBlock fn.name) }
+  { fn with blocks := fn.blocks.map (markBlock fn) }
 
 /-- `lowerDeclToFn` before its self tail calls are marked. -/
 def lowerDeclToFnRaw (localSigs : List (String × List LNIRType × LNIRType))

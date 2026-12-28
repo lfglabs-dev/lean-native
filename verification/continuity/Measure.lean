@@ -23,8 +23,9 @@ open LeanNative.Proofs.Passes.InlineFold (inlineModule)
 abbrev Source := Lean.Compiler.LCNF.Decl .impure
 abbrev Callees := List (Lean.Name × CalleeInfo)
 
-/-- Known counterexamples to `ext-rename-from` or `ext-dead-from` in the table `RuntimeAbi`: these functions look at addresses.
-The last two compare the pointers before they read the objects (`lean.h`), so with a dangling pointer they do it too.
+/-- Functions of the table `RuntimeAbi` that look at addresses. The first four are known counterexamples to `ext-rename-from` or
+`ext-dead-from`. The last two compare the pointers before they read the objects (`lean.h`). They are excluded as a precaution: no
+counterexample is known, and with a freed argument the law depends on when the call is defined.
 The names are from `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md`. That the list is complete is not proved. -/
 def looksAtAddresses : List String :=
   ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq",

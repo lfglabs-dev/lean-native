@@ -2300,6 +2300,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Lowering.LowerSim.jCode_sim
   , ``LeanNative.Proofs.Lowering.LowerSim.execBlockBy_markFn
   , ``LeanNative.Proofs.Lowering.LowerSim.lowerDeclToFn_musttail
+  , ``LeanNative.Proofs.Lowering.LowerSim.selfTail_attrs
   , ``LeanNative.Proofs.Lowering.LowerSim.jCode_decl_sim
   , ``LeanNative.Proofs.Lowering.LowerSim.jCode_execFn
   , ``LeanNative.Proofs.Lowering.LowerSim.lower_sim_callJ_closed

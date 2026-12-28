@@ -141,7 +141,7 @@ theorem tree_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h Q
         simp only at hhd
         rw [hhd] at hblk
         cases hblk
-        exact ⟨markBlock d.name _, rest.map (markBlock d.name), σ, lv, mem', v, ty, by simp only [markFn, hsh, List.map_cons], by simpa [markFn, h1] using h2,
+        exact ⟨markBlock _ _, rest.map (markBlock _), σ, lv, mem', v, ty, markFn_blocks hsh, by simpa [markFn, h1] using h2,
           fun k hk => (execBlockBy_markFn ..).trans (b4 k hk), b5, b6, b7, b8, b9⟩
 
 /-- `tree_decl_sim` through `execFn`. -/

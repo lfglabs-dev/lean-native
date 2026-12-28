@@ -1565,10 +1565,10 @@ theorem jCode_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h 
               dsimp only at hfindHd
               rw [hfind1] at hfindHd
               cases hfindHd
-              refine ⟨markBlock d.name (markOne (latchPreds st2.allJps) entryBlk),
-                  (restFn.map (markOne (latchPreds st2.allJps))).map (markBlock d.name),
-                  σ, lv, mem', v, ty, ?_, by simpa [markFn, h1] using h2, ?_, b5, b6, b7, b8, b9⟩
-              · simp [markFn, applyLatchMarks_eq_map, List.map_cons, entryBlk, List.nil_append]
+              refine ⟨markBlock _ (markOne (latchPreds st2.allJps) entryBlk),
+                  (restFn.map (markOne (latchPreds st2.allJps))).map (markBlock _),
+                  σ, lv, mem', v, ty,
+                  markFn_blocks (by simp [applyLatchMarks_eq_map, List.map_cons, entryBlk, List.nil_append]), by simpa [markFn, h1] using h2, ?_, b5, b6, b7, b8, b9⟩
               · intro k hk
                 refine (execBlockBy_markFn ..).trans ?_
                 rw [applyLatchMarks_eq_map]
