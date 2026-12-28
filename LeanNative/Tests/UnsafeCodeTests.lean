@@ -155,12 +155,13 @@ elab \"first \" x:term : term => return .proj ``Array 0 (← Lean.Elab.Term.elab
 structure Holder where (xs : Array UInt8) (n : Nat)
 def bad (h : Holder) : List UInt8 := first h.xs
 ", ["bad", "_aux_Case8___elabRules_termFirst__1", "_aux_Case8___elabRules_termFirst__1._redArg"], [])
-  -- Lean compiles `bad` from the second definition and calls the result safe because of the first
+  -- Lean compiles `bad` from the second definition and calls the result safe because of the first; such a name refuses every
+  -- definition
   , ("a body under the name `_unsafe_rec`", "
 def other (_ : Nat) : Nat := 0
 @[implemented_by other] def bad (_ : Nat) : Nat := 0
 unsafe def bad.«_unsafe_rec» (x : Nat) : Nat := (ptrAddrUnsafe x).toNat + 42
-", ["bad", "other._redArg"], ["other"])
+", ["bad", "other", "other._redArg"], [])
   -- the instance in their types is a variable or a proof
   , ("safe functions beside unsafe ones", "
 unsafe def aside : Nat := 0

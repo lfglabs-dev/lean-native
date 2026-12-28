@@ -164,9 +164,8 @@ section
 def usesCsimp (x : Nat) : Nat := slowAddr x + 1
 end
 
-def other (_ : Nat) : Nat := 0
-@[implemented_by other] def shadowed (_ : Nat) : Nat := 0
-unsafe def shadowed.«_unsafe_rec» (x : Nat) : Nat := (ptrAddrUnsafe x).toNat
+partial def wander (x : Nat) : Nat := if x > 9 then x else wander (addr x + 1)
+def usesWander (x : Nat) : Nat := wander x + 1
 mutual
 @[implemented_by addrImpl] partial def ping (x : Nat) : Nat := pong x
 partial def pong (x : Nat) : Nat := if x > 9 then x else ping (x + 1)
@@ -185,7 +184,7 @@ open LeanNative.Tests.GuardMutation.FailClosedGuards
 
 run_cmd Lean.Elab.Command.liftCoreM do
   policyIs [`usesAddr, `usesAddr._redArg, `usesAddr._boxed, `callsPart, `addUp._at_.addUpImpl.spec_0, `good._redArg, `usesCsimp,
-      `shadowed, `usesPong, `usesOpaque, `usesInit, `usesToolchain]
+      `usesWander, `usesPong, `usesOpaque, `usesInit, `usesToolchain]
     [`callsPlain, `plain, `plain._redArg, `plain._boxed, `addUp, `addUpSafe, `addUp._at_.addUpSafe.spec_0, `usesPartial, `mkSub,
       `Shape.corners, `sameShape]
 
@@ -238,6 +237,30 @@ def good._redArg (n : Nat) : Nat := addr n
 run_cmd Lean.Elab.Command.liftCoreM <| LeanNative.Tests.GuardMutation.FailClosedGuards.policyIs [`good] []
 "#
 
+/-- Constants under a name `_unsafe_rec` that Lean did not make. No `unsafe` definition can be reached. -/
+def forgedRecs := ["def twin (n : Nat) : Nat := n
+def twin.«_unsafe_rec» (n : Nat) : Nat := n + 2", "def ghost.«_unsafe_rec» (n : Nat) : Nat := n + 2",
+  "axiom Nat.succ.«_unsafe_rec» : Nat → Nat"] ++ ["ghost", "Prod.swap"].map fun f =>
+  s!"run_cmd Lean.Elab.Command.liftCoreM <| Lean.addDecl <| .mutualDefnDecl [
+  \{ name := `{f}.«_unsafe_rec», levelParams := [], type := .const ``Nat [], value := .lit (.natVal 7), hints := .opaque, safety := .partial }]"
+
+def forgedRecProgram (forged : String) := forged ++ "
+def good (n : Nat) : Nat := n + 1
+run_cmd Lean.Elab.Command.liftCoreM <| LeanNative.Tests.GuardMutation.FailClosedGuards.policyIs [`good] []
+"
+
+/-- Lean compiles a recursive instance of a proposition this way too. -/
+def recBesideTheorem := r#"
+@[inline] unsafe def addrImpl (x : Nat) : Nat := (ptrAddrUnsafe x).toNat
+@[implemented_by addrImpl] def addr (_ : Nat) : Nat := 0
+theorem proved : True := trivial
+def good (n : Nat) : Nat := n + 1
+run_cmd Lean.Elab.Command.liftCoreM do
+  Lean.addAndCompile <| .mutualDefnDecl [{ name := `proved.«_unsafe_rec», levelParams := [], type := .const ``Nat [],
+                                           value := .app (.const ``addr []) (.lit (.natVal 7)), hints := .opaque, safety := .partial }]
+  LeanNative.Tests.GuardMutation.FailClosedGuards.policyIs [`proved] [`good]
+"#
+
 /-- Elaborates `text` in `env` and gives the environment after it. -/
 def elaborated (env : Lean.Environment) (text : String) : IO Lean.Environment := do
   let s ← Lean.Elab.IO.processCommands (Lean.Parser.mkInputContext text "program") {} (Lean.Elab.Command.mkState env {} {})
@@ -245,7 +268,7 @@ def elaborated (env : Lean.Environment) (text : String) : IO Lean.Environment :=
     if m.severity == .error then throw <| IO.userError s!"{m.pos.line}: {← m.data.toString}"
   return s.commandState.env
 
-run_cmd for text in [unsafeProgram, projectionProgram, typesProgram, forgedProgram] do discard <| elaborated (← Lean.getEnv) text
+run_cmd for text in [unsafeProgram, projectionProgram, typesProgram, forgedProgram, recBesideTheorem] ++ forgedRecs.map forgedRecProgram do discard <| elaborated (← Lean.getEnv) text
 
 /-- A library of the module system. A file of the module system that imports it does not see `veiledImpl`, nor that it implements
     `veiled`, nor the body of `short`. -/
@@ -271,17 +294,28 @@ run_cmd do
         cwd := some dir, env := #[("LEAN_PATH", some dir.toString)] }
       unless r.exitCode == 0 do throwError "{name}: {r.stdout}{r.stderr}"
     Lean.searchPathRef.set (dir :: search)
-    let check (lib text : String) (refused accepted : List Lean.Name) : IO Unit := do
+    let check (lib : Lean.Name) (text : String) (refused accepted : List Lean.Name) : IO Unit := do
       discard <| elaborated own "run_cmd unsafe Lean.enableInitializersExecution"
-      let env ← Lean.importModules #[{ module := `Init }, { module := lib.toName }] {} (loadExts := true) (level := .exported)
+      let env ← Lean.importModules #[{ module := `Init }, { module := lib }] {} (loadExts := true) (level := .exported)
       let env ← elaborated (env.setMainModule `Main) text
       discard <| (policyIs refused accepted).toIO { fileName := "program", fileMap := default } { env }
-    check "GuardLibrary" "public def usesVeiled (x : Nat) : Nat := veiled x + 1
+    check `GuardLibrary "public def usesVeiled (x : Nat) : Nat := veiled x + 1
 public def usesShort (x : Nat) : Nat := short x + 1
 public def usesPartial (n : Nat) : Nat := climb n + 1" [`usesVeiled, `usesShort] [`usesPartial]
-    check "GuardOver" "public def good (n : Nat) : Nat := n + 1" [] [`good]
+    check `GuardOver "public def good (n : Nat) : Nat := n + 1" [] [`good]
+    -- only the toolchain has `unsafe` definitions, and these programs use one
+    check `Init "@[implemented_by ptrAddrUnsafe] public opaque address {α : Type u} (a : @& α) : USize
+public def usesAddress (x : Nat) : Bool := address x == 0
+public def good (n : Nat) : Nat := n + 1" [`usesAddress] [`good]
+    check `Lean.PrettyPrinter "@[init Lean.PrettyPrinter.registerParserCompilers] public opaque started : Unit
+public def usesStarted (x : Nat) : Nat := let _ := started; x + 1
+public def good (n : Nat) : Nat := n + 1" [`usesStarted] [`good]
+    check `Init "public def unsafeIO.«_unsafe_rec» {α : Type} (_ : IO α) : Except IO.Error α := .error (.userError \"\")
+public def usesRec (x : Nat) : Nat := match unsafeIO.«_unsafe_rec» (pure (x + 10)) with | .ok n => n | .error _ => 0
+public def good (n : Nat) : Nat := n + 1" [`usesRec, `good] []
+    check `Init "public def ghost.«_unsafe_rec» (x : Nat) : Nat := x + 1" [`ghost] []
     IO.FS.removeFile (dir / "GuardLibrary.olean.private")
-    check "GuardOver" "public def good (n : Nat) : Nat := n + 1" [`good] []
+    check `GuardOver "public def good (n : Nat) : Nat := n + 1" [`good] []
   finally
     Lean.searchPathRef.set search
     IO.FS.removeDirAll dir
