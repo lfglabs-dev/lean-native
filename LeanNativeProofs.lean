@@ -103,3 +103,5 @@ import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Proofs.Replace.ArrayWrapperProof
 import LeanNative.Proofs.Replace.CpuReaderTest
+import LeanNative.Proofs.Passes.SimdLoopSpecializeProofs
+import LeanNative.Proofs.Passes.Wave3SimdSwarRules

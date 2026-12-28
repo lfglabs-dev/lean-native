@@ -405,4 +405,152 @@ def byteBroadcastEvalRef (numLanes data : Nat) : Option Nat :=
   shufbEvalPrimSpec (16 * numLanes) data
     (if numLanes = 1 then byteBroadcastCtrl128 else byteBroadcastCtrl256)
 
+/-! ## Wave 3A: Langdale–Lemire Universal AND-Nibble `vpshufb` / `tbl` Byte Classification -/
+
+/-- Broadcast low byte `b & 0xFF` across `numBytes` packed byte lanes. -/
+def repeatByte (numBytes b : Nat) : Nat :=
+  packLanes 8 numBytes fun _ => b &&& 0xFF
+
+/-- Duplicate a 128-bit lookup table into both 128-bit halves of a 256-bit AVX2 `vpshufb` table. -/
+def dupLut256 (tbl128 : Nat) : Nat :=
+  let lo := tbl128 &&& laneMask 128
+  lo ^^^ (lo <<< 128)
+
+/-- Single-byte AND-nibble lookup: `loTbl[byte & 0xF] & hiTbl[(byte >> 4) & 0xF]`.
+Each of the 8 bitplanes `b ∈ 0..7` tests an independent rectangle `loPred_b(lo) ∧ hiPred_b(hi)`,
+and `.testBit` / `!= 0` computes up to 8 simultaneous byte-class predicates (or their union). -/
+def andNibbleByte (loTbl hiTbl byte : Nat) : Nat :=
+  getLane 8 loTbl (byte &&& 0x0F) &&& getLane 8 hiTbl ((byte >>> 4) &&& 0x0F)
+
+/-- 128-bit (`16`-byte SSSE3 `pshufb` / ARM64 NEON `tbl`) parallel AND-nibble byte classifier. -/
+def andNibbleClassify128 (loTbl hiTbl x : Nat) : Nat :=
+  pshufb128 loTbl (x &&& repeatByte 16 0x0F) &&&
+    pshufb128 hiTbl (mapLanes 8 16 (fun b => (b >>> 4) &&& 0x0F) x)
+
+/-- 256-bit (`32`-byte AVX2 `vpshufb`) parallel AND-nibble byte classifier using `dupLut256`. -/
+def andNibbleClassify256 (loTbl hiTbl x : Nat) : Nat :=
+  pshufb256 (dupLut256 loTbl) (x &&& repeatByte 32 0x0F) &&&
+    pshufb256 (dupLut256 hiTbl) (mapLanes 8 32 (fun b => (b >>> 4) &&& 0x0F) x)
+
+/-- Synthesize one table byte from up to 8 bitplane nibble predicates `pred plane nib`. -/
+def synthNibblePlaneByte (pred : Nat → Nat → Bool) (nib : Nat) : Nat :=
+  (List.range 8).foldl (fun acc plane => if pred plane nib then acc ||| (1 <<< plane) else acc) 0
+
+/-- Synthesize a 16-byte (128-bit) low- or high-nibble lookup table from 8 bitplane predicates. -/
+def synthNibbleTbl128 (pred : Nat → Nat → Bool) : Nat :=
+  packLanes 8 16 (synthNibblePlaneByte pred)
+
+/-- Canonical JSON structural + whitespace byte predicate (`' '`, `'\t'`, `'\n'`, `'\r'`,
+`'{'`, `'}'`, `'['`, `']'`, `':'`, `','`, `'"'`, `'\\'`), factored across 7 bitplanes (rank ≤ 8):
+- Plane 0: `'\t'` (`0x09`), `'\n'` (`0x0A`), `'\r'` (`0x0D`) (`hi = 0x0`, `lo ∈ {0x9, 0xA, 0xD}`)
+- Plane 1: `' '` (`0x20`) (`hi = 0x2`, `lo = 0x0`)
+- Plane 2: `'"'` (`0x22`) (`hi = 0x2`, `lo = 0x2`)
+- Plane 3: `','` (`0x2C`) (`hi = 0x2`, `lo = 0xC`)
+- Plane 4: `':'` (`0x3A`) (`hi = 0x3`, `lo = 0xA`)
+- Plane 5: `'['` (`0x5B`), `']'` (`0x5D`), `'{'` (`0x7B`), `'}'` (`0x7D`) (`hi ∈ {0x5, 0x7}`, `lo ∈ {0xB, 0xD}`)
+- Plane 6: `'\\'` (`0x5C`) (`hi = 0x5`, `lo = 0xC`) -/
+def isJsonStructOrWs (byte : Nat) : Bool :=
+  let b := byte &&& 0xFF
+  b == 0x09 || b == 0x0A || b == 0x0D || b == 0x20 || b == 0x22 || b == 0x2C ||
+    b == 0x3A || b == 0x5B || b == 0x5C || b == 0x5D || b == 0x7B || b == 0x7D
+
+def jsonLoPred (plane nib : Nat) : Bool :=
+  match plane with
+  | 0 => nib == 0x9 || nib == 0xA || nib == 0xD
+  | 1 => nib == 0x0
+  | 2 => nib == 0x2
+  | 3 => nib == 0xC
+  | 4 => nib == 0xA
+  | 5 => nib == 0xB || nib == 0xD
+  | 6 => nib == 0xC
+  | _ => false
+
+def jsonHiPred (plane nib : Nat) : Bool :=
+  match plane with
+  | 0 => nib == 0x0
+  | 1 | 2 | 3 => nib == 0x2
+  | 4 => nib == 0x3
+  | 5 => nib == 0x5 || nib == 0x7
+  | 6 => nib == 0x5
+  | _ => false
+
+def jsonLoTbl128 : Nat := synthNibbleTbl128 jsonLoPred
+def jsonHiTbl128 : Nat := synthNibbleTbl128 jsonHiPred
+
+/-! ## Wave 3B: Symbolic `F_2[x]` Carryless Prefix-XOR, Gray Inverse & `deltaSwap` Bit-Transpose -/
+
+/-- Bit `i` of the cumulative `F_2` prefix-XOR of `x`: `x[0] ^^ x[1] ^^ ... ^^ x[i]`. -/
+def prefixXorBit (x : Nat) : Nat → Bool
+  | 0 => x.testBit 0
+  | i + 1 => prefixXorBit x i ^^ x.testBit (i + 1)
+
+/-- Width-`w` cumulative `F_2` prefix-XOR (`clmul(x, -1)` mod `x^w`, used for SIMD quote masking). -/
+def prefixXor : Nat → Nat → Nat
+  | 0, _ => 0
+  | w + 1, x => prefixXor w x ^^^ (if prefixXorBit x w then 1 <<< w else 0)
+
+/-- Width-`w` binary-reflected Gray-code difference `(x ^^^ (x <<< 1)) &&& laneMask w`. -/
+def grayDiff (w x : Nat) : Nat :=
+  (x ^^^ (x <<< 1)) &&& laneMask w
+
+/-- Hacker's Delight §7-3 parallel bit-pair delta-swap at distance `shift` under bit-mask `mask`. -/
+def deltaSwap (shift mask x : Nat) : Nat :=
+  let t := ((x >>> shift) ^^^ x) &&& mask
+  x ^^^ t ^^^ (t <<< shift)
+
+/-- 3-pass `O(log 8)` SWAR `8×8` bit-matrix transpose over a packed 64-bit word. -/
+def transpose8x8 (x : Nat) : Nat :=
+  let x1 := deltaSwap 7 0x00AA00AA00AA00AA x
+  let x2 := deltaSwap 14 0x0000CCCC0000CCCC x1
+  deltaSwap 28 0x00000000F0F0F0F0 x2
+
+/-- Coordinate specification of `8×8` bit-matrix transpose: bit `(r, c)` (`8 * r + c`) moves to `(c, r)` (`8 * c + r`). -/
+def transpose8x8Ref (x : Nat) : Nat :=
+  (List.range 64).foldl
+    (fun acc idx =>
+      let r := idx / 8
+      let c := idx % 8
+      if x.testBit (8 * c + r) then acc ^^^ (1 <<< idx) else acc)
+    0
+
+/-! ## Wave 3C: Width-Parametric Harley–Seal `3 → 2` CSA & Borrow-Free SWAR Byte Masks -/
+
+/-- Harley–Seal `3 → 2` Carry-Save Adder sum word `a ⊕ b ⊕ c` at arbitrary bit-vector width `w`. -/
+def csaSum {w : Nat} (a b c : BitVec w) : BitVec w :=
+  a ^^^ b ^^^ c
+
+/-- Harley–Seal `3 → 2` Carry-Save Adder carry word `(a ∧ b) ∨ ((a ⊕ b) ∧ c)` at arbitrary width `w`. -/
+def csaCarry {w : Nat} (a b c : BitVec w) : BitVec w :=
+  (a &&& b) ||| ((a ^^^ b) &&& c)
+
+/-- Pure bit-level population count over `BitVec w` (`∑_{i < w} x[i]`). -/
+def bvPopcnt {w : Nat} (x : BitVec w) : Nat :=
+  (List.range w).foldl (fun acc i => acc + (x.getLsbD i).toNat) 0
+
+/-- 7-bit-per-byte borrow-isolation mask `0x7F7F7F7F7F7F7F7F`. -/
+def swarMask7F : BitVec 64 := 0x7F7F7F7F7F7F7F7F#64
+
+/-- Extract byte `k ∈ 0..7` from a 64-bit word. -/
+def extractByte64 (x : BitVec 64) (k : Nat) : BitVec 8 :=
+  BitVec.ofNat 8 ((x >>> (8 * k)).toNat)
+
+/-- Replicate an 8-bit target byte across all 8 lanes of a 64-bit word (`b * 0x0101010101010101`). -/
+def repeatByte64 (b : BitVec 8) : BitVec 64 :=
+  BitVec.ofNat 64 b.toNat * 0x0101010101010101#64
+
+/-- Borrow-free exact per-lane SWAR zero-byte mask: bit `8*k + 7` is `1` iff byte `k` of `x` is `0x00`,
+and all non-MSB bits `8*k + r` (`r < 7`) are `0`, with zero cross-byte borrow interference. -/
+def swarZeroByteMask64 (x : BitVec 64) : BitVec 64 :=
+  ~~~((((x &&& swarMask7F) + swarMask7F) ||| x) ||| swarMask7F)
+
+/-- Borrow-free exact per-lane SWAR byte-equality mask: bit `8*k + 7` is `1` iff byte `k` equals `target`. -/
+def swarEqByteMask64 (x : BitVec 64) (target : BitVec 8) : BitVec 64 :=
+  swarZeroByteMask64 (x ^^^ repeatByte64 target)
+
+/-- Naive Mycroft subtraction formula `(x - 0x01..01) & ~x & 0x80..80`: sound for *existence* of a
+zero byte, but **unsound as an exact per-lane mask** because a low zero byte borrows across byte
+boundaries (`x = 0x0100#64` spuriously sets bit 15). Retained only for two-sided `FALSE_GOAL` refutation. -/
+def naiveMycroftZeroByte64 (x : BitVec 64) : BitVec 64 :=
+  (x - 0x0101010101010101#64) &&& (~~~x) &&& 0x8080808080808080#64
+
 end LeanNative.Certs.F2Simd

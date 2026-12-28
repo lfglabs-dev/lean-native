@@ -42,16 +42,20 @@ theorem factHolds_bind_other {env : VarEnv} {x y : VarId} {v : Val} {f : WordFac
     FactHolds (env.bind x v) y f := by
   cases f with
   | constWord s bv => simpa [FactHolds, lookup_bind, hy] using h
-  | xorPair s a b =>
+  | xorPair s a b | andPair s a b =>
     simp only [factSafeForDst, Bool.and_eq_true, bne_iff_ne, ne_eq] at hs
     obtain ⟨va, vb, ha, hb, hx⟩ := h
     exact ⟨va, vb, by rw [lb_ne (Ne.symm hs.1)]; exact ha,
       by rw [lb_ne (Ne.symm hs.2)]; exact hb, by rw [lb_ne hy]; exact hx⟩
-  | bitNot s a | arithNeg s a | addConst s a _ | andMask s a _ =>
+  | bitNot s a | arithNeg s a | addConst s a _ | andMask s a _ | shlConst s a _ | lshrConst s a _ =>
     simp only [factSafeForDst, bne_iff_ne, ne_eq] at hs
     obtain ⟨va, ha, hx⟩ := h
     exact ⟨va, by rw [lb_ne (Ne.symm hs)]; exact ha,
       by rw [lb_ne hy]; exact hx⟩
+  | deltaSwap s a k mc =>
+    simp only [factSafeForDst, bne_iff_ne, ne_eq] at hs
+    obtain ⟨hv, hmc, va, ha, hx⟩ := h
+    exact ⟨hv, hmc, va, by rw [lb_ne (Ne.symm hs)]; exact ha, by rw [lb_ne hy]; exact hx⟩
 
 theorem factsSound_nil (env : VarEnv) : FactsSound [] env := fun _ h => absurd h List.not_mem_nil
 
@@ -93,16 +97,20 @@ theorem factHolds_copy {env : VarEnv} {src dst : VarId} {w : Val} {f : WordFact}
     (hs : factSafeForDst dst f = true) : FactHolds (env.bind dst w) dst f := by
   cases f with
   | constWord s bv => simp only [FactHolds] at hf ⊢; rw [lb_self, ← hsrc, hf]
-  | xorPair s a b =>
+  | xorPair s a b | andPair s a b =>
     simp only [factSafeForDst, Bool.and_eq_true, bne_iff_ne, ne_eq] at hs
     obtain ⟨va, vb, ha, hb, hx⟩ := hf
     exact ⟨va, vb, by rw [lb_ne (Ne.symm hs.1)]; exact ha,
       by rw [lb_ne (Ne.symm hs.2)]; exact hb, by rw [lb_self, ← hsrc, hx]⟩
-  | bitNot s a | arithNeg s a | addConst s a _ | andMask s a _ =>
+  | bitNot s a | arithNeg s a | addConst s a _ | andMask s a _ | shlConst s a _ | lshrConst s a _ =>
     simp only [factSafeForDst, bne_iff_ne, ne_eq] at hs
     obtain ⟨va, ha, hx⟩ := hf
     exact ⟨va, by rw [lb_ne (Ne.symm hs)]; exact ha,
       by rw [lb_self, ← hsrc, hx]⟩
+  | deltaSwap s a k mc =>
+    simp only [factSafeForDst, bne_iff_ne, ne_eq] at hs
+    obtain ⟨hv, hmc, va, ha, hx⟩ := hf
+    exact ⟨hv, hmc, va, by rw [lb_ne (Ne.symm hs)]; exact ha, by rw [lb_self, ← hsrc, hx]⟩
 
 theorem factHolds_bxor {env : VarEnv} {a b dst : VarId} {s : ScalarTy} {vs : List Val} {v : Val}
     {h : Heap} (hA : [a, b].mapM env.lookup? = some vs) (hOp : evalPrimOp (.bxor s) vs h = some v)
@@ -164,5 +172,50 @@ theorem factHolds_andMask {w : WordEnv} {env : VarEnv} {a b dst : VarId} {s : Sc
   subst m
   simp [evalPrimOp] at hOp; subst v
   exact ⟨x, (lb_ne (Ne.symm hs)).trans ha, lb_self⟩
+
+theorem factHolds_andPair {env : VarEnv} {a b dst : VarId} {s : ScalarTy} {vs : List Val} {v : Val}
+    {h : Heap} (hA : [a, b].mapM env.lookup? = some vs) (hOp : evalPrimOp (.band s) vs h = some v)
+    (hs : factSafeForDst dst (.andPair s a b) = true) :
+    FactHolds (env.bind dst v) dst (.andPair s a b) := by
+  simp only [factSafeForDst, Bool.and_eq_true, bne_iff_ne, ne_eq] at hs
+  obtain ⟨va, vb, ha, hb, rfl⟩ := mapM2 hA
+  obtain ⟨x, y, rfl, rfl⟩ := inv_word2 (s := s) (by simp) hOp
+  simp [evalPrimOp] at hOp; subst hOp
+  exact ⟨x, y, by rw [lb_ne (Ne.symm hs.1)]; exact ha,
+    by rw [lb_ne (Ne.symm hs.2)]; exact hb, by rw [lb_self]⟩
+
+theorem factHolds_shlConst {w : WordEnv} {env : VarEnv} {a b dst : VarId} {s : ScalarTy}
+    {vs : List Val} {v : Val} {h : Heap} {c : BitVec 64}
+    (hF : FactsSound w env) (hc : lookupConst? w b s = some c)
+    (hA : [a, b].mapM env.lookup? = some vs) (hOp : evalPrimOp (.shl s) vs h = some v)
+    (hs : factSafeForDst dst (.shlConst s a (c &&& s.shiftMask64).toNat) = true) :
+    FactHolds (env.bind dst v) dst (.shlConst s a (c &&& s.shiftMask64).toNat) := by
+  simp only [factSafeForDst, bne_iff_ne] at hs
+  obtain ⟨va, vb, ha, hb, rfl⟩ := mapM2 hA
+  obtain ⟨x, y, rfl, rfl⟩ := inv_word2 (s := s) (by simp) hOp
+  have hc' := lookupConst_sound hF hb hc
+  subst c
+  simp only [evalPrimOp, sty_beq_self, Bool.and_self, ↓reduceIte, Option.some.injEq] at hOp
+  subst v
+  refine ⟨x, (lb_ne (Ne.symm hs)).trans ha, ?_⟩
+  rw [WordClamp.shiftMask_and_mask, ← BitVec.shiftLeft_eq']
+  exact lb_self
+
+theorem factHolds_lshrConst {w : WordEnv} {env : VarEnv} {a b dst : VarId} {s : ScalarTy}
+    {vs : List Val} {v : Val} {h : Heap} {c : BitVec 64}
+    (hF : FactsSound w env) (hc : lookupConst? w b s = some c)
+    (hA : [a, b].mapM env.lookup? = some vs) (hOp : evalPrimOp (.lshr s) vs h = some v)
+    (hs : factSafeForDst dst (.lshrConst s a (c &&& s.shiftMask64).toNat) = true) :
+    FactHolds (env.bind dst v) dst (.lshrConst s a (c &&& s.shiftMask64).toNat) := by
+  simp only [factSafeForDst, bne_iff_ne] at hs
+  obtain ⟨va, vb, ha, hb, rfl⟩ := mapM2 hA
+  obtain ⟨x, y, rfl, rfl⟩ := inv_word2 (s := s) (by simp) hOp
+  have hc' := lookupConst_sound hF hb hc
+  subst c
+  simp only [evalPrimOp, sty_beq_self, Bool.and_self, ↓reduceIte, Option.some.injEq] at hOp
+  subst v
+  refine ⟨x, (lb_ne (Ne.symm hs)).trans ha, ?_⟩
+  rw [WordClamp.shiftMask_and_mask, ← BitVec.ushiftRight_eq']
+  exact lb_self
 
 end LeanNative.Proofs.Passes.WordPeepholeRules

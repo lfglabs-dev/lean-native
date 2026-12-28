@@ -6,6 +6,7 @@ import LeanNative.Transform.Eligible.NatCountdownSpec
 import LeanNative.Transform.Eligible.PerceusReuse
 import LeanNative.Transform.Eligible.RangeSpec
 import LeanNative.Transform.Eligible.SignedDivBranch
+import LeanNative.Transform.Eligible.SimdLoopSpecialize
 import LeanNative.Transform.Eligible.UnboxScalarTuple
 import LeanNative.Transform.Eligible.WordPeephole
 
@@ -73,6 +74,10 @@ def wordPeephole : GatedPass := gated { name := "word-peephole", runModule := Tr
   (fun _ => WordPeephole.eligible) (fun _ => Transform.WordPeephole.runDecl)
   (fun _ => rfl) (fun _ => WordPeephole.complete)
 
+def simdLoopSpecialize : GatedPass := gated { name := "simd-loop-specialize", runModule := Transform.SimdLoopSpecialize.runModule }
+  (fun _ => SimdLoopSpecialize.eligible) (fun _ => Transform.SimdLoopSpecialize.runDecl)
+  (fun m => by cases m; rfl) (fun _ => SimdLoopSpecialize.complete)
+
 /-- `runModule` already stops before the first declaration in a module without a candidate. The test in front of
 each declaration costs more, so it is only stated. -/
 def natCountdownSpec : GatedPass where
@@ -96,7 +101,7 @@ def signedDivBranch : GatedPass := gated { name := "signed-div-branch", runModul
 /-- The passes of `defaultPasses`, in their order. -/
 def gatedPasses : List GatedPass :=
   [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple, copyForward
-  , unboxScalarTuple, perceusReuse, wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
+  , unboxScalarTuple, perceusReuse, simdLoopSpecialize, wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
 
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
 theorem gatedPasses_eq : gatedPasses.map (·.pass) = defaultPasses := rfl

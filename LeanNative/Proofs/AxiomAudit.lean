@@ -226,6 +226,8 @@ import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Lowering.LowerNoAlloca
 import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Replace.ArrayWrapperProof
+import LeanNative.Proofs.Passes.SimdLoopSpecializeProofs
+import LeanNative.Proofs.Passes.Wave3SimdSwarRules
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -3032,6 +3034,89 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Replace.arrayWrapper_ok
   , ``LeanNative.Replace.contracts_met
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
+  , ``LeanNative.Backend.SimdChoose.rangeChainVectorOps_mono
+  , ``LeanNative.Backend.SimdChoose.preferNibbleLut_sound
+  , ``LeanNative.Backend.SimdChoose.preferHarleySealCsa_mono
+  , ``LeanNative.Loop.Mach.laneAt_xor
+  , ``LeanNative.Loop.Mach.rep_machCsaSum
+  , ``LeanNative.Loop.Mach.rep_machCsaCarry
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.testBit_laneMask
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.getLane_and
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.testBit_getLane
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.packLanes_congr
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.packLanes_lt
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.eq_of_lt_of_getLane_eq
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.shufbByte_lt
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.andNibbleByte_lt
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.getLane_dupLut256
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.andNibbleClassify128_eq_mapLanes
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.andNibbleClassify256_eq_mapLanes
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.mapLanes_comp
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.execCheckedNibbleClassify_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.jsonNibbleGate_accepts
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.testBit_prefixXor
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.clmulNat_eq_clmulHorner
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.clmulNat_allOnes_eq_prefixXor
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.prefixXor_grayDiff_inv
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.deltaSwap_isF2Linear
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.testBit_deltaSwap
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.deltaSwap_involutive
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.isF2Linear_comp
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.isF2Linear_id
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.transpose8x8_isF2Linear
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.transpose8x8Ref_isF2Linear
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.transpose8x8_eq_ref
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.transpose8x8_involutive
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.csa_bit_conserve
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.csa_popcnt_conserve
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.csa_toNat_exact
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.csa_add_eq
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.swarZeroByteMask64_bit_exact
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.swarZeroByteMask64_msb_iff
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.swarEqByteMask64_msb_iff
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runCsa_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runCsa_popcnt_toNat_conserve
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runLowerTriAdd_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runSwarZeroByte_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runSwarEqByte_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runNibbleDecomp_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runNibbleClassify_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.swarZeroByteInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.swarEqByteInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.csaInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerTriAddInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.nibbleDecompInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.nibbleClassifyInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerSwarZeroSimd_rejects_mismatch
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerNibbleClassifySimd_rejects_mismatch
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerTriAddSimd_rejects_mismatch
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerSwarZeroSimd_emits_and_block_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerNibbleClassifySimd_emits_and_eval_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerTriAddSimd_emits_and_block_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.bvDeltaSwap_toNat_eq_deltaSwap
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.bv64_csa_two_add
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.bvDeltaSwap_involutive
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.swarZero_omniEval_refine
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.nibbleClassify_omniEval_refine
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.swarZeroRef_runs
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.nibbleClassifyRef_runs
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.triAddRef_runs
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.lowerSwarZeroSimd_sound
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.lowerNibbleClassifySimd_sound
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.lowerTriAddSimd_sound
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.simdLoopSpecialize_passSound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.mach_laneAt_eq_getLane
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.mach_wide_rep_getLane
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.mach_wide_csa_getLane
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_mycroft_per_lane_borrow_refuted
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_undup_vpshufb256_high_lane_refuted
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_single_bitplane_nibble_non_rect_refuted
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.two_bitplane_nibble_non_rect_exact
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_overlapping_deltaSwap_not_involutive
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_lnir_i1_csa_shl_mask_refuted
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_width_overflow_deltaSwap_not_involutive
+  , ``LeanNative.Transform.Decision.SimdLoopSpecialize.traceDecl_fst
+  , ``LeanNative.Transform.Eligible.SimdLoopSpecialize.complete
   ]
 
 /-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law

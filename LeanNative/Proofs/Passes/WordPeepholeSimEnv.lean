@@ -184,15 +184,19 @@ theorem factHolds_frame {xs : List VarId} {env env' : VarEnv} {y : VarId} {f : W
   have hyn : y ∉ xs := fun hm => (hy y hm).1 rfl
   cases f with
   | constWord s bv => simp only [FactHolds] at h ⊢; rw [hfr y hyn, h]
-  | xorPair s a b =>
+  | xorPair s a b | andPair s a b =>
     have ha : a ∉ xs := fun hm => by have := (hy a hm).2; simp [factSafeForDst] at this
     have hb : b ∉ xs := fun hm => by have := (hy b hm).2; simp [factSafeForDst] at this
     obtain ⟨va, vb, h1, h2, h3⟩ := h
     exact ⟨va, vb, by rw [hfr a ha, h1], by rw [hfr b hb, h2], by rw [hfr y hyn, h3]⟩
-  | bitNot s a | arithNeg s a | addConst s a _ | andMask s a _ =>
+  | bitNot s a | arithNeg s a | addConst s a _ | andMask s a _ | shlConst s a _ | lshrConst s a _ =>
     have ha : a ∉ xs := fun hm => by have := (hy a hm).2; simp [factSafeForDst] at this
     obtain ⟨va, h1, h3⟩ := h
     exact ⟨va, by rw [hfr a ha, h1], by rw [hfr y hyn, h3]⟩
+  | deltaSwap s a k mc =>
+    have ha : a ∉ xs := fun hm => by have := (hy a hm).2; simp [factSafeForDst] at this
+    obtain ⟨hv, hmc, va, h1, h3⟩ := h
+    exact ⟨hv, hmc, va, by rw [hfr a ha, h1], by rw [hfr y hyn, h3]⟩
 
 /-- Facts erased for `xs` survive any environment change confined to `xs`. -/
 theorem factsSound_foldl_erase_frame {xs : List VarId} {w : WordEnv} {env env' : VarEnv}

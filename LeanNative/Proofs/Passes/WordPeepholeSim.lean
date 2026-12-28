@@ -90,6 +90,20 @@ theorem opFacts_sound {w : WordEnv} {env : VarEnv} {h : Heap} {dst : VarId} {new
   · rename_i s a hA hE; exact factsSound_bind hF fun hs => factHolds_neg hA hE hs
   · exact factsSound_erase _ hF
 
+theorem factHolds_deltaSwap {w : WordEnv} {env : VarEnv} {a b dst x : VarId} {s : ScalarTy}
+    {k : Nat} {mc : BitVec 64} {vs : List Val} {v : Val} {h : Heap}
+    (hF : FactsSound w env) (hm : matchDeltaSwapStep? w s a b = some (x, k, mc))
+    (hA : [a, b].mapM env.lookup? = some vs) (hOp : evalPrimOp (.bxor s) vs h = some v)
+    (hs : factSafeForDst dst (.deltaSwap s x k mc) = true) :
+    FactHolds (env.bind dst v) dst (.deltaSwap s x k mc) := by
+  simp only [factSafeForDst, bne_iff_ne] at hs
+  obtain ⟨va, vb, ha, hb, rfl⟩ := mapM2 hA
+  obtain ⟨va', vb', rfl, rfl⟩ := inv_word2 (s := s) (by simp) hOp
+  obtain ⟨hv, hmc, vx, hx, heq⟩ := matchDeltaSwapStep_sound hF ha hb hm
+  simp only [evalPrimOp, sty_beq_self, Bool.and_self, ↓reduceIte, Option.some.injEq] at hOp
+  subst v
+  exact ⟨hv, hmc, vx, (lb_ne (Ne.symm hs)).trans hx, by rw [heq]; exact lb_self⟩
+
 theorem wordOpFacts_sound {w : WordEnv} {env : VarEnv} {h : Heap} {dst : VarId} {op : PrimOp}
     {args : List VarId} {vs : List Val} {v : Val} (hF : FactsSound w env) (hN : EnvNorm env)
     (hA : args.mapM env.lookup? = some vs) (hE : evalPrimOp op vs h = some v) :
@@ -103,7 +117,25 @@ theorem wordOpFacts_sound {w : WordEnv} {env : VarEnv} {h : Heap} {dst : VarId} 
   · split
     · rename_i _ _ _ _ _ _ hm
       exact factsSound_bind hF fun hs => factHolds_andMask hF hN hm hA hE hs
+    · exact factsSound_bind hF fun hs => factHolds_andPair hA hE hs
+  · split
+    · rename_i _ _ _ _ _ _ hc
+      dsimp only
+      split
+      · exact factsSound_bind hF fun hs => factHolds_shlConst hF hc hA hE hs
+      · exact factsSound_erase _ hF
     · exact factsSound_erase _ hF
+  · split
+    · rename_i _ _ _ _ _ _ hc
+      dsimp only
+      split
+      · exact factsSound_bind hF fun hs => factHolds_lshrConst hF hc hA hE hs
+      · exact factsSound_erase _ hF
+    · exact factsSound_erase _ hF
+  · split
+    · rename_i _ _ _ _ _ _ _ _ hm
+      exact factsSound_bind hF fun hs => factHolds_deltaSwap hF hm hA hE hs
+    · exact opFacts_sound hF hA hE
   · exact opFacts_sound hF hA hE
 
 theorem scalars_bound {B m : Nat} {scs : List (VarId × ScalarTy)}

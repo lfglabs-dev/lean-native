@@ -63,7 +63,7 @@ theorem startAdm_admitted {fn : String} {ps : List Param} {roots : List Addr} {e
 def callsLawful (A : String → Bool) (m : Module) : Prop :=
   extCallsIn A m = true ∨ extCallsIn A (CopyForward.runModule (InlineGuard.runModule m)) = true
 
-/-- The first nine stages, for runs that start with all addresses below `N` allocated. -/
+/-- The first ten stages, for runs that start with all addresses below `N` allocated. -/
 theorem beforeCountdown_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String → Bool} {N : Nat}
     (hX : ExtRenameFrom A ext N) (hXD : ExtDeadOnFrom A ext N) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) :
@@ -77,14 +77,15 @@ theorem beforeCountdown_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String
     ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => (⟨hA.1.2.1, hA.2⟩ : startsFrom N UnboxSim.unboxAdm _ _ _ _ _))
       ((ModRefines.up (forwarded_refinesFrom (fun n₀ hn => extRename_extOn (hX n₀ hn)) (extNorm_extOn A hN)
         (InlineGuard.runModule m) (initOK_extOn A (.inl hSet)))).trans
-        ((ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => ⟨unboxAdm_perceusAdm hA.1, hA.2⟩)
+        (((ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => ⟨unboxAdm_perceusAdm hA.1, hA.2⟩)
           (perceusReuse_modRefinesUpFrom (extRename_extOn (hX N (Nat.le_refl N))) (extDeadFrom_extOn hXD) _)).trans
+          (ModRefines.up ((SimdLoopSpecializeProofs.simdLoopSpecialize_passSound (extOn A ext) (startsFrom N UnboxSim.unboxAdm) _ trivial).2))).trans
           (ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => hA.1) (ModRefines.up (wordPeephole_refinesOn A hN _)))))
   rcases hCalls with h | h
   · exact modRefinesUp_of_extOn h ((first (extNorm_extOn A hN)).trans rest)
   · exact (first hN).trans (modRefinesUp_of_extOn h rest)
 
-/-- **All twelve stages refine every module, also one that calls functions which return a held object.** `N` is
+/-- **All thirteen stages refine every module, also one that calls functions which return a held object.** `N` is
     above the address of each such object, and the entry heap has allocated the addresses below `N`. The two laws
     about addresses speak only of renamings that keep these objects where they are. -/
 theorem optimizeModule_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String → Bool} {N : Nat}
@@ -101,7 +102,7 @@ theorem startsFrom_zero {Adm : DeclAdmitted} {ext : ExtOracle} {m m' : Module}
     ModRefinesUp ext Adm m m' :=
   ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => ⟨hA, Nat.zero_le _⟩) h
 
-/-- The first nine stages. -/
+/-- The first ten stages. -/
 theorem beforeCountdown_refinesUp {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) :
@@ -109,7 +110,7 @@ theorem beforeCountdown_refinesUp {ext : ExtOracle} {m : Module} {A : String →
   have ⟨hX, hXD⟩ := laws_from 0 hX hXD
   startsFrom_zero (beforeCountdown_refinesUpFrom hX hXD hCalls hN hSet)
 
-/-- **All twelve stages refine every module.** This is `optimizeModule_refinesUpFrom` for `N = 0`. -/
+/-- **All thirteen stages refine every module.** This is `optimizeModule_refinesUpFrom` for `N = 0`. -/
 theorem optimizeModule_refinesUp {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) (spec : NatShimSpec ext)

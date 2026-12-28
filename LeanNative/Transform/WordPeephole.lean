@@ -32,19 +32,24 @@ open LeanNative.IR.LNIR0
 inductive WordFact where
   | constWord (ty : ScalarTy) (bits : BitVec 64)
   | xorPair (ty : ScalarTy) (lhs rhs : VarId)
+  | andPair (ty : ScalarTy) (lhs rhs : VarId)
   | bitNot (ty : ScalarTy) (src : VarId)
   | arithNeg (ty : ScalarTy) (src : VarId)
   | addConst (ty : ScalarTy) (src : VarId) (c : BitVec 64)
   | andMask (ty : ScalarTy) (src : VarId) (m : BitVec 64)
+  | shlConst (ty : ScalarTy) (src : VarId) (k : Nat)
+  | lshrConst (ty : ScalarTy) (src : VarId) (k : Nat)
+  | deltaSwap (ty : ScalarTy) (src : VarId) (k : Nat) (m : BitVec 64)
   deriving Repr, DecidableEq, Inhabited
 
 abbrev WordEnv := List (VarId × WordFact)
 
 def factSafeForDst (dst : VarId) : WordFact → Bool
   | .constWord _ _ => true
-  | .xorPair _ a b => dst != a && dst != b
+  | .xorPair _ a b | .andPair _ a b => dst != a && dst != b
   | .bitNot _ s => dst != s
-  | .arithNeg _ s | .addConst _ s _ | .andMask _ s _ => dst != s
+  | .arithNeg _ s | .addConst _ s _ | .andMask _ s _
+  | .shlConst _ s _ | .lshrConst _ s _ | .deltaSwap _ s _ _ => dst != s
 
 def eraseFact (wenv : WordEnv) (x : VarId) : WordEnv :=
   wenv.filter fun (id, f) => id != x && factSafeForDst x f
@@ -78,6 +83,75 @@ def exactPow2Shift? (s : ScalarTy) (c : BitVec 64) : Option Nat :=
       else search k
   search s.bits
 
+/-- Width-safe disjoint shifted mask check for `deltaSwap k m` at scalar width `s`:
+`1 ≤ k < s.bits`, every set bit `j` of `mc = s.clamp m` satisfies `j + k < s.bits`
+(`(s.clamp (mc <<< k)) >>> k == mc`), and `mc &&& (mc <<< k) == 0#64`. -/
+def validDeltaSwapMask (s : ScalarTy) (k : Nat) (m : BitVec 64) : Bool :=
+  let mc := s.clamp m
+  k ≥ 1 && k < s.bits && ((s.clamp (mc <<< k)) >>> k) == mc && (mc &&& (mc <<< k)) == 0#64
+
+/-- Match Harley–Seal Carry-Save Addition `(x ^^^ y) + ((x &&& y) <<< 1)` (or commuted operand orders)
+at width `s ≠ .i1`, returning `(x, y)` so `.add s [a, b]` folds to `.add s [x, y]`. -/
+def matchCsaTwoAdd? (wenv : WordEnv) (s : ScalarTy) (xorVar shlVar : VarId) : Option (VarId × VarId) :=
+  if s == .i1 then none
+  else
+    match lookupFact? wenv xorVar, lookupFact? wenv shlVar with
+    | some (.xorPair sx x y), some (.shlConst ss z 1) =>
+      if s == sx && s == ss then
+        match lookupFact? wenv z with
+        | some (.andPair sa u v) =>
+          if s == sa && ((u == x && v == y) || (u == y && v == x)) then some (x, y)
+          else none
+        | _ => none
+      else none
+    | _, _ => none
+
+def matchCsaAdd? (wenv : WordEnv) (s : ScalarTy) (a b : VarId) : Option (VarId × VarId) :=
+  match matchCsaTwoAdd? wenv s a b with
+  | some p => some p
+  | none => matchCsaTwoAdd? wenv s b a
+
+/-- Recognize `a ^^^ b` as the final XOR `x1 ^^^ ts` of `deltaSwap k m x`:
+`x1 = x ^^^ t`, `ts = t <<< k`, `t = d &&& m`, `d = (x >>> k) ^^^ x` (or `x ^^^ (x >>> k)`),
+with `validDeltaSwapMask s k m = true`. -/
+def matchDeltaSwapStep? (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
+    Option (VarId × Nat × BitVec 64) :=
+  match lookupFact? wenv a, lookupFact? wenv b with
+  | some (.xorPair s1 x t), some (.shlConst s2 t' k) =>
+    if s == s1 && s == s2 && t == t' then
+      match lookupFact? wenv t with
+      | some (.andMask s3 d m) =>
+        if s == s3 && validDeltaSwapMask s k m then
+          match lookupFact? wenv d with
+          | some (.xorPair s4 r x') =>
+            if s == s4 then
+              if x' == x then
+                match lookupFact? wenv r with
+                | some (.lshrConst s5 x0 k0) =>
+                  if s == s5 && x0 == x && k0 == k then some (x, k, s.clamp m) else none
+                | _ => none
+              else if r == x then
+                match lookupFact? wenv x' with
+                | some (.lshrConst s5 x0 k0) =>
+                  if s == s5 && x0 == x && k0 == k then some (x, k, s.clamp m) else none
+                | _ => none
+              else none
+            else none
+          | _ => none
+        else none
+      | _ => none
+    else none
+  | _, _ => none
+
+/-- When `a ^^^ b` completes `deltaSwap k m y` and `y` itself carries `WordFact.deltaSwap s x k m`,
+involutive cancellation (`deltaSwap k m (deltaSwap k m x) = x`) folds the result to `copy x`. -/
+def matchDeltaSwapCancel? (wenv : WordEnv) (s : ScalarTy) (a b : VarId) : Option VarId := do
+  let (y, k, mc) ← matchDeltaSwapStep? wenv s a b
+  match ← lookupFact? wenv y with
+  | .deltaSwap sy x ky my =>
+    if s == sy && k == ky && mc == s.clamp my then some x else none
+  | _ => none
+
 /-- Rewritten instruction step emitted by `rewriteOp`. -/
 inductive RewrittenStep where
   | lit (l : Lit)
@@ -99,7 +173,10 @@ def rewriteOp (wenv : WordEnv) (op : PrimOp) (args : List VarId) : RewrittenStep
           if s == t then .litThenFactOp s (s.clamp (c + cb)) (.add s) x else .op op args
         | _ => .op op args
     | some ca, _ => if ca == 0#64 then .op .copy [b] else .op op args
-    | none, none => .op op args
+    | none, none =>
+      match matchCsaAdd? wenv s a b with
+      | some (x, y) => .op (.add s) [x, y]
+      | none => .op op args
   | .sub s, [a, b] =>
     if a == b then .lit (.word s 0#64)
     else
@@ -189,12 +266,15 @@ def rewriteOp (wenv : WordEnv) (op : PrimOp) (args : List VarId) : RewrittenStep
       | _, some cb => if cb == 0#64 then .op .copy [a] else .op op args
       | some ca, _ => if ca == 0#64 then .op .copy [b] else .op op args
       | none, none =>
-        match lookupFact? wenv a with
-        | some (.xorPair s' x y) =>
-          if s == s' && y == b then .op .copy [x]
-          else if s == s' && x == b then .op .copy [y]
-          else .op op args
-        | _ => .op op args
+        match matchDeltaSwapCancel? wenv s a b with
+        | some x => .op .copy [x]
+        | none =>
+          match lookupFact? wenv a with
+          | some (.xorPair s' x y) =>
+            if s == s' && y == b then .op .copy [x]
+            else if s == s' && x == b then .op .copy [y]
+            else .op op args
+          | _ => .op op args
   | .shl s, [a, b] =>
     match lookupConst? wenv a s, lookupConst? wenv b s with
     | some ca, some cb => .lit (.word s (s.clamp (ca <<< (cb &&& s.shiftMask64))))
@@ -250,7 +330,25 @@ def wordOpFacts (wenv : WordEnv) (dst : VarId) (op : PrimOp) (args : List VarId)
   | .band s, [a, b] =>
     match lookupConst? wenv b s with
     | some m => bindFact wenv dst (.andMask s a m)
+    | none => bindFact wenv dst (.andPair s a b)
+  | .shl s, [a, b] =>
+    match lookupConst? wenv b s with
+    | some c =>
+      let k := (c &&& s.shiftMask64).toNat
+      if k ≥ 1 && k < s.bits then bindFact wenv dst (.shlConst s a k)
+      else eraseFact wenv dst
     | none => eraseFact wenv dst
+  | .lshr s, [a, b] =>
+    match lookupConst? wenv b s with
+    | some c =>
+      let k := (c &&& s.shiftMask64).toNat
+      if k ≥ 1 && k < s.bits then bindFact wenv dst (.lshrConst s a k)
+      else eraseFact wenv dst
+    | none => eraseFact wenv dst
+  | .bxor s, [a, b] =>
+    match matchDeltaSwapStep? wenv s a b with
+    | some (x, k, mc) => bindFact wenv dst (.deltaSwap s x k mc)
+    | none => opFacts wenv dst op args
   | _, _ => opFacts wenv dst op args
 
 mutual

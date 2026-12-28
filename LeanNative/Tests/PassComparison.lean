@@ -132,7 +132,7 @@ def planted (site : Nat) : Decl := (edit "f" (atSite site wrong) (module spread)
 #guard off (.word .i1 1) == .word .i1 0
 
 -- A planted fault reaches the end of the pipeline; without a native declaration there is no place for one.
-#guard (places (fun _ => true) scaled).map (fun x => (x.stage, x.pass)) == [(8, "word-peephole")]
+#guard (places (fun _ => true) scaled).map (fun x => (x.stage, x.pass)) == [(9, "word-peephole")]
 #guard (places (fun _ => true) scaled).all fun x =>
   !((x.run (atSite 1 wrong) scaled).decls == (optimizeModuleCore scaled).decls)
 #guard (places (fun _ => false) scaled).isEmpty

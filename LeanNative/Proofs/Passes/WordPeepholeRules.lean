@@ -22,11 +22,18 @@ open LeanNative.Proofs.Passes.ValNorm
 
 /-! ## Facts tracked by the pass, and their meaning -/
 
+/-- Pure 64-bit `BitVec` parallel bit-pair delta-swap (`Certs.F2Simd.deltaSwap` on 64-bit words). -/
+def bvDeltaSwap (k : Nat) (mc vx : BitVec 64) : BitVec 64 :=
+  let t := ((vx >>> k) ^^^ vx) &&& mc
+  vx ^^^ t ^^^ (t <<< k)
+
 /-- Runtime meaning of a `WordFact` recorded for variable `x`. -/
 def FactHolds (env : VarEnv) (x : VarId) : WordFact → Prop
   | .constWord s bv => env.lookup? x = some (.word s bv)
   | .xorPair s a b => ∃ va vb, env.lookup? a = some (.word s va) ∧
       env.lookup? b = some (.word s vb) ∧ env.lookup? x = some (.word s (s.clamp (va ^^^ vb)))
+  | .andPair s a b => ∃ va vb, env.lookup? a = some (.word s va) ∧
+      env.lookup? b = some (.word s vb) ∧ env.lookup? x = some (.word s (s.clamp (va &&& vb)))
   | .bitNot s a => ∃ va, env.lookup? a = some (.word s va) ∧
       env.lookup? x = some (.word s (s.clamp (~~~va)))
   | .arithNeg s a => ∃ va, env.lookup? a = some (.word s va) ∧
@@ -35,6 +42,13 @@ def FactHolds (env : VarEnv) (x : VarId) : WordFact → Prop
       env.lookup? x = some (.word s (s.clamp (va + c)))
   | .andMask s a m => ∃ va, env.lookup? a = some (.word s va) ∧
       env.lookup? x = some (.word s (s.clamp (va &&& m)))
+  | .shlConst s a k => ∃ va, env.lookup? a = some (.word s va) ∧
+      env.lookup? x = some (.word s (s.clamp (s.clamp va <<< k)))
+  | .lshrConst s a k => ∃ va, env.lookup? a = some (.word s va) ∧
+      env.lookup? x = some (.word s (s.clamp (s.clamp va >>> k)))
+  | .deltaSwap s a k mc => validDeltaSwapMask s k mc = true ∧ s.clamp mc = mc ∧
+      ∃ va, env.lookup? a = some (.word s va) ∧
+        env.lookup? x = some (.word s (bvDeltaSwap k mc (s.clamp va)))
 
 /-- Every fact of the pass environment holds in the runtime environment. -/
 def FactsSound (wenv : WordEnv) (env : VarEnv) : Prop := ∀ p ∈ wenv, FactHolds env p.1 p.2
@@ -80,9 +94,9 @@ theorem lookupConst_sound {wenv : WordEnv} {env : VarEnv} {x : VarId} {s : Scala
       cases hf
       rfl
     · cases h
-  | xorPair => intro h; cases h
+  | xorPair | andPair => intro h; cases h
   | bitNot => intro h; cases h
-  | arithNeg | addConst | andMask => intro h; cases h
+  | arithNeg | addConst | andMask | shlConst | lshrConst | deltaSwap => intro h; cases h
 
 theorem lookupAnyConst_sound {wenv : WordEnv} {env : VarEnv} {x : VarId} {s : ScalarTy}
     {c : BitVec 64} (hF : FactsSound wenv env) (h : lookupAnyConst? wenv x = some (s, c)) :
@@ -101,9 +115,9 @@ theorem lookupAnyConst_sound {wenv : WordEnv} {env : VarEnv} {x : VarId} {s : Sc
     simp only [Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨bv, hf, rfl⟩
-  | xorPair => intro h; cases h
+  | xorPair | andPair => intro h; cases h
   | bitNot => intro h; cases h
-  | arithNeg | addConst | andMask => intro h; cases h
+  | arithNeg | addConst | andMask | shlConst | lshrConst | deltaSwap => intro h; cases h
 
 /-! ## What a rewritten step must compute -/
 
@@ -160,6 +174,121 @@ private theorem clamp_add_assoc (s : ScalarTy) (x c y : BitVec 64) :
     _ = _ := by
       rw [BitVec.add_assoc, ← clamp_add s x (s.clamp (c + y)), clamp_idem, clamp_add]
 
+theorem clamp_shl_nat (s : ScalarTy) (x : BitVec 64) (k : Nat) :
+    s.clamp (s.clamp x <<< k) = s.clamp (x <<< k) := by
+  rw [clamp_eq_iff, BitVec.toNat_shiftLeft, BitVec.toNat_shiftLeft, clamp_toNat,
+    Nat.mod_mod_of_dvd _ (pow_dvd s), Nat.mod_mod_of_dvd _ (pow_dvd s),
+    Nat.shiftLeft_eq, Nat.shiftLeft_eq, Nat.mul_mod, Nat.mod_mod, ← Nat.mul_mod]
+
+private theorem mod_two_pow_succ_bit (n k : Nat) :
+    n % 2 ^ (k + 1) = n % 2 ^ k + (n.testBit k).toNat * 2 ^ k := by
+  rw [Nat.mod_pow_succ, Nat.testBit, Nat.shiftRight_eq_div_pow, Nat.and_comm 1, Nat.and_one_is_mod]
+  by_cases h : (n / 2 ^ k) % 2 = 0
+  · simp [h]
+  · have h1 : (n / 2 ^ k) % 2 = 1 := by omega
+    simp [h1]
+
+private theorem two_csa_bit (x y : BitVec 64) (k : Nat) :
+    (x.toNat.testBit k).toNat + (y.toNat.testBit k).toNat =
+      ((x ^^^ y).toNat.testBit k).toNat + 2 * ((x &&& y).toNat.testBit k).toNat := by
+  have hx : x.toNat.testBit k = x.getLsbD k := rfl
+  have hy : y.toNat.testBit k = y.getLsbD k := rfl
+  have hxy : (x ^^^ y).toNat.testBit k = (x ^^^ y).getLsbD k := rfl
+  have ha : (x &&& y).toNat.testBit k = (x &&& y).getLsbD k := rfl
+  rw [hx, hy, hxy, ha, BitVec.getLsbD_xor, BitVec.getLsbD_and]
+  cases x.getLsbD k <;> cases y.getLsbD k <;> rfl
+
+private theorem two_csa_mod (x y : BitVec 64) :
+    ∀ k : Nat,
+      x.toNat % 2 ^ k + y.toNat % 2 ^ k =
+        (x ^^^ y).toNat % 2 ^ k + 2 * ((x &&& y).toNat % 2 ^ k)
+  | 0 => by simp [Nat.mod_one]
+  | k + 1 => by
+    rw [mod_two_pow_succ_bit x.toNat k, mod_two_pow_succ_bit y.toNat k,
+      mod_two_pow_succ_bit (x ^^^ y).toNat k, mod_two_pow_succ_bit (x &&& y).toNat k]
+    have ih := two_csa_mod x y k
+    have hmul := congrArg (· * 2 ^ k) (two_csa_bit x y k)
+    simp only [Nat.add_mul, Nat.mul_assoc] at hmul
+    omega
+
+/-- Width-64 2-input Harley–Seal Carry-Save Addition identity `(x ^^^ y) + ((x &&& y) <<< 1) = x + y`. -/
+theorem bv64_csa_two_add (x y : BitVec 64) :
+    (x ^^^ y) + ((x &&& y) <<< 1) = x + y := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_add, BitVec.toNat_shiftLeft, Nat.shiftLeft_eq, Nat.pow_one]
+  have h := two_csa_mod x y 64
+  rw [Nat.mod_eq_of_lt x.isLt, Nat.mod_eq_of_lt y.isLt,
+    Nat.mod_eq_of_lt (x ^^^ y).isLt, Nat.mod_eq_of_lt (x &&& y).isLt] at h
+  rw [Nat.add_mod_mod, show (x &&& y).toNat * 2 = 2 * (x &&& y).toNat by omega, ← h]
+
+theorem clamp_csa_two_add (s : ScalarTy) (x y : BitVec 64) :
+    s.clamp (s.clamp (x ^^^ y) + s.clamp (s.clamp (x &&& y) <<< 1)) = s.clamp (x + y) := by
+  rw [clamp_shl_nat, clamp_add, bv64_csa_two_add]
+
+theorem matchCsaTwoAdd_sound {wenv : WordEnv} {env : VarEnv} {s : ScalarTy}
+    {xorVar shlVar x y : VarId} {va vb : BitVec 64}
+    (hF : FactsSound wenv env)
+    (ha : env.lookup? xorVar = some (.word s va))
+    (hb : env.lookup? shlVar = some (.word s vb))
+    (hm : matchCsaTwoAdd? wenv s xorVar shlVar = some (x, y)) :
+    ∃ vx vy, env.lookup? x = some (.word s vx) ∧ env.lookup? y = some (.word s vy) ∧
+      s.clamp (va + vb) = s.clamp (vx + vy) := by
+  unfold matchCsaTwoAdd? at hm
+  split at hm; · cases hm
+  split at hm
+  · rename_i sx x0 y0 ss z hfx hfs
+    split at hm
+    · rename_i hss
+      simp only [Bool.and_eq_true] at hss
+      cases sty_beq hss.1; cases sty_beq hss.2
+      split at hm
+      · rename_i sa u v hfz
+        split at hm
+        · rename_i huv
+          cases hm
+          simp only [Bool.and_eq_true] at huv
+          cases sty_beq huv.1
+          obtain ⟨vx, vy, hx, hy, hxor⟩ := lookupFact_sound hF hfx
+          obtain ⟨vz, hz, hshl⟩ := lookupFact_sound hF hfs
+          obtain ⟨vu, vv, hu, hv, hand⟩ := lookupFact_sound hF hfz
+          rw [ha] at hxor; cases hxor
+          rw [hb] at hshl; cases hshl
+          rw [hz] at hand; cases hand
+          refine ⟨vx, vy, hx, hy, ?_⟩
+          rcases Bool.or_eq_true_iff.mp huv.2 with h1 | h2
+          · simp only [Bool.and_eq_true, beq_iff_eq] at h1
+            rcases h1 with ⟨rfl, rfl⟩
+            rw [hx] at hu; cases hu
+            rw [hy] at hv; cases hv
+            rw [clamp_idem]; exact clamp_csa_two_add s vx vy
+          · simp only [Bool.and_eq_true, beq_iff_eq] at h2
+            rcases h2 with ⟨rfl, rfl⟩
+            rw [hy] at hu; cases hu
+            rw [hx] at hv; cases hv
+            rw [clamp_idem, BitVec.and_comm vy vx]; exact clamp_csa_two_add s vx vy
+        · cases hm
+      · cases hm
+    · cases hm
+  · cases hm
+
+theorem matchCsaAdd_sound {wenv : WordEnv} {env : VarEnv} {s : ScalarTy}
+    {a b x y : VarId} {va vb : BitVec 64}
+    (hF : FactsSound wenv env)
+    (ha : env.lookup? a = some (.word s va))
+    (hb : env.lookup? b = some (.word s vb))
+    (hm : matchCsaAdd? wenv s a b = some (x, y)) :
+    ∃ vx vy, env.lookup? x = some (.word s vx) ∧ env.lookup? y = some (.word s vy) ∧
+      s.clamp (va + vb) = s.clamp (vx + vy) := by
+  unfold matchCsaAdd? at hm
+  cases h1 : matchCsaTwoAdd? wenv s a b with
+  | some p =>
+    rw [h1] at hm; cases hm
+    exact matchCsaTwoAdd_sound hF ha hb h1
+  | none =>
+    rw [h1] at hm
+    obtain ⟨vx, vy, hx, hy, heq⟩ := matchCsaTwoAdd_sound hF hb ha hm
+    exact ⟨vx, vy, hx, hy, by rw [BitVec.add_comm va vb]; exact heq⟩
+
 theorem add_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b : VarId}
     {vs : List Val} {v : Val} (hF : FactsSound wenv env) (hN : EnvNorm env)
     (hA : [a, b].mapM env.lookup? = some vs) (hOp : evalPrimOp (.add s) vs h = some v) :
@@ -172,7 +301,10 @@ theorem add_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b
   simp only [rewriteOp]
   rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
     dsimp only
-  · exact step_same hA (by simp [evalPrimOp])
+  · rcases hm : matchCsaAdd? wenv s a b with _ | ⟨x0, y0⟩
+    · exact step_same hA (by simp [evalPrimOp])
+    · obtain ⟨vx, vy, hx0, hy0, heq⟩ := matchCsaAdd_sound hF ha hb hm
+      exact ⟨[.word s vx, .word s vy], by simp [hx0, hy0], by simp [evalPrimOp, heq]⟩
   · rw [lookupConst_sound hF hb hcb]
     split
     · rename_i hz; simp at hz

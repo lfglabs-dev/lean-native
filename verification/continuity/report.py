@@ -102,7 +102,7 @@ def program():
     return data
 
 
-TREE = 'baeaa34c0e88a730795c0fed3163e11625b16d9b97c6a56b61c13d32ad58f871'
+TREE = 'dc0987b0403a0281b2155fcaffc51f57453bb70e2ad687c0582cdf79c68d4d8d'
 MACHINE_TREE = '64f2ac30f46c00e650bcb5e3bfb866c0d78c8fbed16e55dba63acef7f7771389'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -907,6 +907,7 @@ def report(artifact_receipt: dict | None = None):
         ('copy-forward', 'CopyForward.runModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
         ('perceus-reuse', 'PerceusReuse.runModule'),
+        ('simd-loop-specialize', 'SimdLoopSpecialize.runModule'),
         ('word-peephole', 'WordPeephole.runModule'),
         ('nat-countdown-spec', 'NatCountdownSpec.runModule'),
         ('range-spec', 'RangeSpec.runModule'),

@@ -59,6 +59,7 @@ def isCopy : Code → Bool | .letOp _ _ .copy _ _ => true | _ => false
 -- a list of operations without the multiplication
 #guard guards Eligible.wordPeephole scaled idle fun _ d =>
   hit (fun | .letOp _ _ (.mul _) _ _ => false | c => Eligible.WordPeephole.shape c) d.body
+#guard guards Eligible.simdLoopSpecialize [decl "f" [] (LeanNative.Dataflow.swarZeroRefBody 8 0)] idle
 -- the second parameter is a word, not an object
 #guard guards Eligible.natCountdownSpec (countdown recur) ((countdown recur).map ({ · with recursive := false })) fun _ d =>
   Eligible.NatCountdownSpec.eligible d && d.params.all (·.ty == .obj)
