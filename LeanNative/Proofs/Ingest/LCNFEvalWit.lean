@@ -13,6 +13,8 @@ import LeanNative.Proofs.Ingest.IngestSimTyped
 - Refuted mutant: the same body with `UInt64.sub` cannot meet the `x + 1` postcondition.
 - `del` fidelity witness: `lean_del_object` frees only the cell, so a field projected before `del`
   stays live (why both `InFragment` and ingest reject `del`).
+- `dec` with known fields (`lean_dec_ref_known`): the last count frees the cell and its fields, a shared cell only
+  loses a count, and a wrong number of fields has no evaluation.
 -/
 
 namespace LeanNative.Proofs.Ingest.LCNFEvalWit
@@ -121,6 +123,52 @@ theorem del_ingest_rejected :
     lowerImpureCode 16384 { vars := [(fvX, 0, .obj)], nextVar := 1 } delBody =
       .error "unsupported LCNF del: requires shallow constructor deletion" := by
   rfl
+
+/-! ## `dec` with known fields -/
+
+/-- `dec[n objs] x; return y`. -/
+def knownBody (n : Nat) (chk : Bool := false) : Code .impure := .dec fvX 1 chk false (some n) (.return fvY)
+
+def knownEnv : LEnv := [(fvX, .ptr 0), (fvY, .imm 0)]
+
+/-- `delHeap` with a second owner of `x`. -/
+def sharedHeap : Heap :=
+  { cells := [(0, { rc := 2, tag := 0, objs := [.ptr 1], scalars := [] }),
+              (1, { rc := 1, tag := 0, objs := [], scalars := [] })], nextAddr := 2 }
+
+/-- The last count: the cell and its field are freed. -/
+theorem known_frees (prog : LProg) :
+    LCNFEval prog knownEnv [] delHeap (knownBody 1) (fun v h => v = .imm 0 ∧ h.cells = []) :=
+  .decKnown (o := { rc := 1, tag := 0, objs := [.ptr 1], scalars := [] }) rfl rfl (fun _ => rfl)
+    (show heapRcDec delHeap (.ptr 0) 1 = some { cells := [], nextAddr := 2 } by
+      simp [heapRcDec, heapRcDecAux, heapRcDecList, delHeap, Heap.lookup?, Heap.eraseCell])
+    (.ret rfl rfl ⟨rfl, rfl⟩)
+
+/-- A shared cell loses one count and keeps its field, whatever the number says: C does not read it then. -/
+theorem known_shared (prog : LProg) (n : Nat) :
+    LCNFEval prog knownEnv [] sharedHeap (knownBody n) (fun v h => v = .imm 0 ∧ h = delHeap) :=
+  .decKnown (o := { rc := 2, tag := 0, objs := [.ptr 1], scalars := [] }) rfl rfl (fun h => nomatch h)
+    (show heapRcDec sharedHeap (.ptr 0) 1 = some delHeap by
+      simp [heapRcDec, heapRcDecAux, sharedHeap, delHeap, Heap.lookup?, Heap.writeCell])
+    (.ret rfl rfl ⟨rfl, rfl⟩)
+
+/-- Refuted mutant: with the last count and a wrong number of fields there is no evaluation. C would leak the
+    field for `0` and read beyond the fields for `2`; our `rcDec` releases all fields. -/
+theorem known_wrong_number_stuck (prog : LProg) (n : Nat) (hn : n ≠ 1) (Q : Val → Heap → Prop) :
+    ¬ LCNFEval prog knownEnv [] delHeap (knownBody n) Q := by
+  intro hE
+  cases hE with
+  | decKnown hx ho hlen =>
+    cases hx
+    cases ho
+    exact hn (hlen rfl).symm
+
+/-- The fragment takes the form that Lean emits, and neither a checked one nor the release of a `reset` token. -/
+theorem known_inFragment : inFragAux 2 [] (knownBody 1) = true := by decide
+
+theorem known_checked_rejected : inFragAux 2 [] (knownBody 1 true) = false := by decide
+
+theorem known_token_rejected : inFragAux 2 [fvX] (knownBody 1) = false := by decide
 
 /-! ## The two C4 counterexamples (`IngestUnfoldCex`) are outside `DeclInFragment`
 

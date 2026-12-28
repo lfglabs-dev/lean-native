@@ -34,9 +34,10 @@ syntactic fragment classifiers (`InFragment`/`inFragAux`) share the primitive/ty
 - `fap`: scalar intrinsics through `lcnfScalarFap` (Lean core operations, `LCNFPrim`), local declarations
   nested like `OmniEval.callInternal`, anything else through `prog.extCall` keyed by Lean name;
 - `inc`/`dec` (`lean_inc{,_ref}{,_n}`, `lean_dec{,_ref}`): an unchecked (`check = false`) RC operation on a
-  scalar is UB, so it has no rule; persistent RC operations (a no-op in `EmitC`) and
-  `lean_dec_ref_known` (`objs? = some _`) have no rule; `del` is `lean_del_object` (frees the cell
-  without touching its fields);
+  scalar is UB, so it has no rule; persistent RC operations (a no-op in `EmitC`) have no rule; `del` is
+  `lean_del_object` (frees the cell without touching its fields);
+- `dec` with `objs? = some n` (`lean_dec_ref_known`): if the count is 1, C releases the first `n` fields and
+  frees the cell, so the rule asks that the cell has exactly `n` fields; otherwise C runs `lean_dec_ref`;
 - `oset`/`uset`/`setTag` through `Wave1Specs.heapObjSet`/`heapScalarSet`/`heapTagSet`, and `sset`
   through little-endian byte-granular `writeLcnfScalar?`;
 - `cases` takes the first `ctorAlt` whose `cidx` is the scrutinee tag, else the `default` branch, else
@@ -440,6 +441,13 @@ inductive LCNFEval (prog : LProg) :
       heapRcDec h v 1 = some h' →
       LCNFEval prog ρ jps h' k Q →
       LCNFEval prog ρ jps h (.dec y 1 chk false none k) Q
+  | decKnown {ρ jps h h' y n a o k Q} :
+      ρ.lookup? y = some (.ptr a) →
+      h.lookup? a = some o →
+      (o.rc = 1 → o.objs.length = n) →
+      heapRcDec h (.ptr a) 1 = some h' →
+      LCNFEval prog ρ jps h' k Q →
+      LCNFEval prog ρ jps h (.dec y 1 false false (some n) k) Q
   | delPtr {ρ jps h y a o k Q} :
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
@@ -525,6 +533,7 @@ theorem LCNFEval.mono {prog : LProg} {ρ : LEnv} {jps : List LJPEntry} {h : Heap
     exact .fapExt h1 h2 h3 h4 h5 (fun v hm hq => ihK v hm hq hImp)
   | inc h1 h2 h3 _ ih => exact .inc h1 h2 h3 (ih hImp)
   | dec h1 h2 h3 _ ih => exact .dec h1 h2 h3 (ih hImp)
+  | decKnown h1 h2 h3 h4 _ ih => exact .decKnown h1 h2 h3 h4 (ih hImp)
   | delPtr h1 h2 _ ih => exact .delPtr h1 h2 (ih hImp)
   | delScalar h1 _ ih => exact .delScalar h1 (ih hImp)
   | oset h1 h2 h3 _ ih => exact .oset h1 h2 h3 (ih hImp)
@@ -577,8 +586,8 @@ def isResetValue : LetValue .impure → Bool
     only used as a `reuse` slot or by `dec`). Beyond brief §1 it rejects, with the reason:
     - `del` (`lean_del_object` frees a cell *without* decrementing its fields; ingest rejects it
       because the former `rcDec` translation decremented them; counterexample in `LCNFEvalWit`);
-    - `dec` with `objs? = some _` (`lean_dec_ref_known` decrements only the first `objs` fields) or `n ≠ 1`
-      (`EmitC` asserts `n = 1`);
+    - `dec` with `n ≠ 1` (`EmitC` asserts `n = 1`), and `dec` with `objs? = some _` that is checked
+      (`EmitC` ignores `check` there) or releases a `reset` token;
     - persistent `inc`/`dec` (a no-op in `EmitC`; the shared heap has no persistent objects);
     - `pap`, and `fvar f args` with `args ≠ []` (closures, phase 2). Running out of fuel rejects. -/
 def inFragAux : Nat → List Lean.FVarId → Code .impure → Bool
@@ -600,7 +609,8 @@ def inFragAux : Nat → List Lean.FVarId → Code .impure → Bool
       tokFree toks y && tokFree toks z && ssetWord? (scalarOfType? ty) && inFragAux fuel toks k
     | .setTag y _ k => tokFree toks y && inFragAux fuel toks k
     | .inc y _ _ p k => !p && tokFree toks y && inFragAux fuel toks k
-    | .dec _ n _ p objs? k => !p && n == 1 && objs?.isNone && inFragAux fuel toks k
+    | .dec y n chk p objs? k =>
+      !p && n == 1 && (objs?.isNone || (!chk && tokFree toks y)) && inFragAux fuel toks k
     | .del .. => false
     | .fun .. => false
 
