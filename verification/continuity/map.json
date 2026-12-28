@@ -14,7 +14,7 @@
   "  agrees with the premises of its theorems; this page is what the data gives.",
   "- `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the",
   "  definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.",
-  "  Where a theorem asks for a structure of `BUNDLES` (`RuntimeLawsFrom`), each field of it is read as a premise of its own.",
+  "  Where a theorem asks for a structure of `BUNDLES` (`RuntimeLawsFrom`, `RtLawsOn`), each field of it is read as a premise of its own.",
   "- A premise that is called closed (given by `step` or `run`) must have, letter by letter, one of the texts in `CLOSED_FORMS` in `proof_map.py`.",
   "  So a law of the runtime or a condition on the program cannot be called closed by a change of this data alone.",
   "- Tables in `proof_map.py` fix what the premise check looks into: `RESULT_SHAPES`, the definitions that describe a",
@@ -1274,7 +1274,7 @@
    ],
    "not_covered": [
     "Scalar functions with calls and join points only. No recursion, no closures. Objects: see `heap`.",
-    "A function that calls a runtime function, so also each function that itself prints. The theorems with `_from` admit such a function elsewhere in the module, not in what the lowered function reaches.",
+    "A function that calls a runtime function, so also each function that itself prints: the theorems here admit such a function elsewhere in the module, not in what the lowered function reaches. `pipeline_emit_llvm_rt_from` at `heap` is about these functions, under assumed laws of the runtime.",
     "No build says which functions are in the fragment. `Measure.lean` does: few are.",
     "The meaning of the LLVM tree is `LLVMAst.execFn`, a model of this project, not a semantics of LLVM made by others."
    ],
@@ -1347,6 +1347,16 @@
      "note": "The same with the weaker laws of `optimizeModule_refinesUpFrom`, and without an ownership check."
     },
     {
+     "name": "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from",
+     "role": "general",
+     "note": "From LNIR0 to the text, for functions that call the runtime, under the laws for each function that they call. For any relation `Rel` between heap and memory that meets the laws; none is defined for the C runtime. `Keeps` and `ReadsCtors` are conditions on the run of the optimized function."
+    },
+    {
+     "name": "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts",
+     "role": "general",
+     "note": "The same with the decided checks `countsOK` and `readsOK` in place of these two conditions, and with the laws `ExtRaises` and `ExtTags`. For functions that are given no persistent object."
+    },
+    {
      "name": "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct",
      "role": "instance"
     },
@@ -1398,6 +1408,16 @@
      "note": "About a fixed text, not about the bitcode that a build makes."
     },
     {
+     "name": "LeanNative.Proofs.Continuity.RtWitness.say_emitted",
+     "role": "instance",
+     "note": "`pipeline_emit_llvm_rt_from` applied to a function that calls `get_stdout` and `string_append`, with a model of the runtime for which all laws are proved. It says nothing about the C runtime."
+    },
+    {
+     "name": "LeanNative.Proofs.Continuity.RtWitness.pair_emitted",
+     "role": "instance",
+     "note": "`pipeline_emit_llvm_rt_counts` applied to a function that appends two strings, takes a second reference and allocates, with the same model. The run may stop where the memory of the model is full."
+    },
+    {
      "name": "LeanNative.Proofs.Continuity.unmaskedExclusiveMutantLL_parses",
      "role": "refutation"
     },
@@ -1408,11 +1428,23 @@
     {
      "name": "LeanNative.Proofs.Continuity.twoBoxedAliasedRc1_rejected",
      "role": "refutation"
+    },
+    {
+     "name": "LeanNative.Proofs.Lowering.RtSim.param_read",
+     "role": "refutation",
+     "note": "A function that reads the first field of a parameter has a run that reads the first element of an array, so the condition `ReadsCtors` does not hold for each run."
+    },
+    {
+     "name": "LeanNative.Proofs.Lowering.RtSim.array_reuse",
+     "role": "refutation",
+     "note": "LNIR0 can reuse the cell of an array for a constructor object and keep the address. C frees the array and allocates."
     }
    ],
    "not_covered": [
-    "Constructor objects with 8-byte fields. Arrays, strings, closures, big `Nat`s and tasks have no theorem about their bytes.",
-    "The modelled runtime (`ParsedObjRuntime`) is a fixed text. It is not compared with the runtime bitcode of a build."
+    "The theorems that define the bytes (`HeapMem`) are about constructor objects with 8-byte fields. Arrays, strings, closures, big `Nat`s and tasks have no theorem about their bytes. The two theorems for calls of the runtime take the relation to the bytes as a parameter, and none is defined for the C runtime.",
+    "The modelled runtime (`ParsedObjRuntime`) is a fixed text. It is not compared with the runtime bitcode of a build.",
+    "For functions that call the runtime: one that is given a persistent object, that calls a function which can return one (`get_stdout`, a constant), or that `countsOK` refuses, for example for a cycle with a positive cost. `pipeline_emit_llvm_rt_counts` does not apply to these, and `pipeline_emit_llvm_rt_from` then has the condition `Keeps` on the run.",
+    "Objects that are shared between threads."
    ],
    "tests": [
     {
@@ -1633,7 +1665,7 @@
     {
      "name": "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from",
      "role": "support",
-     "note": "The same with the weaker laws, so also for a function in a module that prints. Not for a function that itself prints: lowering has no theorem for calls of runtime functions."
+     "note": "The same with the weaker laws, so also for a function in a module that prints. Not for a function that itself prints: `pipeline_emit_llvm_rt_from` at `heap` is for these."
     },
     {
      "name": "LeanNative.Proofs.Continuity.PrintContinuity.mixed_emitted",
@@ -3154,6 +3186,78 @@
   "mc-word-true": {
    "by": "nobody",
    "states": "The feature word that the caller passes is true of the processor. For the word that the bytes of `cpu_feature_word` return, `x86:Entry.cpuWord_true` gives this; it needs `mc-cpu-valid` and `mc-caller` itself. `x86:Entry.feature_word_true` is only about the rule `wordOf` that makes the word. That the caller passes the word that was returned is not proved."
+  },
+  "rt-emit-ok": {
+   "by": "nobody",
+   "states": "`rtEmitOK`: selection keeps each function of the set `T`; the optimized body of each is in the fragment `rtCode` (words, objects, reference counts, allocation, join points, `cases`, calls of functions in `T` and of declared functions with exactly the types in the table `sig`); no function of the optimized module has a name of the table or one that begins with `lean_native_rt_`, and no two have the same name; and the module is emitted. `MeasureRuntimeCalls.lean` evaluates it on request; no build does."
+  },
+  "counts-ok": {
+   "by": "nobody",
+   "states": "`countsOK`: for each function in the table `W`, the amounts of its `rcInc` and the bounds of the functions that it calls add up to at most its number in `W`, on every path and for all objects together. The check conservatively rejects positive-cost cycles, and it refuses a call of a declared function without a bound in `grow`. `MeasureRuntimeCalls.lean` evaluates it on request; no build does."
+  },
+  "reads-ok": {
+   "by": "nobody",
+   "states": "`readsOK`: the functions in `W` read fields only of a variable that a `cases` or an allocation before shows to be a constructor object, and reuse no other. A function that reads a field of a parameter without a `cases` is refused. `MeasureRuntimeCalls.lean` evaluates it on request; no build does."
+  },
+  "rt-rel": {
+   "by": "nobody",
+   "states": "What the relation `Rel` between heap and memory must give: all pointers in the heap are below the next free address, no address has two cells, and two live cells never have the same 64-bit pointer. `Rel` is a parameter of the theorem. It is defined for the model of the witnesses only, not for the objects of the C runtime."
+  },
+  "rt-start": {
+   "by": "nobody",
+   "states": "The memory at entry represents the heap at entry, in the sense of `Rel`."
+  },
+  "rt-ext": {
+   "by": "runtime law",
+   "states": "Each declared function in the table `sig` does to the bytes what its LNIR0 meaning `ext` does to the heap, or it does not return and `Stops` says so. The law speaks only about calls after which every heap that `ext` allows is in `Safe`. Assumed for each such function. The answer is a function of the name, the arguments and the memory: a C function that depends on something else (clock, input, another thread) has no such oracle, unless that state is in the memory. False for a call that C leaves undefined and `ext` allows, and for a function that makes an object shared between threads if `Rel` has no such object. A function that releases an argument can run other code, as `rt-counts` says; it is then false if `ext` and `Rel` do not describe what that code does."
+  },
+  "rt-counts": {
+   "by": "runtime law",
+   "states": "`lean_native_rt_inc` and `lean_native_rt_dec` change the count, and free cells, as LNIR0 does, if the heap after is in `Safe`. Without `Safe` false: C does not change the count of a persistent object, and a count that reaches 2^31 changes its meaning. False too if the last release runs code that the heap does not describe: the finalizer of an external object, or the runtime's code that ends a task or a promise. No premise names this case. That `Rel` admits no heap in which it can happen is a part of the assumption, and nothing here proves it."
+  },
+  "rt-read": {
+   "by": "runtime law",
+   "states": "`lean_native_rt_ctor_get` and the getters of scalar fields return the field that LNIR0 reads, if the argument is a live **constructor object** (tag below 244) that has this field. For another kind of object it would be false: the first word of an array is its size (`param_read`)."
+  },
+  "rt-tag": {
+   "by": "runtime law",
+   "states": "`lean_native_rt_obj_tag` returns the tag of a live object, and the low 32 bits of the number in a scalar."
+  },
+  "rt-exclusive": {
+   "by": "runtime law",
+   "states": "`lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. For a cell with count 0 LNIR0 has no answer, so the law says nothing about it. False for an object that is shared between threads and has the count 1, where C returns 0, and for a persistent object to which the heap gives the count 1. So `Rel` must admit neither. This law does not ask for `Safe`."
+  },
+  "rt-box": {
+   "by": "runtime law",
+   "states": "`lean_native_rt_is_scalar`, `_box`, `_unbox`, `_box_uint32` and `_unbox_uint32` do what LNIR0 does: `_box` for numbers below 2^63, both `_unbox` for scalars only. For a target with 64-bit pointers; on another the last two are false."
+  },
+  "rt-ctor": {
+   "by": "runtime law",
+   "states": "The calls that make one constructor object (`lean_native_rt_alloc_ctor` or `_reuse_or_alloc_ctor`, then the setters of its fields), taken together, do what the LNIR0 allocation does: tag below 244, fewer than 256 object fields, fewer than 1024 bytes of scalar fields without padding, the heap after in `Safe`, and memory or a stop. The slot to reuse must be a scalar or a constructor object: for an array with one owner LNIR0 can keep the address, and C frees the array and allocates (`array_reuse`). A reuse releases the fields of the slot, so `Rel` must exclude the same objects as for `rt-counts`. The setters release nothing."
+  },
+  "args-rel": {
+   "by": "nobody",
+   "states": "The caller passes each argument as the LLVM value of its type: a normalized word, or the pointer that the address map gives to the object. Each address among the arguments is below the next free one."
+  },
+  "rt-keeps": {
+   "by": "nobody",
+   "states": "`Keeps`: the run of the **optimized** function has an invariant whose heaps are all in `Safe`, the set where the counts of LNIR0 and of C should say the same. Where a declared function has several results, the invariant may choose among them. `keeps_of_countsOK` proves it for `CountsAgree` from the premises of `pipeline_emit_llvm_rt_counts`; in `pipeline_emit_llvm_rt_from` it is a premise."
+  },
+  "rt-reads": {
+   "by": "nobody",
+   "states": "`ReadsCtors`: the run of the **optimized** function has an invariant under which it reads fields of constructor objects only, and reuses no other object. `reads_of_readsOK` proves it from the check `readsOK` and the law `rt-tags`; in `pipeline_emit_llvm_rt_from` it is a premise."
+  },
+  "counts-room": {
+   "by": "nobody",
+   "states": "The heap at entry has room for the counts. `P` is a set of addresses below the next free one that contains each persistent object, and no argument and no object outside `P` points into it. `w + 1` is below 2^31, and so is every count outside `P` plus the bound `w`; every count is below 2^31, and that of a persistent object is at least 2. So nothing is said about a function that is given a persistent object, as a string literal is."
+  },
+  "rt-raises": {
+   "by": "runtime law",
+   "states": "`ExtRaises`: a declared function with the bound `w` in `grow`, called with arguments outside `P` in a heap where nothing outside `P` points into `P`: for each postcondition that `ext` admits, it also admits a stronger one under which the next free address does not go down; the cells in `P` are the same before and after (none is deleted, changed or added); each other cell has a count of at most `w + 1`, or at most `w` more than before; and neither the result nor another cell points into `P`. It says nothing about the other cells that are gone. Assumed. `ext` may admit other results as well. False for each `w` for a function that can return a persistent object: `get_stdout` and `get_stderr`, because the default streams are persistent, and the constants. No bound holds for all arguments of a function that copies a shared array, or fills one with an object."
+  },
+  "rt-tags": {
+   "by": "runtime law",
+   "states": "`ExtTags`: for a call of a declared function in a heap whose live objects are all below the next free address, and for each postcondition that `ext` admits, `ext` also admits a stronger one under which the next free address does not go down, each live object is below it, and each live object at an address that was given out before is a constructor object or has the tag that it had before. `ext` may admit other results as well. A new object has a new address in LNIR0, so memory that C uses again does not break this. Assumed."
   }
  },
  "theorems": {
@@ -9310,6 +9414,512 @@
    "premises": [],
    "gives": "(LeanNative.Transform.Decision.optimizeWith record m).fst = LeanNative.Transform.optimizeModuleCore m",
    "statement": "b1390c47ad08d5e51a09498c20c4607bfe89619bcb2c9d89ffff5b12499b497f"
+  },
+  "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from": {
+   "file": "LeanNative/Proofs/Continuity/RtEmit.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "rename",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-rename-from"
+    },
+    {
+     "name": "dead",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-dead-from"
+    },
+    {
+     "name": "calls",
+     "type": "LeanNative.Proofs.Passes.PipelineUp.callsLawful A raw",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "calls-in"
+    },
+    {
+     "name": "norm",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-norm"
+    },
+    {
+     "name": "setter",
+     "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "setter"
+    },
+    {
+     "name": "nat",
+     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "nat-shim"
+    },
+    {
+     "name": "range",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "range-shim"
+    },
+    {
+     "name": "objects",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt raw.externSigs ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "obj-ext"
+    },
+    {
+     "name": "hOK",
+     "type": "LeanNative.Proofs.Continuity.rtEmitOK filePath raw fb T sig arch = true",
+     "in": "",
+     "law": "rt-emit-ok"
+    },
+    {
+     "name": "wf",
+     "type": "∀ (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (h : LeanNative.Semantics.Heap) (m : LeanNative.Backend.TargetIR.ByteMem), Rel φ h m → LeanNative.Proofs.Lowering.ObjRel.PtrsBelow h ∧ LeanNative.Proofs.Passes.HeapRename.KeysNodup h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-rel"
+    },
+    {
+     "name": "inj",
+     "type": "∀ (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (h : LeanNative.Semantics.Heap) (m : LeanNative.Backend.TargetIR.ByteMem), Rel φ h m → LeanNative.Proofs.Lowering.RtSim.LiveInj φ h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-rel"
+    },
+    {
+     "name": "ext",
+     "type": "∀ (f : String) (ltys : List LeanNative.Backend.LLVMAst.LLVMType) (rty : LeanNative.IR.LNIRType), LeanNative.Proofs.Continuity.rtTable sig f = some (ltys, rty) → LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel f ltys rty fun vs h Q => ext✝ f vs h Q ∧ ∀ (v : LeanNative.Semantics.Val) (h' : LeanNative.Semantics.Heap), Q v h' → Safe h'",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-ext"
+    },
+    {
+     "name": "inc",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_inc\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] LeanNative.IR.LNIRType.unit fun vs h Q => ∃ v h', vs = [v] ∧ LeanNative.Semantics.heapRcInc h v 1 = some h' ∧ Safe h' ∧ Q LeanNative.Semantics.Val.unit h'",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-counts"
+    },
+    {
+     "name": "dec",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_dec\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] LeanNative.IR.LNIRType.unit fun vs h Q => ∃ v h', vs = [v] ∧ LeanNative.Semantics.heapRcDec h v 1 = some h' ∧ Safe h' ∧ Q LeanNative.Semantics.Val.unit h'",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-counts"
+    },
+    {
+     "name": "get",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_ctor_get\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0, LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32] LeanNative.IR.LNIRType.obj fun vs h Q => ∃ o i v, vs = [o, LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i32 i] ∧ LeanNative.Proofs.Lowering.RtSim.CtorObj h o ∧ LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.projObj i.toNat) [o] h = some v ∧ Q v h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-read"
+    },
+    {
+     "name": "getScalar",
+     "type": "∀ (s : LeanNative.IR.ScalarTy) (sym : String) (w : LeanNative.Backend.TargetIR.IntWidth), LeanNative.Backend.LLVMLower.ctorGetScalarShim? s = some (sym, w) → LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel sym [LeanNative.Backend.LLVMAst.LLVMType.ptr 0, LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32] (LeanNative.IR.LNIRType.scalar s) fun vs h Q => ∃ o i v, vs = [o, LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i32 i] ∧ LeanNative.Proofs.Lowering.RtSim.CtorObj h o ∧ LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.projScalar i.toNat s) [o] h = some v ∧ Q v h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-read"
+    },
+    {
+     "name": "tag",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_obj_tag\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i32) fun vs h Q => ∃ v, LeanNative.Semantics.evalPrimOp LeanNative.IR.LNIR0.PrimOp.ctorTag vs h = some v ∧ Q v h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-tag"
+    },
+    {
+     "name": "exclusive",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_is_exclusive_obj\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i8) fun vs h Q => ∃ v b, vs = [v] ∧ LeanNative.Semantics.evalPrimOp LeanNative.IR.LNIR0.PrimOp.isShared [v] h = some (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i8 b) ∧ Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i8 (b ^^^ 1#64)) h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-exclusive"
+    },
+    {
+     "name": "isScalar",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_is_scalar\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i8) fun vs h Q => (∃ n, vs = [LeanNative.Semantics.Val.imm n] ∧ Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i8 1#64) h) ∨ ∃ a, vs = [LeanNative.Semantics.Val.ptr a] ∧ h.isLive a = true ∧ Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i8 0#64) h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-box"
+    },
+    {
+     "name": "box",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_box\" [LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i64] LeanNative.IR.LNIRType.obj fun vs h Q => ∃ b, vs = [LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 b] ∧ b.toNat < 2 ^ 63 ∧ Q (LeanNative.Semantics.Val.imm b.toNat) h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-box"
+    },
+    {
+     "name": "unbox",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_unbox\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i64) fun vs h Q => ∃ n, vs = [LeanNative.Semantics.Val.imm n] ∧ Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 (BitVec.ofNat 64 n)) h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-box"
+    },
+    {
+     "name": "box32",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_box_uint32\" [LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32] LeanNative.IR.LNIRType.obj fun vs h Q => ∃ v, LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.box LeanNative.IR.ScalarTy.i32) vs h = some v ∧ Q v h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-box"
+    },
+    {
+     "name": "unbox32",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_unbox_uint32\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i32) fun vs h Q => ∃ v, LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.unbox LeanNative.IR.ScalarTy.i32) vs h = some v ∧ Q v h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-box"
+    },
+    {
+     "name": "ctor",
+     "type": "∀ (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (h : LeanNative.Semantics.Heap) (m : LeanNative.Backend.TargetIR.ByteMem) (slot? : Option (LeanNative.Semantics.Val × LeanNative.Backend.LLVMAst.LLVMVal)) (tag : Nat) (objs : List LeanNative.Semantics.Val) (lvs : List LeanNative.Backend.LLVMAst.LLVMVal) (scs : List (LeanNative.IR.ScalarTy × BitVec 64)) (v : LeanNative.Semantics.Val) (h' : LeanNative.Semantics.Heap), Rel φ h m → tag < 244 → objs.length < 256 → LeanNative.Proofs.Lowering.ObjRel.scBytes scs < 1024 → (∀ (x : LeanNative.IR.ScalarTy × BitVec 64), x ∈ scs → (LeanNative.Backend.LLVMLower.ctorSetScalarShim? x.fst).isSome = true) → LeanNative.Proofs.Lowering.ObjRel.scAligned (objs.length * 8) (List.map (fun x => x.fst) scs) = true → LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => LeanNative.IR.LNIRType.obj) objs) objs lvs → LeanNative.Proofs.Lowering.RtSim.ValsBelow h.nextAddr objs → (∀ (s : LeanNative.Semantics.Val × LeanNative.Backend.LLVMAst.LLVMVal), s ∈ slot? → LeanNative.Proofs.Lowering.ObjRel.ValRel φ s.fst s.snd ∧ LeanNative.Proofs.Lowering.RtSim.ValsBelow h.nextAddr [s.fst] ∧ LeanNative.Proofs.Lowering.RtSim.CtorObj h s.fst) → LeanNative.Proofs.Lowering.RtSim.ctorSem h (Option.map (fun x => x.fst) slot?) tag objs scs = some (v, h') → Safe h' → LeanNative.Proofs.Lowering.RtSim.Answers oracle Stops (LeanNative.Proofs.Lowering.RtSim.ctorFirst (Option.map (fun x => x.snd) slot?) tag objs.length (LeanNative.Proofs.Lowering.ObjRel.scBytes scs)).fst (LeanNative.Proofs.Lowering.RtSim.ctorFirst (Option.map (fun x => x.snd) slot?) tag objs.length (LeanNative.Proofs.Lowering.ObjRel.scBytes scs)).snd m fun er => ∃ p, er.dst = some (LeanNative.Backend.LLVMAst.LLVMVal.ptr p) ∧ LeanNative.Proofs.Lowering.RtSim.CallsThen oracle Stops (LeanNative.Proofs.Lowering.RtSim.ctorWrites p lvs scs) er.mem fun m' => ∃ φ', LeanNative.Proofs.Lowering.RtSim.After Rel φ h φ' h' m' ∧ (∀ (a : LeanNative.IR.Addr), v = LeanNative.Semantics.Val.ptr a → a < h'.nextAddr) ∧ LeanNative.Proofs.Lowering.ObjRel.ValRel φ' v (LeanNative.Backend.LLVMAst.LLVMVal.ptr p)",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-ctor"
+    },
+    {
+     "name": "a",
+     "type": "List.find? (fun x => x.name == fn) raw.decls = some d",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "fn ∈ T",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h",
+     "in": "",
+     "law": "adm-start-from"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q",
+     "in": "",
+     "law": "obs-up"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.bindParamList d.params vals [] = some env",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args",
+     "in": "",
+     "law": "args-rel"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ValsBelow h.nextAddr vals",
+     "in": "",
+     "law": "args-rel"
+    },
+    {
+     "name": "a",
+     "type": "Rel φ h mem",
+     "in": "",
+     "law": "rt-start"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext raw) env [] h d.body Q",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.RtSim.Keeps Safe (LeanNative.Proofs.Passes.ModRefines.progOf ext (LeanNative.Transform.optimizeModule raw).fst) env h d'.body",
+     "in": "",
+     "law": "rt-keeps"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ReadsCtors (LeanNative.Proofs.Passes.ModRefines.progOf ext (LeanNative.Transform.optimizeModule raw).fst) env h d'.body",
+     "in": "",
+     "law": "rt-reads"
+    }
+   ],
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit.globals = [] ∧ ∀ (fn : String) (d : LeanNative.IR.LNIR0.Decl), List.find? (fun x => x.name == fn) raw.decls = some d → fn ∈ T → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args → LeanNative.Proofs.Lowering.RtSim.ValsBelow h.nextAddr vals → Rel φ h mem → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext raw) env [] h d.body Q → LeanNative.Proofs.Lowering.RtSim.Keeps Safe (LeanNative.Proofs.Passes.ModRefines.progOf ext (LeanNative.Transform.optimizeModule raw).fst) env h d'.body → LeanNative.Proofs.Lowering.RtSim.ReadsCtors (LeanNative.Proofs.Passes.ModRefines.progOf ext (LeanNative.Transform.optimizeModule raw).fst) env h d'.body → LeanNative.Proofs.Continuity.RunsTo llEmit oracle Stops fnEmit args mem globals (LeanNative.Proofs.Lowering.RtSim.Good Rel d'.retTy φ h Q)",
+   "statement": "62c3f557bc1746f80c6454bfa85b219e513d00f8cf51466d959cc43ba688db77"
+  },
+  "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts": {
+   "file": "LeanNative/Proofs/Continuity/RtCount.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "rename",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-rename-from"
+    },
+    {
+     "name": "dead",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-dead-from"
+    },
+    {
+     "name": "calls",
+     "type": "LeanNative.Proofs.Passes.PipelineUp.callsLawful A raw",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "calls-in"
+    },
+    {
+     "name": "norm",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-norm"
+    },
+    {
+     "name": "setter",
+     "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "setter"
+    },
+    {
+     "name": "nat",
+     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "nat-shim"
+    },
+    {
+     "name": "range",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "range-shim"
+    },
+    {
+     "name": "objects",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt raw.externSigs ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "obj-ext"
+    },
+    {
+     "name": "hOK",
+     "type": "LeanNative.Proofs.Continuity.rtEmitOK filePath raw fb T sig arch = true",
+     "in": "",
+     "law": "rt-emit-ok"
+    },
+    {
+     "name": "hc",
+     "type": "LeanNative.Proofs.Continuity.countsOK (LeanNative.Transform.optimizeModuleCore raw) grow W = true",
+     "in": "",
+     "law": "counts-ok"
+    },
+    {
+     "name": "hf",
+     "type": "LeanNative.Proofs.Continuity.readsOK (LeanNative.Transform.optimizeModuleCore raw) grow W = true",
+     "in": "",
+     "law": "reads-ok"
+    },
+    {
+     "name": "wf",
+     "type": "∀ (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (h : LeanNative.Semantics.Heap) (m : LeanNative.Backend.TargetIR.ByteMem), Rel φ h m → LeanNative.Proofs.Lowering.ObjRel.PtrsBelow h ∧ LeanNative.Proofs.Passes.HeapRename.KeysNodup h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-rel"
+    },
+    {
+     "name": "inj",
+     "type": "∀ (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (h : LeanNative.Semantics.Heap) (m : LeanNative.Backend.TargetIR.ByteMem), Rel φ h m → LeanNative.Proofs.Lowering.RtSim.LiveInj φ h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-rel"
+    },
+    {
+     "name": "ext",
+     "type": "∀ (f : String) (ltys : List LeanNative.Backend.LLVMAst.LLVMType) (rty : LeanNative.IR.LNIRType), LeanNative.Proofs.Continuity.rtTable sig f = some (ltys, rty) → LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel f ltys rty fun vs h Q => ext✝ f vs h Q ∧ ∀ (v : LeanNative.Semantics.Val) (h' : LeanNative.Semantics.Heap), Q v h' → LeanNative.Proofs.Continuity.CountsAgree Pers h'",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-ext"
+    },
+    {
+     "name": "inc",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_inc\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] LeanNative.IR.LNIRType.unit fun vs h Q => ∃ v h', vs = [v] ∧ LeanNative.Semantics.heapRcInc h v 1 = some h' ∧ LeanNative.Proofs.Continuity.CountsAgree Pers h' ∧ Q LeanNative.Semantics.Val.unit h'",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-counts"
+    },
+    {
+     "name": "dec",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_dec\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] LeanNative.IR.LNIRType.unit fun vs h Q => ∃ v h', vs = [v] ∧ LeanNative.Semantics.heapRcDec h v 1 = some h' ∧ LeanNative.Proofs.Continuity.CountsAgree Pers h' ∧ Q LeanNative.Semantics.Val.unit h'",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-counts"
+    },
+    {
+     "name": "get",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_ctor_get\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0, LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32] LeanNative.IR.LNIRType.obj fun vs h Q => ∃ o i v, vs = [o, LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i32 i] ∧ LeanNative.Proofs.Lowering.RtSim.CtorObj h o ∧ LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.projObj i.toNat) [o] h = some v ∧ Q v h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-read"
+    },
+    {
+     "name": "getScalar",
+     "type": "∀ (s : LeanNative.IR.ScalarTy) (sym : String) (w : LeanNative.Backend.TargetIR.IntWidth), LeanNative.Backend.LLVMLower.ctorGetScalarShim? s = some (sym, w) → LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel sym [LeanNative.Backend.LLVMAst.LLVMType.ptr 0, LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32] (LeanNative.IR.LNIRType.scalar s) fun vs h Q => ∃ o i v, vs = [o, LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i32 i] ∧ LeanNative.Proofs.Lowering.RtSim.CtorObj h o ∧ LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.projScalar i.toNat s) [o] h = some v ∧ Q v h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-read"
+    },
+    {
+     "name": "tag",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_obj_tag\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i32) fun vs h Q => ∃ v, LeanNative.Semantics.evalPrimOp LeanNative.IR.LNIR0.PrimOp.ctorTag vs h = some v ∧ Q v h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-tag"
+    },
+    {
+     "name": "exclusive",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_is_exclusive_obj\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i8) fun vs h Q => ∃ v b, vs = [v] ∧ LeanNative.Semantics.evalPrimOp LeanNative.IR.LNIR0.PrimOp.isShared [v] h = some (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i8 b) ∧ Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i8 (b ^^^ 1#64)) h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-exclusive"
+    },
+    {
+     "name": "isScalar",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_is_scalar\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i8) fun vs h Q => (∃ n, vs = [LeanNative.Semantics.Val.imm n] ∧ Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i8 1#64) h) ∨ ∃ a, vs = [LeanNative.Semantics.Val.ptr a] ∧ h.isLive a = true ∧ Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i8 0#64) h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-box"
+    },
+    {
+     "name": "box",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_box\" [LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i64] LeanNative.IR.LNIRType.obj fun vs h Q => ∃ b, vs = [LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 b] ∧ b.toNat < 2 ^ 63 ∧ Q (LeanNative.Semantics.Val.imm b.toNat) h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-box"
+    },
+    {
+     "name": "unbox",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_unbox\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i64) fun vs h Q => ∃ n, vs = [LeanNative.Semantics.Val.imm n] ∧ Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 (BitVec.ofNat 64 n)) h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-box"
+    },
+    {
+     "name": "box32",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_box_uint32\" [LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32] LeanNative.IR.LNIRType.obj fun vs h Q => ∃ v, LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.box LeanNative.IR.ScalarTy.i32) vs h = some v ∧ Q v h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-box"
+    },
+    {
+     "name": "unbox32",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel \"lean_native_rt_unbox_uint32\" [LeanNative.Backend.LLVMAst.LLVMType.ptr 0] (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i32) fun vs h Q => ∃ v, LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.unbox LeanNative.IR.ScalarTy.i32) vs h = some v ∧ Q v h",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-box"
+    },
+    {
+     "name": "ctor",
+     "type": "∀ (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (h : LeanNative.Semantics.Heap) (m : LeanNative.Backend.TargetIR.ByteMem) (slot? : Option (LeanNative.Semantics.Val × LeanNative.Backend.LLVMAst.LLVMVal)) (tag : Nat) (objs : List LeanNative.Semantics.Val) (lvs : List LeanNative.Backend.LLVMAst.LLVMVal) (scs : List (LeanNative.IR.ScalarTy × BitVec 64)) (v : LeanNative.Semantics.Val) (h' : LeanNative.Semantics.Heap), Rel φ h m → tag < 244 → objs.length < 256 → LeanNative.Proofs.Lowering.ObjRel.scBytes scs < 1024 → (∀ (x : LeanNative.IR.ScalarTy × BitVec 64), x ∈ scs → (LeanNative.Backend.LLVMLower.ctorSetScalarShim? x.fst).isSome = true) → LeanNative.Proofs.Lowering.ObjRel.scAligned (objs.length * 8) (List.map (fun x => x.fst) scs) = true → LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => LeanNative.IR.LNIRType.obj) objs) objs lvs → LeanNative.Proofs.Lowering.RtSim.ValsBelow h.nextAddr objs → (∀ (s : LeanNative.Semantics.Val × LeanNative.Backend.LLVMAst.LLVMVal), s ∈ slot? → LeanNative.Proofs.Lowering.ObjRel.ValRel φ s.fst s.snd ∧ LeanNative.Proofs.Lowering.RtSim.ValsBelow h.nextAddr [s.fst] ∧ LeanNative.Proofs.Lowering.RtSim.CtorObj h s.fst) → LeanNative.Proofs.Lowering.RtSim.ctorSem h (Option.map (fun x => x.fst) slot?) tag objs scs = some (v, h') → LeanNative.Proofs.Continuity.CountsAgree Pers h' → LeanNative.Proofs.Lowering.RtSim.Answers oracle Stops (LeanNative.Proofs.Lowering.RtSim.ctorFirst (Option.map (fun x => x.snd) slot?) tag objs.length (LeanNative.Proofs.Lowering.ObjRel.scBytes scs)).fst (LeanNative.Proofs.Lowering.RtSim.ctorFirst (Option.map (fun x => x.snd) slot?) tag objs.length (LeanNative.Proofs.Lowering.ObjRel.scBytes scs)).snd m fun er => ∃ p, er.dst = some (LeanNative.Backend.LLVMAst.LLVMVal.ptr p) ∧ LeanNative.Proofs.Lowering.RtSim.CallsThen oracle Stops (LeanNative.Proofs.Lowering.RtSim.ctorWrites p lvs scs) er.mem fun m' => ∃ φ', LeanNative.Proofs.Lowering.RtSim.After Rel φ h φ' h' m' ∧ (∀ (a : LeanNative.IR.Addr), v = LeanNative.Semantics.Val.ptr a → a < h'.nextAddr) ∧ LeanNative.Proofs.Lowering.ObjRel.ValRel φ' v (LeanNative.Backend.LLVMAst.LLVMVal.ptr p)",
+     "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
+     "law": "rt-ctor"
+    },
+    {
+     "name": "a",
+     "type": "List.find? (fun x => x.name == fn) raw.decls = some d",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "fn ∈ T",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "List.lookup fn W = some w",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h",
+     "in": "",
+     "law": "adm-start-from"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q",
+     "in": "",
+     "law": "obs-up"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.bindParamList d.params vals [] = some env",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args",
+     "in": "",
+     "law": "args-rel"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ValsBelow h.nextAddr vals",
+     "in": "",
+     "law": "args-rel"
+    },
+    {
+     "name": "a",
+     "type": "Rel φ h mem",
+     "in": "",
+     "law": "rt-start"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext raw) env [] h d.body Q",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "∀ (a : LeanNative.IR.Addr), Pers a → P a",
+     "in": "",
+     "law": "counts-room"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ExtRaises (fun x => List.lookup x grow) P ext",
+     "in": "",
+     "law": "rt-raises"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.RtSim.ExtTags (fun f => (List.lookup f grow).isSome) ext",
+     "in": "",
+     "law": "rt-tags"
+    },
+    {
+     "name": "a",
+     "type": "∀ (v : LeanNative.Semantics.Val), v ∈ vals → LeanNative.Proofs.Lowering.RtSim.Outside P v",
+     "in": "",
+     "law": "counts-room"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Continuity.CountsAgree Pers h",
+     "in": "",
+     "law": "counts-room"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.RtSim.Room P h w h",
+     "in": "",
+     "law": "counts-room"
+    }
+   ],
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit.globals = [] ∧ ∀ (fn : String) (d : LeanNative.IR.LNIR0.Decl) (w : Nat), List.find? (fun x => x.name == fn) raw.decls = some d → fn ∈ T → List.lookup fn W = some w → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (P : LeanNative.IR.Addr → Prop) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args → LeanNative.Proofs.Lowering.RtSim.ValsBelow h.nextAddr vals → Rel φ h mem → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext raw) env [] h d.body Q → (∀ (a : LeanNative.IR.Addr), Pers a → P a) → LeanNative.Proofs.Lowering.RtSim.ExtRaises (fun x => List.lookup x grow) P ext → LeanNative.Proofs.Lowering.RtSim.ExtTags (fun f => (List.lookup f grow).isSome) ext → (∀ (v : LeanNative.Semantics.Val), v ∈ vals → LeanNative.Proofs.Lowering.RtSim.Outside P v) → LeanNative.Proofs.Continuity.CountsAgree Pers h → LeanNative.Proofs.Lowering.RtSim.Room P h w h → LeanNative.Proofs.Continuity.RunsTo llEmit oracle Stops fnEmit args mem globals (LeanNative.Proofs.Lowering.RtSim.Good Rel d'.retTy φ h Q)",
+   "statement": "8bee429528b19f222797a9e5d7f9036d18753826a7dd6283131b03945e3ca5ed"
+  },
+  "LeanNative.Proofs.Continuity.RtWitness.say_emitted": {
+   "file": "LeanNative/Proofs/Continuity/RtWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "∃ llText llEmit fnEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected \"say\" LeanNative.Proofs.Continuity.RtWitness.sayModule []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"say\") llEmit.fns = some fnEmit ∧ ∀ (xs ys : List (BitVec 8)) (c : BitVec 8), LeanNative.Proofs.Continuity.RunsTo llEmit LeanNative.Proofs.Continuity.RtWitness.oracle (fun x x_1 x_2 => False) fnEmit (LeanNative.Proofs.Continuity.RtWitness.llArgs c) (LeanNative.Proofs.Continuity.RtWitness.mem xs ys) [] (LeanNative.Proofs.Lowering.RtSim.Good (LeanNative.Proofs.Continuity.RtModel.Holds 2) LeanNative.IR.LNIRType.obj LeanNative.Proofs.Continuity.RtModel.at8 (LeanNative.Proofs.Continuity.RtWitness.heap xs ys) fun v h => LeanNative.Semantics.denote h v = some (LeanNative.Proofs.Continuity.RtWitness.result xs ys c))",
+   "statement": "baf5aa318d36b933a4c3dd486c83fd94e0ec2fca56199f8843bc6b486378fa8d"
+  },
+  "LeanNative.Proofs.Continuity.RtWitness.pair_emitted": {
+   "file": "LeanNative/Proofs/Continuity/RtCountWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "∃ llText llEmit fnEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected \"say\" LeanNative.Proofs.Continuity.RtWitness.pairModule []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"say\") llEmit.fns = some fnEmit ∧ ∀ (xs ys : List (BitVec 8)) (c : BitVec 8), LeanNative.Proofs.Continuity.RunsTo llEmit LeanNative.Proofs.Continuity.RtWitness.oracle (LeanNative.Proofs.Continuity.RtModel.Full (LeanNative.Proofs.Continuity.rtTable LeanNative.Proofs.Continuity.RtWitness.table) LeanNative.Proofs.Continuity.RtWitness.meaning) fnEmit (LeanNative.Proofs.Continuity.RtWitness.llArgs c) (LeanNative.Proofs.Continuity.RtWitness.mem xs ys) [] (LeanNative.Proofs.Lowering.RtSim.Good (LeanNative.Proofs.Continuity.RtModel.Holds 2) LeanNative.IR.LNIRType.obj LeanNative.Proofs.Continuity.RtModel.at8 (LeanNative.Proofs.Continuity.RtWitness.heap xs ys) fun v h => LeanNative.Semantics.denote h v = some (LeanNative.Proofs.Continuity.RtWitness.pairResult xs ys))",
+   "statement": "7faccde8729a6fc11e020dd3fc3103c21e4e1b97da67bc857bb981565b20a1ce"
+  },
+  "LeanNative.Proofs.Lowering.RtSim.param_read": {
+   "file": "LeanNative/Proofs/Lowering/RtReads.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "(LeanNative.Semantics.OmniEval prog [(0, LeanNative.Semantics.Val.ptr 0)] [] LeanNative.Proofs.Lowering.RtSim.oneArray LeanNative.Proofs.Lowering.RtSim.firstField fun v h => v = LeanNative.Semantics.Val.imm 7 ∧ h = LeanNative.Proofs.Lowering.RtSim.oneArray) ∧ ¬LeanNative.Proofs.Lowering.RtSim.ReadsCtors prog [(0, LeanNative.Semantics.Val.ptr 0)] LeanNative.Proofs.Lowering.RtSim.oneArray LeanNative.Proofs.Lowering.RtSim.firstField",
+   "statement": "66d84f95c394eedf225ada3a915f0faa75be58f1c2d3bc49b36dfa7f7f868765"
+  },
+  "LeanNative.Proofs.Lowering.RtSim.array_reuse": {
+   "file": "LeanNative/Proofs/Lowering/RtReads.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "Option.map (fun x => x.fst) (LeanNative.Semantics.heapReuse LeanNative.Proofs.Lowering.RtSim.oneArray (LeanNative.Semantics.Val.ptr 0) 0 [LeanNative.Semantics.Val.imm 7] []) = some (LeanNative.Semantics.Val.ptr 0) ∧ LeanNative.Proofs.Lowering.RtSim.readsKnown (fun x => false) [] (LeanNative.IR.LNIR0.Code.reuse 1 0 0 [] [] (LeanNative.IR.LNIR0.Code.ret 1)) = false",
+   "statement": "81f2a5d4a54e3c7d9f30457d1d21f65444fd7f3f1ec5fcf1b3cb83d8103d4902"
   }
  },
  "result_shapes": {
@@ -9482,6 +10092,46 @@
    "says": "State after the call: the result in the low bits of a register, memory unchanged.",
    "package": "arm64-plans",
    "is": "∀ {β : Type} {m : Nat} [inst : Entry.Word β m] {r : β} {s : Feas.St} {ret : BitVec 64} {u : Feas.St}, u.status Unit Unit = AsmCore.ExecStatus.Running → u.pc Unit Unit = ret → (u.regs Unit Unit).regs 1#5 = 1 → BitVec.setWidth m ((u.regs Unit Unit).regs 0#5) = Entry.Word.bits r → (∀ (a : BitVec 64), (u.mem Unit Unit).perm a = (s.mem Unit Unit).perm a ∧ (u.mem Unit Unit).cells Unit a = (s.mem Unit Unit).cells Unit a) → u.sp Unit Unit = s.sp Unit Unit → (∀ (r : BitVec 5), 18 ≤ r.toNat → r.toNat ≤ 29 → (u.regs Unit Unit).regs r = (s.regs Unit Unit).regs r) → (∀ (r : BitVec 5), 8 ≤ r.toNat → r.toNat ≤ 15 → BitVec.setWidth 64 ((u.vregs Unit Unit).regs r) = BitVec.setWidth 64 ((s.vregs Unit Unit).regs r)) → Entry.WordAnswer r s ret u"
+  },
+  "LeanNative.Proofs.Continuity.RunsTo": {
+   "says": "The emitted function runs from the given memory. For all large fuels it ends with a result that the last argument accepts, or it stops at a call from which the C function does not return. The calls for which it asks the oracle are recorded in order (`Makes`).",
+   "package": "main",
+   "is": "fun ll oracle Stops fn args mem globals G => ∃ entry rest σ, fn.blocks = entry :: rest ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } fn.params args = some σ ∧ LeanNative.Proofs.Lowering.RtSim.Ends ll oracle Stops fn σ entry G"
+  },
+  "LeanNative.Proofs.Lowering.RtSim.Ends": {
+   "says": "A block of the function runs to a result that is accepted, or stops as above. `runBlock` pairs the result of the evaluator with the calls for which it asks the oracle (`blockTrace`).",
+   "package": "main",
+   "is": "fun mod_ oracle Stops fn σ b G => LeanNative.Proofs.Lowering.RtSim.Runs oracle Stops (LeanNative.Proofs.Lowering.RtSim.runBlock mod_ fn σ b) LeanNative.Proofs.Lowering.RtSim.stopped G"
+  },
+  "LeanNative.Proofs.Lowering.RtSim.Runs": {
+   "says": "All calls have an answer and the result is accepted, or the run stops at its first call without an answer, and `Stops` holds of that call.",
+   "package": "main",
+   "is": "fun {α} oracle Stops run stop G => ∃ T, (∃ out, LeanNative.Proofs.Lowering.RtSim.Makes oracle run stop T out ∧ LeanNative.Proofs.Lowering.RtSim.Answered oracle T ∧ G out) ∨ LeanNative.Proofs.Lowering.RtSim.Makes oracle run stop T stop ∧ LeanNative.Proofs.Lowering.RtSim.StopsIn oracle Stops T"
+  },
+  "LeanNative.Proofs.Lowering.RtSim.Makes": {
+   "says": "For all large fuels the run has this result and asks the oracle for exactly these calls, in this order, for every oracle that answers them in the same way. At the first of them without an answer it stops.",
+   "package": "main",
+   "is": "fun {α} oracle run stop T out => ∃ K, ∀ (o : LeanNative.Proofs.Lowering.ObjRel.Oracle) (N k : Nat), K ≤ N → K ≤ k → (LeanNative.Proofs.Lowering.RtSim.Agree oracle o T → run o N k = (T, out)) ∧ ∀ (T1 : List LeanNative.Proofs.Lowering.RtSim.CallAt) (c : LeanNative.Proofs.Lowering.RtSim.CallAt) (T2 : List LeanNative.Proofs.Lowering.RtSim.CallAt), T = T1 ++ c :: T2 → LeanNative.Proofs.Lowering.RtSim.Agree oracle o T1 → LeanNative.Proofs.Lowering.RtSim.ask o c = none → run o N k = (T1 ++ [c], stop)"
+  },
+  "LeanNative.Proofs.Lowering.RtSim.Answered": {
+   "says": "The oracle has an answer to each of the calls.",
+   "package": "main",
+   "is": "fun oracle T => ∀ (c : LeanNative.Proofs.Lowering.RtSim.CallAt), c ∈ T → (LeanNative.Proofs.Lowering.RtSim.ask oracle c).isSome = true"
+  },
+  "LeanNative.Proofs.Lowering.RtSim.StopsIn": {
+   "says": "The last call is the first one without an answer, and `Stops` holds of it.",
+   "package": "main",
+   "is": "fun oracle Stops T => ∃ T0 c, T = T0 ++ [c] ∧ LeanNative.Proofs.Lowering.RtSim.Answered oracle T0 ∧ LeanNative.Proofs.Lowering.RtSim.ask oracle c = none ∧ Stops c.fst c.snd.fst c.snd.snd"
+  },
+  "LeanNative.Proofs.Lowering.RtSim.Good": {
+   "says": "The function returns a value that the LNIR0 result allows, and the memory after it represents the heap of that result.",
+   "package": "main",
+   "is": "fun Rel ret φ h Q out => ∃ lv m v h' φ', out = LeanNative.Backend.LLVMAst.CalleeRes.returned (some lv) m ∧ Q v h' ∧ LeanNative.Proofs.Lowering.RtSim.After Rel φ h φ' h' m ∧ LeanNative.Proofs.Lowering.ObjRel.VRel φ' ret v lv ∧ ∀ (a : LeanNative.IR.Addr), v = LeanNative.Semantics.Val.ptr a → a < h'.nextAddr"
+  },
+  "LeanNative.Proofs.Lowering.RtSim.After": {
+   "says": "The memory after represents the heap after, and each address that was given out before keeps its pointer.",
+   "package": "main",
+   "is": "∀ {Rel : LeanNative.Proofs.Lowering.RtSim.MemRel} {φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap} {h : LeanNative.Semantics.Heap} {φ' : LeanNative.Proofs.Lowering.ObjRel.AddrMap} {h' : LeanNative.Semantics.Heap} {m' : LeanNative.Backend.TargetIR.ByteMem}, Rel φ' h' m' → h.nextAddr ≤ h'.nextAddr → (∀ (b : LeanNative.IR.Addr), b < h.nextAddr → φ' b = φ b) → LeanNative.Proofs.Lowering.RtSim.After Rel φ h φ' h' m'"
   }
  },
  "report_contracts": {
@@ -9630,7 +10280,7 @@
    "statement": "The program is in the part of the language for which the theorems hold. All these conditions are computable (`Bool`). `Measure.lean` computes most of them; `build-exe` does not.",
    "where": "`ingest`, `opt`, `cone`, `lower`, `heap`, `attrs`.",
    "if_false": "Nothing goes wrong by itself. The theorem does not apply, and the user is not told.",
-   "today": "Evaluated in the kernel for `SipRound` and `inc64`. For other programs `Measure.lean` evaluates them, by compiled code and on request. Result for 24 programs: see the measure below.",
+   "today": "Evaluated in the kernel for `SipRound` and `inc64`. For other programs `Measure.lean` evaluates them, by compiled code and on request. `MeasureRuntimeCalls.lean` does it for `rtEmitOK`, `countsOK` and `readsOK`. Result for 24 programs: see the measure below.",
    "close": "Two steps. Admit a world parameter in the theorem of `ingest`: 1126 of the 6174 native steps are in functions that have one; each of them also fails another condition. Whether that failure comes from the world parameter too was not looked at. Report the measure in `build-exe`; for this the definitions must move out of `Proofs/`.",
    "effort": "M for the theorem, M for `build-exe`",
    "laws": [
@@ -9650,7 +10300,10 @@
     "wide-sigs",
     "well-formed",
     "par-names",
-    "callee-shape"
+    "callee-shape",
+    "rt-emit-ok",
+    "counts-ok",
+    "reads-ok"
    ]
   },
   {
@@ -9715,7 +10368,8 @@
     "state-rel",
     "par-given",
     "start-address",
-    "shim-cell"
+    "shim-cell",
+    "args-rel"
    ]
   },
   {
@@ -9832,7 +10486,7 @@
   {
    "id": "runtime-bytes",
    "statement": "The runtime functions do to the bytes what the heap model does to the cells, and the allocator has room.",
-   "where": "`heap`.",
+   "where": "`heap`: the theorems with `HeapMem`. For the two theorems about calls of the runtime see `runtime-calls`.",
    "if_false": "Crash, or a wrong result.",
    "today": "`parsed_obj_shims`: proved for a fixed LLVM text with a simple allocator, 8-byte fields, one thread.",
    "close": "Compare the fixed text with the bitcode that the build makes, function by function, for the seven shims in its list.",
@@ -10105,6 +10759,53 @@
    "edges": [
     "mc-cpu"
    ]
+  },
+  {
+   "id": "runtime-calls",
+   "statement": "The functions of the runtime that emitted code calls do to the bytes what LNIR0 does to the heap (`RtLaws`), for one relation `Rel` between heap and memory that also holds at entry.",
+   "where": "`heap`: `pipeline_emit_llvm_rt_from` and `pipeline_emit_llvm_rt_counts`.",
+   "if_false": "Crash, or a wrong result.",
+   "today": "**Assumed.** The laws were compared with `lean.h` and `lean_native_rt.c` by reading. This found three that were false for some argument, and they now ask for more (see the laws `rt-read` and `rt-ctor`). The laws do not mention the finalizer of an external object, or the end of a task or a promise; `Rel` has to exclude a heap where a release runs such code. All laws are proved only for the model of the witnesses. No relation `Rel` is defined for the objects of the C runtime, so nobody has shown that one exists. The compiler accepts a constructor tag 244, which C takes for a promise; the check `rtEmitOK` refuses it.",
+   "close": "Define `Rel` for the objects of `lean.h`, and prove the laws of the small functions from the parsed bitcode, as `parsed_obj_shims` does for a fixed text. The law of the other declared functions (`rt-ext`) stays.",
+   "effort": "L",
+   "laws": [
+    "rt-rel",
+    "rt-start",
+    "rt-ext",
+    "rt-counts",
+    "rt-read",
+    "rt-tag",
+    "rt-exclusive",
+    "rt-box",
+    "rt-ctor"
+   ]
+  },
+  {
+   "id": "counts-agree",
+   "statement": "In the run of the optimized function no count reaches 2^31, and no persistent object loses its second reference in the model (`CountsAgree`). That LNIR0 and C count alike in such heaps is a part of `runtime-calls`.",
+   "where": "`heap`: functions that call the runtime.",
+   "if_false": "The theorems say nothing about the run. C never frees a persistent object, and it keeps an object whose count has passed the limit. No wrong output from this is known.",
+   "today": "`countsOK` decides a bound, and `keeps_of_countsOK` proves the condition from it, if the heap at entry has room, no persistent object is reached, and the declared functions respect their bounds (`rt-raises`). Of the 79 functions reached from `main` in the optimized modules that pass `rtEmitOK`, 0 pass `countsOK` if no declared function has a bound, and 11 with bounds for 37 declared functions. **These bounds are read in the C code, not proved.** 58 of the 79 functions fail the bound search even when declared calls cost zero. The check conservatively rejects positive-cost cycles. `loop_leaves` exhibits a loop for which no initial headroom suffices.",
+   "close": "For loops that give back what they take: a check that also counts `rcDec`. For persistent objects and other loops: a semantics of LNIR0 in which a count can stop at a limit, or a bound from the size of the data.",
+   "effort": "L",
+   "laws": [
+    "rt-keeps",
+    "counts-room",
+    "rt-raises"
+   ]
+  },
+  {
+   "id": "object-kinds",
+   "statement": "Compiled code reads fields of constructor objects only, and reuses no other object. LNIR0 has one type for all objects, so its code does not say this.",
+   "where": "`heap`: functions that call the runtime.",
+   "if_false": "Wrong result or crash: the first word of an array would be read as an object.",
+   "today": "`readsOK` decides it where a `cases` or an allocation comes before the read. 19 of the 79 functions pass. For the others we expect it from the types of the Lean source, but no theorem shows it.",
+   "close": "Carry the types of the source, or the kind of each parameter, into LNIR0, or into a certificate that a checker reads.",
+   "effort": "M",
+   "laws": [
+    "rt-reads",
+    "rt-tags"
+   ]
   }
  ],
  "measure": [
@@ -10183,8 +10884,6 @@
   "What is still missing:",
   "",
   "- The count of instructions in LNIR0 or in the LLVM tree. The command counts LCNF steps.",
-  "- Calls of the runtime in the theorems of `heap`. They admit a call only to a native function that uses words alone. So the table",
-  "  of ownership does not help there: a function that calls the runtime is refused whatever the table says.",
   "- Rows of the ownership table. On 2026-12-27, before copies of the `while` loop became native, of the 713 functions in the modules the check accepts 478 bodies one by one, and 233 call a function without a row.",
   "  The most frequent: functions of Lean's library that stay in stock C, constants of `main`, `ctor_set`, `apply_2`, and the `_borrowed` array functions.",
   "  The other 2 bodies are refused although each call has a row. A function counts as accepted only with all functions that it calls.",
@@ -10192,7 +10891,20 @@
   "- The validated edges are not in the measure. The validator of `ingest` accepts every native function, which says that the",
   "  module is the one that the rules give, not that the rules keep the meaning.",
   "",
-  "The field `proved_decls` of the receipt is not this measure: in `hybrid` it lists every native function."
+  "The field `proved_decls` of the receipt is not this measure: in `hybrid` it lists every native function.",
+  "Functions that call the runtime have two theorems at `heap`: `pipeline_emit_llvm_rt_from` and `pipeline_emit_llvm_rt_counts`. Another command evaluates their conditions,",
+  "in the same 24 programs:",
+  "lake env lean --run verification/continuity/MeasureRuntimeCalls.lean benchmarks/ordinary/programs/*.lean",
+  "| functions | number | `rtEmitOK` | and `countsOK`, no declared function has a bound | and `countsOK`, with bounds read in C | and `readsOK` | all three, with these bounds |",
+  "|---|---|---|---|---|---|---|",
+  "| native | 688 | 618 | 26 | 82 | 157 | 46 |",
+  "| reached from `main` in the source | 215 | 209 | 13 | 32 | 46 | 25 |",
+  "| reached from `main` in the module before optimization | 182 | 178 | 8 | 21 | 36 | 17 |",
+  "| **reached from `main` in the optimized module** | **81** | **79** | **0** | **11** | **19** | **9** |",
+  "Each function that passes `rtEmitOK` is in a module that passes `callsLawful` with the names that `MeasureRuntimeCalls.lean` admits. This list is longer than that of `Measure.lean`: only `unbox`, `unbox_uint32`, `ptr_eq` and `st_ref_ptr_eq` are refused, so the constants of `lean_obj_once`, for which the laws are false, are not found here. These are the conditions that a program decides. The laws of the runtime (`runtime-calls`), the bounds, and the",
+  "conditions at entry are assumed for each function. No relation between heap and memory is defined for the C runtime, so these numbers do not say that a theorem applies to a linked program.",
+  "- Calls of the runtime in the theorems of `heap` with `HeapMem`. They admit a call only to a native function that uses words alone. So the table",
+  "  of ownership does not help there: a function that calls the runtime is refused whatever the table says. The two theorems for such calls do not use the table."
  ],
  "overclaims": [
   {

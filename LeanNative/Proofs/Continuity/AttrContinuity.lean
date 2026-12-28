@@ -131,7 +131,7 @@ private theorem find_map_annotBlock (bs : List LLVMBlock) (lbl : BlockLabel) :
     | true => rfl
     | false => exact ih
 
-private theorem findBlock_annot (fn fn' : LLVMFn) (hb : fn'.blocks = fn.blocks.map annotateBlock)
+theorem findBlock_annot (fn fn' : LLVMFn) (hb : fn'.blocks = fn.blocks.map annotateBlock)
     (lbl : BlockLabel) : findBlock fn' lbl = (findBlock fn lbl).map annotateBlock := by
   unfold findBlock
   rw [hb, find_map_annotBlock]
@@ -153,7 +153,7 @@ private theorem branch_annot
   | none => rfl
   | some next => exact ih next
 
-private theorem stepInstrBy_annot
+theorem stepInstrBy_annot
     (call : ExecState → Option RegName → CallingConv → LLVMType → GlobalSym →
       List LLVMVal → ExecOutcome ⊕ ExecState) :
     ∀ (st : ExecState) (ins : LLVMInstr),
@@ -162,7 +162,7 @@ private theorem stepInstrBy_annot
   cases ins <;> simp only [annotateCallInstr]
   all_goals first | rfl | (split <;> rfl)
 
-private theorem execInstrsBy_annot
+theorem execInstrsBy_annot
     (call : ExecState → Option RegName → CallingConv → LLVMType → GlobalSym →
       List LLVMVal → ExecOutcome ⊕ ExecState) :
     ∀ (st : ExecState) (is : List LLVMInstr),

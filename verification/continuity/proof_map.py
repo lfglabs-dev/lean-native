@@ -46,6 +46,7 @@ CLOSED_FORMS = {
         '(fun x => x ∈ S) fn',
         'Entry.Word α n',
         'Entry.Word β m',
+        'fn ∈ T',
         'LeanNative.Proofs.Passes.Own.Reach R h c',
         'LeanNative.Proofs.Passes.Own.extConst r.fst args h Q',
         'LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q',
@@ -72,6 +73,7 @@ CLOSED_FORMS = {
         'List.find? (fun x => x.name == fn) m.decls = some d',
         'List.find? (fun x => x.name == fn) raw.decls = some d',
         'List.find? (fun x => x.name == sym) llSub.fns = some fn',
+        'List.lookup fn W = some w',
         "P.decls = m'.decls",
         'P.decls = m.decls',
         'X86Lower.Item',
@@ -204,6 +206,7 @@ DATA_TYPES = {
     'BitVec 32',
     'BitVec 64',
     'BitVec 64 → Prop',
+    'BitVec 8',
     'Bool',
     'ByteArray',
     'Compiler.LCNF.Code Compiler.LCNF.Purity.impure',
@@ -234,16 +237,22 @@ DATA_TYPES = {
      'LeanNative.Backend.TargetIR.ByteMem → Option LeanNative.Backend.LLVMAst.ExtResult'),
     'LeanNative.IR.Addr',
     'LeanNative.IR.Addr → Nat → Prop',
+    'LeanNative.IR.Addr → Prop',
     'LeanNative.IR.LNIR0.Code',
     'LeanNative.IR.LNIR0.Decl',
     'LeanNative.IR.LNIR0.Module',
     'LeanNative.IR.TargetArch',
     'LeanNative.IR.VarId',
     'LeanNative.Loop.K',
+    'LeanNative.Proofs.Continuity.Bounds',
+    'LeanNative.Proofs.Continuity.RtTable',
     'LeanNative.Proofs.Ingest.ConstFoldSound.Ext',
     'LeanNative.Proofs.Lowering.ObjRel.AddrMap',
     'LeanNative.Proofs.Lowering.ObjRel.AllocState',
     'LeanNative.Proofs.Lowering.ObjRel.Oracle',
+    'LeanNative.Proofs.Lowering.RtSim.MemRel',
+    'LeanNative.Proofs.Lowering.RtSim.SafeHeap',
+    'LeanNative.Proofs.Lowering.RtSim.StopsAt',
     'LeanNative.Proofs.Passes.HeapRename.AMap',
     'LeanNative.Proofs.Passes.ModRefines.DeclAdmitted',
     'LeanNative.Proofs.Passes.ModRefines.ExtOracle',
@@ -325,6 +334,14 @@ OUTSIDE = {
 # it imports, where the sources of its theorems stand (`files`), and the modules whose definitions the walk does enter (`roots`).
 # `package_of` gives the package of a name.
 RESULT_SHAPES = {
+    'LeanNative.Proofs.Continuity.RunsTo',
+    'LeanNative.Proofs.Lowering.RtSim.Ends',
+    'LeanNative.Proofs.Lowering.RtSim.Runs',
+    'LeanNative.Proofs.Lowering.RtSim.Makes',
+    'LeanNative.Proofs.Lowering.RtSim.Answered',
+    'LeanNative.Proofs.Lowering.RtSim.StopsIn',
+    'LeanNative.Proofs.Lowering.RtSim.Good',
+    'LeanNative.Proofs.Lowering.RtSim.After',
     'LeanNative.Proofs.Lowering.ObjRel.HeapMem',
     'LeanNative.Proofs.Lowering.ObjRel.HeapMemS',
     'LeanNative.Proofs.Passes.HeapRename.HeapWF',
@@ -393,7 +410,7 @@ PACKAGES = {
         'build': 'lake build'},
 }
 # Structures that hold the premises of a theorem together. Where a theorem asks for one, each field is read as a premise of its own.
-BUNDLES = ('LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom',)
+BUNDLES = ('LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom', 'LeanNative.Proofs.Lowering.RtSim.RtLawsOn')
 # The edges that may be called proved, each with its general theorems. The roles stand in `map.json`, and only the premises of a
 # general theorem count: with another role an open premise would no longer stop the word.
 PROVED = {'print': ['LeanNative.Proofs.verifyModuleRoundtrip_parse_pp']}
@@ -890,7 +907,8 @@ partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Ar
       let x := xs[0]!
       let type ← inferType x
       if (← isProp type) || (← carriesLaw type) then
-        if bundles.any type.consumeMData.isAppOf then fields type.consumeMData out
+        let bundle ← whnfR type
+        if bundles.any bundle.isAppOf then fields bundle out
         else assumption site (← x.fvarId!.getUserName) type out
       else
         let t ← text type
