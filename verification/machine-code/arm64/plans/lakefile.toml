@@ -20,6 +20,11 @@ path = "../../rules"
 name = "Plans"
 globs = ["Plans.+"]
 
+# The program that writes an object file with the code of a plan, and checks the linked file.
+[[lean_exe]]
+name = "arm64-code"
+root = "Main"
+
 # Three of the tests as programs: interpreted, they take hours.
 [[lean_exe]]
 name = "cases"

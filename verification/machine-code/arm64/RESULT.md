@@ -70,3 +70,22 @@ programs, 699720 changes, 0 accepted.
     lake build                                     # all theorems
     lake env lean --run test/Tamper.lean           # 5 minutes on 16 cores
     QEMU=<qemu-aarch64> test/run.sh 1 300          # needs clang and lld
+
+## Later: `arm64-code`, the codes of the plans in a linked program
+`plans/Main.lean` makes an object file with the code for each name, and checks the file that the linker made. A name says which plan is meant:
+`filter_mod3`, or a name that `Spec.read` (`rules/Rules/Name.lean`) reads as a filter, map, sum, minimum, maximum or fold of bits.
+
+    cd verification/machine-code/arm64/plans; lake build Plans arm64-code
+    .lake/build/bin/arm64-code object codes.o filter_mod3 total_u32_u32_0_v
+    # compile the callers for aarch64 and link them with codes.o; -z separate-loadable-segments
+    .lake/build/bin/arm64-code check program filter_mod3,total_u32_u32_0_v caller.o
+    python3 -I test/linked.py                      # needs clang, lld and qemu-aarch64 (CC, QEMU)
+
+`check` makes the bytes again from the names; it does not read `codes.o`. It accepts if the checker of the entry accepts these bytes, the linked
+file has them under the name, and the calls from the given objects reach them. `Plans/Files.lean` proves this (`answer_checked`) and goes on to
+the function: `answer_emit_correct`, `answer_total_correct`, `answer_joined_correct`. What they still assume: the function equals the terms of
+the name, the loader, the memory of the CPU model, and a caller that keeps the convention. No build calls `arm64-code`: a person does.
+
+`test/linked.py` links three codes into one program, once with fixed addresses and once position-independent, and runs it under qemu with SVE
+and without it at the sizes 0, 1, 2, 15, 16, 17 and 1003. Of each of the two programs, `check` refuses 1463 changed copies: one with a changed
+bit for each byte of the three codes, and one for each call. It did not run on real hardware.

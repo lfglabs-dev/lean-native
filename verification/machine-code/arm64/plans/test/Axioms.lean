@@ -1,4 +1,5 @@
 import Plans.EmitUser
+import Plans.Files
 import Plans.Forms
 import Plans.GatherUser
 import Plans.Name
@@ -20,3 +21,9 @@ open Entry
 #print axioms planOf_total
 #print axioms planOf_joined
 #print axioms planOf_fits
+#print axioms Files.answer_checked
+#print axioms Files.checked_answers
+#print axioms Files.answer_emit_correct
+#print axioms Files.answer_total_correct
+#print axioms Files.answer_joined_correct
+#print axioms Files.answer_filter
