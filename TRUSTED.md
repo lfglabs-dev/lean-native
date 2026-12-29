@@ -59,7 +59,7 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
   generated module into `lnir.o` (clang's `-mlink-bitcode-file` for the module,
   `-mlink-builtin-bitcode` for the shims). The C file is compiled with `-fno-strict-aliasing`: an
   aligned load of the shims then sees an earlier store to the same bytes, also when the C types
-  differ (`LeanNative/Tests/RuntimeBytesTests.lean`).
+  differ. The test `RuntimeBytesTests` shows it.
 - **Trusted:**
   - Each `lean_native_rt_*` C function forwards its `<lean/lean.h>` primitive unchanged, so
     ownership is the primitive's own (the `b_lean_obj_arg` / `lean_obj_arg` / `lean_obj_res`
