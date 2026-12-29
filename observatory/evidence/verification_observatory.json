@@ -1024,7 +1024,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "669c70a93d2c8ecf5ac21de3679c93612ddfc49299b910c3717d854d845533fa",
+  "continuity_tree_sha256": "b851adf588738d705dbeab50ae59e8f6848bcffa90ee4eccd309a7904c887bbd",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1829,7 +1829,7 @@
         },
         "opt": {
           "conditional": true,
-          "contract_theorem_count": 3,
+          "contract_theorem_count": 4,
           "contract_theorems": [
             {
               "module": "LeanNative/Transform/Pipeline.lean",
@@ -1838,6 +1838,10 @@
             {
               "module": "LeanNative/Proofs/Passes/InlComp.lean",
               "theorem": "optimizeModule_modRefinesOn_own"
+            },
+            {
+              "module": "LeanNative/Proofs/Passes/InlComp.lean",
+              "theorem": "optimizeModule_modRefinesOn_own_ranges"
             },
             {
               "module": "LeanNative/Proofs/Passes/PipelineUp.lean",
@@ -2024,7 +2028,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "62f6b6fc728562b239775324ad553091182db29cbc73679171feadb927445574",
+  "evidence_tree_sha256": "2b2100983ae9fff65e9bf89e05022b65078055222c973e095de647a500a14f51",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2233,7 +2237,7 @@
       }
     ]
   },
-  "git_revision": "bb698e1bb69b7df94e9601489b644a79f7af9865",
+  "git_revision": "87ba4e4681edc7919b8387aa3a8bc2e2b2e39527",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
