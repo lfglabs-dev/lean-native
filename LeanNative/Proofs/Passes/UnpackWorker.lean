@@ -349,7 +349,7 @@ theorem svRel_move {W0 W1 Wx : World} (l1 : W0.Le W1) (l2 : W0.Le Wx) (hρ : Wx.
 theorem all2_imp {α β : Type} {R S : α → β → Prop} : ∀ {l : List α} {r : List β}, (∀ a ∈ l, ∀ b, R a b → S a b) →
     All2 R l r → All2 S l r
   | [], [], _, _ => trivial
-  | a :: l, _ :: _, h, h' => ⟨h a List.mem_cons_self _ h'.1, all2_imp (fun a ha => h a (List.mem_cons_of_mem _ ha)) h'.2⟩
+  | a :: _, _ :: _, h, h' => ⟨h a List.mem_cons_self _ h'.1, all2_imp (fun a ha => h a (List.mem_cons_of_mem _ ha)) h'.2⟩
   | [], _ :: _, _, h => h.elim
   | _ :: _, [], _, h => h.elim
 
