@@ -1899,12 +1899,21 @@
    "steps": [
     {
      "file": "LeanNative/Driver/BuildExe.lean",
+     "symbol": "compileGenerated",
+     "called_from": {
+      "file": "LeanNative/Driver/BuildExe.lean",
+      "symbol": "buildExecutableFromClassified"
+     },
+     "note": "compiles the C file with `runtimeBitcodeArgs`, without the assumption that accesses of different C types do not overlap"
+    },
+    {
+     "file": "LeanNative/Driver/BuildExe.lean",
      "symbol": "compileWithRuntime",
      "called_from": {
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "compileGenerated"
      },
-     "note": "compiles the C file with `runtimeBitcodeArgs`, without the assumption that accesses of different C types do not overlap"
+     "note": "links this bitcode with the generated module"
     },
     {
      "file": "LeanNative/Driver/BuildExe.lean",

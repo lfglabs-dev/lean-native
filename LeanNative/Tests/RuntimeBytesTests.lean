@@ -3,11 +3,11 @@ import LeanNative.Driver.BuildExe
 /-!
 # The runtime reads and writes the scalar bytes of a cell as bytes
 
-C lets a compiler assume that a store of a `uint64_t` does not change what a load of a `uint32_t` reads. The memory of
-LNIR0 knows no such rule: a word is read from the bytes that are there. `runtimeBitcodeArgs` therefore switches the
-assumption off. Here two fields of 32 bits are read before and after a store of 64 bits over them, through another pointer to
-the same cell and at offsets that are aligned for both widths. With the arguments of the driver the second load sees the
-store. Without the option clang reuses the first load.
+C lets a compiler assume that a store of a `uint64_t` does not change what a load of a `uint32_t` reads. In the memory
+model of the LLVM text (`ByteMem`) a load sees every store to its bytes. `runtimeBitcodeArgs` therefore switches the
+assumption off. Here a cell has two fields of 32 bits. The first one, at offset 0, is read before and after a store of 64 bits
+at offset 0 through another pointer to the same cell.
+With the arguments of the driver the second load sees the store. Without the option clang reuses the first load.
 -/
 
 namespace LeanNative.Tests.RuntimeBytes

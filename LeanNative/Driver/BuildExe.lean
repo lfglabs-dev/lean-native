@@ -1165,8 +1165,9 @@ def extractModuleInitSym (stockC : String) : String :=
   hits.getLastD "initialize_Main"
 
 /-- Compile the runtime shims to bitcode without optimising them on their own (`optFlag` only records the level):
-a shim is optimised once, in its caller, like a `static inline` function of `lean.h` in stock's C. In LNIR0 a load sees every
-store to its bytes, whatever the widths, so clang may not assume that accesses of different C types do not overlap. -/
+a shim is optimised once, in its caller, like a `static inline` function of `lean.h` in stock's C. In the memory model of the
+LLVM text (`ByteMem`) a load sees every store to its bytes, so clang may not assume that accesses of different C types do
+not overlap. -/
 def runtimeBitcodeArgs (optFlag : String) : Array String :=
   #["-c", "-emit-llvm", optFlag, "-fno-strict-aliasing", "-Xclang", "-disable-llvm-passes"]
 

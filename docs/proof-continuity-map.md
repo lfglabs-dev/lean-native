@@ -614,7 +614,8 @@ runtime/lean_native_rt.c and lean.h → runtime bitcode. **trusted**. Routes: `h
 
 Done by:
 
-- `compileWithRuntime` in `LeanNative/Driver/BuildExe.lean`, called from `compileGenerated`: compiles the C file with `runtimeBitcodeArgs`, without the assumption that accesses of different C types do not overlap
+- `compileGenerated` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`: compiles the C file with `runtimeBitcodeArgs`, without the assumption that accesses of different C types do not overlap
+- `compileWithRuntime` in `LeanNative/Driver/BuildExe.lean`, called from `compileGenerated`: links this bitcode with the generated module
 - `resolveRuntimeCPath` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`: takes the first file it finds; nothing compares it with the reviewed one
 
 Assumed: Each shim does what the laws of the runtime below say, and clang compiles it so.
