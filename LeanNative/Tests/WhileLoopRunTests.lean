@@ -11,8 +11,8 @@ run_cmd withHarness fun h => do
   for (f, pays) in [("skip", true), ("blanks", false)] do
     native h "scans" "scans" f
     unless (← copied h "scans" f) == pays do h.fail s!"scans: {f} should {if pays then "" else "not "}have a copy for small numbers"
-  let rest := sparse "def step : T Nat → Nat\n  | .b x n => x + n\n  | _ => 3" ++ "def main : IO Unit := IO.println s!\"{f (.b 4 5)} {f .a}\"\n"
-  compare h "a case for the rest" "rest" rest "3 3"
+  let rest := sparse "def step : T Nat → Nat\n  | .b x n => x + n\n  | _ => 3" ++ "def main : IO Unit := IO.println s!\"{f (.b 4 5)} {f .a} {f (.b 0 0)}\"\n"
+  compare h "a case for the rest" "rest" rest "3 3 0"
   native h "a case for the rest" "rest" "f"
   compare h "a long loop" "long" long "end 0" modes
   native h "a long loop" "long" "f"

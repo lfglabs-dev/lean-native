@@ -187,6 +187,17 @@ elab \"shapes!\" : term => return .const (mkPrivateNameCore `Lean.Meta.Construct
 run_cmd modifyEnv (markSparseCasesOn · `pick)
 " ++ shape ++ "def step (t : T Nat) : Nat := pick (fun _ => Nat) t (fun x n => x + n) (fun _ => 3)"
 
+/-- Lean's own function under another name, with its type and the right entry in the table; only the value is other: a call of the first. -/
+def wrapped := sparse "open Lean in
+elab \"shapes!\" : term => return .const (mkPrivateNameCore `Lean.Meta.Constructions.SparseCasesOn `Lean.Meta.sparseCasesOnInfoExt) []
+open Lean Elab Command in
+run_cmd liftTermElabM do
+  let own ← getConstInfoDefn (← Meta.mkSparseCasesOn `T #[`T.b])
+  addDecl (.defnDecl { own with name := `pick, value := .const own.name (own.levelParams.map .param) })
+  modifyEnv ((shapes!).insert · `pick { indName := `T, majorPos := 2, arity := 5, insterestingCtors := #[`T.b] })
+  modifyEnv (markSparseCasesOn · `pick)
+def step (t : T Nat) : Nat := @pick Nat (fun _ => Nat) t (fun x n => x + n) (fun _ => 3)"
+
 /-- `(what is tried, declarations, unsafe declarations that ingest takes, unsafe declarations that it refuses with the reason)`. With
 the copies that nobody calls (`unused`) the lists hold every unsafe declaration. The first line of a pair of cases is the control: it
 differs only in the condition. -/
@@ -226,6 +237,7 @@ def cases : List (String × String × List String × List (String × String)) :=
       index ++ all "copy: f does not compile alone" (whole "f"))
   , ("such a match with a function that Lean has no shape of", handmade "", [],
       index ++ all "copy: f does not compile alone" (whole "f"))
+  , ("such a match with Lean's type and another value", wrapped, [], index ++ all "copy: f does not compile alone" (whole "f"))
   -- the compiler puts other code in the place of a function that the loop calls
   , ("a function in the loop", stepped "" "", whole "f", [])
   , ("an unsafe implementation of it", unsafeStep ++ stepped "attribute [implemented_by evil] step\n" "", [], ("evil", no) :: all (other "f") (whole "f"))
