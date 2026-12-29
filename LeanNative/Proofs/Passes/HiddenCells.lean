@@ -399,6 +399,24 @@ theorem hide_more {a : Addr} {h : Heap} (o : HeapObj) (hn : h.lookup? a = none) 
   have h2 : (c.1 != a) = true := by simp [hc c hm]
   simp only [h1, h2, Bool.false_or, Bool.and_true]
 
+/-- Hidden cells that are not live need not be hidden. -/
+theorem Rel.clear (H : Rel n₀ ρ G hR hO) (hn : ∀ a, G a = true → hR.lookup? a = none) :
+    Rel n₀ ρ (fun _ => false) hR hO where
+  base := by
+    have : hide G hR = hR := by
+      have : hR.cells.filter (fun c => !G c.1) = hR.cells := List.filter_eq_self.mpr fun c hc => by
+        cases hg : G c.1 with
+        | false => rfl
+        | true =>
+          have := live_of_mem_keys H.pos (List.mem_map.mpr ⟨c, hc, rfl⟩)
+          simp [Heap.isLive, hn _ hg] at this
+      simp only [hide, this]
+    rw [hide_none, ← this]; exact H.base
+  vis _ _ _ := rfl
+  low _ h := by cases h
+  pos := H.pos
+  nodup := H.nodup
+
 theorem Rel.next_none (H : Rel n₀ ρ G hR hO) : hR.lookup? hR.nextAddr = none ∧ ρ hR.nextAddr = none ∧
     G hR.nextAddr = false := by
   have hr : ρ hR.nextAddr = none := by
