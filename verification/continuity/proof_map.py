@@ -43,6 +43,7 @@ CLOSED_FORMS = {
     'run': {
         '(LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? name = none',
         "(d, d') ∈ m.decls.zip ds",
+        '(fun x => x ∈ LeanNative.Proofs.Passes.UnpackLoopsPass.loopFns) fn',
         '(fun x => x ∈ S) fn',
         'Entry.Word α n',
         'Entry.Word β m',
