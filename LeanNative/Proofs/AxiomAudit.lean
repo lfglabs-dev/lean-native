@@ -2745,6 +2745,15 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.CexWorld.c_progFrag_rejected
   , ``LeanNative.Proofs.Ingest.CexWorld.argsFit_eq_argsFitW
   , ``LeanNative.Proofs.Ingest.CexWorld.callWorldMatch_of_localCall
+  , ``LeanNative.Semantics.ScalarLayout.layout_idem
+  , ``LeanNative.Semantics.ScalarLayout.lookup_slotBytes
+  , ``LeanNative.Semantics.ScalarLayout.lookup_drop
+  , ``LeanNative.Semantics.ScalarLayout.lookup_clamped
+  , ``LeanNative.Semantics.ScalarLayout.lookup_layout
+  , ``LeanNative.Semantics.ScalarLayout.scalarFields_layout
+  , ``LeanNative.Semantics.ScalarLayout.scalarFields_words
+  , ``LeanNative.Proofs.Ingest.layout_scalarPadding
+  , ``LeanNative.Proofs.Ingest.layout_ctorPadding
   , ``LeanNative.Proofs.Ingest.ScalarWitness.shimAgree_strict
   , ``LeanNative.Proofs.Ingest.ScalarWitness.sound_one
   , ``LeanNative.Proofs.Ingest.ScalarWitness.shimN_not_vacuous

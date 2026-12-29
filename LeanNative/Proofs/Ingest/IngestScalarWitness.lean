@@ -168,9 +168,9 @@ def ciRec : Lean.Compiler.LCNF.CtorInfo := { name := `Rec.mk, cidx := 0, size :=
 def fa : FVarId := ⟨`a⟩
 def fb : FVarId := ⟨`b⟩
 def fc : FVarId := ⟨`c⟩
-def fa' : FVarId := ⟨`a'⟩
-def fb' : FVarId := ⟨`b'⟩
-def fc' : FVarId := ⟨`c'⟩
+def ra : FVarId := ⟨`ra⟩
+def rb : FVarId := ⟨`rb⟩
+def rc : FVarId := ⟨`rc⟩
 def fbw : FVarId := ⟨`bw⟩
 def fcw : FVarId := ⟨`cw⟩
 def fs : FVarId := ⟨`s⟩
@@ -186,9 +186,9 @@ def setAll (k : Lean.Compiler.LCNF.Code .impure) : Lean.Compiler.LCNF.Code .impu
 
 /-- Read the three fields of `fy` and return their sum. -/
 def sumAll : Lean.Compiler.LCNF.Code .impure :=
-  .let ⟨fa', `a', tU64, .sproj 1 0 fy⟩ (.let ⟨fb', `b', tU16, .sproj 1 8 fy⟩ (.let ⟨fc', `c', tU8, .sproj 1 10 fy⟩
-    (.let ⟨fbw, `bw, tU64, .fap ``UInt16.toUInt64 #[.fvar fb']⟩ (.let ⟨fcw, `cw, tU64, .fap ``UInt8.toUInt64 #[.fvar fc']⟩
-      (.let ⟨fs, `s, tU64, .fap ``UInt64.add #[.fvar fa', .fvar fbw]⟩
+  .let ⟨ra, `ra, tU64, .sproj 1 0 fy⟩ (.let ⟨rb, `rb, tU16, .sproj 1 8 fy⟩ (.let ⟨rc, `rc, tU8, .sproj 1 10 fy⟩
+    (.let ⟨fbw, `bw, tU64, .fap ``UInt16.toUInt64 #[.fvar rb]⟩ (.let ⟨fcw, `cw, tU64, .fap ``UInt8.toUInt64 #[.fvar rc]⟩
+      (.let ⟨fs, `s, tU64, .fap ``UInt64.add #[.fvar ra, .fvar fbw]⟩
         (.let ⟨fr, `r, tU64, .fap ``UInt64.add #[.fvar fs, .fvar fcw]⟩ (.return fr)))))))
 
 def recDecl (ret : Lean.Expr) (k : Lean.Compiler.LCNF.Code .impure) : Lean.Compiler.LCNF.Decl .impure :=
