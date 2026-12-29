@@ -11178,6 +11178,7 @@
   "opt": [
    "LeanNative.Transform.optimizeModuleCore_eq",
    "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own",
+   "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges",
    "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom"
   ],
   "cone": [
