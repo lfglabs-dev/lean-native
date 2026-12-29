@@ -152,7 +152,7 @@ def mixedTupleProjDecl : Decl := {
   Code.exactEq d'.body (.letOp 4 (.scalar .i64) .copy [2] (.rcDec 0 1 (.ret 4)))
 
 -- 3. Pass 3 (`PerceusReuse`): cancels read-only RC borrow pair, blocks borrow cancel across `.isShared`,
---    fuses `rcDec 1 + alloc` on slots known to hold a boxed 64-bit number, and on no others.
+--    fuses `rcDec 1 + alloc` on slots known to hold a layout-compatible heap constructor cell (`CellHint`).
 def borrowAcrossIsSharedCode : Code :=
   .rcInc 0 1
     (.letOp 1 (.scalar .i8) .isShared [0]

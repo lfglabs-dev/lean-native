@@ -20,23 +20,17 @@ namespace LeanNative.Proofs.Passes.PerceusFrag
 open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Transform.PerceusReuse
-open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
-
-theorem isBox_objs {objs : List VarId} {scs : List (VarId × ScalarTy)} (h : isBox objs scs = true) :
-    objs = [] := by
-  unfold isBox at h; split at h
-  · rfl
-  · cases h
+open LeanNative.Transform.SinkBoxDrop (Boxes containsBox canReuseBox forget noteOp noteAlloc)
 
 /-- Does the site `rcDec slot n` before the transformed continuation `k'` fuse? -/
-def fuses (boxes : List VarId) (slot : VarId) (n : Nat) : Code → Bool
-  | .alloc _ _ objs scs _ => n == 1 && boxes.contains slot && isBox objs scs
+def fuses (boxes : Boxes) (slot : VarId) (n : Nat) : Code → Bool
+  | .alloc _ tag objs scs _ => n == 1 && containsBox boxes slot && canReuseBox boxes slot tag objs scs
   | _ => false
 
 mutual
 
 /-- Every fused site satisfies `site` (alternatives). -/
-def siteAlt (site : List VarId → VarId → Nat → Code → Bool) (boxes : List VarId) :
+def siteAlt (site : Boxes → VarId → Nat → Code → Bool) (boxes : Boxes) :
     Alt Code → Bool
   | .ctorAlt _ ob sb body =>
     let ov1 := ob.foldl forget boxes
@@ -44,19 +38,19 @@ def siteAlt (site : List VarId → VarId → Nat → Code → Bool) (boxes : Lis
     siteCode site ov2 body
   | .litAlt _ body => siteCode site boxes body
 
-def siteAltList (site : List VarId → VarId → Nat → Code → Bool) (boxes : List VarId) :
+def siteAltList (site : Boxes → VarId → Nat → Code → Bool) (boxes : Boxes) :
     List (Alt Code) → Bool
   | [] => true
   | a :: rest => siteAlt site boxes a && siteAltList site boxes rest
 
-def siteOpt (site : List VarId → VarId → Nat → Code → Bool) (boxes : List VarId) :
+def siteOpt (site : Boxes → VarId → Nat → Code → Bool) (boxes : Boxes) :
     Option Code → Bool
   | none => true
   | some d => siteCode site boxes d
 
 /-- Every `rcDec` site satisfies `site boxes slot n (perceusCode boxes k)`, with the
     pass's own `boxes` threading. -/
-def siteCode (site : List VarId → VarId → Nat → Code → Bool) (boxes : List VarId) :
+def siteCode (site : Boxes → VarId → Nat → Code → Bool) (boxes : Boxes) :
     Code → Bool
   | .letLit dst _ _ k => siteCode site (forget boxes dst) k
   | .letOp dst _ op args k => siteCode site (noteOp boxes dst op args) k
@@ -77,11 +71,11 @@ def siteCode (site : List VarId → VarId → Nat → Code → Bool) (boxes : Li
 end
 
 /-- Site check of `SlotUnread`: a fused site's code after the `rcDec` never mentions `slot`. -/
-def unreadSite (boxes : List VarId) (slot : VarId) (n : Nat) (k' : Code) : Bool :=
+def unreadSite (boxes : Boxes) (slot : VarId) (n : Nat) (k' : Code) : Bool :=
   n == 0 || !fuses boxes slot n k' || !k'.usesVar slot
 
 /-- Site check of `FusionFree`: the site does not fuse. -/
-def noFuseSite (boxes : List VarId) (slot : VarId) (n : Nat) (k' : Code) : Bool :=
+def noFuseSite (boxes : Boxes) (slot : VarId) (n : Nat) (k' : Code) : Bool :=
   n == 0 || !fuses boxes slot n k'
 
 /-- **The requested fragment**: after every fused `rcDec`, the code never mentions `slot`. -/
@@ -107,7 +101,7 @@ theorem noFuse_unread : ∀ ov slot n k', noFuseSite ov slot n k' = true → unr
 theorem runDecl_body (d : Decl) : (runDecl d).body = perceusCode [] d.body := rfl
 
 /-- On a non-fusing site, the pass keeps the `rcDec` (or drops it when `n = 0`). -/
-theorem perceusCode_rcDec_noFuse {ov : List VarId} {slot : VarId} {n : Nat} {k : Code}
+theorem perceusCode_rcDec_noFuse {ov : Boxes} {slot : VarId} {n : Nat} {k : Code}
     (h : noFuseSite ov slot n (perceusCode ov k) = true) :
     perceusCode ov (.rcDec slot n k) =
       if n == 0 then perceusCode ov k else .rcDec slot n (perceusCode ov k) := by

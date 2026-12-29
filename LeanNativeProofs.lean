@@ -37,6 +37,7 @@ import LeanNative.Proofs.Passes.ModularDivMbaRules
 import LeanNative.Proofs.Passes.Wave3SimdSwarRules
 import LeanNative.Proofs.Passes.Wave4UnboxSelectRules
 import LeanNative.Certs.WordCertLemmas
+import LeanNative.Proofs.Passes.Wave7FbipUnboxWitness
 import LeanNative.Proofs.VeIRValidatorProofs
 import LeanNative.Proofs.SimdCandidates
 import LeanNative.Proofs.SimdLoweringProofs

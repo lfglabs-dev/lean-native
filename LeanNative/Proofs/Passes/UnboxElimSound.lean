@@ -64,45 +64,21 @@ theorem foldr_rcDec_eval {prog : ProgEnv} {env : VarEnv} {jps : JPEnv} {kRest : 
       simp only [e1, Option.bind_eq_bind, Option.bind_some] at hL
       exact .rcDec hv (heapRcDec_of_aux e1) (foldr_rcDec_eval os f hvs hL hk)
 
-/-- An increment of a value that is not the ghost runs the same way without the ghost. -/
-theorem ghost_inc {g : Addr} {cell : HeapObj} {h1 h h1' : Heap} (G : GhostRel g cell h1 h) {v : Val}
-    {n : Nat} (hv : ValRel (idBelow g) v v) (hi : heapRcInc h1 v n = some h1') :
-    ∃ h', heapRcInc h v n = some h' ∧ GhostRel g cell h1' h' := by
-  cases v with
-  | ptr a =>
-    obtain ⟨b, hb, -⟩ := hv
-    have hl := G.1 a (Nat.ne_of_lt (idBelow_some hb).2)
-    unfold heapRcInc at hi ⊢
-    by_cases hn : (n == 0) = true
-    · simp only [hn, ↓reduceIte, valWellFormed, Heap.isLive, hl] at hi ⊢
-      split at hi
-      · rename_i hw; cases hi; exact ⟨h, by simp [hw], G⟩
-      · cases hi
-    · simp only [hn, Bool.false_eq_true, ↓reduceIte, hl] at hi ⊢
-      have hn' : n ≠ 0 := fun e => hn (by simp [e])
-      split at hi
-      · cases hi
-      · cases hi
-        exact ⟨_, rfl, ghost_write G (Nat.ne_of_lt (idBelow_some hb).2) (by dsimp only; omega)⟩
-  | word _ _ | imm _ | unit =>
-    unfold heapRcInc at hi ⊢
-    refine ⟨h, by simp [valWellFormed], ?_⟩
-    simp only [valWellFormed, ↓reduceIte, ite_self, Option.some.injEq] at hi
-    exact hi ▸ G
-
-/-- **Lemma E.** Dead-tuple elimination is sound under `ExtRename`. -/
-theorem elim_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) (t : VarId)
+/-- **Generalized Lemma E (`GhostHoleRel`).** Dead-tuple elimination across pure operations,
+    reference-count adjustments, and independent heap allocations is sound under `ExtRename`. -/
+theorem elim_sound_aux {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) (t : VarId)
     (objs : List VarId) {g : Addr} {cell : HeapObj} (hrc : cell.rc = 1) :
-    ∀ (k' : Code) {kE : Code} {env1 envO : VarEnv} {jps1 jpsO : JPEnv} {h1 h : Heap}
+    ∀ (k' : Code) {kE : Code} {σ : AMap} {env1 envO : VarEnv} {jps1 jpsO : JPEnv} {h1 h : Heap}
       {P : Val → Heap → Prop} {D₀ : List VarId},
       eliminateDeadTupleDrop? t objs k' = some kE → OmniEval prog env1 jps1 h1 k' P →
-      GhostRel g cell h1 h → HeapRel n₀ (idBelow g) h h →
-      EnvRel (idBelow g) (t :: D₀) env1 envO → (∀ x ∈ D₀, kE.usesVar x = false) →
-      env1.lookup? t = some (.ptr g) → objs.mapM envO.lookup? = some cell.objs →
-      ValsRel (idBelow g) cell.objs cell.objs → RJpsRel (idBelow g) jps1 jpsO →
+      AExt (idBelow g) σ → GhostHoleRel n₀ σ g cell h1 h →
+      EnvRel σ (t :: D₀) env1 envO → (∀ x ∈ D₀, kE.usesVar x = false) →
+      env1.lookup? t = some (.ptr g) →
+      (∃ ws, objs.mapM envO.lookup? = some ws ∧ ValsRel σ cell.objs ws) →
+      RJpsRel σ jps1 jpsO →
       OmniEval prog envO jpsO h kE (Lift n₀ (idBelow g) P)
-  | .rcDec src n kRest, kE, env1, envO, jps1, jpsO, h1, h, P, D₀, hE, hEv, G, S, hEnv, hU, ht,
-      hobjs, hvals, hJ => by
+  | .rcDec src n kRest, kE, σ, env1, envO, jps1, jpsO, h1, h, P, D₀, hE, hEv, hext0, G, hEnv, hU,
+      ht, hobjsRel, hJ => by
     simp only [eliminateDeadTupleDrop?] at hE
     by_cases c1 : (src == t && n == 1 && !kRest.usesVar t) = true
     · simp only [c1, ↓reduceIte] at hE
@@ -112,19 +88,22 @@ theorem elim_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) (t :
       cases hEv with
       | rcDec hl hd hk =>
         rw [ht] at hl; cases hl
+        obtain ⟨ws, hobjs, hvals⟩ := hobjsRel
         unfold heapRcDec at hd
         have hpos : 0 < h1.cells.length := by
-          have := List.length_pos_of_mem (mem_keys_of_lookup G.2.1)
+          have := List.length_pos_of_mem (mem_keys_of_lookup G.2.2.1)
           simpa using this
         obtain ⟨f', hf'⟩ : ∃ f', h1.cells.length = f' + 1 := ⟨_, (Nat.succ_pred_eq_of_pos hpos).symm⟩
         rw [hf'] at hd
-        simp only [heapRcDecAux, G.2.1, Option.bind_eq_bind, Option.bind_some, hrc,
+        simp only [heapRcDecAux, G.2.2.1, Option.bind_eq_bind, Option.bind_some, hrc,
           Nat.lt_irrefl, ↓reduceIte] at hd
-        obtain ⟨h2', hl2, H2⟩ := heapRcDecList_rel f' (ghost_erase_rel G S) hvals hd
-        refine foldr_rcDec_eval objs f' hobjs hl2 (omniEval_rename hX hk H2 hEnv (fun x hx => ?_) hJ)
-        rcases List.mem_cons.mp hx with rfl | hx
-        · exact hkt
-        · exact usesVar_foldr_rcDec objs (hU x hx)
+        obtain ⟨h2', hl2, H2⟩ := heapRcDecList_rel f' G.1 hvals hd
+        have hRen := omniEval_rename hX hk H2 hEnv (fun x hx => by
+          rcases List.mem_cons.mp hx with rfl | hx
+          · exact hkt
+          · exact usesVar_foldr_rcDec objs (hU x hx)) hJ
+        exact OmniEval.mono (foldr_rcDec_eval objs f' hobjs hl2 hRen)
+          (fun _ _ hq => lift_mono hext0 hq)
     · simp only [c1, Bool.false_eq_true, ↓reduceIte] at hE
       by_cases c2 : (src != t && !objs.contains src) = true
       · simp only [c2, ↓reduceIte] at hE
@@ -143,21 +122,17 @@ theorem elim_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) (t :
               · exact c2.1 e
               · have := hU src hm; simp [Code.usesVar] at this
             obtain ⟨w, hlw, hvw⟩ := envRel_lookup hEnv hsrc hl
-            have hvv := valRel_self (idBelow_bound g) hvw
-            rw [valRel_id_eq hvw] at hlw hvv
             unfold heapRcDec at hd
-            obtain ⟨h', ha', G'⟩ := ghostRcDecAux _ G S hvv hd
+            obtain ⟨h', ha', G'⟩ := heapRcDecAux_of ghostHole_rcStable _ G hvw hd
             have hd' := heapRcDec_of_aux ha'
-            obtain ⟨h'', hd'', S'⟩ := heapRcDec_rel S hvv hd'
-            rw [hd'] at hd''
-            cases hd''
-            exact .rcDec hlw hd' (elim_sound hX t objs hrc kRest hk hkr G' S' hEnv (fun x hx => by
-              have := hU x hx
-              simp only [Code.usesVar, Bool.or_eq_false_iff] at this
-              exact this.2) ht hobjs hvals hJ)
+            exact .rcDec hlw hd' (elim_sound_aux hX t objs hrc kRest hk hkr hext0 G' hEnv
+              (fun x hx => by
+                have := hU x hx
+                simp only [Code.usesVar, Bool.or_eq_false_iff] at this
+                exact this.2) ht hobjsRel hJ)
       · simp only [c2, Bool.false_eq_true, ↓reduceIte] at hE; cases hE
-  | .letLit dst ty lit k, kE, env1, envO, jps1, jpsO, h1, h, P, D₀, hE, hEv, G, S, hEnv, hU, ht,
-      hobjs, hvals, hJ => by
+  | .letLit dst ty lit k, kE, σ, env1, envO, jps1, jpsO, h1, h, P, D₀, hE, hEv, hext0, G, hEnv, hU,
+      ht, hobjsRel, hJ => by
     simp only [eliminateDeadTupleDrop?] at hE
     by_cases c : (dst == t || objs.contains dst) = true
     · simp only [c, ↓reduceIte] at hE; cases hE
@@ -173,16 +148,17 @@ theorem elim_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) (t :
         | letLit hk2 =>
           have hEnv' := envRel_bind dst (valRel_refl_nonptr (evalLit_ne_ptr lit)) hEnv
           rw [filter_cons_ne c.1] at hEnv'
-          refine .letLit (elim_sound hX t objs hrc k hk hk2 G S hEnv' (fun x hx => ?_) ?_ ?_ hvals hJ)
+          obtain ⟨ws, hobjs, hvals⟩ := hobjsRel
+          refine .letLit (elim_sound_aux hX t objs hrc k hk hk2 hext0 G hEnv' (fun x hx => ?_) ?_
+            ⟨ws, by rw [mapM_bind_notin c.2]; exact hobjs, hvals⟩ hJ)
           · obtain ⟨h1x, h2x⟩ := List.mem_filter.mp hx
             have := hU x h1x
             simp only [bne_iff_ne, ne_eq] at h2x
             simp [Code.usesVar] at this
             exact this (fun e => h2x e.symm)
           · rw [lookup_bind]; simp [Ne.symm c.1, ht]
-          · rw [mapM_bind_notin c.2]; exact hobjs
-  | .letOp dst ty op args k, kE, env1, envO, jps1, jpsO, h1, h, P, D₀, hE, hEv, G, S, hEnv, hU, ht,
-      hobjs, hvals, hJ => by
+  | .letOp dst ty op args k, kE, σ, env1, envO, jps1, jpsO, h1, h, P, D₀, hE, hEv, hext0, G, hEnv,
+      hU, ht, hobjsRel, hJ => by
     simp only [eliminateDeadTupleDrop?] at hE
     by_cases c : (dst == t || objs.contains dst || args.contains t || op == .isShared) = true
     · simp only [c, ↓reduceIte] at hE; cases hE
@@ -200,27 +176,21 @@ theorem elim_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) (t :
             rcases List.mem_cons.mp hm' with rfl | hm'
             · have := c.1.2; simp [hy] at this
             · have := hU y hm'; simp [Code.usesVar, hy] at this
-          obtain ⟨ws, hm', hvs⟩ := mapM_rel hEnv hargs hm
-          have hvs' := valsRel_self (idBelow_bound g) hvs
-          rw [valsRel_id_eq hvs] at hm' hvs'
-          have he' := evalPrimOp_lookup (fun a ha =>
-            G.1 a (Nat.ne_of_lt (valsRel_id_ptr hvs' a ha))) he
-          obtain ⟨w, hw, hvw⟩ := evalPrimOp_rel S hvs' he'
-          rw [he'] at hw
-          cases hw
+          obtain ⟨wsArgs, hm', hvs⟩ := mapM_rel hEnv hargs hm
+          obtain ⟨w, he', hvw⟩ := evalPrimOp_look (ghostHole_look G) hvs he
           have hEnv' := envRel_bind dst hvw hEnv
           rw [filter_cons_ne c.1.1.1] at hEnv'
-          refine .letOp hm' he' (elim_sound hX t objs hrc k hk hk2 G S hEnv' (fun x hx => ?_) ?_ ?_
-            hvals hJ)
+          obtain ⟨ws, hobjs, hvals⟩ := hobjsRel
+          refine .letOp hm' he' (elim_sound_aux hX t objs hrc k hk hk2 hext0 G hEnv'
+            (fun x hx => ?_) ?_ ⟨ws, by rw [mapM_bind_notin c.1.1.2]; exact hobjs, hvals⟩ hJ)
           · obtain ⟨h1x, h2x⟩ := List.mem_filter.mp hx
             have := hU x h1x
             simp only [bne_iff_ne, ne_eq] at h2x
             simp [Code.usesVar] at this
             exact this.2 (fun e => h2x e.symm)
           · rw [lookup_bind]; simp [Ne.symm c.1.1.1, ht]
-          · rw [mapM_bind_notin c.1.1.2]; exact hobjs
-  | .rcInc src n k, kE, env1, envO, jps1, jpsO, h1, h, P, D₀, hE, hEv, G, S, hEnv, hU, ht,
-      hobjs, hvals, hJ => by
+  | .rcInc src n k, kE, σ, env1, envO, jps1, jpsO, h1, h, P, D₀, hE, hEv, hext0, G, hEnv, hU, ht,
+      hobjsRel, hJ => by
     simp only [eliminateDeadTupleDrop?] at hE
     by_cases c : (src == t) = true
     · simp only [c, ↓reduceIte] at hE; cases hE
@@ -234,33 +204,81 @@ theorem elim_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) (t :
           · exact c (by simp [e])
           · have := hU src hm; simp [Code.usesVar] at this
         obtain ⟨w, hlw, hvw⟩ := envRel_lookup hEnv hsrc hl
-        have hvv := valRel_self (idBelow_bound g) hvw
-        rw [valRel_id_eq hvw] at hlw hvv
-        obtain ⟨h', hi', G'⟩ := ghost_inc G hvv hi
-        obtain ⟨h'', hi'', S'⟩ := heapRcInc_rel S hvv hi'
-        rw [hi'] at hi''
-        cases hi''
-        exact .rcInc hlw hi' (elim_sound hX t objs hrc k hk hkr G' S' hEnv (fun x hx => by
+        obtain ⟨h', hi', G'⟩ := heapRcInc_of ghostHole_rcStable G hvw hi
+        exact .rcInc hlw hi' (elim_sound_aux hX t objs hrc k hk hkr hext0 G' hEnv (fun x hx => by
           have := hU x hx
           simp only [Code.usesVar, Bool.or_eq_false_iff] at this
-          exact this.2) ht hobjs hvals hJ)
-  | .ret _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
+          exact this.2) ht hobjsRel hJ)
+  | .alloc dst2 tag2 objs2 scs2 k, kE, σ, env1, envO, jps1, jpsO, h1, h, P, D₀, hE, hEv, hext0, G,
+      hEnv, hU, ht, hobjsRel, hJ => by
+    simp only [eliminateDeadTupleDrop?] at hE
+    by_cases c : (dst2 == t || objs.contains dst2 || objs2.contains t || scs2.any (·.1 == t)) = true
+    · simp only [c, ↓reduceIte] at hE; cases hE
+    · simp only [c, Bool.false_eq_true, ↓reduceIte] at hE
+      cases hk : eliminateDeadTupleDrop? t objs k with
+      | none => rw [hk] at hE; cases hE
+      | some kE' =>
+        rw [hk] at hE
+        simp only [Option.map_some, Option.some.injEq] at hE
+        subst hE
+        simp only [Bool.or_eq_true, beq_iff_eq, not_or, Bool.not_eq_true] at c
+        cases hEv with
+        | alloc hm2 hs2 ha2 hk2 =>
+          have hobjs2 : ∀ y ∈ objs2, y ∉ t :: D₀ := fun y hy hm' => by
+            rcases List.mem_cons.mp hm' with rfl | hm'
+            · have := c.1.2; simp [hy] at this
+            · have := hU y hm'; simp [Code.usesVar, hy] at this
+          have hscs2 : ∀ p ∈ scs2, p.1 ∉ t :: D₀ := fun p hp hm' => by
+            rcases List.mem_cons.mp hm' with e | hm'
+            · have := List.any_eq_false.mp c.2 p hp; simp [e] at this
+            · have := hU p.1 hm'
+              simp only [Code.usesVar, Bool.or_eq_false_iff, List.any_eq_false] at this
+              exact this.1.2 p hp (by simp)
+          obtain ⟨ws2, hm2', hvs2⟩ := mapM_rel hEnv hobjs2 hm2
+          have hs2' := scalars_rel hEnv hscs2 hs2
+          obtain ⟨σ', w2, h', ha2', hext, hv2, G'⟩ := ghostHole_alloc G hvs2 ha2
+          have hEnv' := envRel_bind dst2 hv2 (envRel_mono hext (fun _ hm => hm) hEnv)
+          rw [filter_cons_ne c.1.1.1] at hEnv'
+          obtain ⟨ws, hobjs, hvals⟩ := hobjsRel
+          refine .alloc hm2' hs2' ha2' (elim_sound_aux hX t objs hrc k hk hk2
+            (aext_trans hext0 hext) G' hEnv' (fun x hx => ?_) ?_
+            ⟨ws, by rw [mapM_bind_notin c.1.1.2]; exact hobjs, valsRel_mono hext hvals⟩
+            (rjpsRel_mono hext hJ))
+          · obtain ⟨h1x, h2x⟩ := List.mem_filter.mp hx
+            have := hU x h1x
+            simp only [bne_iff_ne, ne_eq] at h2x
+            simp [Code.usesVar] at this
+            exact this.2 (fun e => h2x e.symm)
+          · rw [lookup_bind]; simp [Ne.symm c.1.1.1, ht]
+  | .ret _, _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE
-  | .alloc _ _ _ _ _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
+  | .reuse _ _ _ _ _ _, _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE
-  | .reuse _ _ _ _ _ _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
+  | .call _ _ _ _ _, _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE
-  | .call _ _ _ _ _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
+  | .cases _ _ _, _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE
-  | .cases _ _ _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
+  | .jp _ _ _ _, _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE
-  | .jp _ _ _ _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
+  | .jmp _ _, _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE
-  | .jmp _ _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
+  | .guard _ _ _, _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE
-  | .guard _ _ _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
+  | .unreachable, _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE
-  | .unreachable, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
-    simp [eliminateDeadTupleDrop?] at hE
+
+/-- **Lemma E.** Dead-tuple elimination is sound under `ExtRename`. -/
+theorem elim_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) (t : VarId)
+    (objs : List VarId) {g : Addr} {cell : HeapObj} (hrc : cell.rc = 1)
+    (k' : Code) {kE : Code} {env1 envO : VarEnv} {jps1 jpsO : JPEnv} {h1 h : Heap}
+    {P : Val → Heap → Prop} {D₀ : List VarId}
+    (hE : eliminateDeadTupleDrop? t objs k' = some kE) (hEv : OmniEval prog env1 jps1 h1 k' P)
+    (G : GhostRel g cell h1 h) (S : HeapRel n₀ (idBelow g) h h)
+    (hEnv : EnvRel (idBelow g) (t :: D₀) env1 envO) (hU : ∀ x ∈ D₀, kE.usesVar x = false)
+    (ht : env1.lookup? t = some (.ptr g)) (hobjs : objs.mapM envO.lookup? = some cell.objs)
+    (hvals : ValsRel (idBelow g) cell.objs cell.objs) (hJ : RJpsRel (idBelow g) jps1 jpsO) :
+    OmniEval prog envO jpsO h kE (Lift n₀ (idBelow g) P) :=
+  elim_sound_aux hX t objs hrc k' hE hEv (aext_refl _) (ghostHole_init G S) hEnv hU ht
+    ⟨cell.objs, hobjs, hvals⟩ hJ
 
 end LeanNative.Proofs.Passes.UnboxElim

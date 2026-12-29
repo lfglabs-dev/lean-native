@@ -65,8 +65,16 @@ theorem elim_uses_obj {t : VarId} {objs : List VarId} {o : VarId} (ho : o ∈ ob
     · cases hE
     · obtain ⟨k2, h2, rfl⟩ := Option.map_eq_some_iff.mp hE
       simp [Code.usesVar, elim_uses_obj ho k h2]
+  | .alloc dst2 tag2 objs2 scs2 k, kE, hE => by
+    simp only [eliminateDeadTupleDrop?] at hE
+    split at hE
+    · cases hE
+    · rename_i hc
+      obtain ⟨k2, h2, rfl⟩ := Option.map_eq_some_iff.mp hE
+      have hne : dst2 ≠ o := fun e => hc (by subst e; simp [ho])
+      simp [Code.usesVar, hne, elim_uses_obj ho k h2]
   | .ret _, _, hE | .unreachable, _, hE | .jmp _ _, _, hE => by simp [eliminateDeadTupleDrop?] at hE
-  | .alloc .., _, hE | .reuse .., _, hE | .call .., _, hE | .cases .., _, hE
+  | .reuse .., _, hE | .call .., _, hE | .cases .., _, hE
   | .jp .., _, hE | .guard .., _, hE => by simp [eliminateDeadTupleDrop?] at hE
 
 theorem usesVar_of_elim {t : VarId} {objs : List VarId} {x : VarId} (hx : x ≠ t) :
@@ -111,9 +119,19 @@ theorem usesVar_of_elim {t : VarId} {objs : List VarId} {x : VarId} (hx : x ≠ 
     · obtain ⟨k2, h2, rfl⟩ := Option.map_eq_some_iff.mp hE
       simp only [Code.usesVar, Bool.or_eq_false_iff] at hU ⊢
       exact ⟨hU.1, usesVar_of_elim hx k h2 hU.2⟩
+  | .alloc dst2 tag2 objs2 scs2 k, kE, hE, hU => by
+    simp only [eliminateDeadTupleDrop?] at hE
+    split at hE
+    · cases hE
+    · obtain ⟨k2, h2, rfl⟩ := Option.map_eq_some_iff.mp hE
+      simp only [Code.usesVar, Bool.or_eq_false_iff] at hU ⊢
+      refine ⟨hU.1, ?_⟩
+      split
+      · rfl
+      · rename_i hd; have := hU.2; simp only [hd] at this; exact usesVar_of_elim hx k h2 this
   | .ret _, _, hE, _ | .unreachable, _, hE, _ | .jmp _ _, _, hE, _ => by
     simp [eliminateDeadTupleDrop?] at hE
-  | .alloc .., _, hE, _ | .reuse .., _, hE, _ | .call .., _, hE, _
+  | .reuse .., _, hE, _ | .call .., _, hE, _
   | .cases .., _, hE, _ | .jp .., _, hE, _ | .guard .., _, hE, _ => by
     simp [eliminateDeadTupleDrop?] at hE
 
@@ -141,7 +159,7 @@ theorem ghost_alloc {h h' : Heap} {tag : Nat} {objs : List Val} {scs : List (Sca
   · cases hA
   · simp only [Option.some.injEq, Prod.mk.injEq] at hA
     obtain ⟨-, rfl⟩ := hA
-    refine ⟨fun a ha => ?_, hc, Nat.le_succ _, hp, hn⟩
+    refine ⟨fun a ha => ?_, hc, Nat.le_succ _, hp, hn, Nat.lt_succ_self _⟩
     exact lookup_writeCell_ne _ _ (Ne.symm ha)
 
 /-! ## The `alloc` step -/

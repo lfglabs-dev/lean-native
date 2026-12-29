@@ -94,7 +94,7 @@ theorem alloc_after {progO : ProgEnv} {sig : Sig} {rt : Bool} {env : VarEnv} {jp
     {dst : VarId} {tag : Nat} {objs : List VarId} {objVals : List Val}
     {scPairs : List (ScalarTy × BitVec 64)} {v : Val} {k : Code} {Q : Val → Heap → Prop}
     {S S1 S2 : OSt} {R : List Val} {h₀ : Heap} {ρ₀ ρr ρ' : AMap} {hO' : Heap} {envO : VarEnv}
-    {jpsO : JPEnv} {ov : List VarId} {w : Val}
+    {jpsO : JPEnv} {ov : LeanNative.Transform.SinkBoxDrop.Boxes} {w : Val}
     (hm : objs.mapM env.lookup? = some objVals) (ha : heapAlloc h tag objVals (layoutScalars scPairs) = some (v, h'))
     (ih : OMotive progO sig rt (env.bind dst v) jps h' k Q)
     (hF : FInv S R env h) (hT : takeAll S objs = some S1) (hf : fresh S1 dst (1, 0, 0) = some S2)

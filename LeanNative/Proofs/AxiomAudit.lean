@@ -89,6 +89,7 @@ import LeanNative.CUDA.LachesisBridge
 import LeanNative.Proofs.Passes.CongruenceDagProofs
 import LeanNative.Proofs.Passes.FirewallProofs
 import LeanNative.Proofs.Passes.AiPccProofs
+import LeanNative.Proofs.Passes.Wave7FbipUnboxWitness
 import LeanNative.Proofs.SimdLoweringProofs
 import LeanNative.Proofs.Passes.DagEmbedProofs
 import LeanNative.Proofs.Passes.AiPccJoinProofs
@@ -2095,17 +2096,10 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.HeapRename.valsRel_comp
   , ``LeanNative.Proofs.Passes.HeapRename.valsRel_id_of_bound
   , ``LeanNative.Proofs.Passes.HeapRename.valsRel_self
-  , ``LeanNative.Proofs.Passes.UnboxElim.evalPrimOp_lookup
   , ``LeanNative.Proofs.Passes.UnboxElim.evalPrimOp_ptr_lookup
-  , ``LeanNative.Proofs.Passes.UnboxElim.ghostRcDecAux
-  , ``LeanNative.Proofs.Passes.UnboxElim.ghostRcDecAux_of
-  , ``LeanNative.Proofs.Passes.UnboxElim.ghostRcDecList_of
-  , ``LeanNative.Proofs.Passes.UnboxElim.ghost_erase
   , ``LeanNative.Proofs.Passes.UnboxElim.ghost_erase_rel
-  , ``LeanNative.Proofs.Passes.UnboxElim.ghost_write
   , ``LeanNative.Proofs.Passes.UnboxElim.valRel_id_eq
   , ``LeanNative.Proofs.Passes.UnboxElim.valsRel_id_eq
-  , ``LeanNative.Proofs.Passes.UnboxElim.valsRel_id_ptr
   , ``LeanNative.Proofs.Passes.UnboxElim.elim_sound
   , ``LeanNative.Proofs.Passes.UnboxElim.seek_unused
   , ``LeanNative.Proofs.Passes.UnboxElim.dropTuple_elim
@@ -3654,6 +3648,29 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Transform.NatCountdownSpec.jumpAt_eq
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.noncanon_countdown_fires
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.aliased_params_rejected
+  , ``LeanNative.Transform.SinkBoxDrop.canReuseHint_implies_any
+  , ``LeanNative.Transform.SinkBoxDrop.canReuseBox_implies_any
+  , ``LeanNative.Transform.SinkBoxDrop.canReuseBox_not_mem_objs
+  , ``LeanNative.Transform.SinkBoxDrop.sinkAnyDrop?_eqs
+  , ``LeanNative.Transform.SinkBoxDrop.sinkAny_none_implies_sinkDrop_none
+  , ``LeanNative.Proofs.Passes.DeadRel.containsBox_mem
+  , ``LeanNative.Proofs.Passes.UnboxElim.ghostHole_init
+  , ``LeanNative.Proofs.Passes.UnboxElim.ghostHole_look
+  , ``LeanNative.Proofs.Passes.UnboxElim.ghostHole_rcStable
+  , ``LeanNative.Proofs.Passes.UnboxElim.valsRel_ptr_dom
+  , ``LeanNative.Proofs.Passes.UnboxElim.ghostHole_alloc
+  , ``LeanNative.Proofs.Passes.UnboxElim.elim_sound_aux
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.fbip_cons2_fuses
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.fbip_cons2_preserves_readsKnown
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.fbip_rbnode_mixed_fuses
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.self_field_slot_not_reused
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.reserved_tag_not_reused
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.rebound_word_not_reused
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.rebound_word_reuse_not_modRefines
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.unbox_tuple_across_alloc_eliminates
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.escaping_tuple_in_alloc_not_eliminated
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.escaping_tuple_runModule_unchanged
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.elim_escaping_tuple_not_modRefines
   ]
 
 /-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law

@@ -118,7 +118,7 @@ def OJPRel (sig : Sig) (rt : Bool) (ρ : AMap) (S : OSt) (env : VarEnv) (B : OSt
     JPEntry → JPEntry → Prop
   | .mk i ps capR cjR bR, .mk i' ps' capO cjO bO =>
     i = je.1 ∧ i' = je.1 ∧ ps = je.2.2.1 ∧ ps' = je.2.2.1 ∧
-    ∃ (Sd : OSt) (ov : List VarId),
+    ∃ (Sd : OSt) (ov : LeanNative.Transform.SinkBoxDrop.Boxes),
       je.2.1 = needOf Sd je.2.2.2 ∧ je.2.2.2 = relevant Sd bR ∧
       (∃ Sb, bindParams (Sd.1, restrict Sd je.2.2.2, je :: Sd.2.2.filter (·.1 != je.1)) ps = some Sb ∧
         okCode sig rt Sb bR = true) ∧
@@ -147,7 +147,7 @@ def OPost (rt : Bool) (R : List Val) (h₀ : Heap) (v : Val) (h : Heap) : Prop :
 def OMotive (progO : ProgEnv) (sig : Sig) (rt : Bool) (envR : VarEnv) (jpsR : JPEnv) (hR : Heap)
     (c : Code) (Q : Val → Heap → Prop) : Prop :=
   ∀ {S : OSt} {R : List Val} {h₀ : Heap} {ρ₀ ρr ρ : AMap} {hO : Heap} {envO : VarEnv} {jpsO : JPEnv}
-    {ov : List VarId},
+    {ov : LeanNative.Transform.SinkBoxDrop.Boxes},
     FInv S R envR hR → Pres R h₀ hR → AExt ρ₀ ρ → RangeSub ρr ρ → (∀ a b, ρ₀ a = some b → Reach R hR a) →
     HeapRel 0 ρ hR hO → EnvRel ρ (deadOf S) envR envO → InRange ρ envO → JsInR ρ jpsO →
     OJpsRel sig rt ρ S envR S S.2.2 jpsR jpsO → okCode sig rt S c = true →
@@ -158,7 +158,7 @@ def OFused (progO : ProgEnv) (sig : Sig) (rt : Bool) (envR : VarEnv) (jpsR : JPE
     (dst : VarId) (tag : Nat) (objs : List VarId) (scs : List (VarId × ScalarTy)) (k0 : Code)
     (Q : Val → Heap → Prop) : Prop :=
   ∀ {S0 S : OSt} {R : List Val} {h₀ hR0 : Heap} {ρ₀ ρr ρ : AMap} {hO : Heap} {envO : VarEnv}
-    {jpsO : JPEnv} {ov : List VarId} {slot : VarId} {vs : Val},
+    {jpsO : JPEnv} {ov : LeanNative.Transform.SinkBoxDrop.Boxes} {slot : VarId} {vs : Val},
     FInv S0 R envR hR0 → Pres R h₀ hR0 → AExt ρ₀ ρ → RangeSub ρr ρ →
     (∀ a b, ρ₀ a = some b → Reach R hR0 a) →
     HeapRel 0 ρ hR0 hO → EnvRel ρ (deadOf S0) envR envO → InRange ρ envO → JsInR ρ jpsO →

@@ -282,7 +282,7 @@ def incOut (src : VarId) (n : Nat) (k' : Code) : Code :=
   | .rcInc src2 m k2 => if src == src2 then cancelOr src (n + m) k2 else cancelOr src n k'
   | _ => cancelOr src n k'
 
-theorem perceusCode_rcInc (ov : List VarId) (src : VarId) (n : Nat) (k : Code) :
+theorem perceusCode_rcInc (ov : LeanNative.Transform.SinkBoxDrop.Boxes) (src : VarId) (n : Nat) (k : Code) :
     perceusCode ov (.rcInc src n k) =
       if n == 0 then perceusCode ov k else incOut src n (perceusCode ov k) := by
   rw [perceusCode]

@@ -404,6 +404,12 @@ def dropTuple (t : VarId) (objs : List VarId) (w : Nat) : Code → Except Kept C
     if w - 1 == 0 then (.error (.far here), 0)
     else if src == t then (.error (.drop here), w - 1)
     else let r := dropTuple t objs (w - 1) k; (r.1.map (.rcInc src n), r.2)
+  | here@(.alloc dst tag objs2 scs2 k) =>
+    let w' := w - 1 - objs.length - (objs2.take w).length - (scs2.take w).length
+    if w' == 0 then (.error (.far here), 0)
+    else if dst == t || objs.contains dst || objs2.contains t || scs2.any (·.1 == t) then
+      (.error (.drop here), w')
+    else let r := dropTuple t objs w' k; (r.1.map (.alloc dst tag objs2 scs2), r.2)
   | here => (.error (.drop here), w - 1)
 
 def dropTuple? (t : VarId) (objs : List VarId) (w : Nat) (k : Code) : Option Code × Nat :=
@@ -434,7 +440,11 @@ theorem dropTuple_eqs (t : VarId) (objs : List VarId) (w : Nat) :
       if w - 1 == 0 then (none, 0)
       else if src == t then (none, w - 1)
       else let r := dropTuple? t objs (w - 1) k; (r.1.map (.rcInc src n), r.2)) ∧
-    (∀ d g os ss k, dropTuple? t objs w (.alloc d g os ss k) = (none, w - 1)) ∧
+    (∀ dst tag objs2 scs2 k, dropTuple? t objs w (.alloc dst tag objs2 scs2 k) =
+      let w' := w - 1 - objs.length - (objs2.take w).length - (scs2.take w).length
+      if w' == 0 then (none, 0)
+      else if dst == t || objs.contains dst || objs2.contains t || scs2.any (·.1 == t) then (none, w')
+      else let r := dropTuple? t objs w' k; (r.1.map (.alloc dst tag objs2 scs2), r.2)) ∧
     (∀ d s g os ss k, dropTuple? t objs w (.reuse d s g os ss k) = (none, w - 1)) ∧
     (∀ d ty f as k, dropTuple? t objs w (.call d ty f as k) = (none, w - 1)) ∧
     (∀ y as d, dropTuple? t objs w (.cases y as d) = (none, w - 1)) ∧
