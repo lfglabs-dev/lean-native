@@ -84,7 +84,9 @@ theorem matchCases_ref {sv : Val} {h : Heap} {env : VarEnv} :
       (d = some br ∧ env' = env) ∨ ∃ a ∈ alts, br = altBody a ∧
         ((env' = env ∧ ∀ tag ob sb body, a = .ctorAlt tag ob sb body → ob = [] ∧ sb = []) ∨
           ∃ tag ob sb body a0 o m, a = .ctorAlt tag ob sb body ∧ sv = .ptr a0 ∧ h.lookup? a0 = some o ∧
-            ob.length = o.objs.length ∧ sb.length = m.length ∧ env' = fieldEnv env ob sb o m)
+            ob.length = o.objs.length ∧ sb.length = m.length ∧
+            scalarFields? (sb.map Prod.snd) o.scalars = some (m.map fun p => Val.word p.1 (p.1.clamp p.2)) ∧
+            env' = fieldEnv env ob sb o m)
   | [], d, env', br, hM => by
     cases d with
     | none => simp [matchCases] at hM
@@ -105,6 +107,7 @@ theorem matchCases_ref {sv : Val} {h : Heap} {env : VarEnv} :
           ((env' = env ∧ ∀ tag ob sb body, a = .ctorAlt tag ob sb body → ob = [] ∧ sb = []) ∨
             ∃ tag ob sb body a0 o m, a = .ctorAlt tag ob sb body ∧ sv = .ptr a0 ∧
               h.lookup? a0 = some o ∧ ob.length = o.objs.length ∧ sb.length = m.length ∧
+              scalarFields? (sb.map Prod.snd) o.scalars = some (m.map fun p => Val.word p.1 (p.1.clamp p.2)) ∧
               env' = fieldEnv env ob sb o m) := fun hM => by
       rcases matchCases_ref hM with hd | ⟨a, ha, hb, hr⟩
       · exact .inl hd
@@ -136,7 +139,7 @@ theorem matchCases_ref {sv : Val} {h : Heap} {env : VarEnv} :
               simp only [Option.some.injEq, Prod.mk.injEq] at hM; obtain ⟨rfl, rfl⟩ := hM
               obtain ⟨m, hm, rfl⟩ := ScalarLayout.scalarFields_words hf
               exact .inr ⟨_, List.mem_cons_self, rfl, .inr ⟨tag, ob, sb, body, a0, o, m, rfl, rfl, ho,
-                beq_iff_eq.mp hc, by simpa using (congrArg List.length hm).symm, rfl⟩⟩
+                beq_iff_eq.mp hc, by simpa using (congrArg List.length hm).symm, hf, rfl⟩⟩
             · cases hM
         · exact tail hM
     · cases hM

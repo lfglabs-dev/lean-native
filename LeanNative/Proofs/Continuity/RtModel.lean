@@ -533,10 +533,11 @@ theorem law_get : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_ctor
 
 theorem law_getScalar (s sym w) (hg : ctorGetScalarShim? s = some (sym, w)) :
     ObeysOn (model sig F) Stops Pre (Holds K) sym [.ptr 0, .int .i32] (.scalar s) fun vs h Q =>
-      ∃ o i v, vs = [o, .word .i32 i] ∧ CtorObj h o ∧ evalPrimOp (.projScalar i.toNat s) [o] h = some v ∧ Q v h := by
+      ∃ o i v, vs = [o, .word .i32 i] ∧ CtorObj h o ∧ i.toNat % s.byteSize = 0 ∧
+        evalPrimOp (.projScalar i.toNat s) [o] h = some v ∧ Q v h := by
   cases s <;> cases hg <;> (
     refine obeys G _ (step_shim (E.shims _ (by decide))) (by decide) ?_
-    rintro r n h _ Q H - - ⟨o, i, v, rfl, -, he, hq⟩
+    rintro r n h _ Q H - - ⟨o, i, v, rfl, -, -, he, hq⟩
     obtain ⟨e, hf, hp⟩ := getS_nh he H
     exact ⟨v, h, r, n, hq, .refl H, .inl rfl, fun a ha => absurd ha (hp a), Or.inr ⟨hf,
       congrArg (Option.map fun x => (some (el x), nh r n h)) e⟩⟩)

@@ -578,6 +578,14 @@ theorem accepts_append : emitsOK (oneFn (.call 2 .obj "lean_native_rt_string_app
 theorem rejects_argument : emitsOK (oneFn (.call 2 .obj "lean_native_rt_string_append" [0, 1] (.ret 2))) = false := by
   decide +kernel
 
+/-- A read of a `u32` field at offset 12, a multiple of its width. -/
+theorem accepts_aligned : emitsOK (oneFn (.letOp 2 (.scalar .i32) (.projScalar 12 .i32) [0] (.ret 0))) = true := by
+  decide +kernel
+
+/-- The same read at offset 14. LNIR0 defines it if the bytes are there, but C does not. -/
+theorem rejects_unaligned : emitsOK (oneFn (.letOp 2 (.scalar .i32) (.projScalar 14 .i32) [0] (.ret 0))) = false := by
+  decide +kernel
+
 /-- The result has the wrong type. -/
 theorem rejects_result :
     emitsOK (oneFn (.call 2 (.scalar .i64) "lean_native_rt_string_append" [0, 0] (.ret 0))) = false := by decide +kernel

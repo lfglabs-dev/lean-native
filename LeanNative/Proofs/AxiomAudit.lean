@@ -3133,6 +3133,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.RtWitness.say_returns
   , ``LeanNative.Proofs.Continuity.RtWitness.say_runs
   , ``LeanNative.Proofs.Continuity.RtWitness.say_calls
+  , ``LeanNative.Proofs.Continuity.RtWitness.accepts_aligned
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_unaligned
   , ``LeanNative.Proofs.Continuity.RtWitness.rejects_alias
   , ``LeanNative.Proofs.Continuity.RtWitness.accepts_append
   , ``LeanNative.Proofs.Continuity.RtWitness.rejects_argument

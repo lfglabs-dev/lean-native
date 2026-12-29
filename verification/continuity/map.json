@@ -575,7 +575,7 @@
     "From LCNF to the text in a module that prints, with one theorem. `lcnf_part_emit_llvm_sim_fn_world` asks the conditions of ingestion only of the selected part, but uses the old laws of the runtime. `lcnf_pipeline_emit_llvm_sim_fn_from` uses the weaker laws, but asks the conditions of ingestion of the whole file. No theorem has both. In both, optimization and emission have premises about the whole module.",
     "Code that ingestion refuses because Lean marks it `unsafe` (`refusedUnsafe`): it stays on stock C, and `ingest_sound_closed_world` does not speak about a function that reaches it. Among it are the array loops of the toolchain (`Array.forIn'Unsafe.loop` and others) and the copies of the `while` loop that `BuildExe.whileCopies` refuses. The copies that it accepts are covered like any other function: `ProgInFragment` asks with the same `refusedUnsafe` whether the callee table names the copy. That such a copy means the same as `while` in the program is not proved; `whileCopies` checks where it comes from. For a loop that does not end the source has no evaluation, so no theorem says anything about it (`spin_no_run`).",
     "The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.",
-    "A scalar field that is read before it is written. C leaves the bytes of a new constructor cell undefined, but both models start them at 0: ingestion writes zeros when it allocates, and the source model assumes them. No theorem says that a program never does this.",
+    "A scalar field that is read before it is written. C does not promise that the scalar bytes of a new constructor cell are 0, but both models start them at 0: ingestion writes zeros when it allocates, and the source model assumes them. No theorem says that a program never does this.",
     "A function that reaches one that the driver gave to stock C. `ingest_sound_closed_world` allows such functions elsewhere in the file, but not in what the function reaches. `ingest_sound_part_world` allows them there, with the premise that the C code of the callee does what its LCNF body says."
    ],
    "tests": [
@@ -3393,7 +3393,7 @@
   },
   "rt-read": {
    "by": "runtime law",
-   "states": "`lean_native_rt_ctor_get` and the getters of scalar fields return the field that LNIR0 reads, if the argument is a live **constructor object** (tag below 244) that has this field. For another kind of object it would be false: the first word of an array is its size (`param_read`)."
+   "states": "`lean_native_rt_ctor_get` and the getters of scalar fields return the field that LNIR0 reads, if the argument is a live **constructor object** (tag below 244) that has this field. For another kind of object it would be false: the first word of an array is its size (`param_read`). The law speaks only about a scalar read at an offset that is a multiple of its width: C leaves the others undefined, LNIR0 does not, and the check `rtCode` refuses them (`rejects_unaligned`)."
   },
   "rt-tag": {
    "by": "runtime law",
@@ -9999,7 +9999,7 @@
     },
     {
      "name": "getScalar",
-     "type": "∀ (s : LeanNative.IR.ScalarTy) (sym : String) (w : LeanNative.Backend.TargetIR.IntWidth), LeanNative.Backend.LLVMLower.ctorGetScalarShim? s = some (sym, w) → LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel sym [LeanNative.Backend.LLVMAst.LLVMType.ptr 0, LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32] (LeanNative.IR.LNIRType.scalar s) fun vs h Q => ∃ o i v, vs = [o, LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i32 i] ∧ LeanNative.Proofs.Lowering.RtSim.CtorObj h o ∧ LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.projScalar i.toNat s) [o] h = some v ∧ Q v h",
+     "type": "∀ (s : LeanNative.IR.ScalarTy) (sym : String) (w : LeanNative.Backend.TargetIR.IntWidth), LeanNative.Backend.LLVMLower.ctorGetScalarShim? s = some (sym, w) → LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel sym [LeanNative.Backend.LLVMAst.LLVMType.ptr 0, LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32] (LeanNative.IR.LNIRType.scalar s) fun vs h Q => ∃ o i v, vs = [o, LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i32 i] ∧ LeanNative.Proofs.Lowering.RtSim.CtorObj h o ∧ i.toNat % s.byteSize = 0 ∧ LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.projScalar i.toNat s) [o] h = some v ∧ Q v h",
      "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
      "law": "rt-read"
     },
@@ -10229,7 +10229,7 @@
     },
     {
      "name": "getScalar",
-     "type": "∀ (s : LeanNative.IR.ScalarTy) (sym : String) (w : LeanNative.Backend.TargetIR.IntWidth), LeanNative.Backend.LLVMLower.ctorGetScalarShim? s = some (sym, w) → LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel sym [LeanNative.Backend.LLVMAst.LLVMType.ptr 0, LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32] (LeanNative.IR.LNIRType.scalar s) fun vs h Q => ∃ o i v, vs = [o, LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i32 i] ∧ LeanNative.Proofs.Lowering.RtSim.CtorObj h o ∧ LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.projScalar i.toNat s) [o] h = some v ∧ Q v h",
+     "type": "∀ (s : LeanNative.IR.ScalarTy) (sym : String) (w : LeanNative.Backend.TargetIR.IntWidth), LeanNative.Backend.LLVMLower.ctorGetScalarShim? s = some (sym, w) → LeanNative.Proofs.Lowering.RtSim.ObeysOn oracle Stops Rel Rel sym [LeanNative.Backend.LLVMAst.LLVMType.ptr 0, LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32] (LeanNative.IR.LNIRType.scalar s) fun vs h Q => ∃ o i v, vs = [o, LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i32 i] ∧ LeanNative.Proofs.Lowering.RtSim.CtorObj h o ∧ i.toNat % s.byteSize = 0 ∧ LeanNative.Semantics.evalPrimOp (LeanNative.IR.LNIR0.PrimOp.projScalar i.toNat s) [o] h = some v ∧ Q v h",
      "in": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn",
      "law": "rt-read"
     },

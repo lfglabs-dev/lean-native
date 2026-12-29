@@ -13,7 +13,8 @@ import LeanNative.Proofs.Ingest.IngestUnfoldCexWorld
 3. `reuse_source`, `reuse_sameLayout`, `reuse_regrouped`, `reuse_otherLayout`: such a cell reused. The fragment has no `reuse`, so
    these are runs of the two semantics and not instances of the theorem.
 4. `read_*_stuck`: reads past the end, at the offset of an object, and of a wrong width have no run. `read_inBytes`
-   states what is defined: any aligned or unaligned word that lies in the bytes.
+   states what the semantics defines: any aligned or unaligned word that lies in the bytes. For C, the law
+   `RtLawsOn.getScalar` speaks only about the aligned ones.
 -/
 
 namespace LeanNative.Proofs.Ingest.ScalarWitness
@@ -305,15 +306,17 @@ theorem reuse_sameLayout (prog : ProgEnv) :
   exact .reuse rfl rfl (by rfl) ((reuse_heapU _ _).trans (ite_eq_left (by decide)))
     (.ret (by rfl) (by rfl) ⟨rfl, _, by rfl, rfl, by decide⟩)
 
-/-- Only the bytes count: a cell made with the fields `UInt8`, `UInt16`, `UInt64` in the order `.i64`, `.i8`, `.i8`, `.i8`
-    is reused in place too, as `lean_ctor_set_uint*` see no fields. -/
+/-- Only the bytes count: a cell made with a `UInt64` and three `UInt8` is reused in place for a `UInt64`, a `UInt16`
+    and a `UInt8`, as `lean_ctor_set_uint*` see no fields. -/
 theorem reuse_regrouped (prog : ProgEnv) :
     OmniEval prog reuseEnv [] (heapU (layoutScalars [(.i64, 0), (.i8, 0), (.i8, 0), (.i8, 0)]))
       (reuseCode [(1, .i64), (2, .i16), (3, .i8)]) (RecAt 0) := by
   exact .reuse rfl rfl (by rfl) ((reuse_heapU _ _).trans (ite_eq_left (by decide)))
     (.ret (by rfl) (by rfl) ⟨rfl, _, by rfl, rfl, by decide⟩)
 
-/-- A cell with another number of bytes is not overwritten: the result is a new cell. -/
+/-- For another number of bytes LNIR0 gives the result a new address. This is an address of the semantics: C compares
+    the sizes of the blocks, which are rounded to eight bytes, and gives the same block again for these ten and eleven bytes.
+    The old address is dead then, so the new one may stand for its pointer. -/
 theorem reuse_otherLayout (prog : ProgEnv) :
     OmniEval prog reuseEnv [] (heapU (layoutScalars [(.i64, 0), (.i16, 0)]))
       (reuseCode [(1, .i64), (2, .i16), (3, .i8)]) (RecAt 1) := by
@@ -370,8 +373,9 @@ theorem read_width_stuck :
   · rcases hr with rfl | rfl <;> exact ⟨by decide, _, rfl, by decide⟩
   · rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨by decide, _, rfl, by decide⟩
 
-/-- A word that lies in the bytes is defined even where it crosses fields, as for `lean_ctor_get_uint32`: here the
-    high half of the `UInt64`, and the `UInt16` with its two low neighbours. -/
+/-- The semantics defines a word that lies in the bytes even where it crosses fields: here the high half of the
+    `UInt64`, and the `UInt16` above the two high bytes of the `UInt64`. The second is at offset 14, where C leaves
+    `lean_ctor_get_uint32` undefined; `rtCode` refuses such a read (`RtWitness.rejects_unaligned`). -/
 theorem read_inBytes :
     evalPrimOp (.projScalar 12 .i32) [.ptr 0] (heapU recBytes) = some (.word .i32 0x11223344) ∧
     evalPrimOp (.projScalar 14 .i32) [.ptr 0] (heapU recBytes) = some (.word .i32 0x99aa1122) := by
