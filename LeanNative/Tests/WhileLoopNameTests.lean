@@ -8,16 +8,22 @@ there. A `module` file, and a library that it imports, does not see the private 
 name. A program can also declare the `casesOn` of a type itself, and Lean compiles every `casesOn` as a `match`. And it can give Lean's
 compiler another value for a constant than the kernel checked. Each of these programs has a function for which the kernel has another value
 than the code of the loop uses, and beside it stands a control that is accepted. One more program uses an ordinary function of a library.
+Three programs rebuild the compiler's table of code: with the same entries, with two for the loop, and so that no lookup finds one.
 -/
 namespace LeanNative.Tests.WhileLoop
 open Lean LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
 
-/-- Says for each copy of the loop why it is refused. -/
+/-- Says for each copy of the loop why it is refused, and then what ingestion does with the program. -/
 def reasonsProgram := "import LeanNative.Driver.BuildExe
 open LeanNative.Driver.BuildExe
 def main : IO Unit := do
   withElaboratedFile \"Probe.lean\" `Probe do
     for (n, reason) in ← whileCopies do IO.println s!\"{n}: {reason.getD \"accepted\"}\"
+    let result ← try
+        let (m, _) ← LeanNative.IR.IngestValidate.ingestValidatedModule (loops := ← acceptedCopies)
+        pure s!\"takes {m.decls.map (·.name)}\"
+      catch e => e.toMessageData.toString
+    IO.println s!\"ingestion: {result}\"
 "
 
 /-- `honest` is a `match` on an option, and `forged` always takes the last branch. `odd` is `forged`, with the code of `honest`, under the
@@ -106,6 +112,31 @@ def countingLoop := "def f (u : Unit) : Nat := Id.run do
   return i
 "
 
+/-- A program whose last command makes the compiler's table again from its entries, with that of the loop last. `more` follow them, where
+`n` and `d` are the loop's name and code, and `root` is the new table, where `node` has all entries. -/
+def newTable (more root : String) := "import Lean
+open Lean Compiler.LCNF
+def f (_ : Unit) : Nat := Id.run do
+  let mut i := 0
+  while i < 100 do i := i + 1
+  return i
+run_cmd Elab.Command.liftCoreM do
+  let (loop, rest) := (impureExt.getState (← getEnv)).toList.partition (·.1.toString == \"" ++ copyOf "f" ++ "\")
+  let [(n, d)] := loop | throwError \"no loop\"
+  let some p := d.params.back? | throwError \"no parameter\"
+  let entries := (rest ++ (n, d) :: " ++ more ++ ").toArray
+  let node : PersistentHashMap.Node Name (Decl .impure) := .collision (entries.map (·.1)) (entries.map (·.2)) (by simp)
+  modifyEnv (impureExt.setState · ⟨" ++ root ++ "⟩)
+"
+
+/-- `(what is tried, program, what is wrong with the table)`. -/
+def tables : List (String × String × Option String) :=
+  [ ("the same table", newTable "[]" "node", none)
+  , ("two entries for the loop", newTable "[(n, { d with value := .code (.return p.fvarId) })]" "node",
+      s!"the compiler's table holds code for '{copyOf "f"}' twice")
+  , ("entries that no lookup finds", newTable "[]" ".entries ((Array.replicate 32 .null).push (.ref node))",
+      s!"the compiler's table lists '{copyOf "f"}' and does not find it") ]
+
 /-- `(what is tried, library, program, what the check says of the loop)`. -/
 def clashes : List (String × String × String × String) :=
   let (module, name) := ("Init.Prelude", "Lean.replaceRef.match_1")
@@ -141,5 +172,13 @@ run_cmd withHarness fun h => do
     IO.FS.writeFile (h.path "Probe.lean") program
     let out ← run #["--run", "Reasons.lean"]
     unless (out.splitOn "\n").contains s!"{copyOf "f"}: {says}" do h.fail s!"{label}: {out}"
+  for (label, program, problem) in tables do
+    IO.FS.writeFile (h.path "Probe.lean") program
+    let lines := ((← run #["--run", "Reasons.lean"]).splitOn "\n").filter fun l => l.startsWith at' || l.startsWith "ingestion: "
+    let native := lines.any fun l => l.startsWith "ingestion: takes " && (l.splitOn "repeatM").length > 1
+    let right := match problem with
+      | none => lines.contains s!"{copyOf "f"}: accepted" && native
+      | some p => lines.contains s!"{copyOf "f"}: copy: {p}" && lines.contains s!"ingestion: [lean-native] fail-closed: {p}"
+    unless right do h.fail s!"{label}: {lines}"
 
 end LeanNative.Tests.WhileLoop

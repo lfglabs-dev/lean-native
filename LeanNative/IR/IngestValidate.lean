@@ -536,8 +536,8 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
     (mutate : LNIR0.Module → LNIR0.Module := id) (refuseCollisions : Bool := true)
     (loops : List Name := []) : CoreM (LNIR0.Module × List (String × String) × List String) := do
   let env ← getEnv
-  if let some (key, name) := ConstFold.misplaced? env then
-    throwError "[lean-native] fail-closed: the compiler's code of '{name}' is stored under the name '{key}'"
+  if let some problem := ConstFold.misplaced? env then
+    throwError "[lean-native] fail-closed: {problem}"
   let impureDecls := (impureExt.getState env).toList.map (·.2)
   let names := impureDecls.map (·.name)
   if let some (sym, decl) ← toolchainSymbolCollision? env names then
