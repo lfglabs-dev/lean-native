@@ -31,7 +31,7 @@ namespace LeanNative.Proofs.Passes.PerceusUniq
 open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Transform.PerceusReuse
-open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
+open LeanNative.Transform.SinkBoxDrop (Boxes forget noteOp noteAlloc isBox)
 open LeanNative.Proofs.Passes.PerceusFrag
 
 /-- Remove the variables an instruction mentions from the unique set. -/
@@ -46,24 +46,24 @@ def fusedOK (U : List VarId) (slot : VarId) : Code → Bool
 
 mutual
 
-def luAlt (ov : List VarId) : Alt Code → Bool
+def luAlt (ov : Boxes) : Alt Code → Bool
   | .ctorAlt _ ob sb body =>
     let ov1 := ob.foldl forget ov
     let ov2 := sb.foldl (fun acc p => forget acc p.1) ov1
     luCode ov2 [] body
   | .litAlt _ body => luCode ov [] body
 
-def luAltList (ov : List VarId) : List (Alt Code) → Bool
+def luAltList (ov : Boxes) : List (Alt Code) → Bool
   | [] => true
   | a :: rest => luAlt ov a && luAltList ov rest
 
-def luOpt (ov : List VarId) : Option Code → Bool
+def luOpt (ov : Boxes) : Option Code → Bool
   | none => true
   | some d => luCode ov [] d
 
 /-- The unique-slot check, with the pass's own `boxes` threading `ov` and the set `U` of
     variables that hold a cell referenced by nothing else. -/
-def luCode (ov U : List VarId) : Code → Bool
+def luCode (ov : Boxes) (U : List VarId) : Code → Bool
   | .letLit dst _ _ k => luCode (forget ov dst) (drop U (· == dst)) k
   | .letOp dst _ op args k =>
     luCode (noteOp ov dst op args) (drop U (fun x => (op == .copy && args.contains x) || x == dst)) k
@@ -137,26 +137,26 @@ theorem uniqModule_fuses : (runDecl uniqDecl).body =
 /-! ## `FusionFree` code is in the fragment -/
 
 mutual
-theorem noFuse_luAlt : ∀ (ov : List VarId) (a : Alt Code),
+theorem noFuse_luAlt : ∀ (ov : Boxes) (a : Alt Code),
     siteAlt noFuseSite ov a = true → luAlt ov a = true
   | ov, .ctorAlt _ ob sb body, h => by
     simp only [siteAlt, luAlt] at h ⊢; exact noFuse_luCode _ [] body h
   | ov, .litAlt _ body, h => by
     simp only [siteAlt, luAlt] at h ⊢; exact noFuse_luCode _ [] body h
 
-theorem noFuse_luAltList : ∀ (ov : List VarId) (as : List (Alt Code)),
+theorem noFuse_luAltList : ∀ (ov : Boxes) (as : List (Alt Code)),
     siteAltList noFuseSite ov as = true → luAltList ov as = true
   | _, [], _ => rfl
   | ov, a :: rest, h => by
     simp only [siteAltList, luAltList, Bool.and_eq_true] at h ⊢
     exact ⟨noFuse_luAlt ov a h.1, noFuse_luAltList ov rest h.2⟩
 
-theorem noFuse_luOpt : ∀ (ov : List VarId) (o : Option Code),
+theorem noFuse_luOpt : ∀ (ov : Boxes) (o : Option Code),
     siteOpt noFuseSite ov o = true → luOpt ov o = true
   | _, none, _ => rfl
   | ov, some d, h => by simp only [siteOpt, luOpt] at h ⊢; exact noFuse_luCode ov [] d h
 
-theorem noFuse_luCode : ∀ (ov U : List VarId) (c : Code),
+theorem noFuse_luCode : ∀ (ov : Boxes) (U : List VarId) (c : Code),
     siteCode noFuseSite ov c = true → luCode ov U c = true
   | ov, U, .letLit dst ty _ k, h => by
     simp only [siteCode, luCode] at h ⊢; exact noFuse_luCode _ _ k h

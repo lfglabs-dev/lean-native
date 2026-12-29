@@ -1,4 +1,5 @@
 import LeanNative.Roadmap.Loop.Lang
+import LeanNative.Analysis.ModularDiv
 
 /-!
 # One lowering from `K` to `LLVMFn`
@@ -86,32 +87,35 @@ def lowerPop (a : Operand) (n : Nat) : ECode :=
     .mul (rn (n + 10)) .none .i64 (reg (n + 9)) (c 0x0101010101010101),
     .lshr (rn (n + 11)) false .i64 (reg (n + 10)) (c 56)], reg (n + 11), n + 12⟩
 
-def lowerExp (vm : VMap) : {w : IntWidth} → Exp w → Nat → ECode
+def lowerExpRaw (vm : VMap) : {w : IntWidth} → Exp w → Nat → ECode
   | w, .lit v, n => ⟨[], .constInt w v, n⟩
   | w, .var i, n => ⟨[], vm (.int w, i), n⟩
   | w, .bin op a b, n =>
-    let ca := lowerExp vm a n
-    let cb := lowerExp vm b ca.n
+    let ca := lowerExpRaw vm a n
+    let cb := lowerExpRaw vm b ca.n
     let c := lowerBin op w ca.op cb.op cb.n
     ⟨ca.is ++ (cb.is ++ c.is), c.op, c.n⟩
   | _, .cmp (w := w) op a b, n =>
-    let ca := lowerExp vm a n
-    let cb := lowerExp vm b ca.n
+    let ca := lowerExpRaw vm a n
+    let cb := lowerExpRaw vm b ca.n
     ⟨ca.is ++ (cb.is ++ [.icmp (rn cb.n) (cmpPred op) (.int w) ca.op cb.op]), reg cb.n, cb.n + 1⟩
   | w, .sel c a b, n =>
-    let cc := lowerExp vm c n
-    let ca := lowerExp vm a cc.n
-    let cb := lowerExp vm b ca.n
+    let cc := lowerExpRaw vm c n
+    let ca := lowerExpRaw vm a cc.n
+    let cb := lowerExpRaw vm b ca.n
     ⟨cc.is ++ (ca.is ++ (cb.is ++ [.select (rn cb.n) cc.op (.int w) ca.op cb.op])), reg cb.n,
       cb.n + 1⟩
   | _, .conv (w := w) signed w' a, n =>
-    let ca := lowerExp vm a n
+    let ca := lowerExpRaw vm a n
     let c := lowerConv signed w w' ca.op ca.n
     ⟨ca.is ++ c.is, c.op, c.n⟩
   | _, .popcount a, n =>
-    let ca := lowerExp vm a n
+    let ca := lowerExpRaw vm a n
     let c := lowerPop ca.op ca.n
     ⟨ca.is ++ c.is, c.op, c.n⟩
+
+def lowerExp (vm : VMap) {w : IntWidth} (e : Exp w) (n : Nat) : ECode :=
+  lowerExpRaw vm (LeanNative.Analysis.ModularDiv.optLoopExp e) n
 
 /-! ## Vectors -/
 
@@ -414,5 +418,93 @@ def lowerModule (k : K) : LLVMModule :=
   { externs := [⟨"calloc", ptrTy, [.int .i64, .int .i64], none, []⟩, ⟨"free", .void, [ptrTy], none, []⟩] ++
       (compressShapes.filter fun s => calls (lower k) (compressName s.1 s.2)).map fun s => compressDecl s.1 s.2
     fns := [lower k] }
+
+/-! ## Wave 2 `Loop.K` Strip-Mining Pass (`Stmt.stripMine`, `K.stripMine`, `lowerStripMined`) -/
+
+/-- Highest variable index referenced anywhere in an `Exp`. -/
+def Exp.maxVar : {w : IntWidth} → Exp w → Nat
+  | _, .lit _ => 0
+  | _, .var i => i
+  | _, .bin _ a b | _, .cmp _ a b => max a.maxVar b.maxVar
+  | _, .sel c a b => max c.maxVar (max a.maxVar b.maxVar)
+  | _, .conv _ _ a | _, .popcount a => a.maxVar
+
+/-- Highest variable index referenced anywhere in a `VExp`. -/
+def VExp.maxVar : {n : Nat} → {w : IntWidth} → VExp n w → Nat
+  | _, _, .splat e => e.maxVar
+  | _, _, .var i => i
+  | _, _, .bin _ a b | _, _, .compress a b | _, _, .shuffle _ a b => max a.maxVar b.maxVar
+  | _, _, .sel _ a b t e => max (max a.maxVar b.maxVar) (max t.maxVar e.maxVar)
+
+/-- Highest variable index referenced or assigned anywhere in a `Stmt`. -/
+def Stmt.maxVar : Stmt → Nat
+  | .skip => 0
+  | .seq a b => max a.maxVar b.maxVar
+  | .set _ x e => max x e.maxVar
+  | .load _ x _ off => max x off.maxVar
+  | .store _ _ off e => max off.maxVar e.maxVar
+  | .ite c a b => max c.maxVar (max a.maxVar b.maxVar)
+  | .for_ x lo hi step body => max x (max (max lo.maxVar hi.maxVar) (max step.maxVar body.maxVar))
+  | .alloc _ size body => max size.maxVar body.maxVar
+  | .while_ fuel c body => max fuel.maxVar (max c.maxVar body.maxVar)
+  | .vset _ _ x e => max x e.maxVar
+  | .vload _ _ x _ off => max x off.maxVar
+  | .vstore _ _ _ off e => max off.maxVar e.maxVar
+  | .lane _ _ x e _ => max x e.maxVar
+  | .count _ x m => max x m.maxVar
+
+/-- True when `s` contains an inner `.for_` loop. Used by `Stmt.stripMine` so non-divisible
+(`N % factor ≠ 0`) remainder duplication applies only to innermost loops, guaranteeing `O(|s|)`
+linear generated code size and LLVM block count across arbitrarily deep loop nests. -/
+def Stmt.hasFor : Stmt → Bool
+  | .for_ .. => true
+  | .seq a b | .ite _ a b => a.hasFor || b.hasFor
+  | .alloc _ _ body | .while_ _ _ body => body.hasFor
+  | _ => false
+
+/-- Strip-mine constant-bound unit-stride loops `for x = 0; x < hi; x += 1 { body }` into an outer
+stride-`factor` tile loop (`(hi / factor) * factor` elements in `factor`-element inner strips),
+omitting the remainder loop entirely when `hi % factor = 0` and restricting non-divisible
+(`hi % factor ≠ 0`) remainder emission to innermost loops (`!body.hasFor`) so nested loop nests
+never experience exponential body duplication (`O(|s|)` linear expansion), whenever
+`2 ≤ factor ≤ hi` and `hi + factor ≤ 2^64`. -/
+def Stmt.stripMine (factor : Nat) : Stmt → Stmt
+  | .seq a b => .seq (a.stripMine factor) (b.stripMine factor)
+  | .ite c a b => .ite c (a.stripMine factor) (b.stripMine factor)
+  | .alloc b sz body => .alloc b sz (body.stripMine factor)
+  | .while_ fuel c body => .while_ fuel c (body.stripMine factor)
+  | .for_ x lo hi step body =>
+    let body' := body.stripMine factor
+    match lo, hi, step with
+    | .lit loBV, .lit hiBV, .lit stepBV =>
+      if loBV == 0#64 && stepBV == 1#64 then
+        let N := hiBV.toNat
+        if 2 ≤ factor && factor ≤ N && N + factor ≤ 2 ^ 64 &&
+            (N % factor == 0 || !body.hasFor) then
+          let tileVar := max x body'.maxVar + 1
+          let mainN := (N / factor) * factor
+          let mainHi := BitVec.ofNat 64 mainN
+          let kBV := BitVec.ofNat 64 factor
+          let inner := Stmt.for_ x (.var tileVar) (.bin .add (.var tileVar) (.lit kBV)) (.lit 1#64) body'
+          let outer := Stmt.for_ tileVar (.lit 0#64) (.lit mainHi) (.lit kBV) inner
+          if N % factor == 0 then
+            outer
+          else
+            let rem := Stmt.for_ x (.lit mainHi) (.lit hiBV) (.lit 1#64) body'
+            .seq outer rem
+        else
+          .for_ x lo hi step body'
+      else
+        .for_ x lo hi step body'
+    | _, _, _ => .for_ x lo hi step body'
+  | s => s
+
+/-- Apply `factor`-way loop strip-mining across a `Loop.K` kernel before lowering to `LLVMFn`. -/
+def K.stripMine (factor : Nat) (k : K) : K :=
+  { k with body := k.body.stripMine factor }
+
+/-- Strip-mine a `Loop.K` kernel by `factor` and lower it directly to `LLVMFn`. -/
+def lowerStripMined (factor : Nat) (k : K) : LLVMFn :=
+  lower (k.stripMine factor)
 
 end LeanNative.Loop

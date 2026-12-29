@@ -76,7 +76,7 @@ def wide : Nat := 2 ^ 62
 
 def guess (s : Scan) (want : List VarId) (ps : List Param) : Facts :=
   let xs := ps.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
-  xs.flatMap (fun x => .nat x :: [small, 2 ^ 32, 2 ^ 40, wide].map (.rng x 0 ·) ++
+  xs.flatMap (fun x => .nat x :: [small, 2 ^ 32, 2 ^ 40, wide, 2 ^ 63 - 1].map (.rng x 0 ·) ++
       if s.divs.contains x then [.rng x 1 (2 ^ 63 - 1)] else []) ++
     s.subs.eraseDups.filterMap fun (a, b) => if a != b && xs.contains a && xs.contains b then some (.le a b 0) else none
 
@@ -132,15 +132,24 @@ def measureOpt (g : Option VarId) (s : Size) : Option Code → Size
   | some c => measure g s c
 end
 
-/-- Another function, which may well be a loop itself, or an operation on strings. The other shims are a few
-    instructions, and a constant is a load. -/
+/-- Read-only O(1) UTF-8 codepoint cursor/size runtime shims (excluding O(n) / allocating `utf8_set` and `utf8_extract`). -/
+def cheapUtf8 (f : String) : Bool :=
+  ["get", "get_fast", "next", "next_fast", "prev", "at_end", "byte_size"].any fun s =>
+    f == "lean_native_rt_string_utf8_" ++ s
+
+/-- Another function, which may well be a loop itself, or an O(n) operation on strings. Read-only O(1) UTF-8
+    cursor/size primitives (`cheapUtf8`) and the other scalar/object shims are a few instructions, and a
+    constant is a load; mutating/slicing `utf8_set` and `utf8_extract` remain costly. -/
 def costly (f : String) : Bool :=
-  if f.startsWith "lean_native_rt_" then f.startsWith "lean_native_rt_string_" else !f.startsWith "__lnir_const_"
+  if f.startsWith "lean_native_rt_" then
+    f.startsWith "lean_native_rt_string_" && !cheapUtf8 f
+  else !f.startsWith "__lnir_const_"
 
 /-- A shim that stores an element. -/
 def stores (f : String) : Bool :=
-  ["array_push", "array_set", "array_fset", "array_uset"].any fun s =>
-    f == "lean_native_rt_" ++ s || f == "lean_native_rt_byte_" ++ s || f == "lean_native_rt_float_" ++ s
+  f == "lean_native_rt_string_utf8_set" ||
+    ["array_push", "array_set", "array_fset", "array_uset"].any fun s =>
+      f == "lean_native_rt_" ++ s || f == "lean_native_rt_byte_" ++ s || f == "lean_native_rt_float_" ++ s
 
 /-- Does a path come back to the start of the loop, does such a path allocate or call a closure, how many
     costly calls does the longest one make, and does one store an element? These may be two different paths; then the
@@ -241,8 +250,27 @@ inductive Kept where
   its tests inside the loop and for the costly calls of a round. -/
   | noGain
 
+/-- Prune certified `.obj` loop parameters from `L` that are unused inside the specialized loop body. -/
+def dropDeadLoopObjs (d : Decl) (p : Plan) : Plan :=
+  match p.cfg.loop with
+  | none => p
+  | some L =>
+    let allNats := natsOf L.cert
+    if allNats.isEmpty then p else
+    let cfg1 := { p.cfg with loop := some { L with dropped := allNats }, boxRet := d.retTy == .obj }
+    match tr cfg1 true [] L.cert d.body with
+    | .error _ => p
+    | .ok body1 =>
+      let cand := allNats.filter (!body1.usesVar ·)
+      if cand.isEmpty then p else
+      let p' := { p with cfg := { p.cfg with loop := some { L with dropped := cand } } }
+      match trDecl p' d with
+      | .ok _ => p'
+      | .error _ => p
+
 /-- Plans for `d`: first those that test the `fixed` fields before the loop, if the heap does not change in it. In each
-    group the plan that removes most comes first. -/
+    group the plan that removes most comes first. Declarations without self-tail-calls still receive a zero-test flat or
+    internal-`jp` plan whenever certified local bounds remove at least one `Nat` runtime call. -/
 def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
   let s := scan d.name {} d.body
   let M := d.maxVar + 1
@@ -252,7 +280,12 @@ def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
   let own := d.params.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
   let cfg : Cfg := { M, certs, strict := true }
   let held := (fixed s want d).take maxOps
-  if s.tails.isEmpty then .error .noLoop
+  if s.tails.isEmpty then
+    match (settle d 64 { cfg, tests := [] }).filter (fun p =>
+      let (add, gone) := effect before p d
+      0 < gone && add ≤ maxGrowth * gone) with
+    | some p => .ok [p]
+    | none => .error .noLoop
   else if (round d.name [] d.body).heavy then .error .round
   else
   let group (held : List (VarId × VarId × Nat)) : List Plan :=
@@ -286,8 +319,10 @@ def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
         (again (counters.map (·, small) ++ p.cfg.hints.filter (!counters.contains ·.1))).map trimmed
     let score (p : Plan) : Int := let (add, gone) := effect before p d; perOp * (gone - p.cfg.hints.length : Int) - add
     let best (p : Plan) : Plan :=
-      let q := trimmed p
-      match narrow p with | some r => if score q < score r then r else q | none => q
+      let q := dropDeadLoopObjs d (trimmed p)
+      match (narrow p).map (dropDeadLoopObjs d) with
+      | some r => if score q < score r then r else q
+      | none => q
     ((all.filterMap (·.map final)).filter carried).map best
   .ok (if held.isEmpty then group [] else group held ++ group [])
 

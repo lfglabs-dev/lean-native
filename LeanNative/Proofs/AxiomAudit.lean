@@ -7,6 +7,8 @@ import LeanNative.Proofs.Dataflow.TiledMatmulSoundness
 import LeanNative.Proofs.Dataflow.GPUBridgeSoundness
 import LeanNative.Proofs.Dataflow.GpuProofs
 import LeanNative.Proofs.AxiomCone
+import LeanNative.Proofs.Passes.OmniEvalUnused
+import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.Continuity.ExprToLCNFContinuity
 import LeanNative.Proofs.RV32Leaf
 import LeanNative.Proofs.RV32Memory
@@ -87,6 +89,7 @@ import LeanNative.CUDA.LachesisBridge
 import LeanNative.Proofs.Passes.CongruenceDagProofs
 import LeanNative.Proofs.Passes.FirewallProofs
 import LeanNative.Proofs.Passes.AiPccProofs
+import LeanNative.Proofs.Passes.Wave7FbipUnboxWitness
 import LeanNative.Proofs.SimdLoweringProofs
 import LeanNative.Proofs.Passes.DagEmbedProofs
 import LeanNative.Proofs.Passes.AiPccJoinProofs
@@ -231,6 +234,20 @@ import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Replace.ArrayWrapperProof
 import LeanNative.Proofs.Continuity.RtWitness
 import LeanNative.Proofs.Continuity.RtCountWitness
+import LeanNative.Proofs.Passes.PassContract
+import LeanNative.Proofs.Passes.Tnum64Proofs
+import LeanNative.Proofs.Passes.ModularDivMbaRules
+import LeanNative.Certs.WordCertLemmas
+import LeanNative.Proofs.Dataflow.UnifiedAlgebraSoundness
+import LeanNative.Proofs.Passes.KWayLoopReassocProofs
+import LeanNative.Proofs.Passes.SimdLoopSpecializeProofs
+import LeanNative.Proofs.Passes.Wave3SimdSwarRules
+import LeanNative.Proofs.Passes.SelectConvertProofs
+import LeanNative.Proofs.Passes.Wave4UnboxSelectRules
+import LeanNative.Proofs.Lowering.SimdFnLowerProofs
+import LeanNative.Transform.Decision.WordPeephole
+import LeanNative.Transform.Eligible.WordPeephole
+import LeanNative.Transform.Eligible.UnboxScalarTuple
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -2080,17 +2097,10 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.HeapRename.valsRel_comp
   , ``LeanNative.Proofs.Passes.HeapRename.valsRel_id_of_bound
   , ``LeanNative.Proofs.Passes.HeapRename.valsRel_self
-  , ``LeanNative.Proofs.Passes.UnboxElim.evalPrimOp_lookup
   , ``LeanNative.Proofs.Passes.UnboxElim.evalPrimOp_ptr_lookup
-  , ``LeanNative.Proofs.Passes.UnboxElim.ghostRcDecAux
-  , ``LeanNative.Proofs.Passes.UnboxElim.ghostRcDecAux_of
-  , ``LeanNative.Proofs.Passes.UnboxElim.ghostRcDecList_of
-  , ``LeanNative.Proofs.Passes.UnboxElim.ghost_erase
   , ``LeanNative.Proofs.Passes.UnboxElim.ghost_erase_rel
-  , ``LeanNative.Proofs.Passes.UnboxElim.ghost_write
   , ``LeanNative.Proofs.Passes.UnboxElim.valRel_id_eq
   , ``LeanNative.Proofs.Passes.UnboxElim.valsRel_id_eq
-  , ``LeanNative.Proofs.Passes.UnboxElim.valsRel_id_ptr
   , ``LeanNative.Proofs.Passes.UnboxElim.elim_sound
   , ``LeanNative.Proofs.Passes.UnboxElim.seek_unused
   , ``LeanNative.Proofs.Passes.UnboxElim.dropTuple_elim
@@ -3171,6 +3181,516 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.RtWitness.pair_emitted
   , ``LeanNative.Proofs.Continuity.RtWitness.counts_refuse_say
   , ``LeanNative.Proofs.Continuity.RtWitness.counts_refuse_small
+  -- Wave 5: Relation-Parametric PassContract (`ModRefines` & `ModRefinesUp`)
+  , ``LeanNative.Proofs.Passes.PassContract.modRefines_mono_adm
+  , ``LeanNative.Proofs.Passes.PassContract.modRefinesUp_refl
+  , ``LeanNative.Proofs.Passes.PassContract.modRefinesLaw
+  , ``LeanNative.Proofs.Passes.PassContract.modRefinesUpLaw
+  , ``LeanNative.Proofs.Passes.PassContract.rel_id
+  , ``LeanNative.Proofs.Passes.PassContract.rel_ofPointwise
+  , ``LeanNative.Proofs.Passes.PassContract.rel_weaken
+  , ``LeanNative.Proofs.Passes.PassContract.rel_weakenAdm
+  , ``LeanNative.Proofs.Passes.PassContract.rel_seq
+  , ``LeanNative.Proofs.Passes.PassContract.rel_seqSame
+  , ``LeanNative.Proofs.Passes.PassContract.rel_seqGuarded
+  , ``LeanNative.Proofs.Passes.PassContract.rel_seqGuardedSame
+  , ``LeanNative.Proofs.Passes.PassContract.rel_onExtOn
+  , ``LeanNative.Proofs.Passes.PassContract.iff_passSound
+  , ``LeanNative.Proofs.Passes.PassContract.ofPassSound
+  , ``LeanNative.Proofs.Passes.PassContract.up
+  , ``LeanNative.Proofs.Passes.PassContract.id_contract
+  , ``LeanNative.Proofs.Passes.PassContract.ofPointwise
+  , ``LeanNative.Proofs.Passes.PassContract.weaken
+  , ``LeanNative.Proofs.Passes.PassContract.weakenAdm
+  , ``LeanNative.Proofs.Passes.PassContract.seq
+  , ``LeanNative.Proofs.Passes.PassContract.seqSame
+  , ``LeanNative.Proofs.Passes.PassContract.seqGuarded
+  , ``LeanNative.Proofs.Passes.PassContract.seqGuardedSame
+  , ``LeanNative.Proofs.Passes.PassContract.onExtOn
+  , ``LeanNative.Proofs.Passes.PassContract.up_weaken
+  , ``LeanNative.Proofs.Passes.PassContract.up_weakenAdm
+  , ``LeanNative.Proofs.Passes.PassContract.up_seq
+  , ``LeanNative.Proofs.Passes.PassContract.up_seqSame
+  , ``LeanNative.Proofs.Passes.PassContract.up_onExtOn
+  , ``LeanNative.Proofs.Passes.PassContract.perceus_fuse_localUnique_contract
+  , ``LeanNative.Proofs.Passes.PassContract.perceus_localUnique_contract
+  , ``LeanNative.Proofs.Passes.PassContract.perceus_fusionFree_contract
+  , ``LeanNative.Proofs.Passes.PassContract.perceus_upFrom_contract
+  , ``LeanNative.Proofs.Passes.PassContract.perceus_not_contract_of_heapAlias
+  , ``LeanNative.Proofs.Passes.PassContract.landDagModule_modRefines
+  , ``LeanNative.Proofs.Passes.PassContract.landDagModule_contract
+  , ``LeanNative.Proofs.Passes.PassContract.landDagModule_up_contract
+  , ``LeanNative.Proofs.Passes.PassContract.retLitMutant_not_contract
+  , ``LeanNative.Proofs.Passes.PipelineRefines.copyUnbox_contract
+  , ``LeanNative.Proofs.Passes.PipelineRefines.initializers_contract
+  , ``LeanNative.Proofs.Passes.PipelineRefines.twoRounds_contract
+  , ``LeanNative.Proofs.Passes.PipelineRefines.postPerceus_contract
+  , ``LeanNative.Proofs.Passes.PipelineRefines.postInline_contract
+  , ``LeanNative.Proofs.Passes.PipelineRefines.afterCountdown_contract
+  , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeThenLandDag_refines
+  , ``LeanNative.Proofs.Passes.PipelineUp.guardForward_up_contract
+  , ``LeanNative.Proofs.Passes.PipelineUp.postForward_upFrom_contract
+  , ``LeanNative.Proofs.Passes.PipelineUp.optimizeThenLandDag_refinesUp
+  -- Wave 1: Tnum64, 2-Adic Modular Arithmetic, MBA & WordCertLemmas
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.mem_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofTnum_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofTnum_mem_iff
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.mem_toTnum
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.toTnum_mem_of_ofNat
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofConst_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofConst_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_mem_of_clamped
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.clamp_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.clamp_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.xor_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.xor_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.notMask_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.notMask_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.shlConst_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.lshrConst_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.isConst_sound
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_val_or_mask_eq
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.val_and_eq_val
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.toNat_le_maxVal
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.maxVal_and_ofConst_le
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.minVal_le_toNat
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_eq_zero_of_disjoint
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_eq_left_of_covers
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_eq_left_of_subsumed
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_eq_wmask_of_saturates
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.demanded_or_drop_right
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.demanded_xor_drop_right
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.naiveOr_not_wf_and_empty
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_unclamped_refuted
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.nat_or_add_and
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.nat_xor_add_two_mul_and
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mba_or_add_and
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mba_xor_add_shl_and
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mba_neg_eq_not_add_one
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mba_disjoint_add_eq_or
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mba_disjoint_or_eq_xor
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.clamp_mba_or_add_and
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.inv2Adic_mul_right
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.inv2Adic_mul_left
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mul_inv_le_iff
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.ror_divisible_core
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.udiv_eq_mul_inv2Adic
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.urem_eq_zero_iff_mul_inv_ule_of_odd
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.urem_eq_zero_iff_ror_mul_inv_ule
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.clamp_urem_eq_zero_iff_oddInv_ule
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.loopRotateRight_eval
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.intWidth_bits_le_512
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.optLoopExp_eval
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.ceilRecip_div_eq
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.lemire_direct_mod_eq
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.lemire_direct_dvd_iff
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.false_goal_even_div_odd_bound_refuted
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.false_goal_mba_shl_i1_poison_refuted
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.false_goal_ceilRecip_over_bound_refuted
+  , ``LeanNative.Certs.WordCertLemmas.cert_u64_toBitVec_cond
+  , ``LeanNative.Certs.WordCertLemmas.cert_u64_beq_toBitVec
+  , ``LeanNative.Certs.WordCertLemmas.cert_u64_bne_toBitVec
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_ones
+  , ``LeanNative.Certs.WordCertLemmas.cert_ones_and
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_ones
+  , ``LeanNative.Certs.WordCertLemmas.cert_ones_or
+  , ``LeanNative.Certs.WordCertLemmas.cert_xor_left_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_xor_cancel_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_shiftLeft_lit
+  , ``LeanNative.Certs.WordCertLemmas.cert_ushiftRight_lit
+  , ``LeanNative.Certs.WordCertLemmas.cert_umod_pow2
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_or_and
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_and_or
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_xor_shl
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_or_and_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_and_or_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_xor_two_mul
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_xor_two_mul_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_xor_shl1
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_xor_shl1_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_shl1_xor
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_shl1_xor_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_const_ushiftRight
+  , ``LeanNative.Certs.WordCertLemmas.cert_const_and_ushiftRight
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_const_ushiftRight
+  , ``LeanNative.Certs.WordCertLemmas.cert_const_or_ushiftRight
+  , ``LeanNative.Certs.WordCertLemmas.cert_xor_const_ushiftRight
+  , ``LeanNative.Certs.WordCertLemmas.cert_const_xor_ushiftRight
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_const_shiftLeft
+  , ``LeanNative.Certs.WordCertLemmas.cert_const_and_shiftLeft
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_const_shiftLeft
+  , ``LeanNative.Certs.WordCertLemmas.cert_const_or_shiftLeft
+  , ``LeanNative.Certs.WordCertLemmas.cert_xor_const_shiftLeft
+  , ``LeanNative.Certs.WordCertLemmas.cert_const_xor_shiftLeft
+  , ``LeanNative.Certs.WordCertLemmas.cert_shiftLeft_shiftLeft
+  , ``LeanNative.Certs.WordCertLemmas.cert_ushiftRight_ushiftRight
+  , ``LeanNative.Certs.WordCertLemmas.cert_disjoint_mask_add_eq_or
+  , ``LeanNative.Certs.WordCertLemmas.cert_disjoint_mask_or_eq_xor
+  , ``LeanNative.Certs.WordCertLemmas.cert_disjoint_mask_lit_add_eq_or
+  , ``LeanNative.Certs.WordCertLemmas.cert_disjoint_lit_mask_add_eq_or
+  , ``LeanNative.Certs.WordCertLemmas.cert_disjoint_mask_lit_or_eq_xor
+  , ``LeanNative.Certs.WordCertLemmas.cert_disjoint_lit_mask_or_eq_xor
+  , ``LeanNative.Certs.WordCertLemmas.cert_urem_odd_eq_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_zero_eq_urem_odd
+  , ``LeanNative.Certs.WordCertLemmas.cert_urem_odd_ne_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_zero_ne_urem_odd
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_left_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_left_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_cancel_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_cancel_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_consts_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_consts_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_consts_split
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_consts_split
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_or_distrib_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_or_distrib
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_xor_distrib_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_xor_distrib
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_and_absorb_self
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_and_absorb_self_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_or_absorb_self
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_or_absorb_self_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_mask_and_subsumed
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_and_mask_subsumed
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_mask_or_subsumed
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_or_subsumed
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_mask_and_subsumed_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_and_mask_subsumed_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_mask_and_subsumed_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_and_mask_subsumed_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_not_or
+  , ``LeanNative.Certs.WordCertLemmas.cert_not_and
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_not_self
+  , ``LeanNative.Certs.WordCertLemmas.cert_not_and_self
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_not_self_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_not_and_self_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_not_self
+  , ``LeanNative.Certs.WordCertLemmas.cert_not_or_self
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_not_self_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_not_or_self_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_mul_pow2_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_mul_pow2_zero_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_mul_pow2_zero_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_mul_pow2_zero_comm_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_mul_pow2_zero_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_mul_pow2_zero_comm_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_mul_pow2_cover
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_mul_pow2_cover_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_or_mul_pow2_subsumed
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_or_mul_pow2_subsumed_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_and_mask_cover
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_comm_and_mask_cover
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_consts_split
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_consts_split_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_ofNat_bne_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_ofNat_beq_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_udiv_pow2_cover
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_or_udiv_pow2_subsumed
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_udiv_pow2_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_udiv_pow2_zero_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_udiv_pow2_zero_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_mask_udiv_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_and_udiv_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_consts_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_consts_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_udiv_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_and_udiv_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_comm_and_udiv_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_and_mul_pow2_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_and_mul_pow2_comm_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_cond_self
+  , ``LeanNative.Certs.WordCertLemmas.cert_cond_one_zero_bne
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_pos_bne_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_pos_bne_zero_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_pos_bne_zero_mid
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_or_distrib_all_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_or_distrib_all_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_or_absorb_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_comm_or_absorb_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_and_absorb_mid1
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_and_absorb_mid2
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_and_absorb_mid3
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_and_absorb_mid4
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_and_absorb_mid5
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_and_absorb_mid6
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_not_self_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_not_and_self_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_not_self_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_not_or_self_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_pow2_and_distrib
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_pow2_or_distrib
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_and_distrib_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_and_distrib_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_or_distrib_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_or_distrib_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_not_udiv_pow2
+  , ``LeanNative.Certs.WordCertLemmas.cert_not_mul_pow2_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_not_mul_pow2_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_udiv_combine
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_udiv_pow2_le
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_udiv_pow2_le_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_udiv_pow2_gt
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_udiv_pow2_gt_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_mul_pow2_le
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_mul_pow2_le_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_mul_pow2_gt
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_mul_pow2_gt_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_pow2_and_mask_cover
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_pow2_or_mask_subsumed
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_or_udiv_pow2_subsumed_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_or_udiv_pow2_subsumed_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_udiv_pow2_and_mask_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_or_mask_subsumed
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_comm_or_mask_subsumed
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_or_mul_pow2_subsumed_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_or_mul_pow2_subsumed_comm_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_or_mul_pow2_subsumed_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_mask_or_mul_pow2_subsumed_comm_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_and_mask_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_mul_pow2_comm_and_mask_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_bne_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_beq_zero
+  , ``LeanNative.Certs.WordCertLemmas.cert_ushiftRight_ge64
+  , ``LeanNative.Proofs.Passes.CongruenceDagProofs.assocConst_clamp
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.eq_sound
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.ne_sound
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.factHolds_andPair
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.factHolds_uremOddConst
+  , ``LeanNative.Transform.Decision.WordPeephole.traceDecl_fst
+  , ``LeanNative.Transform.Eligible.WordPeephole.complete
+  -- Wave 2: Unified Semiring / Monoid / Recurrence Algebra & KWayLoopReassoc
+  , ``LeanNative.Dataflow.addCommLaw
+  , ``LeanNative.Dataflow.mulCommLaw
+  , ``LeanNative.Dataflow.xorCommLaw
+  , ``LeanNative.Dataflow.bandCommLaw
+  , ``LeanNative.Dataflow.borCommLaw
+  , ``LeanNative.Dataflow.CommUserMonoid.commLaw
+  , ``LeanNative.Dataflow.stridedLane_eq_laneFold
+  , ``LeanNative.Dataflow.kWayLanes_sound
+  , ``LeanNative.Dataflow.kWaySquareBodyParam2_omni
+  , ``LeanNative.Dataflow.kWaySquareBodyParam4_omni
+  , ``LeanNative.Dataflow.kWaySquareBodyParam4Sound
+  , ``LeanNative.Dataflow.kWaySquareBodySound
+  , ``LeanNative.Dataflow.affineCollapsedBody_omni
+  , ``LeanNative.Dataflow.affineCollapsedBodySound
+  , ``LeanNative.Dataflow.lowerChecked_kWay_preserves
+  , ``LeanNative.Dataflow.checkedKWay_sound
+  , ``LeanNative.Dataflow.checkedKWay_raw_sound
+  , ``LeanNative.Dataflow.checkedKWay_accepts
+  , ``LeanNative.Dataflow.monoidPowSeq_add
+  , ``LeanNative.Dataflow.monoidBinPow_eq_powSeq
+  , ``LeanNative.Dataflow.evalAffine_id
+  , ``LeanNative.Dataflow.evalAffine_comp
+  , ``LeanNative.Dataflow.affineLoop_eq_binPow
+  , ``LeanNative.Dataflow.loop_add
+  , ``LeanNative.Dataflow.loop_stripMine
+  , ``LeanNative.Dataflow.loopBinOp_add_commLaw
+  , ``LeanNative.Dataflow.loopBinOp_xor_commLaw
+  , ``LeanNative.Dataflow.loopBinOp_or_commLaw
+  , ``LeanNative.Dataflow.loopBinOp_and_commLaw
+  , ``LeanNative.Dataflow.loopAcc_strided_get
+  , ``LeanNative.Dataflow.loop_kWayBitVec_sound
+  , ``LeanNative.Dataflow.stmt_stripMine_equiv
+  , ``LeanNative.Dataflow.k_stripMine_denote_eq
+  , ``LeanNative.Dataflow.k_stripMine_check
+  , ``LeanNative.Dataflow.lowerStripMined_exec
+  , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.squareBodyParam_refine
+  , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.squareBodyClosed_refine
+  , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.affineLoopClosed_refine
+  , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.kwayLoopReassoc_passSound
+  , ``LeanNative.Dataflow.lfsrRec_checked_sound
+  , ``LeanNative.Dataflow.tropMinPathRec_checked_sound
+  , ``LeanNative.Dataflow.tropMaxCritRec_checked_sound
+  , ``LeanNative.Dataflow.false_goal_wrapping_u8_minPlus_not_distrib
+  , ``LeanNative.Dataflow.false_goal_maxPlus_zero_identity_refuted
+  , ``LeanNative.Dataflow.false_goal_nonComm_kWayLanes_refuted
+  , ``LeanNative.Dataflow.false_goal_unchecked_kWayRaw_refuted
+  , ``LeanNative.Transform.Decision.KWayLoopReassoc.traceDecl_fst
+  , ``LeanNative.Transform.Eligible.KWayLoopReassoc.complete
+  -- Wave 3: SIMD / SWAR / Harley-Seal CSA / F_2[x] / Nibble LUT & SimdLoopSpecialize
+  , ``LeanNative.Backend.SimdChoose.rangeChainVectorOps_mono
+  , ``LeanNative.Backend.SimdChoose.preferNibbleLut_sound
+  , ``LeanNative.Backend.SimdChoose.preferHarleySealCsa_mono
+  , ``LeanNative.Loop.Mach.laneAt_xor
+  , ``LeanNative.Loop.Mach.rep_machCsaSum
+  , ``LeanNative.Loop.Mach.rep_machCsaCarry
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.testBit_laneMask
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.getLane_and
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.testBit_getLane
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.packLanes_congr
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.packLanes_lt
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.eq_of_lt_of_getLane_eq
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.shufbByte_lt
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.andNibbleByte_lt
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.getLane_dupLut256
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.andNibbleClassify128_eq_mapLanes
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.andNibbleClassify256_eq_mapLanes
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.mapLanes_comp
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.execCheckedNibbleClassify_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.jsonNibbleGate_accepts
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.testBit_prefixXor
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.clmulNat_eq_clmulHorner
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.clmulNat_allOnes_eq_prefixXor
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.prefixXor_grayDiff_inv
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.deltaSwap_isF2Linear
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.testBit_deltaSwap
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.deltaSwap_involutive
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.isF2Linear_comp
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.isF2Linear_id
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.transpose8x8_isF2Linear
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.transpose8x8Ref_isF2Linear
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.transpose8x8_eq_ref
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.transpose8x8_involutive
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.csa_bit_conserve
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.csa_popcnt_conserve
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.csa_toNat_exact
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.csa_add_eq
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.swarZeroByteMask64_bit_exact
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.swarZeroByteMask64_msb_iff
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.swarEqByteMask64_msb_iff
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runCsa_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runCsa_popcnt_toNat_conserve
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runLowerTriAdd_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runSwarZeroByte_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runSwarEqByte_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runNibbleDecomp_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.simdLower_runNibbleClassify_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.swarZeroByteInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.swarEqByteInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.csaInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerTriAddInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.nibbleDecompInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.nibbleClassifyInstrs_defs_nodup
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerSwarZeroSimd_rejects_mismatch
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerNibbleClassifySimd_rejects_mismatch
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerTriAddSimd_rejects_mismatch
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerSwarZeroSimd_emits_and_block_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerNibbleClassifySimd_emits_and_eval_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.lowerTriAddSimd_emits_and_block_sound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.bvDeltaSwap_toNat_eq_deltaSwap
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.bv64_csa_two_add
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.bvDeltaSwap_involutive
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.swarZero_omniEval_refine
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.nibbleClassify_omniEval_refine
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.swarZeroRef_runs
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.nibbleClassifyRef_runs
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.triAddRef_runs
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.lowerSwarZeroSimd_sound
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.lowerNibbleClassifySimd_sound
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.lowerTriAddSimd_sound
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.simdLoopSpecialize_passSound
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.mach_laneAt_eq_getLane
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.mach_wide_rep_getLane
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.mach_wide_csa_getLane
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_mycroft_per_lane_borrow_refuted
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_undup_vpshufb256_high_lane_refuted
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_single_bitplane_nibble_non_rect_refuted
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.two_bitplane_nibble_non_rect_exact
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_overlapping_deltaSwap_not_involutive
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_lnir_i1_csa_shl_mask_refuted
+  , ``LeanNative.Proofs.Passes.Wave3SimdSwarRules.false_goal_width_overflow_deltaSwap_not_involutive
+  , ``LeanNative.Transform.Decision.SimdLoopSpecialize.traceDecl_fst
+  , ``LeanNative.Transform.Eligible.SimdLoopSpecialize.complete
+  -- Wave 4: WeakTupleFact across rcDec & Poison-Safe SelectConvert
+  , ``LeanNative.Proofs.Lowering.LowerSim.primSelect_step
+  , ``LeanNative.Proofs.Passes.UnboxSim.ufacts_rcDec
+  , ``LeanNative.Proofs.Passes.UnboxSim.find_weakTuple
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.extractDagArm_total
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.extractDagArm_taken
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.emitJmpMerge_sound
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.emitArmMerge_sound
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.tryGuardSelect_sound
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.tryCasesSelect_sound
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.convertCode_sim
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.selectConvert_passSound
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.selectConvert_passSound_witness
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_weakTupleFact_survives_rcDec
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_unbox_elides_boxed64_across_rcDec
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_selectConvert_guard_diamond_refines
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_selectConvert_cases_jp_loop_refines
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_selectConvert_cyclic_jp_loop_refines
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_veir_mask_ref_add_sub_exact
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_veir_select_speculate_add_sub_exact
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_veir_select_speculate_add_sub_refines
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_veir_select_blocks_unselected_poison
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_projObj_across_rcDec_dangling_refuted
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_weakTuple_across_reuse_refuted
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_cases_untyped_scrut_select_refuted
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_veir_select_speculate_udiv_ub_refuted
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_veir_select_poison_cond_propagates
+  , ``LeanNative.Transform.Decision.SelectConvert.traceDecl_fst
+  -- Wave 8: End-to-End SimdFnLower VectorLoop -> LLVMFn & Bounded-DAG / Multi-Arg SelectConvert
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.lowerSimdFrom_roundtrip
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.lowerModuleSimdChecked_roundtrip
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.emitModuleLLVMSimdExtAttr_parse
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.emitModuleLLVMSimdExtAttr_none_of_no_vec
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.vecRemEval_eq_foldl_range
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.false_goal_omitted_remainder_wrong_on_nonmultiple
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_simdFnLower_swar11_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_simdFnLower_triAddCsa35_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_simdFnLower_nibble35_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_simdFnLower_nibble9byte67_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_simdFnLower_sumSquaresParam11_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_selectConvert_multiop_dag_refines
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_selectConvert_multiarg_obj_jmp_refines
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.false_goal_select_differing_obj_jmp_rejected
+  , ``LeanNative.Transform.Eligible.SelectConvert.complete
+  , ``LeanNative.Transform.Eligible.UnboxScalarTuple.complete
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.valRel_some_iff
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.valRel_some_refl
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.valsRel_some_refl
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.optValRel_some_iff
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envRel_some_iff
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.lookRel_some
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_mono
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_bind
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_bind_left
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_mapM
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_scalars
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_bindParamList
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_evalGuard
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_matchCases
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.rjpsRel_some_refl
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.omniEval_drop_unused
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.omniEval_drop_bind_unused
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.omniEval_drop_list_unused
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.omniEval_drop_used_false
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.finish_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.kept_bind_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.jumpLoop_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.loopOf_ok
+  , ``LeanNative.Transform.NatCountdownSpec.jumpAt_eq
+  , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.noncanon_countdown_fires
+  , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.aliased_params_rejected
+  , ``LeanNative.Transform.SinkBoxDrop.canReuseHint_implies_any
+  , ``LeanNative.Transform.SinkBoxDrop.canReuseBox_implies_any
+  , ``LeanNative.Transform.SinkBoxDrop.canReuseBox_not_mem_objs
+  , ``LeanNative.Transform.SinkBoxDrop.sinkAnyDrop?_eqs
+  , ``LeanNative.Transform.SinkBoxDrop.sinkAny_none_implies_sinkDrop_none
+  , ``LeanNative.Proofs.Passes.DeadRel.containsBox_mem
+  , ``LeanNative.Proofs.Passes.UnboxElim.ghostHole_init
+  , ``LeanNative.Proofs.Passes.UnboxElim.ghostHole_look
+  , ``LeanNative.Proofs.Passes.UnboxElim.ghostHole_rcStable
+  , ``LeanNative.Proofs.Passes.UnboxElim.valsRel_ptr_dom
+  , ``LeanNative.Proofs.Passes.UnboxElim.ghostHole_alloc
+  , ``LeanNative.Proofs.Passes.UnboxElim.elim_sound_aux
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.fbip_cons2_fuses
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.fbip_cons2_preserves_readsKnown
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.fbip_rbnode_mixed_fuses
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.self_field_slot_not_reused
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.reserved_tag_not_reused
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.rebound_word_not_reused
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.rebound_word_reuse_not_modRefines
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.unbox_tuple_across_alloc_eliminates
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.escaping_tuple_in_alloc_not_eliminated
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.escaping_tuple_runModule_unchanged
+  , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.elim_escaping_tuple_not_modRefines
   ]
 
 /-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law

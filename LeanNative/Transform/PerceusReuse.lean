@@ -4,28 +4,29 @@ import LeanNative.Transform.SinkBoxDrop
 import LeanNative.Transform.Stop
 
 /-!
-# Pass 3: Perceus RC Borrow Cancellation & `rc == 1` Reuse (`LeanNative.Transform.PerceusReuse`)
+# Pass 3: Perceus RC Borrow Cancellation & `rc == 1` Constructor Reuse (`LeanNative.Transform.PerceusReuse`)
 
-Deterministic verified default pass #3:
+Deterministic verified default pass:
 1. **Zero-count RC elision**: `rcInc x 0 k → k`, `rcDec x 0 k → k`, and adjacent merging
    `rcInc x m (rcInc x n k) → rcInc x (m + n) k`.
 2. **RC Borrow Pair Cancellation**:
    `rcInc x n k` where `k` performs pure read-only operations (`letLit`, `letOp` not shadowing `x`
-   nor mutating heap cells) followed immediately by `rcDec x n kRest` cancels both `rcInc` and `rcDec`
-   (borrowing `x` across the read-only region!).
-3. **Perceus `rc == 1` Reuse Fusion**:
-   `rcDec slot 1 (.alloc dst tag [] [(w, .i64)] k)`, where the code has shown that the cell of
-   `slot` starts with a 64-bit word and has no object fields (`SinkBoxDrop.noteOp`, `noteAlloc`),
-   fuses into `.reuse dst slot tag [] [(w, .i64)] k`. `runModule` first moves such drops to the
-   allocation (`SinkBoxDrop`). The `reuse` still tests the count and the size at run time. An `.obj`
-   slot of unknown size is not fused, because the static type says nothing about the cell.
+   nor reading `.isShared`) followed immediately by `rcDec x n kRest` cancels both `rcInc` and `rcDec`
+   (borrowing `x` across the read-only region).
+3. **General Constructor FBIP `rc == 1` Reuse Fusion**:
+   `rcDec slot 1 (.alloc dst tag objs scs k)`, where `SinkBoxDrop` (`noteOp`, `noteAlloc`) has
+   witnessed that `slot` holds a heap constructor cell whose observed layout bounds (`CellHint`) are
+   compatible with `(tag, objs, scs)` and `slot ∉ objs`, fuses into `.reuse dst slot tag objs scs k`.
+   `runModule` first sinks such drops to the next compatible allocation (`SinkBoxDrop`). At runtime,
+   `lean_native_rt_reuse_or_alloc_ctor` checks `rc == 1`, `num_objs`, and `byte_size`, reusing the
+   cache-hot cell in-place or falling back to `lean_dec` + `lean_alloc_ctor`.
 -/
 
 namespace LeanNative.Transform.PerceusReuse
 
 open LeanNative.IR
 open LeanNative.IR.LNIR0
-open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
+open LeanNative.Transform.SinkBoxDrop (Boxes forget noteOp noteAlloc isBox containsBox canReuseBox)
 
 /-- Strip a matching `rcDec x n` at the end of a pure read-only `letLit`/`letOp` prefix where `x`
     is never overwritten (`dst != x`) and zero heap mutations/calls occur. -/
@@ -72,24 +73,23 @@ theorem cancel_eqs :
 
 mutual
 
-def perceusAlt (boxes : List VarId) : Alt Code → Alt Code
+def perceusAlt (boxes : Boxes) : Alt Code → Alt Code
   | .ctorAlt tag ob sb body =>
     let ov1 := ob.foldl forget boxes
     let ov2 := sb.foldl (fun acc p => forget acc p.1) ov1
     .ctorAlt tag ob sb (perceusCode ov2 body)
   | .litAlt l body => .litAlt l (perceusCode boxes body)
 
-def perceusAltList (boxes : List VarId) : List (Alt Code) → List (Alt Code)
+def perceusAltList (boxes : Boxes) : List (Alt Code) → List (Alt Code)
   | [] => []
   | a :: rest => perceusAlt boxes a :: perceusAltList boxes rest
 
-def perceusOpt (boxes : List VarId) : Option Code → Option Code
+def perceusOpt (boxes : Boxes) : Option Code → Option Code
   | none => none
   | some d => some (perceusCode boxes d)
 
-/-- Total Perceus RC borrow & `rc == 1` reuse pass over `LNIR0.Code`. It fuses `rcDec slot 1 + alloc`
-    into `.reuse` only when `slot` is among `boxes` and the allocation makes a boxed 64-bit number. -/
-def perceusCode (boxes : List VarId) : Code → Code
+/-- Total Perceus RC borrow & `rc == 1` constructor reuse pass over `LNIR0.Code`. -/
+def perceusCode (boxes : Boxes) : Code → Code
   | .letLit dst ty lit k =>
     .letLit dst ty lit (perceusCode (forget boxes dst) k)
   | .letOp dst ty op args k =>
@@ -122,7 +122,7 @@ def perceusCode (boxes : List VarId) : Code → Code
     else
       match k' with
       | .alloc dst tag objs scalars kRest =>
-        if n == 1 && boxes.contains slot && isBox objs scalars then
+        if n == 1 && containsBox boxes slot && canReuseBox boxes slot tag objs scalars then
           .reuse dst slot tag objs scalars kRest
         else
           .rcDec slot n k'
@@ -149,7 +149,7 @@ def runDecl (d : Decl) : Decl := { d with body := perceusCode [] d.body }
 def fuseModule (m : Module) : Module :=
   { m with decls := m.decls.map runDecl }
 
-/-- The pass: move the drops of boxed numbers to the next allocation, then cancel and fuse. -/
+/-- The pass: move the drops of known constructor cells to the next compatible allocation, then cancel and fuse. -/
 def runModule (m : Module) : Module := fuseModule (SinkBoxDrop.runModule m)
 
 end LeanNative.Transform.PerceusReuse

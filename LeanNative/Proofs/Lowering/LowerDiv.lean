@@ -202,21 +202,136 @@ theorem udiv_step {st d ty s a b ins st1}
         · simp only [ev_self, hz', ite_false]
           exact valLL_word.2 (by rw [tr_udiv])
 
+theorem tr_i1_ne_zero_eq_one {b : BitVec 1} (h : b ≠ 0#1) : b = 1#1 := by
+  have hlt : b.toNat < 2 := b.isLt
+  have h0 : b.toNat ≠ 0 := fun e => h (BitVec.eq_of_toNat_eq e)
+  have h1 : b.toNat = 1 := by omega
+  exact BitVec.eq_of_toNat_eq h1
+
+theorem primSelect_step {st d ty s c t e ins st1}
+    (hl : lowerPrimOp st d ty (.select s) [c, t, e] = some (ins, st1)) :
+    OpStep st st1 d (.select s) [c, t, e] ins := by
+  cases hc : st.lookupVar? c with
+  | none => simp [lowerPrimOp, hc] at hl
+  | some pc =>
+    cases ht : st.lookupVar? t with
+    | none => simp [lowerPrimOp, hc, ht] at hl
+    | some pt =>
+      cases he : st.lookupVar? e with
+      | none => simp [lowerPrimOp, hc, ht, he] at hl
+      | some pe =>
+        obtain ⟨cTy, oc⟩ := pc; obtain ⟨tTy, ot⟩ := pt; obtain ⟨eTy, oe⟩ := pe
+        cases cTy with
+        | obj | unit => simp [lowerPrimOp, hc, ht, he] at hl
+        | scalar cs =>
+          have select_non_i1 :
+              ins = [.icmp (tmpReg st.nextTmp) .ne (.int (intWidthOfScalar cs)) oc
+                       (.constInt (intWidthOfScalar cs) 0),
+                     .select (varReg d (st.nextTmp + 1)) (.reg (tmpReg st.nextTmp))
+                       (.int (intWidthOfScalar s)) ot oe] →
+              st1 = (({ st with nextTmp := st.nextTmp + 1 + 1 } : LowerState).bindVar d (.scalar s)
+                       (.reg (varReg d (st.nextTmp + 1)))) →
+              tTy = .scalar s → eTy = .scalar s → ty = .scalar s →
+              OpStep st st1 d (.select s) [c, t, e] ins := by
+            rintro rfl rfl rfl rfl rfl
+            refine ⟨Nat.le_add_right _ 2, rfl, rfl, rfl, rfl, ?_⟩
+            intro R env σ h vals v hE hargs hev
+            obtain ⟨c', hec, hC⟩ := envWord hE hc
+            obtain ⟨t', het, hT⟩ := envWord hE ht
+            obtain ⟨e', hee, hEo⟩ := envWord hE he
+            obtain ⟨-, -, -, -, hot⟩ := hE t _ _ ht
+            obtain ⟨-, -, -, -, hoe⟩ := hE e _ _ he
+            simp [hec, het, hee] at hargs; subst hargs
+            simp [evalPrimOp] at hev; subst hev
+            have h0 := icmp_bits R σ (tmpReg st.nextTmp) .ne (intWidthOfScalar cs) oc
+              (.constInt (intWidthOfScalar cs) 0) (tr cs c') 0 (by exact hC) rfl
+            have hcz : (0 : BitVec (intWidthOfScalar cs).bits) = 0#(W cs) := rfl
+            have hnorm : ValNorm (Val.word s (if cs.clamp c' = 0#64 then s.clamp e' else s.clamp t')) := by
+              simp only [ValNorm]; split <;> simp [clamp_idem]
+            have hfr : ∀ (L1 L2 : LLVMVal) op, OpOld st.nextTmp op →
+                evalOperand (bindReg (bindReg σ (tmpReg st.nextTmp) L1) (varReg d (st.nextTmp + 1)) L2) op =
+                  evalOperand σ op := by
+              intro L1 L2 op hop
+              rw [evalOperand_bindReg_old _ (hop.mono (Nat.le_succ _)) (fun r hr => varReg_fresh hr d),
+                  evalOperand_bindReg_old _ hop (fun r hr => tmpReg_fresh hr)]
+            by_cases hz : tr cs c' = 0#(W cs)
+            · have hic : icmpEval .ne (intWidthOfScalar cs) (tr cs c') 0 = false := by
+                rw [hcz]; simp [icmpEval, hz]
+              rw [hic] at h0
+              have hz' : cs.clamp c' = 0#64 := tr_zero_iff.1 hz
+              refine ⟨bindReg (bindReg σ (tmpReg st.nextTmp) (.bits .i1 0#1))
+                  (varReg d (st.nextTmp + 1)) (.bits (intWidthOfScalar s) (tr s e')), ?_,
+                EnvLL.bindNew (n := st.nextTmp + 1 + 1) hE (Nat.le_add_right _ 2)
+                  (Or.inl ⟨d, st.nextTmp + 1, by omega, rfl⟩) (fun op hop => hfr _ _ op hop) ?_ hnorm⟩
+              · simp only [execInstrsBy, h0]
+                simp [stepInstrBy, ev_self, evT_old (hoe.mono (Nat.le_succ _)),
+                  ev_frame hoe _ _ _ (Nat.le_refl _), hEo]
+              · simp only [ev_self, hz', ↓reduceIte]
+                exact valLL_word.2 (by rw [tr_clamp])
+            · have hic : icmpEval .ne (intWidthOfScalar cs) (tr cs c') 0 = true := by
+                rw [hcz]; simp [icmpEval, bne_iff_ne.2 hz]
+              rw [hic] at h0
+              have hz' : ¬ cs.clamp c' = 0#64 := fun e => hz (tr_zero_iff.2 e)
+              refine ⟨bindReg (bindReg σ (tmpReg st.nextTmp) (.bits .i1 1#1))
+                  (varReg d (st.nextTmp + 1)) (.bits (intWidthOfScalar s) (tr s t')), ?_,
+                EnvLL.bindNew (n := st.nextTmp + 1 + 1) hE (Nat.le_add_right _ 2)
+                  (Or.inl ⟨d, st.nextTmp + 1, by omega, rfl⟩) (fun op hop => hfr _ _ op hop) ?_ hnorm⟩
+              · simp only [execInstrsBy, h0]
+                simp [stepInstrBy, ev_self, evT_old (hot.mono (Nat.le_succ _)),
+                  ev_frame hot _ _ _ (Nat.le_refl _), hT]
+              · simp only [ev_self, hz', ↓reduceIte]
+                exact valLL_word.2 (by rw [tr_clamp])
+          cases cs with
+          | i1 =>
+            simp [lowerPrimOp, hc, ht, he, LowerState.freshVarReg] at hl
+            obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl, rfl⟩ := hl
+            refine ⟨Nat.le_succ _, rfl, rfl, rfl, rfl, ?_⟩
+            intro R env σ h vals v hE hargs hev
+            obtain ⟨c', hec, hC⟩ := envWord hE hc
+            obtain ⟨t', het, hT⟩ := envWord hE ht
+            obtain ⟨e', hee, hEo⟩ := envWord hE he
+            obtain ⟨-, -, -, -, hot⟩ := hE t _ _ ht
+            obtain ⟨-, -, -, -, hoe⟩ := hE e _ _ he
+            simp [hec, het, hee] at hargs; subst hargs
+            simp [evalPrimOp] at hev; subst hev
+            have hnorm : ValNorm (Val.word s (if ScalarTy.i1.clamp c' = 0#64 then s.clamp e' else s.clamp t')) := by
+              simp only [ValNorm]; split <;> simp [clamp_idem]
+            change evalOperand σ oc = LLVMVal.bits IntWidth.i1 (tr ScalarTy.i1 c') at hC
+            by_cases hz : tr .i1 c' = (0#1 : BitVec 1)
+            · have hz' : ScalarTy.i1.clamp c' = 0#64 := tr_zero_iff.1 hz
+              refine ⟨bindReg σ (varReg d st.nextTmp) (.bits (intWidthOfScalar s) (tr s e')), ?_,
+                EnvLL.bindFresh hE ?_ hnorm⟩
+              · simp [execInstrsBy, stepInstrBy, hC, hz, evT_old hoe, hEo]
+              · simp only [hz', ↓reduceIte]
+                exact valLL_word.2 (by rw [tr_clamp])
+            · have h1 : (tr .i1 c' : BitVec 1) = 1#1 := tr_i1_ne_zero_eq_one hz
+              have hz' : ¬ ScalarTy.i1.clamp c' = 0#64 := fun e => hz (tr_zero_iff.2 e)
+              refine ⟨bindReg σ (varReg d st.nextTmp) (.bits (intWidthOfScalar s) (tr s t')), ?_,
+                EnvLL.bindFresh hE ?_ hnorm⟩
+              · simp [execInstrsBy, stepInstrBy, hC, h1, evT_old hot, hT]
+              · simp only [hz', ↓reduceIte]
+                exact valLL_word.2 (by rw [tr_clamp])
+          | i8 | i16 | i32 | i64 | usize =>
+            simp [lowerPrimOp, hc, ht, he, LowerState.freshTmp, LowerState.freshVarReg] at hl
+            obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl, rfl⟩ := hl
+            exact select_non_i1 rfl rfl rfl rfl rfl
+
 /-! ## The verified operations -/
 
 /-- The `letOp`s whose lowering is proved: unsigned arithmetic and bitwise ops, `not`, `copy`,
-    masked `shl`/`lshr`, guarded `udiv`/`urem`, `zext`, and `eq`/`ne`/`ult`/`ule` into `i1`. -/
+    masked `shl`/`lshr`, guarded `udiv`/`urem`, `zext`, `eq`/`ne`/`ult`/`ule` into `i1`, and `select`. -/
 def opOK (op : PrimOp) (args : List VarId) : Bool :=
   match op, args with
   | .not _, [_] | .copy, [_] | .zext _ _, [_] => true
   | .shl _, [_, _] | .lshr _, [_, _] | .udiv _, [_, _] | .urem _, [_, _] => true
   | .eq _, [_, _] | .ne _, [_, _] | .ult _, [_, _] | .ule _, [_, _] => true
   | op, [_, _] => isBin op
+  | .select _, [_, _, _] => true
   | _, _ => false
 
 theorem op_step {st d ty op args ins st1} (hok : opOK op args = true)
     (hl : lowerPrimOp st d ty op args = some (ins, st1)) : OpStep st st1 d op args ins := by
-  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨_, _⟩⟩⟩⟩
   · cases op <;> simp [opOK] at hok
   · cases op <;> simp [opOK] at hok
     case not => exact not_step hl
@@ -232,6 +347,8 @@ theorem op_step {st d ty op args ins st1} (hok : opOK op args = true)
     case ne => exact cmp_step (Or.inr (Or.inl ⟨rfl, rfl⟩)) hl
     case ult => exact cmp_step (Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩))) hl
     case ule => exact cmp_step (Or.inr (Or.inr (Or.inr ⟨rfl, rfl⟩))) hl
+  · cases op <;> simp [opOK] at hok
+    case select => exact primSelect_step hl
   · cases op <;> simp [opOK] at hok
 
 end LeanNative.Proofs.Lowering.LowerSim

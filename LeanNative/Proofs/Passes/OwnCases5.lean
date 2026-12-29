@@ -39,7 +39,7 @@ theorem cancel_head {x : VarId} {n : Nat} : ∀ {c r : Code}, cancelReadOnlyBorr
   | .cases _ _ _, _, h | .jp _ _ _ _, _, h | .jmp _ _, _, h | .guard _ _ _, _, h | .ret _, _, h
   | .unreachable, _, h => by simp [cancel_eqs] at h
 
-theorem perceusCode_not_rc {ov : List VarId} {k : Code} (h1 : ∀ s m k', k ≠ .rcInc s m k')
+theorem perceusCode_not_rc {ov : LeanNative.Transform.SinkBoxDrop.Boxes} {k : Code} (h1 : ∀ s m k', k ≠ .rcInc s m k')
     (h2 : ∀ s m k', k ≠ .rcDec s m k') :
     (∀ s m k', perceusCode ov k ≠ .rcInc s m k') ∧ (∀ s m k', perceusCode ov k ≠ .rcDec s m k') := by
   cases k with
@@ -48,7 +48,7 @@ theorem perceusCode_not_rc {ov : List VarId} {k : Code} (h1 : ∀ s m k', k ≠ 
   | cases sc alts d => constructor <;> intros <;> simp [perceusCode]
   | _ => constructor <;> intros <;> simp [perceusCode]
 
-theorem perceusCode_alloc_of_decHead {ov : List VarId} {k : Code} (hk : decHead k = true)
+theorem perceusCode_alloc_of_decHead {ov : LeanNative.Transform.SinkBoxDrop.Boxes} {k : Code} (hk : decHead k = true)
     {dst : VarId} {tag : Nat} {objs : List VarId} {scs : List (VarId × ScalarTy)} {r : Code}
     (h : perceusCode ov k = .alloc dst tag objs scs r) :
     ∃ k0, k = .alloc dst tag objs scs k0 ∧ r = perceusCode (LeanNative.Transform.SinkBoxDrop.noteAlloc ov dst objs scs) k0 := by
@@ -167,7 +167,8 @@ theorem osim_rcDec {progO : ProgEnv} {sig : Sig} {rt : Bool} {env : VarEnv} {jps
       obtain ⟨⟨rfl, -⟩, hso⟩ := hfu0
       obtain ⟨k0, rfl, rfl⟩ := perceusCode_alloc_of_decHead (hdh rfl) hk'
       rw [perceusCode_fused hfu]
-      exact ihF _ _ _ _ _ rfl hF hP h0 hr hd H hE hIR hJR hJ hu hT hl hD (by rw [isBox_objs hso]; exact List.not_mem_nil) hS
+      exact ihF _ _ _ _ _ rfl hF hP h0 hr hd H hE hIR hJR hJ hu hT hl hD
+        (LeanNative.Transform.SinkBoxDrop.canReuseBox_not_mem_objs hso) hS
     · have hnf : noFuseSite ov src n (perceusCode ov k) = true := by simp [noFuseSite, hfu]
       rw [perceusCode_rcDec_noFuse hnf]
       obtain ⟨hF', hPR, e1, e2, hle, -⟩ := take_step hF hT hl hD

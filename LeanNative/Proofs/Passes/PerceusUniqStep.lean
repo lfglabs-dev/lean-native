@@ -52,7 +52,7 @@ theorem heapRcDec_unique_dead {h h' : Heap} {a : Addr} {o : HeapObj} (hl : h.loo
   exact dead_of_objsSub (heapRcDecList_objsSub_of f (heapRcDecAux_objsSub f) hD)
     (lookup_eraseCell_self h a)
 
-theorem perceusCode_fused {ov : List VarId} {slot dst : VarId} {n tag : Nat} {objs : List VarId}
+theorem perceusCode_fused {ov : LeanNative.Transform.SinkBoxDrop.Boxes} {slot dst : VarId} {n tag : Nat} {objs : List VarId}
     {scs : List (VarId × ScalarTy)} {k0 : Code}
     (hf : fuses ov slot n (perceusCode ov (.alloc dst tag objs scs k0)) = true) :
     perceusCode ov (.rcDec slot n (.alloc dst tag objs scs k0)) =

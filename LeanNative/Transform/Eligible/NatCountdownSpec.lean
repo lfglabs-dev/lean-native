@@ -12,7 +12,7 @@ theorem complete (d : Decl) (h : eligible d = false) : runDecl d = d := by
   have : candidate d = none := by
     rw [candidate_eq]
     split
-    next hp _ hr _ => simp [eligible, hp, hr] at h
+    next _ _ _ _ hp _ hr => simp [eligible, hp, hr] at h
     · rfl
   simp only [runDecl, this]
 

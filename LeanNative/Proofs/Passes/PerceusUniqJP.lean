@@ -24,6 +24,7 @@ open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform.PerceusReuse
+open LeanNative.Transform.SinkBoxDrop (Boxes)
 open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.PerceusSim
 open LeanNative.Proofs.Passes.PerceusFrag
@@ -106,7 +107,7 @@ theorem incOut_usesVar {y src : VarId} (hs : src ≠ y) (n : Nat) {k : Code}
   · exact cancelOr_usesVar hs _ hu
 
 mutual
-theorem perceusAlt_usesVar (y : VarId) : ∀ (ov : List VarId) (a : Alt Code),
+theorem perceusAlt_usesVar (y : VarId) : ∀ (ov : Boxes) (a : Alt Code),
     Code.usesVarAlt y a = false → Code.usesVarAlt y (perceusAlt ov a) = false
   | ov, .ctorAlt t ob sb body, h => by
     simp only [Code.usesVarAlt, perceusAlt] at h ⊢
@@ -118,7 +119,7 @@ theorem perceusAlt_usesVar (y : VarId) : ∀ (ov : List VarId) (a : Alt Code),
     simp only [Code.usesVarAlt, perceusAlt] at h ⊢
     exact perceusCode_usesVar y ov body h
 
-theorem perceusAltList_usesVar (y : VarId) : ∀ (ov : List VarId) (as : List (Alt Code)),
+theorem perceusAltList_usesVar (y : VarId) : ∀ (ov : Boxes) (as : List (Alt Code)),
     Code.usesVarAltList y as = false → Code.usesVarAltList y (perceusAltList ov as) = false
   | _, [], _ => rfl
   | ov, a :: r, h => by
@@ -126,7 +127,7 @@ theorem perceusAltList_usesVar (y : VarId) : ∀ (ov : List VarId) (as : List (A
     exact ⟨perceusAlt_usesVar y ov a h.1, perceusAltList_usesVar y ov r h.2⟩
 
 /-- The pass introduces no new variable occurrences. -/
-theorem perceusCode_usesVar (y : VarId) : ∀ (ov : List VarId) (c : Code),
+theorem perceusCode_usesVar (y : VarId) : ∀ (ov : Boxes) (c : Code),
     c.usesVar y = false → (perceusCode ov c).usesVar y = false
   | ov, .letLit dst ty lit k, h => by
     simp only [Code.usesVar, perceusCode] at h ⊢
@@ -420,7 +421,7 @@ theorem eraseA_fuseMap {ρ : AMap} {a N b : Addr} (hN : ρ N = none) :
 
 /-! ## Alternatives -/
 
-theorem luAltList_mem {ov : List VarId} :
+theorem luAltList_mem {ov : Boxes} :
     ∀ {alts : List (Alt Code)} {a : Alt Code}, luAltList ov alts = true → a ∈ alts →
       luCode (altOv ov a) [] (altBody a) = true
   | [], _, _, hm => by simp at hm

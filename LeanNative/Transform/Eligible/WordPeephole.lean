@@ -10,7 +10,7 @@ def shape : Code → Bool
   | .letOp _ _ op _ _ =>
     match op with
     | .add _ | .sub _ | .mul _ | .udiv _ | .urem _ | .band _ | .bor _ | .bxor _ | .shl _ | .lshr _
-    | .not _ | .neg _ | .select _ => true
+    | .not _ | .neg _ | .select _ | .eq _ | .ne _ => true
     | _ => false
   | _ => false
 

@@ -1,0 +1,89 @@
+{
+  "schema": "lean-native.optimization.v1",
+  "id": "OPT-LOWER-SIMDFNLOWER",
+  "name": "SimdFnLower multi-block VectorLoop -> LLVMFn lowering (SWAR zero-byte, Harley-Seal CSA triAdd, Langdale-Lemire nibble LUT, parameterized sumSquares)",
+  "category": "landing_driver",
+  "status": "in_development",
+  "summary": "Bridges certified `Dataflow.VectorLoop` plans (`<4 x i64>` borrow-free SWAR zero-byte scan, `<4 x i64>` cost-gated Harley-Seal Carry-Save Adder `triAdd64`, `<16 x i8>` / `<32 x i8>` Langdale-Lemire 2-table AND-nibble byte classification, and runtime-parameterized `<4 x i64>` `sumSquares` range folds ingested via `--enable-dataflow`) across both raw and post-`optimizeModule` `LNIR0.Module` declarations directly into 6-block SSA `LLVMAst.LLVMFn` functions (`entry -> vec.hdr -> vec.body -> rem.hdr -> rem.body -> exit`) containing real `.vbin`, `.insertelement`, `.shufflevector`, and `.extractelement` basic blocks plus exact `n % lanes` scalar epilogues, re-verified fail-closed through `LLVMLower.verifyModuleRoundtrip` and `ExtAttrs.verifyAnnotatedExtAttrs?` and wired into `Main.lean` via `emit-llvm --simd` and `build-exe --simd` (leaving `Optimize.realOptimizeBench` and default `build-exe` on identical scalar lowering).",
+  "source": {
+    "files": [
+      "LeanNative/Backend/SimdFnLower.lean",
+      "LeanNative/Backend/SimdLower.lean",
+      "LeanNative/Dataflow/LowerSimd.lean",
+      "LeanNative/Transform/SimdLoopSpecialize.lean",
+      "LeanNative/Driver/Main.lean"
+    ],
+    "entrypoints": [
+      {
+        "symbol": "lowerModuleSimdChecked",
+        "file": "LeanNative/Backend/SimdFnLower.lean",
+        "line": 450
+      },
+      {
+        "symbol": "emitModuleLLVMSimdExtAttr?",
+        "file": "LeanNative/Backend/SimdFnLower.lean",
+        "line": 467
+      }
+    ]
+  },
+  "proofs": {
+    "files": [
+      "LeanNative/Proofs/Lowering/SimdFnLowerProofs.lean",
+      "LeanNative/Proofs/Passes/SimdLoopSpecializeProofs.lean",
+      "LeanNative/Proofs/Passes/Wave3SimdSwarRules.lean"
+    ],
+    "main_theorem": "LeanNative.Proofs.Lowering.SimdFnLowerProofs.vecRemEval_eq_foldl_range",
+    "theorem_file": "LeanNative/Proofs/Lowering/SimdFnLowerProofs.lean",
+    "theorem_line": 205,
+    "axiom_basis": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "notes": "`vecRemEval_eq_foldl_range` proves parametric `[0, n)` vector-chunk + `[(n / lanes) * lanes, n)` scalar-epilogue fold partition equivalence (`false_goal_omitted_remainder_wrong_on_nonmultiple` witnesses non-vacuity on `n % lanes != 0`); `lowerSimdFrom_roundtrip`, `lowerModuleSimdChecked_roundtrip`, `emitModuleLLVMSimdExtAttr_parse`, and `emitModuleLLVMSimdExtAttr_none_of_no_vec` prove lossless `PP.ppModule` -> `parseModule` roundtrip and fail-closed `none` when `countVectorizedFns == 0`; `wave8_simdFnLower_swar11_end_to_end`, `wave8_simdFnLower_triAddCsa35_end_to_end`, `wave8_simdFnLower_nibble35_end_to_end`, `wave8_simdFnLower_nibble9byte67_end_to_end`, and `wave8_simdFnLower_sumSquaresParam11_end_to_end` prove concrete end-to-end `OmniEval` <-> `LLVMAst.execFn` equivalence across `<4 x i64>`, `<16 x i8>`, `<32 x i8>`, and runtime-parameterized `<4 x i64>` families. A general parametric `execFn` simulation theorem quantified over all `SimdFnPlan`s is not yet proved (`pass_soundness: none`)."
+  },
+  "verification_level": {
+    "pass_soundness": "none",
+    "continuity_level": "not_applicable",
+    "scope": "Lossless `PP.ppModule` + `parseModule` roundtrip across all `lowerModuleSimdChecked` and `emitModuleLLVMSimdExtAttr?` outputs, fail-closed `none` when `countVectorizedFns == 0`, parametric vector+epilogue list-fold partition theorem (`vecRemEval_eq_foldl_range`), and concrete kernel-checked end-to-end `OmniEval` <-> `LLVMAst.execFn` witnesses across all four SIMD loop families (`<4 x i64>` SWAR, `<4 x i64>` CSA `triAdd`, `<16 x i8>` & `<32 x i8>` AND-nibble LUT, and runtime-parameterized `<4 x i64>` `sumSquares`). General parametric `execFn` simulation over arbitrary `SimdFnPlan`s remains future work."
+  },
+  "trusted_base_delta": {
+    "kind": "zero",
+    "description": "Opt-in post-`assembleModule` `LLVMFn` specialization via `Main.lean` `--simd` (`emit-llvm --simd` and `build-exe --simd`), leaving `LLVMLower.lean`, `BuildExe.lean`, `Optimize.lean`, and `TRUSTED.md` (`4/6` entries, `4,147` LOC) completely untouched."
+  },
+  "expected_impact_hypothesis": {
+    "statement": "Emitting explicit `<4 x i64>` and `<16 x i8>` / `<32 x i8>` vector instructions (`vbin`, `shufflevector`) in dedicated multi-block `LLVMFn` loops enables backend AVX2/SSE/NEON SIMD execution for SWAR byte scans, multi-term carry-save reductions, arbitrary <=8-bitplane byte-set classification, and parameterized square-sum reductions.",
+    "confidence_0_1": 0.8,
+    "basis": "Consumes hardware-cost-gated `Dataflow.LowerSimd` plans (`lanesAgree`, `csaSimdFaster`, `nibbleClassifySimdGain > 0`) on `.x86_64` and `.arm64`."
+  },
+  "measured_results": {
+    "measured": false,
+    "records": [],
+    "note": "Verified across the complete 2x2 `{.x86_64, .arm64} x {raw, post-optimizeModule}` matrix on all four families (`swar_zero_11`, `tri_add_csa_35`, `<16 x i8>` `nibble_ws_35`, `<32 x i8>` `nibble_9byte_67`, and runtime-parameterized `l_sumSquares` across remainder edge cases `n in {0, 3, 8, 9, 11}`), plus end-to-end Lean `.lean` source compilation and native binary execution via `classifyAndEmitSource (enableDataflow := true)` + `emitModuleLLVMSimdExtAttr?` (`Wave8SimdSelectTests.lean`)."
+  },
+  "workloads": [
+    "WL-CODEC-JSONTAPE",
+    "WL-PAR-SUMSQ"
+  ],
+  "related_tasks": [
+    "TASK-G10-004",
+    "TASK-G3-006"
+  ],
+  "owner_paths": {
+    "allowed": [
+      "registry/**"
+    ],
+    "prohibited": [
+      "LeanNative/Backend/SimdFnLower.lean",
+      "LeanNative/Proofs/Lowering/SimdFnLowerProofs.lean"
+    ]
+  },
+  "fallback": "Two-layer fail-closed fallback: (1) `lowerSimdFrom` and `lowerModuleSimdChecked` return `none` if `assembleModule` or `verifyModuleRoundtrip` rejects the module, and `emitModuleLLVMSimdExtAttr?` additionally returns `none` on `.hostUnknown`, when `countVectorizedFns ll == 0` (`emitModuleLLVMSimdExtAttr_none_of_no_vec`), or if `ExtAttrs.verifyAnnotatedExtAttrs?` fails; (2) when `emitModuleLLVMSimdExtAttr?` returns `none`, `Main.lean` (`emit-llvm --simd` via `.orElse` and `build-exe --simd` via `buildExecutableFromClassified`) falls back to `ExtAttrs.emitModuleLLVMExtAttr?` scalar lowering.",
+  "reproduction": {
+    "commands": [
+      "lake build LeanNative.Backend.SimdFnLower",
+      "lake build LeanNative.Proofs.Lowering.SimdFnLowerProofs",
+      "lake build LeanNative.Tests.Wave8SimdSelectTests"
+    ]
+  }
+}

@@ -56,6 +56,9 @@ def isCopy : Code → Bool | .letOp _ _ .copy _ _ => true | _ => false
   | _ => Eligible.UnboxScalarTuple.eligible d
 #guard guards Eligible.perceusReuse
   (borrowed (.letOp 1 u64 (.projScalar 0 .i64) [0] (.rcDec 0 1 (.ret 1)))) idle
+#guard guards Eligible.kWayLoopReassoc [decl "f" [] (LeanNative.Dataflow.squareBody 0 8 0)] idle
+#guard guards Eligible.simdLoopSpecialize [decl "f" [] (LeanNative.Dataflow.swarZeroRefBody 8 0)] idle
+#guard guards Eligible.selectConvert Decision.selectGuardGood idle
 -- a list of operations without the multiplication
 #guard guards Eligible.wordPeephole scaled idle fun _ d =>
   hit (fun | .letOp _ _ (.mul _) _ _ => false | c => Eligible.WordPeephole.shape c) d.body
