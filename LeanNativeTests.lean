@@ -57,6 +57,7 @@ import LeanNative.Tests.StockCodegenWorkerTests
 import LeanNative.Tests.CpuLevelTests
 import LeanNative.Tests.ManyConstructorsTests
 import LeanNative.Tests.RuntimeLinkTests
+import LeanNative.Tests.RuntimeBytesTests
 import LeanNative.Tests.RuntimeLawTests
 import LeanNative.Tests.RoadmapAxiomTests
 import LeanNative.Tests.SignedPrimTests

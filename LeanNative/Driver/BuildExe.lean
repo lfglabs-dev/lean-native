@@ -1165,9 +1165,11 @@ def extractModuleInitSym (stockC : String) : String :=
   hits.getLastD "initialize_Main"
 
 /-- Compile the runtime shims to bitcode without optimising them on their own (`optFlag` only records the level):
-a shim is optimised once, in its caller, like a `static inline` function of `lean.h` in stock's C. -/
+a shim is optimised once, in its caller, like a `static inline` function of `lean.h` in stock's C. In the memory model of the
+LLVM text (`ByteMem`) a load sees every store to its bytes, so clang may not assume that accesses of different C types do
+not overlap. -/
 def runtimeBitcodeArgs (optFlag : String) : Array String :=
-  #["-c", "-emit-llvm", optFlag, "-Xclang", "-disable-llvm-passes"]
+  #["-c", "-emit-llvm", optFlag, "-fno-strict-aliasing", "-Xclang", "-disable-llvm-passes"]
 
 /-- Compile the generated module `ll` together with the runtime's bitcode `rtBc` to the object `out`. Both are linked into
 an empty C file. With the module itself as the input clang marks every function of the runtime `convergent`, as for a GPU
