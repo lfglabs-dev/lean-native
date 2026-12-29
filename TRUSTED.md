@@ -105,10 +105,10 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     `box`/`unbox`, `box_uint32`/`unbox_uint32`, `is_scalar`, `is_exclusive_obj` (tagged scalar and
     heap `m_rc` branches), and `ctor_get_uint64`/`ctor_set_uint64` bodies are proved in
     `RuntimeShimLLVMProofs`. `ParsedObjRuntime` models the 8-byte `HeapMemS` header (unconstrained
-    `m_cs_sz`), fresh allocation and single-threaded RC fast path. Heap stays L2: C forwarders
+    `m_cs_sz`), fresh allocation and the RC fast path for single-threaded and persistent objects. Heap stays L2: C forwarders
     delegate to the linked Lean runtime; linked allocation and recursive `lean_del_object` remain trusted.
 - **Not tested:** Concurrent multi-threaded `m_rc < 0` (`MT`) atomic reference-count transitions
-  inside `OmniEval`, which models single-threaded positive reference counts (`rc ≥ 1`).
+  inside `OmniEval`, which models single-threaded positive reference counts (`rc ≥ 1`) and persistent objects (`pers`).
 
 **Scalar pool (same runtime file).**
 

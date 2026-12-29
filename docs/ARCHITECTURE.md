@@ -81,7 +81,7 @@ flowchart LR
 ### 3.1 `LNIR0` (`LeanNative/IR/LNIR0.lean`)
 `LNIR0.Code` is kept deliberately fixed at **13 constructors** (`letLit`, `letOp`, `alloc`, `reuse`, `rcInc`, `rcDec`, `call`, `cases`, `jp`, `jmp`, `guard`, `ret`, `unreachable`; object and scalar projections `projObj`/`projScalar` are `PrimOp` operations inside `letOp`):
 - **A-Normal Form (ANF)**: Every sub-expression is explicitly `let`-bound to an SSA-like `VarId`; operands are variables, never nested trees.
-- **Explicit Perceus Reference Counting**: Heap objects (`HeapObj`) carry explicit single-threaded positive reference counts (`rc >= 1`) in `OmniEval`, enabling verified in-place `reset`/`reuse` and borrow cancellation without C/Rust pointer-provenance complexity.
+- **Explicit Perceus Reference Counting**: Heap objects (`HeapObj`) carry explicit single-threaded positive reference counts (`rc >= 1`) in `OmniEval`, or the mark `pers` of a persistent object, which is never counted, updated in place or freed, enabling verified in-place `reset`/`reuse` and borrow cancellation without C/Rust pointer-provenance complexity.
 - **Zero-Rollback `guard cond fast fallback`**: Speculative fast paths execute `fast` when `cond` holds and fall back cleanly to `fallback` otherwise, enabling `AiPcc` and `DagLand` specializations via `RefinesOn.guard_intro`.
 
 ### 3.2 `LLVMAst` & `VeIRWord` (`LeanNative/Backend/LLVMAst/`)

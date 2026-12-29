@@ -1453,7 +1453,7 @@
     {
      "name": "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts",
      "role": "general",
-     "note": "The same with the decided checks `countsOK` and `readsOK` in place of these two conditions, and with the laws `ExtRaises` and `ExtTags`. For functions that are given no persistent object."
+     "note": "The same with the decided checks `countsOK` and `readsOK` in place of these two conditions, and with the laws `ExtRaises` and `ExtTags`. A function may be given a persistent object if the cell in the model has the mark `pers`."
     },
     {
      "name": "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct",
@@ -1542,7 +1542,8 @@
    "not_covered": [
     "The theorems that define the bytes (`HeapMem`) are about constructor objects with 8-byte fields. Arrays, strings, closures, big `Nat`s and tasks have no theorem about their bytes. The two theorems for calls of the runtime take the relation to the bytes as a parameter, and none is defined for the C runtime.",
     "The modelled runtime (`ParsedObjRuntime`) is a fixed text. It is not compared with the runtime bitcode of a build.",
-    "For functions that call the runtime: one that is given a persistent object, that calls a function which can return one (`get_stdout`, a constant), or that `countsOK` refuses, for example for a cycle with a positive cost. `pipeline_emit_llvm_rt_counts` does not apply to these, and `pipeline_emit_llvm_rt_from` then has the condition `Keeps` on the run.",
+    "For functions that call the runtime: one that reaches a persistent object whose cell does not have the mark `pers`, or that `countsOK` refuses, for example for a cycle with a positive cost, or for a call of a declared function without a bound. `pipeline_emit_llvm_rt_counts` does not apply to these, and `pipeline_emit_llvm_rt_from` then has the condition `Keeps` on the run.",
+    "A write to a persistent reference (`st_ref_put`, `st_ref_swap`, `st_ref_take`), such as one that an `initialize` made. C changes the object, and marks what it stores as shared between threads. The theorem that a run leaves each marked cell as it was (`OmniEval.frame`) has the premise that declared functions do so, and it is false for these three. No theorem in this map has that premise.",
     "Objects that are shared between threads."
    ],
    "tests": [
@@ -3417,7 +3418,7 @@
   },
   "rt-counts": {
    "by": "runtime law",
-   "states": "`lean_native_rt_inc` and `lean_native_rt_dec` change the count, and free cells, as LNIR0 does, if the heap after is in `Safe`. Without `Safe` false: C does not change the count of a persistent object, and a count that reaches 2^31 changes its meaning. False too if the last release runs code that the heap does not describe: the finalizer of an external object, or the runtime's code that ends a task or a promise. No premise names this case. That `Rel` admits no heap in which it can happen is a part of the assumption, and nothing here proves it."
+   "states": "`lean_native_rt_inc` and `lean_native_rt_dec` change the count, and free cells, as LNIR0 does, if the heap after is in `Safe`. A persistent object (`m_rc = 0`) stands for a cell with the mark `pers`, which neither C nor LNIR0 counts or frees. Without `Safe` false: a count that reaches 2^31 changes its meaning in C, and LNIR0 counts a cell without the mark, also if the object is persistent. False too if the last release runs code that the heap does not describe: the finalizer of an external object, or the runtime's code that ends a task or a promise. No premise names this case. That `Rel` admits no heap in which it can happen is a part of the assumption, and nothing here proves it."
   },
   "rt-read": {
    "by": "runtime law",
@@ -3429,7 +3430,7 @@
   },
   "rt-exclusive": {
    "by": "runtime law",
-   "states": "`lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. For a cell with count 0 LNIR0 has no answer, so the law says nothing about it. False for an object that is shared between threads and has the count 1, where C returns 0, and for a persistent object to which the heap gives the count 1. So `Rel` must admit neither. This law does not ask for `Safe`."
+   "states": "`lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. For a cell with count 0 LNIR0 has no answer, so the law says nothing about it. False for an object that is shared between threads and has the count 1, where C returns 0, and for a persistent object to which the heap gives the count 1 and no mark `pers`. So `Rel` must admit neither. A live cell with the mark never has the count 1. This law does not ask for `Safe`."
   },
   "rt-box": {
    "by": "runtime law",
@@ -3453,11 +3454,11 @@
   },
   "counts-room": {
    "by": "nobody",
-   "states": "The heap at entry has room for the counts. `P` is a set of addresses below the next free one that contains each persistent object, and no argument and no object outside `P` points into it. `w + 1` is below 2^31, and so is every count outside `P` plus the bound `w`; every count is below 2^31, and that of a persistent object is at least 2. So nothing is said about a function that is given a persistent object, as a string literal is."
+   "states": "The heap at entry has room for the counts. `P` is a set of addresses below the next free one that contains `Pers`, the persistent objects whose cells do not have the mark `pers`. No argument and no object outside `P` points into `P`. `w + 1` is below 2^31. For the cells without the mark: each count is below 2^31, also with the bound `w` added if the cell is outside `P`, and it is at least 2 in `Pers`. The count of a marked cell is not limited. So with `Pers` and `P` empty a function may be given persistent objects, if their cells have the mark (`RtWitness.say_emitted_counts`)."
   },
   "rt-raises": {
    "by": "runtime law",
-   "states": "`ExtRaises`: a declared function with the bound `w` in `grow`, called with arguments outside `P` in a heap where nothing outside `P` points into `P`: for each postcondition that `ext` admits, it also admits a stronger one under which the next free address does not go down; the cells in `P` are the same before and after (none is deleted, changed or added); each other cell has a count of at most `w + 1`, or at most `w` more than before; and neither the result nor another cell points into `P`. It says nothing about the other cells that are gone. Assumed. `ext` may admit other results as well. False for each `w` for a function that can return a persistent object: `get_stdout` and `get_stderr`, because the default streams are persistent, and the constants. No bound holds for all arguments of a function that copies a shared array, or fills one with an object."
+   "states": "`ExtRaises`: a declared function with the bound `w` in `grow`, called with arguments outside `P` in a heap where nothing outside `P` points into `P`: for each postcondition that `ext` admits, it also admits a stronger one under which the next free address does not go down; the cells in `P` are the same before and after (none is deleted, changed or added); each other cell has the mark `pers`, or a count of at most `w + 1`, or it had no mark before either and has at most `w` more than then; and neither the result nor another cell points into `P`. It says nothing about the other cells that are gone. Assumed. `ext` may admit other results as well. False for each `w` for a function that can return an object in `P`. So the objects that `get_stdout`, `get_stderr` and the constants return must not be in `P`: if they are persistent, their cells must have the mark. No bound holds for all arguments of a function that copies a shared array, or fills one with an object."
   },
   "rt-tags": {
    "by": "runtime law",
@@ -11833,11 +11834,11 @@
   },
   {
    "id": "counts-agree",
-   "statement": "In the run of the optimized function no count reaches 2^31, and no persistent object loses its second reference in the model (`CountsAgree`). That LNIR0 and C count alike in such heaps is a part of `runtime-calls`.",
+   "statement": "In the run of the optimized function no count of a cell without the mark `pers` reaches 2^31, and no persistent object without the mark loses its second reference in the model (`CountsAgree`). That LNIR0 and C count alike in such heaps is a part of `runtime-calls`.",
    "where": "`heap`: functions that call the runtime.",
    "if_false": "The theorems say nothing about the run. C never frees a persistent object, and it keeps an object whose count has passed the limit. No wrong output from this is known.",
-   "today": "`countsOK` decides a bound, and `keeps_of_countsOK` proves the condition from it, if the heap at entry has room, no persistent object is reached, and the declared functions respect their bounds (`rt-raises`). Of the 79 functions reached from `main` in the optimized modules that pass `rtEmitOK`, 0 pass `countsOK` if no declared function has a bound, and 11 with bounds for 37 declared functions. **These bounds are read in the C code, not proved.** 58 of the 79 functions fail the bound search even when declared calls cost zero. The check conservatively rejects positive-cost cycles. `loop_leaves` exhibits a loop for which no initial headroom suffices.",
-   "close": "For loops that give back what they take: a check that also counts `rcDec`. For persistent objects and other loops: a semantics of LNIR0 in which a count can stop at a limit, or a bound from the size of the data.",
+   "today": "`countsOK` decides a bound, and `keeps_of_countsOK` proves the condition from it, if the heap at entry has room, each persistent object that is reached has the mark, and the declared functions respect their bounds (`rt-raises`). Of the 79 functions reached from `main` in the optimized modules that pass `rtEmitOK`, 0 pass `countsOK` if no declared function has a bound, and 11 with bounds for 37 declared functions. **These bounds are read in the C code, not proved.** 58 of the 79 functions fail the bound search even when declared calls cost zero. The check conservatively rejects positive-cost cycles. `loop_leaves` exhibits a loop for which no initial headroom suffices.",
+   "close": "For loops that give back what they take: a check that also counts `rcDec`. For other loops: a semantics of LNIR0 in which a count can stop at a limit, or a bound from the size of the data.",
    "effort": "L",
    "laws": [
     "rt-keeps",
