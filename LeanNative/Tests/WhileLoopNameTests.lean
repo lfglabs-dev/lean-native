@@ -8,7 +8,7 @@ there. A `module` file, and a library that it imports, does not see the private 
 name. A program can also declare the `casesOn` of a type itself, and Lean compiles every `casesOn` as a `match`. And it can give Lean's
 compiler another value for a constant than the kernel checked. Each of these programs has a function for which the kernel has another value
 than the code of the loop uses, and beside it stands a control that is accepted. One more program uses an ordinary function of a library.
-Another one, without a control, declares the two private functions of `Init` with which Lean compiles a match with a case for the rest.
+Another one, without a control, declares two private functions of `Init` that Lean made there for matches with a case for the rest.
 Three programs rebuild the compiler's table of code: with the same entries, with two for the loop, and so that no lookup finds one.
 -/
 namespace LeanNative.Tests.WhileLoop
@@ -113,9 +113,9 @@ def countingLoop := "def f (u : Unit) : Nat := Id.run do
   return i
 "
 
-/-- A loop to `step t`, where `step` is a match with a case for the rest. The function that Lean makes for such a match uses another one,
-a private function of `Init`. The program declares both under their names in `Init`; its first one always takes the case for the rest. So
-the kernel has `step (some 5) = 0`, and the compiler, which reads the cases from the type, makes a loop that counts to 5. -/
+/-- A loop to `step t`, where `step` calls `p1` as a match with a case for the rest calls the function that Lean makes for it. `p1` and
+`p2` have the names of two such functions of `Init`, for matches on `Option` and on `Bool`. The program's `p1` always takes the case for the
+rest. That has a proof only because its type uses `p2`, which is another function here than in `Init`. So the kernel has `step (some 5) = 0`, and the compiler, which reads the cases from the type, makes a loop that counts to 5. -/
 def forgedSparse := r#"module
 meta import Lean
 

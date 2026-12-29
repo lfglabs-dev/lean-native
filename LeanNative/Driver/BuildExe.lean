@@ -653,7 +653,8 @@ private partial def reachedCopies (env : Lean.Environment) (name : Lean.Name) : 
     for example. `match` functions have no code of their own and are unfolded. A match with a case for all other constructors calls a
     function that Lean makes for it and marks: the compiler takes the cases from its type and does not look at its value. So the mark is
     set again only if Lean, asked there for the same constructors, makes the same type and value; the list of constructors is read from
-    the file's own table, and a wrong one gives another function. Nothing is assumed about whether the loop ends. -/
+    the file's own table, and a wrong one gives another function. A marked function that is not in this table, such as `T.b.elim` for a
+    constructor `T.b`, gets no mark and is compiled from its value, like any other. Nothing is assumed about whether the loop ends. -/
 def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
   let env ← Lean.getEnv
   let table := (Lean.Compiler.LCNF.impureExt.getState env).toList
@@ -672,6 +673,7 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
   let foreign := (env.header.moduleNames.zip env.header.moduleData).foldl (init := ({} : Lean.NameSet)) fun s (m, d) =>
     if toolchain.contains m then s else d.constNames.foldl (·.insert ·) s
   let isStock (n : Lean.Name) := base.contains n && !foreign.contains n
+  let shape? (n : Lean.Name) := if Lean.isSparseCasesOn env n then Lean.Meta.getSparseCasesOnInfoCore env n else none
   let mut fresh := base
   let mut found : Lean.NameMap (Option String) := {}
   for name in impure do
@@ -688,8 +690,7 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
           if (← Lean.getEnv).contains ci.name then continue
           match ci with
           | .defnInfo d =>
-            if Lean.isSparseCasesOn env d.name then
-              let some shape := Lean.Meta.getSparseCasesOnInfoCore env d.name | throwError "no shape"
+            if let some shape := shape? d.name then
               let own ← Lean.withoutModifyingEnv do
                 Lean.getConstInfoDefn (← (Lean.Meta.mkSparseCasesOn shape.indName shape.insterestingCtors).run')
               unless own.levelParams == d.levelParams && own.type == d.type && own.value == d.value do throwError "not what Lean makes"
@@ -699,7 +700,7 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
             let value ← Lean.Core.transform d.value (pre := fun e => do
               let .const n us := e.getAppFn | return .continue
               let some (.defnInfo m) := needed.find? (·.name == n) | return .continue
-              if impure.contains n || Lean.isSparseCasesOn env n then return .continue
+              if impure.contains n || (shape? n).isSome then return .continue
               return .visit ((m.value.instantiateLevelParams m.levelParams us).beta e.getAppArgs))
             Lean.addDecl (.defnDecl { d with value })
             if let some mark := Lean.Compiler.getInlineAttribute? env d.name then

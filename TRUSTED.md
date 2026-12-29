@@ -216,7 +216,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 1153 lines\
-`LeanNative/Driver/BuildExe.lean`, 1439 lines
+`LeanNative/Driver/BuildExe.lean`, 1440 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -302,7 +302,9 @@ the runtime.
     specialization, and definitions that have no code of their own, such as `match` functions, are unfolded. The
     only other mark set there is Lean's `markSparseCasesOn`, for the function that Lean makes for a match with a case
     for all other constructors: the compiler reads the cases from its type and ignores its value. It is set if
-    `Lean.Meta.mkSparseCasesOn`, run there, makes the same type and value. The comparison
+    `Lean.Meta.mkSparseCasesOn`, run there, makes the same universe parameters, type and value. A marked function that
+    Lean's table of such functions does not have, such as the eliminator of one constructor, is compiled there from its
+    value, without the mark. The comparison
     includes the attributes `EmitC` reads for each of these functions and for each toolchain function they call,
     except the export name of the candidate itself.
   - With ThinLTO an object holds machine code and bitcode, both from one run of `clang`. The symbol checks read

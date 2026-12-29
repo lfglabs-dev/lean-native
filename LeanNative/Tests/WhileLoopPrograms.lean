@@ -236,9 +236,20 @@ def cases : List (String × String × List String × List (String × String)) :=
   , ("a match with a case for the rest", sparse "def step : T Nat → Nat\n  | .b x n => x + n\n  | _ => 3", whole "f", index)
   , ("such a match with a wrong function", handmade "run_cmd modifyEnv ((shapes!).insert · `pick { indName := `T, majorPos := 1, arity := 4, insterestingCtors := #[`T.b] })\n", [],
       index ++ all "copy: f does not compile alone" (whole "f"))
-  , ("such a match with a function that Lean has no shape of", handmade "", [],
-      index ++ all "copy: f does not compile alone" (whole "f"))
+  , ("such a match with a function that is not in Lean's table", handmade "", [], index ++ all (other "f") (whole "f"))
   , ("such a match with Lean's type and another value", wrapped, [], index ++ all "copy: f does not compile alone" (whole "f"))
+  , ("such a match on one of two types that use each other", "mutual\ninductive A | a | b (n : Nat) | c (x : B)\ninductive B | a | b (x : A)\nend\n" ++
+      "def step : A → Nat\n  | .b n => n\n  | _ => 3\n" ++ halves "def f" "step (.b (x / 2))", whole "f", all no ["A.ctorIdx._impl", "B.ctorIdx._impl"])
+  -- the proof uses `T.b.elim`, which has the mark, too, but is no function for such a match
+  , ("a proof by the constructors of a type", "inductive T | a | b (n : Nat) | c
+theorem same {m n k : Nat} (h : T.b m = T.b n) (less : n < k) : m < k := by injection h with h; exact h ▸ less
+def f (xs : Array Nat) : Nat := Id.run do
+  let mut i := 0
+  let mut sum := 0
+  while h : i < xs.size do
+    sum := sum + xs[i]'(same rfl h)
+    i := i + 1
+  return sum\n", whole "f", all no ["T.ctorIdx._impl"])
   -- the compiler puts other code in the place of a function that the loop calls
   , ("a function in the loop", stepped "" "", whole "f", [])
   , ("an unsafe implementation of it", unsafeStep ++ stepped "attribute [implemented_by evil] step\n" "", [], ("evil", no) :: all (other "f") (whole "f"))
