@@ -126,8 +126,10 @@ def check (toolchain? : Option String := none) : IO Unit := do
     IO.FS.writeFile stub "import LeanNative.Driver.Main\n"
     let p (f : String) : String := (dir / f).toString
     let cli (args : Array String) (env : Array (String × Option String) := #[]) : IO IO.Process.Output :=
-      IO.Process.output { cmd := lean, args := #["--run", stub] ++ args,
-                          env := env.push ("LEAN_NATIVE_TELEMETRY", some "off") }
+      -- a `TMPDIR` of its own, as in `Harness.build`
+      IO.FS.withTempDir fun tmp => IO.Process.output {
+        cmd := lean, args := #["--run", stub] ++ args,
+        env := env ++ #[("LEAN_NATIVE_TELEMETRY", some "off"), ("TMPDIR", some tmp.toString)] }
     let source (name text : String) : IO String := do
       IO.FS.writeFile (p s!"{name}.lean") text
       return p s!"{name}.lean"

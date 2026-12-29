@@ -120,9 +120,10 @@ def path (h : Harness) (name : String) : String := (h.dir / name).toString
 
 def fail (h : Harness) (message : String) : IO Unit := h.failed.modify (message :: ·)
 
+/-- Each build has a `TMPDIR` of its own: the compiler names its folder there after the clock, which two builds at once could share. -/
 def build (h : Harness) (input : List String) (out : String) (dataflow := true) : IO IO.Process.Output :=
-  IO.Process.output {
-    cmd := h.lean, env := h.env
+  IO.FS.withTempDir fun tmp => IO.Process.output {
+    cmd := h.lean, env := h.env.push ("TMPDIR", some tmp.toString)
     args := (["--run", h.path "Cli.lean", "build-exe"] ++ input ++
       ["--backend=hybrid"] ++ (if dataflow then ["--enable-dataflow"] else []) ++ ["-o", h.path out]).toArray }
 
