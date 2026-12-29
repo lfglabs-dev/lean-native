@@ -140,6 +140,7 @@ REQUIRED = {
     },
     'opt': {
         'Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom',
+        'Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom',
         'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own',
         'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges',
         'Transform.optimizeModuleCore_eq',
@@ -187,6 +188,7 @@ REQUIRED = {
         'Proofs.Continuity.execution_eq',
     },
     'print': {
+        'Proofs.Continuity.build_emit_llvm_sim_fn_from',
         'Proofs.Continuity.pipeline_emit_llvm_sim_fn_from',
         'Backend.LLVMAst.ppModule_roundtrip',
         'Proofs.Continuity.pipeline_emit_llvm_sim_fn',
