@@ -615,10 +615,11 @@ private partial def localDefinitions (env base : Lean.Environment) (isStock : Le
   modify fun s => (s.1.insert name, s.2)
   match ci with
   | .defnInfo { safety := .safe, .. } | .thmInfo _ =>
-    -- `casesOn` comes with its type
+    -- `casesOn` comes with its type, as a recursor does
     if let .str t "casesOn" := name then if agreed? env t matches some (.inductInfo _) then return ← localDefinitions env base isStock t
     for n in ci.getUsedConstantsAsSet do localDefinitions env base isStock n
   | .ctorInfo c => return ← localDefinitions env base isStock c.induct
+  | .recInfo { all := t :: _, .. } => return ← localDefinitions env base isStock t
   | .inductInfo { isUnsafe := false, all, .. } =>
     modify fun s => (all.foldl (·.insert ·) s.1, s.2)
     for t in all do
@@ -649,7 +650,11 @@ private partial def reachedCopies (env : Lean.Environment) (name : Lean.Name) : 
     for `stockCandidates`, and where the code reaches a copy or a part of one, the fresh compile made one there, too. So nothing
     that the file does to the compiler is in it, such as a `@[csimp]` theorem or `implemented_by`, and no code of an `unsafe`
     function. What a fresh compile cannot take is refused: a use of a `partial`, recursive or `@[extern]` function of the file,
-    for example. `match` functions have no code of their own and are unfolded. Nothing is assumed about whether the loop ends. -/
+    for example. `match` functions have no code of their own and are unfolded. A match with a case for all other constructors calls a
+    function that Lean makes for it and marks: the compiler takes the cases from its type and does not look at its value. So the mark is
+    set again only if Lean, asked there for the same constructors, makes the same type and value; the list of constructors is read from
+    the file's own table, and a wrong one gives another function. A marked function that is not in this table, such as `T.b.elim` for a
+    constructor `T.b`, gets no mark and is compiled from its value, like any other. Nothing is assumed about whether the loop ends. -/
 def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
   let env ← Lean.getEnv
   let table := (Lean.Compiler.LCNF.impureExt.getState env).toList
@@ -668,6 +673,7 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
   let foreign := (env.header.moduleNames.zip env.header.moduleData).foldl (init := ({} : Lean.NameSet)) fun s (m, d) =>
     if toolchain.contains m then s else d.constNames.foldl (·.insert ·) s
   let isStock (n : Lean.Name) := base.contains n && !foreign.contains n
+  let shape? (n : Lean.Name) := if Lean.isSparseCasesOn env n then Lean.Meta.getSparseCasesOnInfoCore env n else none
   let mut fresh := base
   let mut found : Lean.NameMap (Option String) := {}
   for name in impure do
@@ -684,10 +690,17 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
           if (← Lean.getEnv).contains ci.name then continue
           match ci with
           | .defnInfo d =>
+            if let some shape := shape? d.name then
+              let own ← Lean.withoutModifyingEnv do
+                Lean.getConstInfoDefn (← (Lean.Meta.mkSparseCasesOn shape.indName shape.insterestingCtors).run')
+              unless own.levelParams == d.levelParams && own.type == d.type && own.value == d.value do throwError "not what Lean makes"
+              Lean.addDecl (.defnDecl d)
+              Lean.modifyEnv (Lean.markSparseCasesOn · d.name)
+              continue
             let value ← Lean.Core.transform d.value (pre := fun e => do
               let .const n us := e.getAppFn | return .continue
               let some (.defnInfo m) := needed.find? (·.name == n) | return .continue
-              if impure.contains n then return .continue
+              if impure.contains n || (shape? n).isSome then return .continue
               return .visit ((m.value.instantiateLevelParams m.levelParams us).beta e.getAppArgs))
             Lean.addDecl (.defnDecl { d with value })
             if let some mark := Lean.Compiler.getInlineAttribute? env d.name then
