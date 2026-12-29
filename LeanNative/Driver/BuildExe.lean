@@ -598,23 +598,27 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
   return cands.filter fun c => !recognized c || follows.contains c.1
 
 /-- `name` and the definitions of this file that it uses, each one after those that it uses; or a name that is no safe
-    definition, theorem or type. -/
-private partial def localDefinitions (env : Lean.Environment) (name : Lean.Name) :
+    definition, theorem or type. `isStock` says which imported constants are the toolchain's own. A definition of the file under a name that
+    `base`, the toolchain alone, has, too, is refused: a `module` file does not see the private names of `Init` and can declare
+    them itself. Where Lean keeps the module of a name does not tell, because it lists names there that the file does not see. -/
+private partial def localDefinitions (env base : Lean.Environment) (isStock : Lean.Name → Bool) (name : Lean.Name) :
     ExceptT Lean.Name (StateM (Lean.NameSet × Array Lean.ConstantInfo)) Unit := do
-  if (← get).1.contains name || (env.getModuleIdxFor? name).isSome then return
+  if (← get).1.contains name then return
+  if !env.constants.map₂.contains name then if isStock name then return else throw name
+  if base.contains name then throw name
   modify fun s => (s.1.insert name, s.2)
   let some ci := env.find? name | throw name
   match ci with
   | .defnInfo { safety := .safe, .. } | .thmInfo _ =>
     -- `casesOn` comes with its type
-    if let .str t "casesOn" := name then if env.find? t matches some (.inductInfo _) then return ← localDefinitions env t
-    for n in ci.getUsedConstantsAsSet do localDefinitions env n
-  | .ctorInfo c => return ← localDefinitions env c.induct
+    if let .str t "casesOn" := name then if env.find? t matches some (.inductInfo _) then return ← localDefinitions env base isStock t
+    for n in ci.getUsedConstantsAsSet do localDefinitions env base isStock n
+  | .ctorInfo c => return ← localDefinitions env base isStock c.induct
   | .inductInfo { isUnsafe := false, all, .. } =>
     modify fun s => (all.foldl (·.insert ·) s.1, s.2)
     for t in all do
       let some (.inductInfo t) := env.find? t | throw name
-      for n in t.type.getUsedConstants ++ (t.ctors.filterMap env.find?).toArray.flatMap (·.type.getUsedConstants) do localDefinitions env n
+      for n in t.type.getUsedConstants ++ (t.ctors.filterMap env.find?).toArray.flatMap (·.type.getUsedConstants) do localDefinitions env base isStock n
   | _ => throw name
   modify fun s => (s.1, s.2.push ci)
 
@@ -653,18 +657,24 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
   if let some r ← LCNFIngest.whileRefusal? then return all r
   let toolchain ← env.header.moduleNames.filterM (IR.isToolchainModule ·)
   if !toolchain.contains `Init then return all "copy: without `Init`"
-  let mut fresh ← toolchainOnly toolchain
+  let base ← toolchainOnly toolchain
+  -- what another module declares is not the toolchain's, whatever its name
+  let foreign := (env.header.moduleNames.zip env.header.moduleData).foldl (init := ({} : Lean.NameSet)) fun s (m, d) =>
+    if toolchain.contains m then s else d.constNames.foldl (·.insert ·) s
+  let isStock (n : Lean.Name) := base.contains n && !foreign.contains n
+  let mut fresh := base
   let mut found : Lean.NameMap (Option String) := {}
   for name in impure do
     unless (env.find? name matches some (.defnInfo { safety := .safe, .. })) do continue
     let reached := ((reachedCopies env name).run {}).2.toList.filter fun n => copies.contains n && isWhileCopy env n
     if reached.all fun n => (found.find? n).any (·.isNone) then continue
     let mut reason := none
-    match (localDefinitions env name).run ({}, #[]) with
-    | (.error n, _) => reason := some s!"copy: {name} uses {n}, which is no safe definition"
+    match (localDefinitions env base isStock name).run ({}, #[]) with
+    | (.error n, _) => reason := some s!"copy: {name} uses {n}, which is neither the toolchain's nor a safe definition of the file"
     | (.ok _, _, needed) =>
       let compiled : Lean.CoreM _ := do
         for ci in needed do
+          -- `base` has none of these names, so an earlier round added the same constant
           if (← Lean.getEnv).contains ci.name then continue
           match ci with
           | .defnInfo d =>
@@ -685,7 +695,12 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
               let t ← Lean.ofExcept <| (env.find? n).elim (.error "no type") .ok
               return { name := n, type := t.type, ctors := (t.inductiveVal!.ctors.filterMap env.find?).map fun c => { name := c.name, type := c.type } : Lean.InductiveType }
             Lean.addDecl (.inductDecl t.levelParams t.numParams types false)
-            for n in t.all do (Lean.mkCasesOn n).run'
+            for n in t.all do
+              (Lean.mkCasesOn n).run'
+              -- the compiler reads `casesOn` as a `match` whatever it is defined to be
+              let mine := (env.find? (.str n "casesOn")).map fun c => (c.levelParams, c.type, c.value?)
+              unless mine == ((← Lean.getEnv).find? (.str n "casesOn")).map fun c => (c.levelParams, c.type, c.value?) do
+                throwError "another `casesOn`"
             Lean.compileDecls t.all.toArray
           | _ => throwError "not a definition"
         return (← reachedCode name, ← Lean.getEnv)

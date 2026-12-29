@@ -49,6 +49,7 @@ import LeanNative.Tests.ForeignPrimitiveTests
 import LeanNative.Tests.StockCodegenTests
 import LeanNative.Tests.WhileLoopTests
 import LeanNative.Tests.WhileLoopRestTests
+import LeanNative.Tests.WhileLoopNameTests
 import LeanNative.Tests.WhileLoopToolchainTests
 import LeanNative.Tests.WhileLoopRunTests
 import LeanNative.Tests.WhileLoopEndlessTests

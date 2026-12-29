@@ -1,4 +1,4 @@
-import LeanNative.Tests.WhileLoopRestTests
+import LeanNative.Tests.WhileLoopNameTests
 
 /-! `toolchains` and `forged`. See `WhileLoopPrograms`. -/
 namespace LeanNative.Tests.WhileLoop

@@ -4,7 +4,8 @@ import LeanNative.Tests.StockCodegenPrograms
 /-!
 # The toolchain's `while` loop on the native backend
 
-This module holds the programs and what the tests share. `WhileLoopTests` and `WhileLoopRestTests` run `cases`, `WhileLoopToolchainTests` runs
+This module holds the programs and what the tests share. `WhileLoopTests` and `WhileLoopRestTests` run `cases`, `WhileLoopNameTests` has
+programs with a function under a name of the toolchain, `WhileLoopToolchainTests` runs
 `toolchains` and `forged`, `WhileLoopRunTests` compares with stock Lean and `WhileLoopEndlessTests` runs the loops that do not end. Each module has
 its own time limit. Each imports the one before, so that they run one after the other: a process that `whileCopies` runs in can take 6 GB.
 
@@ -200,7 +201,7 @@ def cases : List (String × String × List String × List (String × String)) :=
   , ("a recursive function", "def step : Nat → Nat\n  | 0 => 0\n  | n + 1 => step n\n" ++ halves "def f" "step x", [],
       all "copy: f does not compile alone" (whole "f"))
   , ("a function without code to look at", "opaque step (x : Nat) : Nat\n" ++ halves "def f" "step x", [],
-      all "copy: f uses step, which is no safe definition" (whole "f"))
+      all "copy: f uses step, which is neither the toolchain's nor a safe definition of the file" (whole "f"))
   -- the compiler puts other code in the place of a function that the loop calls
   , ("a function in the loop", stepped "" "", whole "f", [])
   , ("an unsafe implementation of it", unsafeStep ++ stepped "attribute [implemented_by evil] step\n" "", [], ("evil", no) :: all (other "f") (whole "f"))
