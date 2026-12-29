@@ -199,11 +199,12 @@ the runtime.
 ### Initializer execution for frontend elaboration
 
 - **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
-  `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
-  it: `withElaboratedFile` before `Lean.Elab.runFrontend` on a user's `.lean` file, and
-  `withImportedOlean` and `toolchainOnly` before `Lean.importModules`. Each import that
+  `unsafe Lean.enableInitializersExecution` at four places, each directly before the step that needs
+  it: `withElaboratedFile` before `Lean.Elab.runFrontend` on a user's `.lean` file and before
+  `SourceRewrite.run`, which can elaborate that file again, and `withImportedOlean` and `toolchainOnly`
+  before `Lean.importModules`. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
-  that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate's
+  that loads extensions, only through these four. `KernelRoute.writeTable` and the replacement gate's
   `accept` import with `loadExts := false`, which runs no initializer.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
@@ -216,7 +217,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 1153 lines\
-`LeanNative/Driver/BuildExe.lean`, 1427 lines
+`LeanNative/Driver/BuildExe.lean`, 1437 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`

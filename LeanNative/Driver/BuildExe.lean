@@ -15,6 +15,7 @@ import LeanNative.IR.IngestValidate
 import LeanNative.Transform.Pipeline
 import LeanNative.Backend.LLVMLower
 import LeanNative.Driver.BackendMode
+import LeanNative.Driver.SourceRewrite
 import LeanNative.Driver.ArtifactCache
 import LeanNative.Driver.CpuLevel
 import LeanNative.Driver.OptFacts
@@ -297,9 +298,10 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
     act pkgPfx pkg? modData.imports
   ).toIO ctx { env := env }
 
-/-- Elaborate `filePath`, which may also import modules from `dirs`, and execute `act` inside `CoreM`. -/
+/-- Elaborate `filePath`, which may also import modules from `dirs`, and execute `act` inside `CoreM`. With `rewrites`
+    the proved rewrites of `SourceRewrite` are installed, and the receipt entries are left there. -/
 def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `Main)
-    (act : Lean.CoreM α) (dirs : Lean.SearchPath := []) : IO α := do
+    (act : Lean.CoreM α) (dirs : Lean.SearchPath := []) (rewrites : Option (IO.Ref (List String)) := none) : IO α := do
   let sysroot ← resolveLeanSysroot
   let extra ← oleanSearchDirs
   Lean.initSearchPath sysroot (dirs ++ extra)
@@ -309,6 +311,13 @@ def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `
   let opts : Lean.Options := {}
   let some env ← keepingFolder <| Lean.Elab.runFrontend src opts filePath modName
     | throw <| IO.userError s!"[lean-native] elaboration failed for {filePath}"
+  let env ← match rewrites with
+    | none => pure env
+    | some out => do
+      unsafe Lean.enableInitializersExecution
+      let (env, entries) ← keepingFolder <| SourceRewrite.run src filePath modName opts env
+      out.set (entries.toList.map (·.json.compress))
+      pure env
   let ctx : Lean.Core.Context := { fileName := filePath, fileMap := src.toFileMap, options := opts }
   Prod.fst <$> act.toIO ctx { env := env }
 
@@ -908,7 +917,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
     (ltoMode : IO String := pure "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
     (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ())
-    (facts : Option OptFacts.Sink := none) :
+    (facts : Option OptFacts.Sink := none) (rewrite : Bool := false) :
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
@@ -919,8 +928,9 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
       let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch (← ltoMode)
         enableDataflow cands (facts := facts)
       return (closedMod, { recp with staticRuntime }, cOut))
-    fun effectiveSrcPath =>
-      withElaboratedFile effectiveSrcPath `Main do
+    fun effectiveSrcPath => do
+      let rewrites ← IO.mkRef []
+      withElaboratedFile effectiveSrcPath `Main (rewrites := if rewrite then some rewrites else none) do
         if mode == .lnir then
           let env ← Lean.getEnv
           if env.header.imports.any (fun imp => imp.module != `Init) then
@@ -933,7 +943,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch (← ltoMode)
           enableDataflow cands (facts := facts)
         let staticRuntime ← onlyInitAndStd (← Lean.getEnv).header.moduleNames
-        return (closedMod, { recp with staticRuntime }, cOut)
+        return (closedMod, { recp with staticRuntime, rewrites := ← rewrites.get }, cOut)
 
 /-- The `ingest-check` CLI gate: ingest `filePath` (or `--from-olean <modName>`, choosing the input
     through `withIngestInput` exactly as `classifyAndEmitSource` does) and run

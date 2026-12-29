@@ -235,9 +235,97 @@
    ]
   },
   {
+   "id": "rewrite",
+   "after": [
+    "front"
+   ],
+   "from": "elaborated environment",
+   "to": "environment of the same source with proved definitions for some functions",
+   "class": "validated",
+   "routes": [
+    "hybrid",
+    "hybrid-off",
+    "kernel"
+   ],
+   "steps": [
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "run",
+     "called_from": {
+      "file": "LeanNative/Driver/BuildExe.lean",
+      "symbol": "withElaboratedFile"
+     },
+     "note": "only where `classifyAndEmitSource` asks for it: `--backend=hybrid` without `--no-rewrites`. Without a rewrite the first environment is used"
+    },
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "again",
+     "called_from": {
+      "file": "LeanNative/Driver/SourceRewrite.lean",
+      "symbol": "run"
+     },
+     "note": "elaborates the source a second time and registers each theorem as `csimp` right after the function; any failure gives back the first environment"
+    },
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "define?",
+     "called_from": {
+      "file": "LeanNative/Driver/SourceRewrite.lean",
+      "symbol": "again"
+     }
+    },
+    {
+     "file": "LeanNative/Driver/FoldFusion.lean",
+     "symbol": "rewrite?",
+     "called_from": {
+      "file": "LeanNative/Driver/SourceRewrite.lean",
+      "symbol": "define?"
+     },
+     "note": "proposes; not trusted"
+    }
+   ],
+   "checkers": [
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "checked",
+     "when": "for each rewrite",
+     "proved": "no. Lean's kernel checks `f = f._fused` at once, whatever options the source sets, and `define?` allows the three standard axioms only"
+    },
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "quietReason?",
+     "when": "for each rewrite",
+     "proved": "no. Refuses what an equation does not say: printing from pure code, and code that is not that of its definition"
+    },
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "difference?",
+     "when": "for each source that is elaborated again",
+     "proved": "no. Compares the declarations of both elaborations"
+    }
+   ],
+   "not_covered": [
+    "That Lean's compiler uses the theorem as it is stated belongs to the edge `lcnf`, as for the `csimp` theorems of the core library.",
+    "The time and the memory of the new definition."
+   ],
+   "tests": [
+    {
+     "file": "LeanNative/Tests/FoldFusionTests.lean",
+     "what": "what is joined, what is left alone, and a wrong join that the kernel refuses",
+     "ci": true
+    },
+    {
+     "file": "LeanNative/Tests/SourceRewriteTests.lean",
+     "what": "installation, and each reason to refuse",
+     "ci": true
+    }
+   ]
+  },
+  {
    "id": "lcnf",
    "after": [
     "front",
+    "rewrite",
     "olean"
    ],
    "from": "declaration in the environment",
