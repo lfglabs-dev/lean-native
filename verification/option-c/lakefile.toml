@@ -19,3 +19,13 @@ globs = ["OptionC.+"]
 name = "measure"
 root = "Measure"
 supportInterpreter = true
+
+[[lean_exe]]
+name = "flatten"
+root = "Flatten"
+supportInterpreter = true
+
+[[lean_exe]]
+name = "accept-bytes"
+root = "AcceptBytes"
+supportInterpreter = true
