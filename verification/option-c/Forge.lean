@@ -1,7 +1,7 @@
 import Lean
 
 /-! `forge HOW PROOF.olean OUT.olean`: false inputs for the reader. `byte`: another byte in the statement. `meaning`: a trivial `Computes`, with a
-proof that the kernel accepts. `model`: another load address rule in the model (`Image.down`), proofs unchanged. `axiom`: the proof is an axiom. -/
+proof that the kernel accepts only if nothing else uses the true one. `trivial`: the same, with nothing else in the file. `model`: another load address rule in the model (`Image.down`), proofs unchanged. `axiom`: the proof is an axiom. -/
 
 open Lean
 
@@ -28,6 +28,12 @@ unsafe def main : List String → IO UInt32
         | _, _ => pure c
       hit := hit || ptrAddrUnsafe c != ptrAddrUnsafe c'
       cs := cs.push c'
+    if how == "trivial" then
+      hit := true
+      cs := d.constants.filterMap fun
+        | .defnInfo i => if i.name == `OptionC.Computes then some (.defnInfo { i with value := main.replaceFn i.type }) else none
+        | .thmInfo t => if t.name == thm then some (.thmInfo { t with value := .const ``True.intro [] }) else none
+        | _ => none
     unless hit do throw (.userError "nothing changed")
     let names := cs.map (·.name)
     let trie := ConstTrie.ofArrays names cs

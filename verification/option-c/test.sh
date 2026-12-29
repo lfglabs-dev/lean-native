@@ -4,7 +4,7 @@ cd "$(dirname "$0")"; O=$PWD/.lake/build; W=$PWD/.lake/forged; mkdir -p $W; M=$(
 export SANDBOXED_ALLOW_RAW_LAKE=1 LEAN_NATIVE_TELEMETRY=off LEAN_NUM_THREADS=4
 say() { echo "== $1"; shift; "$@" 2>&1 | cut -c1-330; }
 say "the true theorem" ./run.sh f f_bytes $M
-for h in byte axiom meaning model; do
+for h in byte axiom meaning trivial model; do
   mkdir -p $W/$h; lake env $O/bin/forge $h .lake/Proof.olean $W/$h/Proof.olean || echo "forge failed"
   say "forged: $h" ./run.sh f f_bytes $M $W/$h/Proof.olean
 done

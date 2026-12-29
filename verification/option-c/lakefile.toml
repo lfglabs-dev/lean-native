@@ -39,3 +39,8 @@ supportInterpreter = true
 name = "effect"
 root = "Effect"
 supportInterpreter = true
+
+[[lean_exe]]
+name = "unchanged"
+root = "Unchanged"
+supportInterpreter = true
