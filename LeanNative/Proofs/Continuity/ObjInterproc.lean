@@ -1830,9 +1830,9 @@ theorem sipRoundV1Boxed_pipeline_bytemem_correct :
     rcases hc with rfl | rfl <;> decide
   obtain ⟨d0', fnBoxed, hd0', -, hllFn, -⟩ :=
     hSim sipRoundV1BoxedDecl [] twoBoxedDistinctEnv (twoBoxedHeap (0 : UInt64).toBitVec (0 : UInt64).toBitVec)
-      (fun v h => denote h v = some (.node 0 [] [(.i64, (sipRoundV1Spec 0 0).toBitVec)]))
+      (fun v h => denote h v = some (.node 0 [] (layoutScalars [(.i64, (sipRoundV1Spec 0 0).toBitVec)])))
       [.ptr 0, .ptr 1] [.ptr 0#64, .ptr 0#64] (fun _ => 0)
-      hfind0 hAdm0 (obsClosed_denote_node 0 [(.i64, (sipRoundV1Spec 0 0).toBitVec)])
+      hfind0 hAdm0 (obsClosed_denote_node 0 (layoutScalars [(.i64, (sipRoundV1Spec 0 0).toBitVec)]))
       rfl ⟨⟨0#64, rfl, rfl⟩, ⟨0#64, rfl, rfl⟩, trivial⟩ hV0' (m0Pipe_boxed_omni 0 0)
   refine ⟨ll, fnBoxed, hl, hllFn, ?_⟩
   intro v0 v1 φ mem globals p0 p1 _h0 hV0 hV1 hHM hInv hBud k hk
@@ -1849,7 +1849,7 @@ theorem sipRoundV1Boxed_pipeline_bytemem_correct :
     hSim sipRoundV1BoxedDecl [] twoBoxedDistinctEnv (twoBoxedHeap v0.toBitVec v1.toBitVec)
       (fun v h => denote h v = some (.node 0 [] (layoutScalars [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])))
       [.ptr 0, .ptr 1] [p0, p1] φ
-      hfind0 hAdm (obsClosed_denote_node 0 [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])
+      hfind0 hAdm (obsClosed_denote_node 0 (layoutScalars [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]))
       rfl hTys hVb (m0Pipe_boxed_omni v0 v1)
   rw [hllFn] at hll'
   injection hll' with hfnEq

@@ -133,7 +133,7 @@ theorem sipRoundBoxed_parsed_runtime :
             bindArgs { mem := mem, globals := globals } fnBoxed.params [p0, p1] = some σ ∧
             (∀ j, execBlockBy (RC (moduleObjOracle runtime) llEmit k) fnBoxed (j + 1) σ entry =
               .returned (some lv) mem') ∧
-            denote h' v' = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]) ∧
+            denote h' v' = some (.node 0 [] (layoutScalars [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])) ∧
             VRel φ' .obj v' lv ∧ HeapMemS φ' h' mem' := by
   obtain ⟨text, ll, fn, he, hp, hf, run⟩ := sipRoundV1Boxed_emitted_llvm_bytemem_correct
   refine ⟨_, text, ll, fn, coreRuntimeShimsLL_parses, he, hp, hf, ?_⟩
