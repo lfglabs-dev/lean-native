@@ -37,8 +37,10 @@ syntactic fragment classifiers (`InFragment`/`inFragAux`) share the primitive/ty
 - `fap`: scalar intrinsics through `lcnfScalarFap` (Lean core operations, `LCNFPrim`), local declarations
   nested like `OmniEval.callInternal`, anything else through `prog.extCall` keyed by Lean name;
 - `inc`/`dec` (`lean_inc{,_ref}{,_n}`, `lean_dec{,_ref}`): an unchecked (`check = false`) RC operation on a
-  scalar is UB, so it has no rule; persistent RC operations (a no-op in `EmitC`) have no rule; `del` is
-  `lean_del_object` (frees the cell without touching its fields), and it has no rule for a persistent object;
+  scalar is UB, so it has no rule; `del` is `lean_del_object` (frees the cell without touching its fields), and it
+  has no rule for a persistent object;
+- `inc`/`dec` with the flag `persistent` (`EmitC` emits nothing) leave the heap as it is, if the value is persistent
+  (`valPersistent`); without that they have no rule;
 - `dec` with `objs? = some n` (`lean_dec_ref_known`): if the count is 1, C decrements the first `n` fields of a
   constructor object and frees the cell, so the rule asks for a constructor (tag at most `LeanMaxCtorTag` = 243)
   with exactly `n` fields; otherwise C ignores `n` and runs `lean_dec_ref`;
@@ -137,6 +139,13 @@ def litVal : LitValue → Option Val
 def isPtrVal : Val → Bool
   | .ptr _ => true
   | _ => false
+
+/-- The value is that of a constant after its module is initialized (`lean_mark_persistent`, `EmitC.lean:986`): a persistent
+    object, or a boxed scalar. -/
+def valPersistent (h : Heap) : Val → Bool
+  | .ptr a => (h.lookup? a).any (·.pers)
+  | .imm _ => true
+  | .word _ _ | .unit => false
 
 /-! ## Constructor layout and field access -/
 
@@ -430,6 +439,19 @@ inductive LCNFEval (prog : LProg) :
       heapRcDec h (.ptr a) 1 = some h' →
       LCNFEval prog ρ jps h' k Q →
       LCNFEval prog ρ jps h (.dec y 1 false false (some n) k) Q
+  /-- `EmitC` emits nothing here, whatever the value is. The flag is a claim of the LCNF compiler: the value is that of a
+      constant, which the module initializer has marked. The rule asks for what is claimed, since `ingest` emits an ordinary
+      `rcInc`, which does nothing only for a persistent object. So a run with a wrong flag has no rule; C leaks there. -/
+  | incPersistent {ρ jps h y n chk v k Q} :
+      ρ.lookup? y = some v →
+      valPersistent h v = true →
+      LCNFEval prog ρ jps h k Q →
+      LCNFEval prog ρ jps h (.inc y n chk true k) Q
+  | decPersistent {ρ jps h y chk objs? v k Q} :
+      ρ.lookup? y = some v →
+      valPersistent h v = true →
+      LCNFEval prog ρ jps h k Q →
+      LCNFEval prog ρ jps h (.dec y 1 chk true objs? k) Q
   | delPtr {ρ jps h y a o k Q} :
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
@@ -519,6 +541,8 @@ theorem LCNFEval.mono {prog : LProg} {ρ : LEnv} {jps : List LJPEntry} {h : Heap
   | inc h1 h2 h3 _ ih => exact .inc h1 h2 h3 (ih hImp)
   | dec h1 h2 h3 _ ih => exact .dec h1 h2 h3 (ih hImp)
   | decKnown h1 h2 h3 h4 _ ih => exact .decKnown h1 h2 h3 h4 (ih hImp)
+  | incPersistent h1 h2 _ ih => exact .incPersistent h1 h2 (ih hImp)
+  | decPersistent h1 h2 _ ih => exact .decPersistent h1 h2 (ih hImp)
   | delPtr h1 h2 h3 _ ih => exact .delPtr h1 h2 h3 (ih hImp)
   | delScalar h1 _ ih => exact .delScalar h1 (ih hImp)
   | oset h1 h2 h3 _ ih => exact .oset h1 h2 h3 (ih hImp)
@@ -528,6 +552,25 @@ theorem LCNFEval.mono {prog : LProg} {ρ : LEnv} {jps : List LJPEntry} {h : Heap
   | cases h1 h2 h3 _ ih => exact .cases h1 h2 h3 (ih hImp)
   | jp _ ih => exact .jp (ih hImp)
   | jmp h1 h2 h3 _ ih => exact .jmp h1 h2 h3 (ih hImp)
+
+/-- The ordinary `inc` of a persistent value leaves the heap as it is. -/
+theorem heapRcInc_persistent {h : Heap} {v : Val} (H : valPersistent h v = true) (n : Nat) :
+    heapRcInc h v n = some h := by
+  cases v with
+  | ptr a =>
+    cases ho : h.lookup? a <;> simp_all [valPersistent, heapRcInc, valWellFormed, Heap.isLive]
+  | imm _ => simp [heapRcInc, valWellFormed]
+  | _ => simp [valPersistent] at H
+
+/-- The ordinary `dec` of a persistent value leaves the heap as it is: nothing is counted, nothing is freed. -/
+theorem heapRcDec_persistent {h : Heap} {v : Val} (H : valPersistent h v = true) (n : Nat) :
+    heapRcDec h v n = some h := by
+  cases v with
+  | ptr a =>
+    cases n <;> cases ho : h.lookup? a <;>
+      simp_all [valPersistent, heapRcDec, heapRcDecAux, valWellFormed, Heap.isLive]
+  | imm _ => cases n <;> simp [heapRcDec, heapRcDecAux, valWellFormed]
+  | _ => simp [valPersistent] at H
 
 /-! ## The accepted fragment (checked) -/
 
@@ -573,7 +616,7 @@ def isResetValue : LetValue .impure → Bool
       because the former `rcDec` translation decremented them; counterexample in `LCNFEvalWit`);
     - `dec` with `n ≠ 1` (`EmitC` asserts `n = 1`), and `dec` with `objs? = some _` that is checked
       (`EmitC` ignores `check` there) or releases a `reset` token;
-    - persistent `inc`/`dec` (a no-op in `EmitC`; the shared heap has no persistent objects);
+    - `inc`/`dec` with the flag `persistent` on a `reset` token (`EmitC` emits nothing, and ignores `objs?` and `check`);
     - `pap` (making a closure). Running out of fuel rejects. -/
 def inFragAux : Nat → List Lean.FVarId → Code .impure → Bool
   | 0, _, _ => false
@@ -593,9 +636,9 @@ def inFragAux : Nat → List Lean.FVarId → Code .impure → Bool
     | .sset y _ _ z ty k =>
       tokFree toks y && tokFree toks z && ssetWord? (scalarOfType? ty) && inFragAux fuel toks k
     | .setTag y _ k => tokFree toks y && inFragAux fuel toks k
-    | .inc y _ _ p k => !p && tokFree toks y && inFragAux fuel toks k
+    | .inc y _ _ _ k => tokFree toks y && inFragAux fuel toks k
     | .dec y n chk p objs? k =>
-      !p && n == 1 && (objs?.isNone || (!chk && tokFree toks y)) && inFragAux fuel toks k
+      n == 1 && (if p then tokFree toks y else objs?.isNone || (!chk && tokFree toks y)) && inFragAux fuel toks k
     | .del .. => false
     | .fun .. => false
 

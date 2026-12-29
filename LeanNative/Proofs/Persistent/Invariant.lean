@@ -316,6 +316,8 @@ theorem LCNFEval.keeps {I : Heap → Prop} (hI : OpClosed I) {prog : LProg} (hX 
   | inc a b c _ ih => exact .inc a b c (ih (rcInc_keeps hR H c))
   | dec a b c _ ih => exact .dec a b c (ih (rcDec_keeps hR H c))
   | decKnown a b c d _ ih => exact .decKnown a b c d (ih (rcDec_keeps hR H d))
+  | incPersistent a b _ ih => exact .incPersistent a b (ih H)
+  | decPersistent a b _ ih => exact .decPersistent a b (ih H)
   | delPtr a b c _ ih => exact .delPtr a b c (ih (hR.erase H b c))
   | delScalar a _ ih => exact .delScalar a (ih H)
   | oset a b c _ ih => exact .oset a b c (ih (objSet_keeps hR H c))
