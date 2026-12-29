@@ -38,7 +38,7 @@ syntactic fragment classifiers (`InFragment`/`inFragAux`) share the primitive/ty
   nested like `OmniEval.callInternal`, anything else through `prog.extCall` keyed by Lean name;
 - `inc`/`dec` (`lean_inc{,_ref}{,_n}`, `lean_dec{,_ref}`): an unchecked (`check = false`) RC operation on a
   scalar is UB, so it has no rule; persistent RC operations (a no-op in `EmitC`) have no rule; `del` is
-  `lean_del_object` (frees the cell without touching its fields);
+  `lean_del_object` (frees the cell without touching its fields), and it has no rule for a persistent object;
 - `dec` with `objs? = some n` (`lean_dec_ref_known`): if the count is 1, C decrements the first `n` fields of a
   constructor object and frees the cell, so the rule asks for a constructor (tag at most `LeanMaxCtorTag` = 243)
   with exactly `n` fields; otherwise C ignores `n` and runs `lean_dec_ref`;
@@ -433,6 +433,7 @@ inductive LCNFEval (prog : LProg) :
   | delPtr {ρ jps h y a o k Q} :
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
+      o.pers = false →
       LCNFEval prog ρ jps (h.eraseCell a) k Q →
       LCNFEval prog ρ jps h (.del y k) Q
   | delScalar {ρ jps h y t k Q} :
@@ -518,7 +519,7 @@ theorem LCNFEval.mono {prog : LProg} {ρ : LEnv} {jps : List LJPEntry} {h : Heap
   | inc h1 h2 h3 _ ih => exact .inc h1 h2 h3 (ih hImp)
   | dec h1 h2 h3 _ ih => exact .dec h1 h2 h3 (ih hImp)
   | decKnown h1 h2 h3 h4 _ ih => exact .decKnown h1 h2 h3 h4 (ih hImp)
-  | delPtr h1 h2 _ ih => exact .delPtr h1 h2 (ih hImp)
+  | delPtr h1 h2 h3 _ ih => exact .delPtr h1 h2 h3 (ih hImp)
   | delScalar h1 _ ih => exact .delScalar h1 (ih hImp)
   | oset h1 h2 h3 _ ih => exact .oset h1 h2 h3 (ih hImp)
   | uset h1 h2 h3 h4 h5 _ ih => exact .uset h1 h2 h3 h4 h5 (ih hImp)
