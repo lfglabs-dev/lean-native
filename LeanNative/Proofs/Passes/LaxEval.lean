@@ -40,9 +40,9 @@ def Step (ev : OpEval) (prog : ProgEnv) (R : Rel) (env : VarEnv) (jps : JPEnv) (
   | .letLit d _ l k => R (env.bind d (evalLit l)) jps h k Q
   | .letOp d _ op as k => ∃ vs v, as.mapM env.lookup? = some vs ∧ ev op vs h = some v ∧ R (env.bind d v) jps h k Q
   | .alloc d tag os ss k => ∃ ovs sps v h', os.mapM env.lookup? = some ovs ∧ scalarsOf env ss = some sps ∧
-      heapAlloc h tag ovs sps = some (v, h') ∧ R (env.bind d v) jps h' k Q
+      heapAlloc h tag ovs (layoutScalars sps) = some (v, h') ∧ R (env.bind d v) jps h' k Q
   | .reuse d sl tag os ss k => ∃ slv ovs sps v h', env.lookup? sl = some slv ∧ os.mapM env.lookup? = some ovs ∧
-      scalarsOf env ss = some sps ∧ heapReuse h slv tag ovs sps = some (v, h') ∧ R (env.bind d v) jps h' k Q
+      scalarsOf env ss = some sps ∧ heapReuse h slv tag ovs (layoutScalars sps) = some (v, h') ∧ R (env.bind d v) jps h' k Q
   | .rcInc s n k => ∃ v h', env.lookup? s = some v ∧ heapRcInc h v n = some h' ∧ R env jps h' k Q
   | .rcDec s n k => ∃ v h', env.lookup? s = some v ∧ heapRcDec h v n = some h' ∧ R env jps h' k Q
   | .call d _ fn as k => ∃ vs Qmid, as.mapM env.lookup? = some vs ∧
@@ -108,12 +108,12 @@ theorem Closed.letOp (hR : Closed ev prog R) {op : PrimOp} (h1 : as.mapM env.loo
   hR _ _ _ _ _ ⟨vs, v, h1, h2, h3⟩
 
 theorem Closed.alloc (hR : Closed ev prog R) (h1 : as.mapM env.lookup? = some vs)
-    (h2 : scalarsOf env ss = some sps) (h3 : heapAlloc h tag vs sps = some (v, h'))
+    (h2 : scalarsOf env ss = some sps) (h3 : heapAlloc h tag vs (layoutScalars sps) = some (v, h'))
     (h4 : R (env.bind d v) jps h' k Q) : R env jps h (.alloc d tag as ss k) Q :=
   hR _ _ _ _ _ ⟨vs, sps, v, h', h1, h2, h3, h4⟩
 
 theorem Closed.reuse (hR : Closed ev prog R) (h0 : env.lookup? s = some w) (h1 : as.mapM env.lookup? = some vs)
-    (h2 : scalarsOf env ss = some sps) (h3 : heapReuse h w tag vs sps = some (v, h'))
+    (h2 : scalarsOf env ss = some sps) (h3 : heapReuse h w tag vs (layoutScalars sps) = some (v, h'))
     (h4 : R (env.bind d v) jps h' k Q) : R env jps h (.reuse d s tag as ss k) Q :=
   hR _ _ _ _ _ ⟨w, vs, sps, v, h', h0, h1, h2, h3, h4⟩
 

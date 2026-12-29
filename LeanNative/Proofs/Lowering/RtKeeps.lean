@@ -27,11 +27,11 @@ structure Inv (Safe : SafeHeap) (prog : ProgEnv) (I : Configs) : Prop where
   letOp : ∀ {env jps h d ty op args k S vals v}, I env jps h (.letOp d ty op args k) S →
     args.mapM env.lookup? = some vals → evalPrimOp op vals h = some v → I (env.bind d v) jps h k S
   alloc : ∀ {env jps h d tag objs scs k S vals ps v h'}, I env jps h (.alloc d tag objs scs k) S →
-    objs.mapM env.lookup? = some vals → scs.mapM (scPair env) = some ps → heapAlloc h tag vals ps = some (v, h') →
+    objs.mapM env.lookup? = some vals → scs.mapM (scPair env) = some ps → heapAlloc h tag vals (layoutScalars ps) = some (v, h') →
     I (env.bind d v) jps h' k S
   reuse : ∀ {env jps h d x tag objs scs k S sv vals ps v h'}, I env jps h (.reuse d x tag objs scs k) S →
     env.lookup? x = some sv → objs.mapM env.lookup? = some vals → scs.mapM (scPair env) = some ps →
-    heapReuse h sv tag vals ps = some (v, h') → I (env.bind d v) jps h' k S
+    heapReuse h sv tag vals (layoutScalars ps) = some (v, h') → I (env.bind d v) jps h' k S
   rcInc : ∀ {env jps h x n k S v h'}, I env jps h (.rcInc x n k) S → env.lookup? x = some v → heapRcInc h v n = some h' →
     (∀ j h1, j ≤ n → heapRcInc h v j = some h1 → Safe h1) ∧ I env jps h' k S
   rcDec : ∀ {env jps h x n k S v h'}, I env jps h (.rcDec x n k) S → env.lookup? x = some v → heapRcDec h v n = some h' →
@@ -135,9 +135,9 @@ def keepsN (Safe : SafeHeap) (prog : ProgEnv) : Nat → Configs
     | .letOp d _ op args k => ∀ vals v, args.mapM env.lookup? = some vals → evalPrimOp op vals h = some v →
         keepsN Safe prog n (env.bind d v) jps h k S
     | .alloc d tag objs scs k => ∀ vals ps v h', objs.mapM env.lookup? = some vals → scs.mapM (scPair env) = some ps →
-        heapAlloc h tag vals ps = some (v, h') → keepsN Safe prog n (env.bind d v) jps h' k S
+        heapAlloc h tag vals (layoutScalars ps) = some (v, h') → keepsN Safe prog n (env.bind d v) jps h' k S
     | .reuse d x tag objs scs k => ∀ sv vals ps v h', env.lookup? x = some sv → objs.mapM env.lookup? = some vals →
-        scs.mapM (scPair env) = some ps → heapReuse h sv tag vals ps = some (v, h') →
+        scs.mapM (scPair env) = some ps → heapReuse h sv tag vals (layoutScalars ps) = some (v, h') →
         keepsN Safe prog n (env.bind d v) jps h' k S
     | .rcInc x m k => ∀ v h', env.lookup? x = some v → heapRcInc h v m = some h' →
         (∀ j h1, j ≤ m → heapRcInc h v j = some h1 → Safe h1) ∧ keepsN Safe prog n env jps h' k S
@@ -191,7 +191,7 @@ theorem keepsN.ret {x} (h0 : Safe h) (H : ∀ v, env.lookup? x = some v → S v 
     keepsN Safe prog (n + 1) env jps h (.ret x) S := ⟨h0, H⟩
 
 theorem keepsN.alloc {d tag objs scs k} (h0 : Safe h) (H : ∀ vals ps v h', objs.mapM env.lookup? = some vals →
-    scs.mapM (scPair env) = some ps → heapAlloc h tag vals ps = some (v, h') →
+    scs.mapM (scPair env) = some ps → heapAlloc h tag vals (layoutScalars ps) = some (v, h') →
     keepsN Safe prog n (env.bind d v) jps h' k S) : keepsN Safe prog (n + 1) env jps h (.alloc d tag objs scs k) S := ⟨h0, H⟩
 
 theorem keepsN.cases {x alts d?} (h0 : Safe h) (H : ∀ v env' b, env.lookup? x = some v →

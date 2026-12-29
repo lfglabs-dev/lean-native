@@ -57,7 +57,7 @@ theorem branch_ref {sig : Sig} {rt : Bool} {S : OSt} {R : List Val} {env : VarEn
     (hF : FInv S R env h) (hA : okAltList sig rt S sc alts = true) (hD : okOpt sig rt S d = true)
     (hs : env.lookup? sc = some sv) (hM : matchCases sv h env alts d = some (env', br)) :
     ∃ S2, okCode sig rt S2 br = true ∧ FInv S2 R env' h ∧ ExtE S env S2 env' := by
-  rcases matchCases_ref hM with ⟨rfl, rfl⟩ | ⟨a, ha, rfl, ⟨rfl, hemp⟩ | ⟨tag, ob, sb, body, a0, o, rfl, rfl, ho, hl1, hl2, rfl⟩⟩
+  rcases matchCases_ref hM with ⟨rfl, rfl⟩ | ⟨a, ha, rfl, ⟨rfl, hemp⟩ | ⟨tag, ob, sb, body, a0, o, m, rfl, rfl, ho, hl1, hl2, rfl⟩⟩
   · exact ⟨S, by simpa [okOpt] using hD, hF, ⟨older_refl _, rfl, fun _ _ => ⟨rfl, rfl, rfl⟩⟩⟩
   · have hok := okAltList_mem hA a ha
     refine ⟨S, ?_, hF, ⟨older_refl _, rfl, fun _ _ => ⟨rfl, rfl, rfl⟩⟩⟩
@@ -84,7 +84,7 @@ theorem branch_ref {sig : Sig} {rt : Bool} {S : OSt} {R : List Val} {env : VarEn
           have hca : cv env c = .ptr a0 := by
             have := (lookup_cv hF hc).symm.trans hs; exact Option.some.inj this
           have hF1 := finv_bindFields ho hF hb1 hl1 hck hca (fun _ hv => hv)
-          have hF2 := finv_bindScalars (vs := o.scalars.map fun (s, bv) => Val.word s (s.clamp bv)) hF1 hb2
+          have hF2 := finv_bindScalars (vs := m.map fun p => Val.word p.1 (p.1.clamp p.2)) hF1 hb2
             (by simpa using hl2) (fun v hv a => by
               obtain ⟨⟨s, bv⟩, -, rfl⟩ := List.mem_map.mp hv; simp)
           refine ⟨S2, hok, hF2, extE_trans (extE_bindFields hF.1 hck hb1 env o.objs).1
@@ -110,7 +110,7 @@ theorem inRange_matchCases {ρ : AMap} {hO : Heap} {envO envO' envR' : VarEnv} {
     (hE : EnvRel ρ D envR' envO') (hB : ∀ a ∈ alts', ∀ x ∈ altBinders a, x ∉ D) : InRange ρ envO' := by
   intro x b hx
   by_cases hxD : x ∈ D
-  · rcases matchCases_ref hM with ⟨-, rfl⟩ | ⟨a, ha, -, ⟨rfl, -⟩ | ⟨tag, ob, sb, body, a0, o, rfl, -, -, -, -, rfl⟩⟩
+  · rcases matchCases_ref hM with ⟨-, rfl⟩ | ⟨a, ha, -, ⟨rfl, -⟩ | ⟨tag, ob, sb, body, a0, o, m, rfl, -, -, -, -, rfl⟩⟩
     · exact hIR x b hx
     · exact hIR x b hx
     · have hnb : x ∉ ob ++ sb.map Prod.fst := fun hm => hB _ ha x hm hxD

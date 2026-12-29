@@ -180,7 +180,7 @@ theorem lookupScalarField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UF
   | some f =>
     obtain ⟨t', tag, objs, scs⟩ := f
     simp only [hf] at hl
-    obtain ⟨rfl, a, o, ht, ho, -, hobjs, -, hscs⟩ := find_tuple hF hf
+    obtain ⟨rfl, a, o, ht, ho, -, hobjs, -, l, hscs, hsl⟩ := find_tuple hF hf
     have hlen : objs.length = o.objs.length := mapM_length' hobjs
     simp only [Option.bind_eq_bind, Option.bind_some] at hl
     rw [hlen] at hl
@@ -188,7 +188,7 @@ theorem lookupScalarField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UF
     · simp [e] at hl
     · simp only [e, ↓reduceIte] at hl
       obtain ⟨bv, hv, hb⟩ := lookupScalarVar_mirror hl hscs
-      exact ⟨a, o, bv, ht, ho, e, hb, hv⟩
+      exact ⟨a, o, bv, ht, ho, e, hsl ▸ ScalarLayout.lookup_layout hb, hv⟩
 
 theorem heldScalarField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h)
     {t fv : VarId} {off : Nat} {s : ScalarTy}
@@ -219,7 +219,7 @@ theorem heldScalarField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFac
       · simp [e] at hl
       · simp only [e, ↓reduceIte] at hl he
         obtain ⟨bv, hv, hb⟩ := lookupScalarVar_mirror hl hscs
-        rw [(hc o ho).2, hb] at he
+        rw [(hc o ho).2, ScalarLayout.lookup_layout hb] at he
         exact ⟨bv, hv, by simpa using he.symm⟩
 
 /-! ## Heap cells -/

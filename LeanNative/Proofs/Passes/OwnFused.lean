@@ -93,7 +93,7 @@ theorem osim_fused {progO : ProgEnv} {sig : Sig} {rt : Bool} {env : VarEnv} {jps
         match ← env.lookup? x with
         | .word s' bv => if s == s' then some (s, s.clamp bv) else none
         | _ => none) = some scPairs)
-    (ha : heapAlloc h tag objVals scPairs = some (v, h'))
+    (ha : heapAlloc h tag objVals (layoutScalars scPairs) = some (v, h'))
     (ih : OMotive progO sig rt (env.bind dst v) jps h' k Q) :
     OFused progO sig rt env jps h dst tag objs scalars k Q := by
   intro S0 S R h₀ hR0 ρ₀ ρr ρ hO envO jpsO ov slot vs hF0 hP h0 hr hd H hE hIR hJR hJ hu hT hls hD hso hS
@@ -170,7 +170,7 @@ theorem osim_fused {progO : ProgEnv} {sig : Sig} {rt : Bool} {env : VarEnv} {jps
           obtain ⟨w, hO', ha', hext, hv, H'⟩ := heapAlloc_rel HD hvs ha
           obtain ⟨o', ho', hrel⟩ := lookup_rel H hab hlo
           have h1' : (o'.rc == 1) = false := by simpa [hrel.1] using h1
-          have hreuse : heapReuse hO (.ptr b) tag wsO scPairs = some (w, hO') := by
+          have hreuse : heapReuse hO (.ptr b) tag wsO (layoutScalars scPairs) = some (w, hO') := by
             simp only [heapReuse, ho', Option.bind_eq_bind, Option.bind_some, h1', Bool.false_eq_true,
               ↓reduceIte, hD']
             exact ha'

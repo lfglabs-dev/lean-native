@@ -164,17 +164,21 @@ theorem matchCases_rel_agree {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRe
             simp only [Bool.and_eq_true] at he
             exact ⟨envO, body', ⟨rfl, rfl⟩, .inl ⟨.ctorAlt tag ob sb body, .ctorAlt tag ob sb body',
               ⟨rfl, rfl, rfl⟩, hP, rfl, rfl, hemp he.1 he.2, fun _ _ => rfl⟩⟩
-          · by_cases h2 : (ob.length == o.objs.length && sb.map Prod.snd == o.scalars.map Prod.fst) = true
+          · by_cases h2 : (ob.length == o.objs.length) = true
             · simp only [ht, he, h2, ↓reduceIte] at hM ⊢
+              cases hf : scalarFields? (sb.map Prod.snd) o.scalars with
+              | none => simp [hf] at hM
+              | some vs =>
+              obtain ⟨m, hm, rfl⟩ := ScalarLayout.scalarFields_words hf
+              simp only [hf, Option.some.injEq, Prod.mk.injEq] at hM ⊢
               obtain ⟨rfl, rfl⟩ := hM
               refine ⟨_, body', rfl, .inl ⟨.ctorAlt tag ob sb body, .ctorAlt tag ob sb body',
                 ⟨rfl, rfl, rfl⟩, hP, rfl, rfl, ?_, ?_⟩⟩
-              · simp only [Bool.and_eq_true, beq_iff_eq] at h2
-                have h2l := length_eq_of_beq h2.2
+              · have h2l := congrArg List.length hm
                 have hrel := foldl_bind_rel (D := D.filter fun y => !ob.contains y)
-                  (xs := sb.map Prod.fst) (valsRel_refl_words ρ o.scalars)
-                  (by simpa using h2l)
-                  (foldl_bind_rel hobjs h2.1 hE)
+                  (xs := sb.map Prod.fst) (valsRel_refl_words ρ m)
+                  (by simpa using h2l.symm)
+                  (foldl_bind_rel hobjs (by simpa using h2) hE)
                 refine envRel_mono (aext_refl ρ) (fun y hy => ?_) hrel
                 obtain ⟨h3, h4⟩ := List.mem_filter.mp hy
                 obtain ⟨h5, h6⟩ := List.mem_filter.mp h3

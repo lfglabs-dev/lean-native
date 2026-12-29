@@ -56,7 +56,7 @@ structure Rules (prog : ProgEnv) (P : VarEnv → JPEnv → Heap → Code → (Va
         match ← env.lookup? x with
         | .word s' bv => if s == s' then some (s, s.clamp bv) else none
         | _ => none) = some scPairs →
-      heapAlloc h tag objVals scPairs = some (v, h') → P (env.bind dst v) jps h' k Q →
+      heapAlloc h tag objVals (layoutScalars scPairs) = some (v, h') → P (env.bind dst v) jps h' k Q →
       P env jps h (.alloc dst tag objs scalars k) Q
   reuse {env jps h h' dst slot slotVal tag objs scalars objVals scPairs v k Q} : env.lookup? slot = some slotVal →
       objs.mapM env.lookup? = some objVals →
@@ -64,7 +64,7 @@ structure Rules (prog : ProgEnv) (P : VarEnv → JPEnv → Heap → Code → (Va
         match ← env.lookup? x with
         | .word s' bv => if s == s' then some (s, s.clamp bv) else none
         | _ => none) = some scPairs →
-      heapReuse h slotVal tag objVals scPairs = some (v, h') → P (env.bind dst v) jps h' k Q →
+      heapReuse h slotVal tag objVals (layoutScalars scPairs) = some (v, h') → P (env.bind dst v) jps h' k Q →
       P env jps h (.reuse dst slot tag objs scalars k) Q
   rcInc {env jps h h' src v n k Q} : env.lookup? src = some v → heapRcInc h v n = some h' →
       P env jps h' k Q → P env jps h (.rcInc src n k) Q

@@ -266,8 +266,8 @@ theorem rc_code {env jps h h1 x v m k Q} (L : RtLaws oracle Stops Safe Rel S.ext
 theorem ctor_code {env jps h h1 d tag objs scs k Q objVals scVals v} (L : RtLaws oracle Stops Safe Rel S.ext ext) (hM : NoShimFns mod_)
     (hobjs : objs.mapM env.lookup? = some objVals) (hscs : scs.mapM (scPair env) = some scVals) (hS : Safe h1)
     (hk : Sim mod_ oracle Stops Rel S (env.bind d v) jps h1 k Q) :
-    (heapAlloc h tag objVals scVals = some (v, h1) → Sim mod_ oracle Stops Rel S env jps h (.alloc d tag objs scs k) Q) ∧
-    (∀ x sv, env.lookup? x = some sv → CtorObj h sv → heapReuse h sv tag objVals scVals = some (v, h1) →
+    (heapAlloc h tag objVals (layoutScalars scVals) = some (v, h1) → Sim mod_ oracle Stops Rel S env jps h (.alloc d tag objs scs k) Q) ∧
+    (∀ x sv, env.lookup? x = some sv → CtorObj h sv → heapReuse h sv tag objVals (layoutScalars scVals) = some (v, h1) →
       Sim mod_ oracle Stops Rel S env jps h (.reuse d x tag objs scs k) Q) := by
   constructor
   · intro hev ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA

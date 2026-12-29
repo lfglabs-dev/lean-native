@@ -170,17 +170,6 @@ def readScalar? (o : HeapObj) (byteOff : Nat) (s : ScalarTy) : Option Val := do
   let p ← o.scalars[i]?
   some (.word s (s.clamp p.2))
 
-/-- Read `count` consecutive `.i8` byte slots starting at slot index `idx` as a little-endian word. -/
-def readBytesLE? (sc : List (ScalarTy × BitVec 64)) (idx : Nat) : Nat → Option (BitVec 64)
-  | 0 => some 0#64
-  | k + 1 => do
-    let p ← sc[idx + k]?
-    if p.1 = .i8 then
-      let lo ← readBytesLE? sc idx k
-      let byteVal := ScalarTy.i8.clamp p.2
-      some (lo ||| (byteVal <<< BitVec.ofNat 64 (8 * k)))
-    else none
-
 /-- Write the low `count` little-endian bytes of `bv` into consecutive `.i8` byte slots starting at `idx`. -/
 def writeBytesLE? (sc : List (ScalarTy × BitVec 64)) (idx : Nat) (bv : BitVec 64) :
     Nat → Option (List (ScalarTy × BitVec 64))
@@ -193,25 +182,11 @@ def writeBytesLE? (sc : List (ScalarTy × BitVec 64)) (idx : Nat) (bv : BitVec 6
       some (sc1.set (idx + k) (.i8, byteVal))
     else none
 
-/-- Read a scalar of width `s` at byte offset `byteOff` from the start of `o`'s fields.
-    Reads `s.byteSize` consecutive `.i8` byte slots in little-endian order (supporting packed multi-field
-    constructors such as `Pair32`), or falls back to an exact typed slot `slotAt?` (e.g. `boxWide`). -/
+/-- `lean_ctor_get_uint8/16/32/64`: the scalar of type `s` at byte offset `byteOff` from the start of `o`'s
+    fields, read from the bytes of the scalar area (or from the typed slot of a `boxWide` cell). -/
 def readLcnfScalar? (o : HeapObj) (byteOff : Nat) (s : ScalarTy) : Option Val :=
   if byteOff < o.objs.length * 8 then none
-  else
-    let relOff := byteOff - o.objs.length * 8
-    match slotAt? relOff .i8 o.scalars with
-    | some idx =>
-      match readBytesLE? o.scalars idx s.byteSize with
-      | some bv => some (.word s (s.clamp bv))
-      | none => none
-    | none =>
-      match slotAt? relOff s o.scalars with
-      | some i =>
-        match o.scalars[i]? with
-        | some p => some (.word s (s.clamp p.2))
-        | none => none
-      | none => none
+  else (lookupScalarAtByte? (byteOff - o.objs.length * 8) s o.scalars).map (.word s)
 
 /-- Exclusive write of a scalar of width `s` at byte offset `byteOff` in cell `a`.
     Writes `s.byteSize` consecutive `.i8` byte slots in little-endian order when the scalar area is

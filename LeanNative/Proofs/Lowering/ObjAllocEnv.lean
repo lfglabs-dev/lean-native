@@ -5,7 +5,7 @@ import LeanNative.Proofs.Lowering.ObjRcEnv
 
 `alloc_env_step` lifts `ctorInit_instrs_sim` (#205) to the code level. It starts from the source
 rule's premises (`objs.mapM env.lookup? = some objVals`, `scs.mapM (scPair env) = some scPairs`
-(definitionally the `OmniEval.alloc` premise) and `heapAlloc h tag objVals scPairs = some (v, h')`)
+(definitionally the `OmniEval.alloc` premise) and `heapAlloc h tag objVals (layoutScalars scPairs) = some (v, h')`)
 and from the lowering's `emitCtorInitSeq` on a fresh register. It re-establishes `EnvLLO φ'` with
 `dst ↦ v`, `HeapMemS φ' h'`, `PtrsBelow h'` and `EnvPtrs (env.bind dst v) h'.nextAddr`. Here `φ'`
 agrees with `φ` below `h.nextAddr`; `EnvLLO.agree` moves the old bindings to `φ'`.
@@ -162,7 +162,7 @@ theorem alloc_env_step {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracl
     (hov : objs.mapM env.lookup? = some objVals) (hsv : scs.mapM (scPair env) = some scPairs)
     {n : Nat} (htag : tag < 244) (hroom : R σ.mem (blocksOf φ h) (16 + 8 * objs.length + scBytes scPairs + n))
     (hsz : scBytes scPairs < 1024) (halg : scAligned (objs.length * 8) (scs.map (·.2)) = true)
-    (hal : heapAlloc h tag objVals scPairs = some (v, h')) :
+    (hal : heapAlloc h tag objVals (layoutScalars scPairs) = some (v, h')) :
     ∃ σ' φ', execInstrsBy (RC oracle mod_ k) σ ins = .inr σ' ∧ HeapMemS φ' h' σ'.mem ∧ R σ'.mem (blocksOf φ' h') n ∧
       PtrsBelow h' ∧
       EnvLLO φ' (st1.bindVar dst .obj (.reg (varReg dst st.nextTmp))) (env.bind dst v) σ' ∧

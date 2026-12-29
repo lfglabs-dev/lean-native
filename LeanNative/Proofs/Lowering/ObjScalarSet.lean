@@ -26,19 +26,6 @@ theorem encodeLE_length : ∀ k x, (encodeLE k x).length = k
   | 0, _ => rfl
   | k + 1, x => by simp [encodeLE, encodeLE_length k]
 
-/-- `encodeLE k` only sees `x mod 256^k`. -/
-theorem encodeLE_mod : ∀ k x, encodeLE k (x % 256 ^ k) = encodeLE k x
-  | 0, _ => rfl
-  | k + 1, x => by
-    have e : (256 : Nat) ^ (k + 1) = 256 * 256 ^ k := by rw [Nat.pow_succ, Nat.mul_comm]
-    simp only [encodeLE, e]
-    congr 1
-    · congr 1
-      apply BitVec.eq_of_toNat_eq
-      simp only [BitVec.toNat_ofNat]
-      exact Nat.mod_mul_right_mod x 256 (256 ^ k)
-    · rw [Nat.mod_mul_right_div_self, encodeLE_mod k]
-
 /-- The scalar set shims: name ↦ (value width, byte count). -/
 def scSet? : String → Option (IntWidth × Nat)
   | "lean_native_rt_ctor_set_uint8" => some (.i8, 1)

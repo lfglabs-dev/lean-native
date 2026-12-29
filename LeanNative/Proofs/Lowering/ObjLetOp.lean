@@ -182,19 +182,10 @@ theorem callStruct (st : LowerState) (d : VarId) (sym : String) (ty : LNIRType) 
   obtain ⟨-, -, h3, h4, h5, h6, h7⟩ := needExtern_bindVar (st.freshVarReg d).2 sym d ty (.reg (varReg d st.nextTmp))
   exact ⟨by rw [h3]; exact Nat.le_succ _, by rw [h4]; rfl, by rw [h5]; rfl, by rw [h6]; rfl, by rw [h7]; rfl⟩
 
-theorem lookupScalarAtByte_norm : ∀ (off : Nat) (s : ScalarTy) (l : List (ScalarTy × BitVec 64)) (bv : BitVec 64),
-    lookupScalarAtByte? off s l = some bv → s.clamp bv = bv
-  | _, _, [], bv, h => by simp [lookupScalarAtByte?] at h
-  | 0, s, (s0, b) :: _, bv, h => by
-    simp only [lookupScalarAtByte?] at h
-    split at h
-    · cases h; exact clamp_idem _ _
-    · cases h
-  | n + 1, s, (s0, _) :: rest, bv, h => by
-    simp only [lookupScalarAtByte?] at h
-    split at h
-    · cases h
-    · exact lookupScalarAtByte_norm _ _ _ _ h
+theorem lookupScalarAtByte_norm (off : Nat) (s : ScalarTy) (l : List (ScalarTy × BitVec 64)) (bv : BitVec 64)
+    (h : lookupScalarAtByte? off s l = some bv) : s.clamp bv = bv := by
+  obtain ⟨b, rfl⟩ := ScalarLayout.lookup_clamped h
+  exact clamp_idem _ _
 
 /-- **`box .i32` as an object `letOp`.** -/
 theorem box32_step {oracle : Oracle} {R : AllocState} (hB : ShimBox32 oracle) {mod_ : LLVMModule} (hM : NoShimFns mod_)

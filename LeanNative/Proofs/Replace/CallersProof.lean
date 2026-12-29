@@ -181,9 +181,11 @@ theorem EnvOK.branch {m ret js ts env v heap env' b d} (h : EnvOK ts env) (hd : 
             exact ⟨ts, h, by simpa [bound] using w.1⟩
           · split at e
             · next g =>
-              simp only [Bool.and_eq_true, beq_iff_eq] at g
+              split at e <;> try contradiction
+              next hf =>
               cases e
-              exact ⟨_, (h.objs os _ g.1).fields ss _ g.2, w.1⟩
+              obtain ⟨m, hm, rfl⟩ := ScalarLayout.scalarFields_words hf
+              exact ⟨_, (h.objs os _ (beq_iff_eq.mp g)).fields ss m hm.symm, w.1⟩
             · cases e
         · exact h.branch hd w.2 e
     · cases e

@@ -1,3 +1,4 @@
+import LeanNative.Semantics.ScalarLayout
 import LeanNative.Proofs.Passes.AiPccJoinProofs
 
 /-! Code runs the same in two environments that agree on the variables it reads.
@@ -182,16 +183,16 @@ theorem branch_agree {v : Val} {as : List (Alt Code)} {df : Option Code} {e' : V
             split at hm <;> try contradiction
             rename_i len
             rw [ite_eq_left len]
+            split at hm <;> try contradiction
+            rename_i hf
             cases hm
-            simp only [Bool.and_eq_true, beq_iff_eq] at len
+            simp only [beq_iff_eq] at len
             refine ⟨_, rfl, fun x hx => ?_⟩
-            have l2 := List.length_eq_of_beq len.2
-            simp only [List.length_map] at l2
-            apply fold_agree (by simp [l2])
+            apply fold_agree (by simpa using (ScalarLayout.scalarFields_length hf).symm)
             rcases here x hx with h1 | h1 | h1
-            · exact .inr (fold_agree len.1 (.inl h1))
+            · exact .inr (fold_agree len (.inl h1))
             · exact .inl h1
-            · exact .inr (fold_agree len.1 (.inr h1))
+            · exact .inr (fold_agree len (.inr h1))
         · rename_i miss; rw [ite_eq_right miss]; exact ih rest hm
       | word _ _ => simp only [matchCases] at hm; contradiction
       | unit => simp only [matchCases] at hm; contradiction

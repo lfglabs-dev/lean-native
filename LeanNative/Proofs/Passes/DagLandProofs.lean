@@ -550,7 +550,9 @@ theorem matchCases_mapAlt (f : Code → Code) (v : Val) (h : Heap) (env : VarEnv
         split
         · split
           · rfl
-          · split <;> rfl
+          · split
+            · split <;> rfl
+            · rfl
         · simp_all
     | word ty bits => simp
     | unit => simp

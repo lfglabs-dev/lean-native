@@ -128,9 +128,9 @@ theorem fold_sim {progR progO : ProgEnv} (hX : progO.extCall = progR.extCall)
       split
       · rename_i f hf
         have hv := hK _ (lookupKnown_mem hl)
-        obtain ⟨a, o, h1, -, h3, h4, h5, h6, h7, h8⟩ := hv
+        obtain ⟨a, o, l, h1, -, h3, h4, h5, hl, h6, h7, h8⟩ := hv
         rw [hScrut] at h1; cases h1
-        obtain ⟨K', hK', hrb, hT⟩ := resolveCtor_sim (prog := progO) (J := J') hK h3 h4 h5 h6 h7 h8
+        obtain ⟨K', hK', hrb, hT⟩ := resolveCtor_sim (prog := progO) (J := J') hK h3 h4 h5 hl h6 h7 h8
           hMatch hrc.1 hrc.2 hf
         exact hT Q (ih K' J' hrb hN' hJ hH hK' hR)
       · exact hKept
