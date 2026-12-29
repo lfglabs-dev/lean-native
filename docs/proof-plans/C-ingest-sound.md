@@ -16,8 +16,8 @@ publishes, so it is itself a trusted modelling choice).
 theorem ingest_sound_final {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     {callees : List (Lean.Name × CalleeInfo)}
     (hP : ProgInFragment lp callees = true) (hPF : progSimFrag lp callees = true)
-    (hX : ExtResultsConform callees lp.extCall)
-    (hO : OracleAgree callees lp.extCall progN.extCall) (hShim : ShimAgree progN)
+    (hX : ExtResultsConform callees lp.extCall) (hXA : ApplyResultsConform lp.applyCall)
+    (hO : OracleAgree callees lp.extCall progN.extCall) (hOA : ApplyAgree lp.applyCall progN.extCall) (hShim : ShimAgree progN)
     (hm : ingestDecls pkgPfx callees lp.decls = .ok progN.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
     {d : Lean.Compiler.LCNF.Decl .impure} (hd : d ∈ lp.decls) {dN : LNIR0.Decl}
@@ -58,6 +58,8 @@ its result conforms to the declared return class with a conforming heap. `ingest
 | `bindL? … = some ρ`, `LCNFEval lp ρ [] h code Q` | The source run being simulated. | Per run. |
 | `ExtResultsConform callees lp.extCall` | **FFI boundary.** The LCNF-side extern oracle, called with arguments of the declared parameter classes (checked by `extCallOK`), returns values of the class declared in the callee table and keeps the heap conforming: a C function declared `: UInt64` returns a `uint64_t`, one declared to return an object returns a `lean_object*`. Not provable: it is a property of the C code behind `@[extern]`/`@[export]`. | Trusted (FFI); satisfiable (witness). |
 | `OracleAgree callees lp.extCall progN.extCall` | The two oracles agree: (a) every tabled callee behaves on the `LNIR0` side, at `calleeCallSym` on the kept (non-erased) arguments, as on the LCNF side (nullary non-extern constants are read through `__lnir_const_<sym>`). The setter shims are `ShimAgree`'s matter. | Environment assumption (C runtime + FFI); satisfiable (witness). |
+| `ApplyResultsConform lp.applyCall` | When the source semantics allows the call of a closure with 1 to 16 objects, in a heap whose object fields are objects, the result is an object and the heap it leaves is such a heap. It does not say that the call returns. | Assumed for every closure, also when its code is a function of the same program; satisfiable (witness). |
+| `ApplyAgree lp.applyCall progN.extCall` | `lean_native_rt_apply_<n>` does in `LNIR0` what the source semantics says about the call of a closure with `n` arguments, 1 to 16. | Assumed for every closure, also when its code is a function of the same program. With the default `LProg.applyCall`, which allows no call, the theorem says nothing about runs that call a closure. A closure that does not return has no evaluation only if `applyCall` rejects every postcondition for that call; no premise asks this. Satisfiable (witness). |
 | `ShimAgree progN` | The `lean_native_rt_ctor_set*` shims are not module declarations and implement `heapObjSet`/`heapScalarSet`/`heapTagSet` at the ingest literals after `evalLit` clamping (what `lean_ctor_set*` do in `lean.h`), for the arguments the C is defined for: index and byte offset below `2^32`, scalar offset a multiple of the scalar's size, an object value, a tag below 244. | Environment assumption (C runtime); satisfiable (witness). |
 
 Not hypotheses any more: `FapLocalSim` and `FapExtSim` (proved as stated, `IngestSimCallFinal`).
@@ -101,12 +103,17 @@ Program `lp`: C1's `inc64` (`sampleImpureAddOneLCNF`), `callInc a := inc64 a` (l
 | two or more scalar bytes in a constructor (`ssize > 1`) | `LCNFEval.ctorScalarArea` makes one slot per byte, ingest the slots of `padTys` (two bytes: one `.i16`). The heaps differ, and the theorem has one `Q` for both. | `CexScalar.refutesProj` (the lowered function is stuck at the read), `CexScalar.refutesCtor` (both run, `Q` tells the heaps apart), `CexScalar.refutesWide` (a wider read from such a cell) (`IngestUnfoldCexScalar`) | `simFrag`, `simFragW` (`ssize ≤ 1`, `sproj` of `.i8` only) |
 | untabled external callees; junk decls with a callee's name | `OracleAgree` constrains only tabled callees; `find?` takes the first declaration with a mangled name. | `cexCall_refutes`, `cexB_refutes` (`IngestUnfoldCexCall`), `mangleInjective_dup_refuted` (`IngestUnfoldHyp`) | `CalleesCovered`, `hm : ingestDecls … = .ok progN.decls`, `MangleInjective` |
 | ill-classed call sites | e.g. `let x : UInt8 := g y` with `g : Obj → Obj`. | `callCex_rejected`, `callBadArg_rejected`, `extCall_object_result_rejected` (`LCNFProgFrag`) | `declCallsOK` |
-| `pap`, closures, `.fun`, floats | Not in `LCNFEval`'s fragment. | — | `InFragment` / `simFrag` |
+| call of a closure with more than 16 arguments, with an argument or a closure that is not an object, or with a result that is not one | Ingest knows only `lean_apply_1` to `lean_apply_16`, and these take and return objects. | `seventeen_rejected`, `word_arg_rejected`, `word_closure_rejected`, `world_arg_rejected`, `word_result_rejected` (`IngestApplyWitness`) | `letClsOK` (`declTyped`, in `declInFragB`) |
+| a module that declares `lean_native_rt_apply_<n>` itself | The lowered call would run that declaration, not the runtime. | `apply_symbol_rejected` (`IngestApplyWitness`) | `closedPartOK`, `closedPartOKW` (`noApplyDecl`) |
+| `pap` (making a closure), `.fun`, floats | Not in `LCNFEval`'s fragment. | — | `InFragment` / `simFrag` |
 
 ## What remains trusted for Track C
 
 - `LCNFEval` as a model of Lean's `.impure` LCNF (pinned to v4.36.0); the claim is about that model.
 - The FFI and C runtime: `ExtResultsConform`, `OracleAgree`, `ShimAgree` (the C code behind externs and the
-  `lean_native_rt_ctor_set*` shims). Floats and multithreaded RC are outside the fragment.
+  `lean_native_rt_ctor_set*` shims).
+- The call of a closure: `ApplyResultsConform`, `ApplyAgree`. They cover `lean_apply_<n>`, the counts of the captured
+  values and the code of the closure, also when that is a function of the same program.
+- Floats and multithreaded RC are outside the fragment.
 - The interim `progSimFrag` restrictions (world tokens, reset/reuse windows) are being lifted by C3/C4; each lift
   must come with the simulation lemma, not a weaker statement.

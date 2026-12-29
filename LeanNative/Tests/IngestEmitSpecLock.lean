@@ -40,7 +40,9 @@ private def lock_lcnf_pipeline_emit :
       ProgInFragment lp callees = true →
       progSimFrag lp callees = true →
       ExtResultsConform callees lp.extCall →
+      ApplyResultsConform lp.applyCall →
       OracleAgree callees lp.extCall (progOf ext raw).extCall →
+      ApplyAgree lp.applyCall (progOf ext raw).extCall →
       ShimAgree (progOf ext raw) →
       ingestDecls pkgPfx callees lp.decls = .ok raw.decls →
       MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true →

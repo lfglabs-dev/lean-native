@@ -24,14 +24,6 @@ open Lean (FVarId)
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.IR.LCNFIngest LeanNative.Semantics
 open LeanNative.Semantics.LCNFImpure
 
-theorem VarAgree.resolvedA {ctx ctx1 : IngestCtx} {ρ : LEnv} {env env' : VarEnv}
-    (hA : VarAgree ctx ρ env) (hw : CtxWF ctx) (hb : BumpOf ctx ctx1)
-    (he : ∀ x, x < ctx.nextVar → env'.lookup? x = env.lookup? x) : VarAgree ctx1 ρ env' :=
-  varAgreeEx_nil.1 ((varAgreeEx_nil.2 hA).resolved hw hb he)
-
-theorem argsAvoid_nil (args : List (Lean.Compiler.LCNF.Arg .impure)) : ArgsAvoid [] args :=
-  fun _ _ h => by cases h
-
 /-- **C4's `FapExtSim` holds** (tabled callee and constant-wrapper paths). -/
 theorem fapExtSim_holds {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     {callees : List (Lean.Name × CalleeInfo)} : FapExtSim lp progN pkgPfx callees := by

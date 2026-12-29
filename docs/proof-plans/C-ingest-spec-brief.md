@@ -47,7 +47,7 @@ to declarations by `DeclInFragment d := d.safe ∧ d.value = .code c ∧ InFragm
 | `oset`, `uset`, `sset` (word types), `setTag` | always | `call lean_native_rt_ctor_set*` |
 | `cases`, `jp`, `jmp`, `return`, `unreach` | always | same constructor |
 
-**Phase 2 (excluded in phase 1)**: `pap f args` and `fvar f args` with `args ≠ []`. These would reuse
+**Phase 2 (excluded in phase 1; the call `fvar f args` is admitted since December 2026, with an assumed oracle `LProg.applyCall`, see `C-ingest-sound.md`)**: `pap f args` and `fvar f args` with `args ≠ []`. These would reuse
 `Wave1Specs.ClosureApplySpec` and `allocClosure`. `InFragment` is a strict sub-predicate of "ingest returns
 `.ok`". The theorem in §3 assumes both, so it never claims anything for an excluded construct.
 

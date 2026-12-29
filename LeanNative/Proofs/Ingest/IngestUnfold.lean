@@ -779,6 +779,36 @@ theorem lower_let_fvar_copy_inv {n : Nat} {ctx ctx' : IngestCtx} {ld : Lean.Comp
     exact ⟨dstTy, fId, fTy, k', hty, hl, by rw [hk, h.2], h.1.symm⟩
   · simp at h
 
+/-- `fvar` with arguments is a call of `lean_apply_<n>`: the closure comes first, and no argument is dropped. -/
+theorem lower_let_fvar_app_inv {n : Nat} {ctx ctx' : IngestCtx} {ld : Lean.Compiler.LCNF.LetDecl .impure}
+    {k} {c : LNIR0.Code} {fv : FVarId} {args : Array (Lean.Compiler.LCNF.Arg .impure)}
+    (hv : ld.value = .fvar fv args) (ha : args.isEmpty = false)
+    (h : lowerImpureCode (n + 1) ctx (.let ld k) = .ok (c, ctx')) :
+    ∃ fId fTy argIds ctx1 wrap k', classifyImpureType? ld.type = .ok .obj ∧ args.size ≤ maxApplyArity ∧
+      ctx.lookupVar? fv = some (fId, fTy) ∧ resolveArgs ctx args.toList = .ok (argIds, ctx1, wrap) ∧
+      lowerImpureCode n (ctx1.allocVar ld.fvarId .obj).2 k = .ok (k', ctx') ∧
+      c = wrap (.call ctx1.nextVar .obj s!"lean_native_rt_apply_{argIds.length}" (fId :: argIds) k') := by
+  simp only [lowerImpureCode] at h
+  obtain ⟨dstTy, hty, h⟩ := bind_ok.1 h
+  rw [hv] at h
+  simp only at h
+  split at h
+  · rename_i fId fTy hl
+    simp only [ha, Bool.false_eq_true, ↓reduceIte] at h
+    split at h
+    · simp at h
+    · rename_i hobj
+      split at h
+      · simp at h
+      · rename_i hsz
+        obtain ⟨⟨argIds, ctx1, wrap⟩, hr, h⟩ := bind_ok.1 h
+        obtain ⟨⟨k', c2⟩, hk, h⟩ := bind_ok.1 h
+        simp only [Except.ok.injEq, Prod.mk.injEq] at h
+        have hd : dstTy = .obj := by cases dstTy <;> first | rfl | exact absurd rfl hobj
+        exact ⟨fId, fTy, argIds, ctx1, wrap, k', hd ▸ hty, Nat.le_of_not_gt hsz, hl, hr, by rw [hk, h.2],
+          h.1.symm⟩
+  · simp at h
+
 /-! ## Context growth: helpers produce bumped contexts -/
 
 /-- `ctx'` is `ctx` with only `nextVar` raised (fresh temporaries, no new bindings). -/

@@ -6,7 +6,7 @@ import LeanNative.Proofs.Ingest.IngestSimCallFinal
 C4's `ingest_sound` with its two call-step interface hypotheses discharged by stream C2
 (`fapLocalSim_holds`, `fapExtSim_holds`). Every remaining hypothesis is either checked (`ProgInFragment`,
 `progSimFrag`, `MangleInjective`, `ingestDecls … = .ok`, `InputsConform`) or the stated oracle/FFI boundary
-(`OracleAgree`, `ShimAgree`, `ExtResultsConform`).
+(`OracleAgree`, `ShimAgree`, `ExtResultsConform`, and for calls of closures `ApplyAgree`, `ApplyResultsConform`).
 -/
 
 namespace LeanNative.Proofs.Ingest
@@ -19,7 +19,9 @@ theorem ingest_sound_final {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     {callees : List (Lean.Name × CalleeInfo)}
     (hP : ProgInFragment lp callees = true) (hPF : progSimFrag lp callees = true)
     (hX : ExtResultsConform callees lp.extCall)
-    (hO : OracleAgree callees lp.extCall progN.extCall) (hShim : ShimAgree progN)
+    (hXA : ApplyResultsConform lp.applyCall)
+    (hO : OracleAgree callees lp.extCall progN.extCall)
+    (hOA : ApplyAgree lp.applyCall progN.extCall) (hShim : ShimAgree progN)
     (hm : ingestDecls pkgPfx callees lp.decls = .ok progN.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
     {d : Lean.Compiler.LCNF.Decl .impure} (hd : d ∈ lp.decls) {dN : LNIR0.Decl}
@@ -32,14 +34,16 @@ theorem ingest_sound_final {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
       OmniEval progN envN [] h dN.body Q ∧
       ∃ r, tclsOf? (retTypeExpr (d.params.size + 4) d.type) = some r ∧
         OmniEval progN envN [] h dN.body (fun v h' => Q v h' ∧ ValConf r v ∧ HeapConf h') :=
-  ingest_sound hP hPF hX hO hShim hm hs fapLocalSim_holds fapExtSim_holds hd hlow hcode hI hbind hev
+  ingest_sound hP hPF hX hXA hO hOA hShim hm hs fapLocalSim_holds fapExtSim_holds hd hlow hcode hI hbind hev
 
 /-- `ingest_sound_final` with world tokens: the lowered body gets the arguments that are no world tokens. -/
 theorem ingest_sound_final_world {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     {callees : List (Lean.Name × CalleeInfo)}
     (hP : ProgInFragment lp callees = true) (hPF : progSimFragW lp callees = true)
     (hX : ExtResultsConform callees lp.extCall)
-    (hO : OracleAgree callees lp.extCall progN.extCall) (hShim : ShimAgree progN)
+    (hXA : ApplyResultsConform lp.applyCall)
+    (hO : OracleAgree callees lp.extCall progN.extCall)
+    (hOA : ApplyAgree lp.applyCall progN.extCall) (hShim : ShimAgree progN)
     (hm : ingestDecls pkgPfx callees lp.decls = .ok progN.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
     {d : Lean.Compiler.LCNF.Decl .impure} (hd : d ∈ lp.decls) {dN : LNIR0.Decl}
@@ -52,6 +56,6 @@ theorem ingest_sound_final_world {lp : LProg} {progN : ProgEnv} {pkgPfx : String
       OmniEval progN envN [] h dN.body Q ∧
       ∃ r, tclsOf? (retTypeExpr (d.params.size + 4) d.type) = some r ∧
         OmniEval progN envN [] h dN.body (fun v h' => Q v h' ∧ ValConf r v ∧ HeapConf h') :=
-  ingest_sound_world hP hPF hX hO hShim hm hs fapLocalSim_holds fapExtSim_holds hd hlow hcode hI hbind hev
+  ingest_sound_world hP hPF hX hXA hO hOA hShim hm hs fapLocalSim_holds fapExtSim_holds hd hlow hcode hI hbind hev
 
 end LeanNative.Proofs.Ingest

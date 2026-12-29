@@ -204,6 +204,18 @@ theorem ingestDecls_find_none (hm : ingestDecls pkgPfx callees ds = .ok mds) {sy
   rw [List.map_map] at hsym
   exact hsym (((List.filter_sublist).map _).subset hxn)
 
+/-- No declaration of the module has the name of a shim for closure calls. -/
+theorem applySym_not_decl (hm : ingestDecls pkgPfx callees ds = .ok mds)
+    (hs : MangleInjective pkgPfx (ds.map (·.name)) callees = true) {n : Nat} (h1 : 1 ≤ n) (h2 : n ≤ maxApplyArity) :
+    mds.find? (·.name == s!"lean_native_rt_apply_{n}") = none := by
+  refine ingestDecls_find_none hm fun hmem => ?_
+  simp only [MangleInjective, Bool.and_eq_true, List.all_eq_true] at hs
+  have h := hs.2 _ hmem
+  have hall : ∀ k ∈ List.range 17, (s!"lean_native_rt_apply_{k}").startsWith "lean_native_rt_" = true := by
+    decide +kernel
+  rw [hall n (List.mem_range.2 (Nat.lt_succ_of_le h2))] at h
+  cases h
+
 theorem mangleInjective_entry (hs : MangleInjective pkgPfx (ds.map (·.name)) callees = true)
     {e} (he : e ∈ callees) :
     (if (ds.map (·.name)).contains e.1 && !e.2.isExtern then

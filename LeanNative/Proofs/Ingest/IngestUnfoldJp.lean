@@ -397,6 +397,9 @@ theorem sim_cf {lp : LProg} {progN : ProgEnv} {ρ : LEnv} {jps : List LJPEntry} 
         (hn.alloc (scalar_ne_unit _) _) (hA.bind hw _ _ _) (JPOK_ctx (c1 := ctx) rfl hJ))
       · simp [hA.lookup hy hlk]
       · by_cases hr : o.rc = 1 <;> simp [evalPrimOp, ha, hr]
+  | @fvarApp ρ jps h d f args vf vs k Q Qmid hv hne hf hvs _ _ _ =>
+    intro n ctx c ctx' env jpsN kk hs
+    simp [CF, cfValue, slValue, hv, Array.isEmpty_iff.symm, hne] at hs
   | @fvarCopy ρ jps h d f v k Q hv hf hwf _ ih =>
     intro n ctx c ctx' env jpsN kk hs hl hw hn hA hJ
     cases n with

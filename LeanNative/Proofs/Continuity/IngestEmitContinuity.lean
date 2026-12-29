@@ -68,7 +68,9 @@ theorem lcnf_pipeline_emit_llvm_sim_fn
     (hP : ProgInFragment lp callees = true)
     (hPF : progSimFrag lp callees = true)
     (hX : ExtResultsConform callees lp.extCall)
+    (hXA : ApplyResultsConform lp.applyCall)
     (hO : OracleAgree callees lp.extCall (progOf ext raw).extCall)
+    (hOA : ApplyAgree lp.applyCall (progOf ext raw).extCall)
     (hShim : ShimAgree (progOf ext raw))
     (hm : ingestDecls pkgPfx callees lp.decls = .ok raw.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
@@ -116,7 +118,7 @@ theorem lcnf_pipeline_emit_llvm_sim_fn
   refine ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, ?_⟩
   intro dL d code roots ρ h Q vals args hd hlow hdRaw hcode hI hbind hAdm hObs hArgsLL hArgsN hEv
   obtain ⟨envN, hbindN, hOmni, _⟩ :=
-    ingest_sound_final hP hPF hX hO hShim hm hs hd hlow hcode hI hbind hEv
+    ingest_sound_final hP hPF hX hXA hO hOA hShim hm hs hd hlow hcode hI hbind hEv
   exact H d roots envN h Q vals args hdRaw (hAdm envN hbindN) hObs hbindN hArgsLL hArgsN hOmni
 
 /-- **The same with the laws of `RuntimeLawsFrom`**, so for programs that may call functions which return a held object.
@@ -129,7 +131,9 @@ theorem lcnf_pipeline_emit_llvm_sim_fn_from
     (hP : ProgInFragment lp callees = true)
     (hPF : progSimFrag lp callees = true)
     (hX : ExtResultsConform callees lp.extCall)
+    (hXA : ApplyResultsConform lp.applyCall)
     (hO : OracleAgree callees lp.extCall (progOf ext raw).extCall)
+    (hOA : ApplyAgree lp.applyCall (progOf ext raw).extCall)
     (hShim : ShimAgree (progOf ext raw))
     (hm : ingestDecls pkgPfx callees lp.decls = .ok raw.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
@@ -172,7 +176,7 @@ theorem lcnf_pipeline_emit_llvm_sim_fn_from
   refine ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, ?_⟩
   intro dL d code roots ρ h Q vals args hd hlow hdRaw hcode hI hbind hAdm hObs hArgsLL hArgsN hEv
   obtain ⟨envN, hbindN, hOmni, _⟩ :=
-    ingest_sound_final hP hPF hX hO hShim hm hs hd hlow hcode hI hbind hEv
+    ingest_sound_final hP hPF hX hXA hO hOA hShim hm hs hd hlow hcode hI hbind hEv
   exact H d roots envN h Q vals args hdRaw (hAdm envN hbindN) hObs hbindN hArgsLL hArgsN hOmni
 
 /-! ## 2. The single-declaration `inc64` instance -/
@@ -463,7 +467,8 @@ theorem inc64_lcnf_emitted_end_to_end :
   obtain ⟨_, llText, _, llEmit, hEmit, _, hParse, _, H⟩ :=
     lcnf_pipeline_emit_llvm_sim_fn (ext := inc64OpenExt) (extSig := fun _ _ => ([], false))
       "" "inc64_wit" inc64Module IngestSoundWitness.callees [] ["l_inc64"] "l_inc64" .x86_64
-      inc64_progInFrag inc64_progSimFrag hX inc64_openExt_oracleAgree inc64_openExt_shim
+      inc64_progInFrag inc64_progSimFrag hX applyResultsConform_none
+      inc64_openExt_oracleAgree applyAgree_none inc64_openExt_shim
       hIngest inc64_mangle
       (A := fun _ => true) (fun _ _ _ _ _ _ _ _ _ _ _ _ => trivial) (LeanNative.Proofs.Passes.ExtOn.extCallsIn_all _)
       (by intro m; show ExtNorm (progOf (fun _ _ _ _ => True) m); intro fn args h Q hE _ _; exact trivial)

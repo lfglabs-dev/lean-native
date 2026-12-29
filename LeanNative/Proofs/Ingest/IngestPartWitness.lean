@@ -74,6 +74,16 @@ theorem callInc_callsOK {S C} (hf : findLocalIn S `inc64 = some sampleImpureAddO
   refine callOK_both (Γ := [(fvA, .word .i64)]) (dc := .word .i64) (args := #[.fvar fvA]) rfl hf ?_
   cases (tabled C `inc64).isSome <;> rfl
 
+theorem noApply_of {ds : List LNIR0.Decl} {ns : List String} (h : ds.map (·.name) = ns)
+    (hn : ns.all (fun s => (List.range (maxApplyArity + 1)).all fun n => s != s!"lean_native_rt_apply_{n}") = true) :
+    noApplyDecl ds = true := by
+  subst h
+  simpa only [noApplyDecl, List.all_map, Function.comp_def] using hn
+
+theorem made_apply : noApplyDecl made.decls = true :=
+  noApply_of (ns := ["l_inc64", "l_callInc"]) (by simp only [made, List.map_cons, List.map_nil, name_inc64, name_callInc])
+    (by decide)
+
 /-- The callee table names no function of the program, so only the declarations decide the calls. -/
 theorem part_ok : closedPartOK "" callees whole.decls keep made.decls = true := by
   have hF : ProgInFragment { decls := [sampleImpureAddOneLCNF, callLocalDecl] } callees = true := by decide
@@ -81,7 +91,7 @@ theorem part_ok : closedPartOK "" callees whole.decls keep made.decls = true := 
   have hC : ∀ C, [sampleImpureAddOneLCNF, callLocalDecl].all (declCallsOK [sampleImpureAddOneLCNF, callLocalDecl] C) =
       true := fun C => by
     rw [List.all_cons, List.all_cons, callInc_callsOK rfl]; rfl
-  simp only [closedPartOK, partOK, part_decls, hF, hS, hC, part_lowered, Bool.and_true, Bool.true_and]
+  simp only [closedPartOK, partOK, part_decls, hF, hS, hC, part_lowered, made_apply, Bool.and_true, Bool.true_and]
   exact part_mangle
 
 theorem made_shim : ShimAgree made where
@@ -111,8 +121,8 @@ theorem part_sound_callInc (x : BitVec 64) :
     ∃ dN envN, made.decls.find? (·.name == "l_callInc") = some dN ∧
       bindParamList dN.params [.word .i64 x] [] = some envN ∧
       OmniEval made envN [] {} dN.body (fun v h' => v = .word .i64 (x + 1#64) ∧ h' = {}) := by
-  obtain ⟨dN, envN, h1, h2, h3, -⟩ := ingest_sound_closed (lp := whole) (p := made) part_ok wit_extConf wit_oracle
-    made_shim (d := callLocalDecl) (by rw [part_decls]; simp) rfl (wit_inputs_callInc x) rfl (run_callInc x)
+  obtain ⟨dN, envN, h1, h2, h3, -⟩ := ingest_sound_closed (lp := whole) (p := made) part_ok wit_extConf
+    applyResultsConform_none wit_oracle applyAgree_none made_shim (d := callLocalDecl) (by rw [part_decls]; simp) rfl (wit_inputs_callInc x) rfl (run_callInc x)
   exact ⟨dN, envN, by rw [← mangle_callInc]; exact h1, h2, h3⟩
 
 /-! ## Refused -/
