@@ -4,7 +4,8 @@ import LeanNative.Tests.StockCodegenPrograms
 /-!
 # The toolchain's `while` loop on the native backend
 
-This module holds the programs and what the tests share. `WhileLoopTests` and `WhileLoopRestTests` run `cases`, `WhileLoopToolchainTests` runs
+This module holds the programs and what the tests share. `WhileLoopTests` and `WhileLoopRestTests` run `cases`, `WhileLoopNameTests` has
+programs with a function under a name of the toolchain, `WhileLoopToolchainTests` runs
 `toolchains` and `forged`, `WhileLoopRunTests` compares with stock Lean and `WhileLoopEndlessTests` runs the loops that do not end. Each module has
 its own time limit. Each imports the one before, so that they run one after the other: a process that `whileCopies` runs in can take 6 GB.
 
@@ -200,7 +201,7 @@ def cases : List (String × String × List String × List (String × String)) :=
   , ("a recursive function", "def step : Nat → Nat\n  | 0 => 0\n  | n + 1 => step n\n" ++ halves "def f" "step x", [],
       all "copy: f does not compile alone" (whole "f"))
   , ("a function without code to look at", "opaque step (x : Nat) : Nat\n" ++ halves "def f" "step x", [],
-      all "copy: f uses step, which is no safe definition" (whole "f"))
+      all "copy: f uses step, which is neither the toolchain's nor a safe definition of the file" (whole "f"))
   -- the compiler puts other code in the place of a function that the loop calls
   , ("a function in the loop", stepped "" "", whole "f", [])
   , ("an unsafe implementation of it", unsafeStep ++ stepped "attribute [implemented_by evil] step\n" "", [], ("evil", no) :: all (other "f") (whole "f"))
@@ -212,7 +213,7 @@ def cases : List (String × String × List String × List (String × String)) :=
   , ("other code under the name of the copy", unsafeStep ++ stepped "" "run_cmd Elab.Command.liftCoreM <| forge `evil (whileName ++ `_at_.f.spec_0._redArg)\n",
       [], ("evil", no) :: all (other "f") (whole "f"))
   , ("a part of the copy under another key", unsafeStep ++ stepped "" misplaced, [],
-      all "copy: code stored under the name evil" (s!"{at'}f.spec_0._lam_x" :: whole "f"))
+      all s!"copy: the compiler's code of '{at'}f.spec_0._lam_x' is stored under the name 'evil'" (s!"{at'}f.spec_0._lam_x" :: whole "f"))
   -- real hits in the compiler's cache of lifted functions, and of copies: the code decides, not for whom it was made first
   , ("parts", total "def f", whole "f" ++ lams "f", [])
   , ("a part that an unsafe function uses later", total "def f" ++ direct, whole "f" ++ lams "f", [("direct", no)])
@@ -514,7 +515,7 @@ def check (h : Harness) (label decls : String) (takes : List String) (refuses : 
   -- ingest can refuse the code of a copy for another reason, as in any function
   let taken := lines.filter fun l => (l.splitOn ": accepted; ").length == 2 && !l.endsWith policy
   -- a reason for the whole file, or for the loop itself, holds for the unused copy, too
-  let whole := ((refuses.map (·.2)).find? fun r => r == "loop: csimp" || r.startsWith "copy: code stored").getD "copy: of no safe definition"
+  let whole := ((refuses.map (·.2)).find? fun r => r == "loop: csimp" || r.startsWith "copy: the compiler's ").getD "copy: of no safe definition"
   let refuses := refuses ++ unused (takes ++ refuses.map (·.1)) whole
   unless r.exitCode == 0 && lines.length == takes.length + refuses.length && taken.length == takes.length &&
       (takes.all fun f => taken.any (·.startsWith s!"{f}: ")) &&

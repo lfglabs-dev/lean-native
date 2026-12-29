@@ -598,7 +598,7 @@
     },
     {
      "file": "LeanNative/Tests/WhileLoopTests.lean",
-     "what": "which copies of the `while` loop are accepted, and why others are refused; continued in `WhileLoopRestTests.lean` and, for changed toolchains, in `WhileLoopToolchainTests.lean`",
+     "what": "which copies of the `while` loop are accepted, and why others are refused; continued in `WhileLoopRestTests.lean`, for functions that are not what their name says in `WhileLoopNameTests.lean` and, for changed toolchains, in `WhileLoopToolchainTests.lean`",
      "ci": true
     },
     {
