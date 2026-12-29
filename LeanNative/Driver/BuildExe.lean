@@ -662,7 +662,7 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
   let copies := (table.flatMap fun (n, d) => if n == d.name then [n] else [n, d.name]).eraseDups.filter fun n => (LCNFIngest.whileName ++ `_at_).isPrefixOf n && !(n matches .str _ "_boxed")
   if copies.isEmpty then return []
   let all (reason : String) := copies.map (·, some reason)
-  if let some (key, _) := IR.ConstFold.misplaced? env then return all s!"copy: code stored under the name {key}"
+  if let some problem := IR.ConstFold.misplaced? env then return all s!"copy: {problem}"
   if LCNFIngest.isHydrated env then return all "copy: from a compiled module"
   if let some r ← LCNFIngest.whileRefusal? then return all r
   let toolchain ← env.header.moduleNames.filterM (IR.isToolchainModule ·)

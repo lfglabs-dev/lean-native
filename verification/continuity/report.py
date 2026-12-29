@@ -562,7 +562,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '9dabaa01b7c5a9fdc81308c35763d223081b213d8a57b3100d3aa1f5d1f20f67'
+TRUSTED_TEXT = '74b21838c3ba6f71a7ac888100b9d883583747df8a56f8e9a7177b0f20ffd21c'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.

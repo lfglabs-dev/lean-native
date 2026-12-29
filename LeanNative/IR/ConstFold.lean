@@ -207,10 +207,21 @@ def foldDecl (t : Table) (d : Decl .impure) : Decl .impure :=
 def foldDecls (ok : Lean.Name → Bool) (decls : List (Decl .impure)) : List (Decl .impure) :=
   decls.map (foldDecl (table ok decls))
 
-/-- A declaration that the compiler's table holds under a name that is not its own: where it stands, and its name. The compiler makes
-    none, but code of the file can put one there. Then what one function finds by name is not what another finds in the list. -/
-def misplaced? (env : Lean.Environment) : Option (Lean.Name × Lean.Name) :=
-  ((impureExt.getState env).toList.find? fun (k, d) => k != d.name).map fun (k, d) => (k, d.name)
+/-- What is wrong with a table of the compiler's code: code under a name that is not its own, a name that is listed twice, or one that
+    is listed and not found. The compiler makes no such entry, but code of the file can, since the constructors of the table are public.
+    Then what one function finds by name is not what another reads in the list. -/
+def misplacedIn? (decls : DeclExtState .impure) : Option String := Id.run do
+  let mut seen : Lean.NameSet := {}
+  for (key, d) in decls.toList do
+    if key != d.name then return some s!"the compiler's code of '{d.name}' is stored under the name '{key}'"
+    if seen.contains key then return some s!"the compiler's table holds code for '{key}' twice"
+    if !decls.contains key then return some s!"the compiler's table lists '{key}' and does not find it"
+    seen := seen.insert key
+  return none
+
+/-- `misplacedIn?` for the code of the present file. -/
+def misplaced? (env : Lean.Environment) : Option String :=
+  misplacedIn? (impureExt.getState env)
 
 /-- The local declarations as ingest and its validator read them, without a misplaced one. -/
 def localImpureDecls (env : Lean.Environment) : List (Decl .impure) :=

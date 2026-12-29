@@ -250,7 +250,7 @@ def cases : List (String × String × List String × List (String × String)) :=
   , ("other code under the name of the copy", unsafeStep ++ stepped "" "run_cmd Elab.Command.liftCoreM <| forge `evil (whileName ++ `_at_.f.spec_0._redArg)\n",
       [], ("evil", no) :: all (other "f") (whole "f"))
   , ("a part of the copy under another key", unsafeStep ++ stepped "" misplaced, [],
-      all "copy: code stored under the name evil" (s!"{at'}f.spec_0._lam_x" :: whole "f"))
+      all s!"copy: the compiler's code of '{at'}f.spec_0._lam_x' is stored under the name 'evil'" (s!"{at'}f.spec_0._lam_x" :: whole "f"))
   -- real hits in the compiler's cache of lifted functions, and of copies: the code decides, not for whom it was made first
   , ("parts", total "def f", whole "f" ++ lams "f", [])
   , ("a part that an unsafe function uses later", total "def f" ++ direct, whole "f" ++ lams "f", [("direct", no)])
@@ -552,7 +552,7 @@ def check (h : Harness) (label decls : String) (takes : List String) (refuses : 
   -- ingest can refuse the code of a copy for another reason, as in any function
   let taken := lines.filter fun l => (l.splitOn ": accepted; ").length == 2 && !l.endsWith policy
   -- a reason for the whole file, or for the loop itself, holds for the unused copy, too
-  let whole := ((refuses.map (·.2)).find? fun r => r == "loop: csimp" || r.startsWith "copy: code stored").getD "copy: of no safe definition"
+  let whole := ((refuses.map (·.2)).find? fun r => r == "loop: csimp" || r.startsWith "copy: the compiler's ").getD "copy: of no safe definition"
   let refuses := refuses ++ unused (takes ++ refuses.map (·.1)) whole
   unless r.exitCode == 0 && lines.length == takes.length + refuses.length && taken.length == takes.length &&
       (takes.all fun f => taken.any (·.startsWith s!"{f}: ")) &&

@@ -235,8 +235,9 @@ the runtime.
   the table that Lean's compiler reads holds something else than the kernel's. It also
   asks for the module `Init.While` in the toolchain, for the code this compiler was built with, and for no
   `implemented_by`, `extern` or `csimp` on the loop. It refuses every copy that comes from a compiled module, also
-  of the program itself. The compiler's table must hold each piece of code under that code's own name:
-  otherwise ingestion stops the build, because the check finds code by the key and ingestion takes the name.
+  of the program itself. The compiler's table must hold each piece of code under that code's own name,
+  once, and where a lookup finds it: otherwise ingestion stops the build, because the check looks code up by its name
+  and ingestion takes all that the table lists.
   The code of the copy is then read and checked like any other. The proofs speak about runs that end; for a loop that does not end they say nothing.
   A declaration that Lean marks safe can hold code of an `unsafe` definition: a specialized copy, or a definition
   into which `implemented_by` or `csimp` brings it. `LCNFIngest.policyDecls`, which ingest and its validator share,
