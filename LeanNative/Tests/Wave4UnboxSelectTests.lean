@@ -291,8 +291,9 @@ private def jpClearsWeakTupleDecl : Decl :=
   outCall.body.exactEq callClearsWeakTupleDecl.body &&
   outJp.body.exactEq jpClearsWeakTupleDecl.body
 
--- 9. Negative multi-op cost gate: `SelectConvert` rejects branches with `> 1` ALU operation per arm
---    even when all operands are pre-typed in `TyEnv` (`<= 1` total ALU op/arm budget):
+-- 9. Multi-op pure-DAG cost gate (`maxArmSteps = 4`): `SelectConvert` accepts `≤ 4`-step pure
+--    division-free DAG arms (`multiOpBranchGuardDecl` with 2 steps) and rejects `> 4`-step arms
+--    (`overBudgetBranchGuardDecl` with 5 steps):
 private def multiOpBranchGuardDecl : Decl :=
   { name := "multi_op_branch_guard"
   , params := [{ id := 0, ty := .scalar .i64 }, { id := 1, ty := .scalar .i64 }]
@@ -305,9 +306,26 @@ private def multiOpBranchGuardDecl : Decl :=
          .ret 3)
         (.ret 1) }
 
+private def overBudgetBranchGuardDecl : Decl :=
+  { name := "over_budget_branch_guard"
+  , params := [{ id := 0, ty := .scalar .i64 }, { id := 1, ty := .scalar .i64 }]
+  , retTy := .scalar .i64
+  , body :=
+      .letOp 10 (.scalar .i64) (.band .i64) [0, 1] <|
+      .guard (.wordUlt .i64 0 1)
+        (.letOp 2 (.scalar .i64) (.add .i64) [0, 1] <|
+         .letOp 3 (.scalar .i64) (.bxor .i64) [2, 1] <|
+         .letOp 4 (.scalar .i64) (.sub .i64) [3, 0] <|
+         .letOp 5 (.scalar .i64) (.bor .i64) [4, 1] <|
+         .letOp 6 (.scalar .i64) (.band .i64) [5, 0] <|
+         .ret 6)
+        (.ret 1) }
+
 #guard
   let outMulti := SelectConvert.runDecl multiOpBranchGuardDecl
-  !hasSelectOp outMulti.body && hasGuardOrCases outMulti.body
+  let outOver := SelectConvert.runDecl overBudgetBranchGuardDecl
+  hasSelectOp outMulti.body && !hasGuardOrCases outMulti.body &&
+  !hasSelectOp outOver.body && hasGuardOrCases outOver.body
 
 -- 10. In-kernel `AxiomCone.auditCone` check across Wave 4 root theorems:
 run_cmd do

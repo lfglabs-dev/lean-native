@@ -244,6 +244,7 @@ import LeanNative.Proofs.Passes.SimdLoopSpecializeProofs
 import LeanNative.Proofs.Passes.Wave3SimdSwarRules
 import LeanNative.Proofs.Passes.SelectConvertProofs
 import LeanNative.Proofs.Passes.Wave4UnboxSelectRules
+import LeanNative.Proofs.Lowering.SimdFnLowerProofs
 import LeanNative.Transform.Decision.WordPeephole
 import LeanNative.Transform.Eligible.WordPeephole
 import LeanNative.Transform.Eligible.UnboxScalarTuple
@@ -3600,6 +3601,10 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Lowering.LowerSim.primSelect_step
   , ``LeanNative.Proofs.Passes.UnboxSim.ufacts_rcDec
   , ``LeanNative.Proofs.Passes.UnboxSim.find_weakTuple
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.extractDagArm_total
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.extractDagArm_taken
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.emitJmpMerge_sound
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.emitArmMerge_sound
   , ``LeanNative.Proofs.Passes.SelectConvertProofs.tryGuardSelect_sound
   , ``LeanNative.Proofs.Passes.SelectConvertProofs.tryCasesSelect_sound
   , ``LeanNative.Proofs.Passes.SelectConvertProofs.convertCode_sim
@@ -3620,6 +3625,21 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_veir_select_speculate_udiv_ub_refuted
   , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_veir_select_poison_cond_propagates
   , ``LeanNative.Transform.Decision.SelectConvert.traceDecl_fst
+  -- Wave 8: End-to-End SimdFnLower VectorLoop -> LLVMFn & Bounded-DAG / Multi-Arg SelectConvert
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.lowerSimdFrom_roundtrip
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.lowerModuleSimdChecked_roundtrip
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.emitModuleLLVMSimdExtAttr_parse
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.emitModuleLLVMSimdExtAttr_none_of_no_vec
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.vecRemEval_eq_foldl_range
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.false_goal_omitted_remainder_wrong_on_nonmultiple
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_simdFnLower_swar11_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_simdFnLower_triAddCsa35_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_simdFnLower_nibble35_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_simdFnLower_nibble9byte67_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_simdFnLower_sumSquaresParam11_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_selectConvert_multiop_dag_refines
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave8_selectConvert_multiarg_obj_jmp_refines
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.false_goal_select_differing_obj_jmp_rejected
   , ``LeanNative.Transform.Eligible.SelectConvert.complete
   , ``LeanNative.Transform.Eligible.UnboxScalarTuple.complete
   , ``LeanNative.Proofs.Passes.OmniEvalUnused.valRel_some_iff

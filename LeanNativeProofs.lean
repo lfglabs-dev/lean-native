@@ -119,6 +119,7 @@ import LeanNative.Proofs.Continuity.RtCountWitness
 import LeanNative.Proofs.Continuity.ParsedObjRuntime
 import LeanNative.Proofs.Lowering.LowerWideDiv
 import LeanNative.Proofs.Lowering.PerceusCertProofs
+import LeanNative.Proofs.Lowering.SimdFnLowerProofs
 import LeanNative.Proofs.Continuity.RuntimeShimLLVMProofs
 import LeanNative.CUDA.LachesisBridge
 import LeanNative.Semantics.Wave4ClosureSpecs

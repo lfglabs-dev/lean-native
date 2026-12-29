@@ -4,7 +4,7 @@
   "name": "SelectConvert pass (poison-safe, cost-gated branchless guard/cases -> select conversion)",
   "category": "transform_pass",
   "status": "landed",
-  "summary": "Tracks guaranteed scalar word types (`TyEnv`) from dominating `letLit`/`letOp`/`guard` instructions and converts short (`<= 1` total division-free ALU/bitwise/shift op per arm) scalar `Code.guard` diamonds and exhaustive `Code.cases` literal switches (`.ret` or single-arg `.jmp`) into branchless `PrimOp.select`, certified end-to-end in `OmniEval` through `PipelineRefines` and through Track-B `LowerDiv.primSelect_step` (`LLVMInstr.select`) for `opOK`-covered arm operations (`.ashr` and `.neg` remain excluded from Track B per `LowerExclude.lean`), plus `VeIRValidator`.",
+  "summary": "Tracks guaranteed scalar word types (`TyEnv`) from dominating `letLit`/`letOp`/`guard` instructions and converts bounded (`<= 4` total division-free scalar DAG instructions per arm: ALU/bitwise/shift, unary, comparison, width-cast, nested `select`) `Code.guard` diamonds and exhaustive `Code.cases` literal switches (`.ret` or multi-arg `.jmp` up to arity 16, passing identical `.obj`/`.unit`/scalar arguments straight through) into branchless `PrimOp.select`, certified end-to-end in `OmniEval` through `PipelineRefines` and through Track-B `LowerDiv.primSelect_step` (`LLVMInstr.select`) for `opOK`-covered arm operations (`.ashr` and `.neg` remain excluded from Track B per `LowerExclude.lean`), plus `VeIRValidator`.",
   "source": {
     "files": [
       "LeanNative/Transform/SelectConvert.lean",
@@ -15,12 +15,12 @@
       {
         "symbol": "SelectConvert.runModule",
         "file": "LeanNative/Transform/SelectConvert.lean",
-        "line": 399
+        "line": 509
       },
       {
         "symbol": "defaultPasses",
         "file": "LeanNative/Transform/Pipeline.lean",
-        "line": 53
+        "line": 55
       }
     ]
   },
@@ -34,13 +34,13 @@
     ],
     "main_theorem": "LeanNative.Proofs.Passes.SelectConvertProofs.selectConvert_passSound",
     "theorem_file": "LeanNative/Proofs/Passes/SelectConvertProofs.lean",
-    "theorem_line": 1848,
+    "theorem_line": 2734,
     "axiom_basis": [
       "propext",
       "Classical.choice",
       "Quot.sound"
     ],
-    "notes": "Stage 9 of defaultPasses (composed with WordPeephole on identical `wpAdm`, zero added `ModRefines.mono_adm` calls); `LowerSim.primSelect_step` certifies `PrimOp.select -> LLVMInstr.select` lowering in Track B (`RV32EmitSailBridge`); `false_goal_cases_untyped_scrut_select_refuted` and `false_goal_veir_select_speculate_udiv_ub_refuted` witness non-vacuity and clause independence."
+    "notes": "Zero-based stage 10 (11th pass of 15) in `defaultPasses` (composed with `WordPeephole` on identical `wpAdm`, zero added `ModRefines.mono_adm` calls); `LowerSim.primSelect_step` certifies `PrimOp.select -> LLVMInstr.select` lowering in Track B (`RV32EmitSailBridge`); `false_goal_cases_untyped_scrut_select_refuted`, `false_goal_select_differing_obj_jmp_rejected`, and `false_goal_veir_select_speculate_udiv_ub_refuted` witness non-vacuity and clause independence."
   },
   "verification_level": {
     "pass_soundness": "pass_sound",
@@ -78,7 +78,7 @@
       "LeanNative/Proofs/Passes/SelectConvertProofs.lean"
     ]
   },
-  "fallback": "Total function on `Module`; leaves any `guard` or `cases` diamond unchanged whenever operand word-typing (`TyEnv`), total-ALU cost bound (`<= 1` op/arm), or single-continuation merge checks do not match.",
+  "fallback": "Total function on `Module`; leaves any `guard` or `cases` diamond unchanged whenever operand word-typing (`TyEnv`), total-DAG cost bound (`<= 4` steps/arm), or `.ret` / matching-ID multi-arg `.jmp` merge checks do not match.",
   "reproduction": {
     "commands": [
       "lake build LeanNative.Transform.SelectConvert",
