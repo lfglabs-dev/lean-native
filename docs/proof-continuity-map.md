@@ -216,11 +216,11 @@ Theorems:
 
 Not covered:
 
-- A function whose own body, or whose reached part, does not pass the checks of the theorem. In the 24 programs of `benchmarks/ordinary/programs` that is 348 of 688 native functions: see the measure. For 39 the function's own body fails `declInFragB` or `simFragW`. The other 309 pass both checks with their own body, but the part that they reach does not pass: for example because a reached function counts a reference to a persistent object, is refused by ingestion because of `unsafe`, or is not lowered. Where a function calls a closure, it is covered only up to the two laws assumed for that call, `apply-results` and `apply-agree`. No build says which functions these are.
+- A function whose own body, or whose reached part, does not pass the checks of the theorem. In the 24 programs of `benchmarks/ordinary/programs` that is 288 of 688 native functions: see the measure. For 31 the function's own body fails `declInFragB`; none fails `simFragW`. The other 257 pass both checks with their own body, but the part that they reach does not pass: for example because a reached function counts a reference to a persistent object, is refused by ingestion because of `unsafe`, or is not lowered. Where a function calls a closure, it is covered only up to the two laws assumed for that call, `apply-results` and `apply-agree`. No build says which functions these are.
 - From LCNF to the text in a module that prints, with one theorem. `lcnf_part_emit_llvm_sim_fn_world` asks the conditions of ingestion only of the selected part, but uses the old laws of the runtime. `lcnf_pipeline_emit_llvm_sim_fn_from` uses the weaker laws, but asks the conditions of ingestion of the whole file. No theorem has both. In both, optimization and emission have premises about the whole module.
 - Code that ingestion refuses because Lean marks it `unsafe` (`refusedUnsafe`): it stays on stock C, and `ingest_sound_closed_world` does not speak about a function that reaches it. Among it are the array loops of the toolchain (`Array.forIn'Unsafe.loop` and others) and the copies of the `while` loop that `BuildExe.whileCopies` refuses. The copies that it accepts are covered like any other function: `ProgInFragment` asks with the same `refusedUnsafe` whether the callee table names the copy. That such a copy means the same as `while` in the program is not proved; `whileCopies` checks where it comes from. For a loop that does not end the source has no evaluation, so no theorem says anything about it (`spin_no_run`).
 - The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.
-- A constructor with two or more bytes of scalar fields, and a read of a scalar field wider than one byte. This is not a missing proof: the source model gives the cell one slot for each byte, the target model wider slots, and the theorem compares the heaps by equality, so it is false there (`refutesProj`, `refutesCtor` and `refutesWide` in `LeanNative/Proofs/Ingest/IngestUnfoldCexScalar.lean`). No wrong output is known.
+- A scalar field that is read before it is written. C does not promise that the scalar bytes of a new constructor cell are 0, but both models start them at 0: ingestion writes zeros when it allocates, and the source model assumes them. No theorem says that a program never does this.
 - A function that reaches one that the driver gave to stock C. `ingest_sound_closed_world` allows such functions elsewhere in the file, but not in what the function reaches. `ingest_sound_part_world` allows them there, with the premise that the C code of the callee does what its LCNF body says.
 
 Tests: `LeanNative/Tests/IngestCliGateTests.lean` (in CI); `LeanNative/Tests/IngestEmitSpecLock.lean` (in CI) two programs, all premises about the program shown; `LeanNative/Tests/ForeignPrimitiveTests.lean` (in CI); `LeanNative/Tests/ExportSymbolCollisionTests.lean` (in CI); `LeanNative/Tests/WhileLoopTests.lean` (in CI) which copies of the `while` loop are accepted, and why others are refused; continued in `WhileLoopRestTests.lean` and, for changed toolchains, in `WhileLoopToolchainTests.lean`; `LeanNative/Tests/WhileLoopRunTests.lean` (in CI) programs with `while` loops against stock Lean; loops that do not end are in `WhileLoopEndlessTests.lean`; `LeanNative/Tests/UnsafeCodeTests.lean` (in CI) which declarations are refused because an `unsafe` definition can be reached from them, beside accepted ones; three such programs against stock Lean.
@@ -970,7 +970,7 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-mc-cpu-valid"></a>mc-cpu-valid | The machine is one that Linux has set up, as the CPU model describes it: `cpuid` and `xgetbv` answer rightly, on each core. | mc-word |
 | <a id="law-rt-ext"></a>rt-ext | Each declared function in the table `sig` does to the bytes what its LNIR0 meaning `ext` does to the heap, or it does not return and `Stops` says so. The law speaks only about calls after which every heap that `ext` allows is in `Safe`. Assumed for each such function. The answer is a function of the name, the arguments and the memory: a C function that depends on something else (clock, input, another thread) has no such oracle, unless that state is in the memory. False for a call that C leaves undefined and `ext` allows, and for a function that makes an object shared between threads if `Rel` has no such object. A function that releases an argument can run other code, as `rt-counts` says; it is then false if `ext` and `Rel` do not describe what that code does. | heap |
 | <a id="law-rt-counts"></a>rt-counts | `lean_native_rt_inc` and `lean_native_rt_dec` change the count, and free cells, as LNIR0 does, if the heap after is in `Safe`. Without `Safe` false: C does not change the count of a persistent object, and a count that reaches 2^31 changes its meaning. False too if the last release runs code that the heap does not describe: the finalizer of an external object, or the runtime's code that ends a task or a promise. No premise names this case. That `Rel` admits no heap in which it can happen is a part of the assumption, and nothing here proves it. | heap |
-| <a id="law-rt-read"></a>rt-read | `lean_native_rt_ctor_get` and the getters of scalar fields return the field that LNIR0 reads, if the argument is a live **constructor object** (tag below 244) that has this field. For another kind of object it would be false: the first word of an array is its size (`param_read`). | heap |
+| <a id="law-rt-read"></a>rt-read | `lean_native_rt_ctor_get` and the getters of scalar fields return the field that LNIR0 reads, if the argument is a live **constructor object** (tag below 244) that has this field. For another kind of object it would be false: the first word of an array is its size (`param_read`). The law speaks only about a scalar read at an offset that is a multiple of its width: C leaves the others undefined, LNIR0 does not, and the check `rtCode` refuses them (`rejects_unaligned`). | heap |
 | <a id="law-rt-tag"></a>rt-tag | `lean_native_rt_obj_tag` returns the tag of a live object, and the low 32 bits of the number in a scalar. | heap |
 | <a id="law-rt-exclusive"></a>rt-exclusive | `lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. For a cell with count 0 LNIR0 has no answer, so the law says nothing about it. False for an object that is shared between threads and has the count 1, where C returns 0, and for a persistent object to which the heap gives the count 1. So `Rel` must admit neither. This law does not ask for `Safe`. | heap |
 | <a id="law-rt-box"></a>rt-box | `lean_native_rt_is_scalar`, `_box`, `_unbox`, `_box_uint32` and `_unbox_uint32` do what LNIR0 does: `_box` for numbers below 2^63, both `_unbox` for scalars only. For a target with 64-bit pointers; on another the last two are false. | heap |
@@ -1005,7 +1005,7 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-table-unique"></a>table-unique | The table has no two rows for one name and number of arguments. `ownership.py --check` tests it for `ownership.json`; no build does. | opt |
 | <a id="law-prog-in-fragment"></a>prog-in-fragment | All declarations use only the LCNF forms that the ingestion theorem covers, and none is code that ingestion refuses because of `unsafe`. | ingest |
 | <a id="law-prog-sim-frag"></a>prog-sim-frag | All declarations are in the part of LCNF for which the simulation is proved. | ingest |
-| <a id="law-part-closed"></a>part-closed | The function and all functions of the program that it reaches are in the fragment of the ingestion theorem, each is in the module as ingestion makes it, and their C names differ. `Measure.lean` evaluates this on request; no build does. | ingest |
+| <a id="law-part-closed"></a>part-closed | The function and all functions of the program that it reaches are in the fragment of the ingestion theorem, each is in the module as ingestion makes it, their C names differ, and the module declares no function named like the runtime's `lean_native_rt_apply_<n>` (`noApplyDecl`). `Measure.lean` evaluates this on request; no build does. | ingest |
 | <a id="law-part-checked"></a>part-checked | The chosen functions are in the fragment of the ingestion theorem, each is in the module as ingestion makes it, their C names differ, and they call only each other and what `out` allows. No tool evaluates it for a program. | ingest |
 | <a id="law-part-outside"></a>part-outside | What the chosen functions call outside themselves behaves the same in the source and in the module, and as its type says. This can be the runtime, or another function of the program. | ingest |
 | <a id="law-kernel-there"></a>kernel-there | The module has the lowered kernel, or the wrapper, under the name of the function. `install_ok` gives this for the module that `install` returns. For a kernel, `closedRefusal` compares it once more in the closed module; `Decl.exactEq_sound` says that the comparison is exact, but no theorem joins it with this premise. For a wrapper nothing compares it. | install, mc-wrapper |
@@ -1193,13 +1193,13 @@ The command makes the module as `build-exe --backend=hybrid` does, and evaluates
 JSON. Code is counted in LCNF steps (`Code.size` of the source body), so that a function keeps its weight through all edges.
 It covers the conditions on the program. Laws of the runtime and conditions at entry stay open for every function.
 
-Sum over the 24 programs in `benchmarks/ordinary/programs`, 2026-12-28, with the `while` loops that `whileCopies` accepts:
+Sum over the 24 programs in `benchmarks/ordinary/programs`, 2026-12-29, with the `while` loops that `whileCopies` accepts:
 
 | | functions | size |
 |---|---|---|
 | in the program | 801 | 9930 |
 | native | 688 | 6174 |
-| native, and `ingest` applies | 340 | 2881 |
+| native, and `ingest` applies | 400 | 3421 |
 | native, and `lower` applies (words only) | 12 | 51 |
 | native, and the condition of `opt` on the module (`callsLawful`) holds, with the old laws | 0 | 0 |
 | the same, with the laws of `optimizeModule_refinesUpFrom`, assumed also for `apply_*` and for compiled functions outside the module | 405 | 3770 |
@@ -1230,12 +1230,12 @@ None of the 7 occurs in the syntactic direct-call closure of `main` in the optim
 The check `inlineForwardOK` holds for all 24 programs (field `inlines`), so the first stage does inline there. The 12 functions of the line for `lower` are
 only two different ones: `isDigit`, and the helper `next` that 11 programs repeat. `lower` is now the narrow place: its theorem without objects
 covers no function with an array or a string.
-Of the native functions, 649 (size 5037) have a body that is in the fragment of `ingest`. The other 39 have a construct outside it: 31 (size 816) fail `declInFragB`,
-10 (size 383) fail `simFragW`; 2 fail both. The theorem also needs all that a function reaches, and many of the 649 reach code outside the fragment, for example a function that counts a reference to a persistent object.
-The two pairs of numbers, own body and all that is reached, were 623 (4893) and 220 (2593) before the source semantics had a rule for the call of a closure, 606 (4085) and 182 (1710) before the theorem admitted the accepted copies of the `while` loop, 579 (3309) and 148 (1294) before the source semantics had a rule for `dec` with known fields, and 370 (2431) and 144 (1269) before the theorem admitted world parameters.
-The 120 functions that this rule added all reach the call of a closure. For them the theorem rests on the laws `apply-results` and `apply-agree`, which are assumed for every closure.
+Of the native functions, 657 (size 5358) have a body that is in the fragment of `ingest`. The other 31 (size 816) fail `declInFragB`;
+none fails `simFragW`. The theorem also needs all that a function reaches, and 257 of the 657 reach code that does not pass the checks, for example a function that counts a reference to a persistent object.
+The two pairs of numbers, own body and all that is reached, were 649 (5037) and 340 (2881) before both semantics had the scalar fields of a cell as bytes, 623 (4893) and 220 (2593) before the source semantics had a rule for the call of a closure, 606 (4085) and 182 (1710) before the theorem admitted the accepted copies of the `while` loop, 579 (3309) and 148 (1294) before the source semantics had a rule for `dec` with known fields, and 370 (2431) and 144 (1269) before the theorem admitted world parameters.
+The 120 functions that the rule for the call of a closure added all reach the call of a closure. For them the theorem rests on the laws `apply-results` and `apply-agree`, which are assumed for every closure.
 
-What keeps the other 348 out of `ingest`, by construct. `MeasureIngestBlockers.lean` takes constructs out of the bodies and runs the checks of the fragment on the rest:
+What keeps the other 288 out of `ingest`, by construct. `MeasureIngestBlockers.lean` takes constructs out of the bodies and runs the checks of the fragment on the rest:
 
 ```sh
 lake env lean --run verification/continuity/MeasureIngestBlockers.lean benchmarks/ordinary/programs/*.lean
@@ -1243,11 +1243,10 @@ lake env lean --run verification/continuity/MeasureIngestBlockers.lean benchmark
 
 | construct | own body needs a rule for it | size | the function or one that it reaches needs it | size | covered with a rule for it alone | size |
 |---|---|---|---|---|---|---|
-| count of a persistent object | 31 | 816 | 172 | 1875 | 400 | 3753 |
-| scalar fields of more than one byte | 10 | 383 | 90 | 749 | 400 | 3421 |
-| del | 0 | 0 | 129 | 1056 | 371 | 3150 |
-| code that ingest refuses because of `unsafe` | 0 | 0 | 112 | 964 | 393 | 3387 |
-| in the fragment, but not lowered | 0 | 0 | 10 | 88 | 341 | 2885 |
+| count of a persistent object | 31 | 816 | 172 | 1875 | 466 | 4342 |
+| del | 0 | 0 | 129 | 1056 | 443 | 3728 |
+| code that ingest refuses because of `unsafe` | 0 | 0 | 112 | 964 | 454 | 3936 |
+| in the fragment, but not lowered | 0 | 0 | 10 | 88 | 401 | 3425 |
 | another reason (all in `kmeans`, which has loops with a `let` of type `Float`) | | | 24 | 88 | | |
 
 A function can need several constructs, so the columns overlap. The last two columns are optimistic upper bounds, obtained by removing the listed restrictions of the fragment. They assume that lowering and validation also succeed for the newly admitted code, that all other conditions of the theorem hold for it, and that the extended theorem can be proved. The script does not check these assumptions.
@@ -1255,11 +1254,10 @@ A function can need several constructs, so the columns overlap. The last two col
 
 | new rules | covered | size |
 |---|---|---|
-| none | 340 | 2881 |
-| count of a persistent object | 400 | 3753 |
-| count of a persistent object; refused `unsafe` code | 479 | 4476 |
-| count of a persistent object; del; refused `unsafe` code | 564 | 5249 |
-| count of a persistent object; scalar fields of more than one byte; del; refused `unsafe` code | 654 | 5998 |
+| none | 400 | 3421 |
+| count of a persistent object | 466 | 4342 |
+| count of a persistent object; refused `unsafe` code | 546 | 5074 |
+| count of a persistent object; del; refused `unsafe` code | 654 | 5998 |
 | all of these, and the functions in the fragment that are not lowered | 664 | 6086 |
 
 What blocks the 24 programs, counted over the functions in the direct-call closure of `main`: 473 in the source, 98 in the optimized modules. The conditions overlap, and no single repair frees a program.
@@ -1280,7 +1278,7 @@ What blocks the 24 programs, counted over the functions in the direct-call closu
 | 4 | `reuse` / constructor with more than one scalar byte / read of a wider scalar field | 4 / 10 / 9 |
 | 1 | `ingest`: callee without an entry / box / unbox of a Float | 11 / 5 / 4 |
 
-This table comes from a script that is not in this directory, and no check compares it. It splits the conditions of the theorems by reading: for example, that a function uses the heap is judged by its syntax. It was made on 2026-12-27, before copies of the `while` loop became native and before the theorem of `ingest` admitted world parameters and closure calls, and was not made again. A world parameter no longer blocks `ingest`, nor does a closure call with 1 to 16 objects that returns an object, and neither does a `dec` with known fields if it is not persistent and releases once, without the check for a tagged value, an object that is not a reset token. The numbers of functions in the optimized modules are therefore too low. `Measure.lean` shows one change in the first column: with `graph_bfs`, 8 programs now read a constant that `lean_obj_once` builds after the start.
+This table comes from a script that is not in this directory, and no check compares it. It splits the conditions of the theorems by reading: for example, that a function uses the heap is judged by its syntax. It was made on 2026-12-27, before copies of the `while` loop became native and before the theorem of `ingest` admitted world parameters and closure calls, and was not made again. A world parameter, a constructor with more than one scalar byte and a read of a wider scalar field no longer block `ingest`, nor does a closure call with 1 to 16 objects that returns an object, and neither does a `dec` with known fields if it is not persistent and releases once, without the check for a tagged value, an object that is not a reset token. The numbers of functions in the optimized modules are therefore too low. `Measure.lean` shows one change in the first column: with `graph_bfs`, 8 programs now read a constant that `lean_obj_once` builds after the start.
 
 What is still missing:
 

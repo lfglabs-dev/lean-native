@@ -39,7 +39,7 @@ inductive OmniEval (prog : ProgEnv) : VarEnv → JPEnv → Heap → Code → (Va
         match ← env.lookup? x with
         | .word s' bv => if s == s' then some (s, s.clamp bv) else none
         | _ => none) = some scPairs →
-      heapAlloc h tag objVals scPairs = some (v, h') →
+      heapAlloc h tag objVals (layoutScalars scPairs) = some (v, h') →
       OmniEval prog (env.bind dst v) jps h' k Q →
       OmniEval prog env jps h (.alloc dst tag objs scalars k) Q
   | reuse {env jps h h' dst slot slotVal tag objs scalars objVals scPairs v k Q} :
@@ -49,7 +49,7 @@ inductive OmniEval (prog : ProgEnv) : VarEnv → JPEnv → Heap → Code → (Va
         match ← env.lookup? x with
         | .word s' bv => if s == s' then some (s, s.clamp bv) else none
         | _ => none) = some scPairs →
-      heapReuse h slotVal tag objVals scPairs = some (v, h') →
+      heapReuse h slotVal tag objVals (layoutScalars scPairs) = some (v, h') →
       OmniEval prog (env.bind dst v) jps h' k Q →
       OmniEval prog env jps h (.reuse dst slot tag objs scalars k) Q
   | rcInc {env jps h h' src v n k Q} :

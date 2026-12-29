@@ -154,8 +154,12 @@ theorem match_il (g : Code → Code) {sv : Val} {hp : Heap} {env envO : VarEnv} 
             exact ⟨envO, nv, nj, Nat.le_refl _, Nat.le_refl _, hD.1, hD.2, hE, by first | rfl | exact ⟨rfl, rfl⟩⟩
           · simp only [he, Bool.false_eq_true, ↓reduceIte, List.length_map, map_snd_shift,
               map_fst_shift] at hm ⊢
-            by_cases hc : (ob.length == o.objs.length && sb.map Prod.snd == o.scalars.map Prod.fst) = true
-            · simp only [hc, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hm ⊢
+            by_cases hc : (ob.length == o.objs.length) = true
+            · simp only [hc, ↓reduceIte] at hm ⊢
+              cases hf : scalarFields? (sb.map Prod.snd) o.scalars with
+              | none => simp [hf] at hm
+              | some vs =>
+              simp only [hf, Option.some.injEq, Prod.mk.injEq] at hm ⊢
               obtain ⟨rfl, rfl⟩ := hm
               exact ⟨_, nv, nj, Nat.le_refl _, Nat.le_refl _, hD.1, hD.2,
                 foldl_bind_sub (foldl_bind_sub hE), by first | rfl | exact ⟨rfl, rfl⟩⟩
@@ -258,7 +262,8 @@ theorem match_bounds {sv : Val} {hp : Heap} {env : VarEnv} {df : Option Code} :
               obtain ⟨rfl, rfl⟩ := hm
               exact ⟨by omega, fun x v h => Or.inl h⟩
             · split at hm
-              · simp only [Option.some.injEq, Prod.mk.injEq] at hm
+              · split at hm <;> try contradiction
+                simp only [Option.some.injEq, Prod.mk.injEq] at hm
                 obtain ⟨rfl, rfl⟩ := hm
                 refine ⟨by omega, fun x v h => ?_⟩
                 rcases foldl_bind_lookup h with h | h

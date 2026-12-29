@@ -1,3 +1,4 @@
+import LeanNative.Semantics.ScalarLayout
 import LeanNative.Transform.InlineCases
 import LeanNative.Semantics.Equiv
 import LeanNative.Proofs.Passes.AiPccJoinProofs
@@ -236,8 +237,12 @@ theorem matchCases_sub {envC env' : VarEnv} (h : EnvSub vOff envC env') {s : Val
             exact ⟨env', ⟨rfl, rfl⟩, h⟩
           · simp only [he, Bool.false_eq_true, ↓reduceIte, List.length_map, map_snd_shift,
               map_fst_shift] at hm ⊢
-            by_cases hc : (ob.length == o.objs.length && sb.map Prod.snd == o.scalars.map Prod.fst) = true
-            · simp only [hc, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hm ⊢
+            by_cases hc : (ob.length == o.objs.length) = true
+            · simp only [hc, ↓reduceIte] at hm ⊢
+              cases hf : scalarFields? (sb.map Prod.snd) o.scalars with
+              | none => simp [hf] at hm
+              | some vs =>
+              simp only [hf, Option.some.injEq, Prod.mk.injEq] at hm ⊢
               obtain ⟨rfl, rfl⟩ := hm
               exact ⟨_, ⟨rfl, rfl⟩, foldl_bind_sub (foldl_bind_sub h)⟩
             · simp [hc] at hm
@@ -292,7 +297,9 @@ theorem matchCases_maxJp {s : Val} {hp : Heap} {env : VarEnv} :
           · split at hm
             · simp only [Option.some.injEq] at hm; exact hb hm rfl
             · split at hm
-              · simp only [Option.some.injEq] at hm; exact hb hm rfl
+              · split at hm
+                · simp only [Option.some.injEq] at hm; exact hb hm rfl
+                · simp at hm
               · simp at hm
           · exact ih hm
       · simp at hm

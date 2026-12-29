@@ -1,3 +1,4 @@
+import LeanNative.Semantics.ScalarLayout
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
 import LeanNative.Transform.InlineCases
@@ -92,6 +93,13 @@ private theorem lookup_bind_ne (env : VarEnv) {x y : VarId} (hxy : x ≠ y) (v :
       simp only [hpne, List.find?_cons]
       cases hpy : p.1 == y <;> simp [hpy, ih]
 
+private theorem lookup_i64 (x : BitVec 64) : lookupScalarAtByte? 0 .i64 (slotBytes (.i64, x)) = some x := by
+  simpa [clamp_i64] using ScalarLayout.lookup_slotBytes .i64 x []
+
+private theorem scalarFields_i64 (x : BitVec 64) :
+    scalarFields? [.i64] (slotBytes (.i64, x)) = some [.word .i64 x] := by
+  simpa [clamp_i64] using ScalarLayout.scalarFields_layout [(.i64, x)]
+
 theorem inlineAndCasesCtor_refines :
     let prog : ProgEnv := { decls := [calleeDoubleDecl] }
     RefinesOn prog prog AdmittedSingleWord64 callerCtorCasesRef callerCtorCasesOpt := by
@@ -132,7 +140,7 @@ theorem inlineAndCasesCtor_refines :
           | cases hScrut hMatch hBranch =>
             have hSc3 : ((env.bind 2 (.word .i64 (x + x))).bind 3 (.ptr 0)).lookup? 3 = some (.ptr 0) := rfl
             rw [hSc3] at hScrut; injection hScrut with eS; subst eS
-            simp [matchCases, Heap.lookup?, clamp_i64, scalarTy_beq_self] at hMatch
+            simp [matchCases, Heap.lookup?, scalarFields_i64] at hMatch
             rcases hMatch with ⟨rfl, rfl⟩
             cases hBranch with
             | rcDec hDecSrc hDecH hFinalRet =>
@@ -195,7 +203,7 @@ theorem unbox_box_roundtrip_i64 (prog : ProgEnv) :
       have h1 : (env.bind 1 (.ptr 0)).lookup? 1 = some (.ptr 0) := rfl
       simp [h1] at hArgs
       subst hArgs
-      simp [evalPrimOp, Heap.lookup?, lookupScalarAtByte?, clamp_i64, scalarTy_beq_self] at hOp
+      simp [evalPrimOp, Heap.lookup?, lookup_i64] at hOp
       subst hOp
       cases hDec with
       | rcDec hSrc hDecH hRet =>
@@ -261,7 +269,7 @@ def AdmittedLiveScalarBox (roots : List Addr) (env : VarEnv) (h : Heap) : Prop :
   roots = [0] ∧
   ∃ w : BitVec 64,
     env.lookup? 0 = some (.ptr 0) ∧
-    h = { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, w)] })], nextAddr := 1 }
+    h = { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, w)] })], nextAddr := 1 }
 
 theorem rcBorrowCancel_exec_eq :
     PerceusReuse.perceusCode [0] rcBorrowPairRef = rcBorrowPairOpt := rfl
@@ -271,6 +279,9 @@ theorem rcBorrowCancel_refines (prog : ProgEnv) :
   rw [rcBorrowCancel_exec_eq]
   intro roots env h Q ⟨hRoots, w, hEnv0, hHeap⟩ _ hEval
   subst hRoots hHeap
+  have hRead : lookupScalarAtByte? 0 .i64 (slotBytes (.i64, w)) = some w := by
+    have := ScalarLayout.lookup_slotBytes .i64 w []
+    simpa [ScalarLayout.clamp_i64] using this
   unfold rcBorrowPairRef at hEval
   cases hEval with
   | rcInc hSrc1 hInc hLet =>
@@ -281,7 +292,7 @@ theorem rcBorrowCancel_refines (prog : ProgEnv) :
     | letOp hArgs hOp hDec =>
       simp [hEnv0] at hArgs
       subst hArgs
-      simp [evalPrimOp, Heap.lookup?, lookupScalarAtByte?, clamp_i64, scalarTy_beq_self] at hOp
+      simp [evalPrimOp, Heap.lookup?, hRead] at hOp
       subst hOp
       cases hDec with
       | rcDec hSrc2 hDecH hRet =>
@@ -297,7 +308,7 @@ theorem rcBorrowCancel_refines (prog : ProgEnv) :
           unfold rcBorrowPairOpt
           apply OmniEval.letOp (argVals := [.ptr 0]) (v := .word .i64 w)
           · simp [hEnv0]
-          · simp [evalPrimOp, Heap.lookup?, lookupScalarAtByte?, clamp_i64, scalarTy_beq_self]
+          · simp [evalPrimOp, Heap.lookup?, hRead]
           · exact OmniEval.ret rfl hWf1 hQ
 
 /-! ### Two-Sided `aliasedReuseMutant`: Perceus Shared-Alias Protection vs. Missing-`rcInc` Reuse Bug -/
@@ -365,9 +376,9 @@ theorem aliasedReuseMutant_not_refines :
     ¬ RefinesOn {} {} AdmittedLiveScalarBox perceusSafeUpdateCode aliasedReuseMutant := by
   intro hRefines
   let env0 : VarEnv := [(0, .ptr 0)]
-  let h0 : Heap := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 42#64)] })], nextAddr := 1 }
-  let expectedRootTree : ValTree := .node 0 [] [(.i64, 42#64)]
-  let expectedRetTree : ValTree := .node 0 [] [(.i64, 99#64)]
+  let h0 : Heap := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 42#64)] })], nextAddr := 1 }
+  let expectedRootTree : ValTree := .node 0 [] (layoutScalars [(.i64, 42#64)])
+  let expectedRetTree : ValTree := .node 0 [] (layoutScalars [(.i64, 99#64)])
   let Q : Val → Heap → Prop := fun v h =>
     observe [0] v h = (some expectedRetTree, [(0, true, some expectedRootTree)])
   have hAdm : AdmittedLiveScalarBox [0] env0 h0 := ⟨rfl, 42#64, rfl, rfl⟩
@@ -378,11 +389,11 @@ theorem aliasedReuseMutant_not_refines :
   have hSafeEval : OmniEval {} env0 [] h0 perceusSafeUpdateCode Q := by
     unfold perceusSafeUpdateCode
     apply OmniEval.letLit
-    apply OmniEval.rcInc (v := .ptr 0) (h' := { cells := [(0, { rc := 2, tag := 0, objs := [], scalars := [(.i64, 42#64)] })], nextAddr := 1 }) rfl rfl
+    apply OmniEval.rcInc (v := .ptr 0) (h' := { cells := [(0, { rc := 2, tag := 0, objs := [], scalars := layoutScalars [(.i64, 42#64)] })], nextAddr := 1 }) rfl rfl
     apply OmniEval.reuse (slotVal := .ptr 0) (objVals := []) (scPairs := [(.i64, 99#64)])
       (v := .ptr 1)
-      (h' := { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 99#64)] }),
-                         (0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 42#64)] })], nextAddr := 2 })
+      (h' := { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 99#64)] }),
+                         (0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 42#64)] })], nextAddr := 2 })
     · rfl
     · rfl
     · rfl
@@ -401,9 +412,10 @@ theorem aliasedReuseMutant_not_refines :
       injection hOb with eob; subst eob
       change some [(ScalarTy.i64, 99#64)] = some _ at hSc
       injection hSc with esc; subst esc
-      have hReuseVal : heapReuse h0 (.ptr 0) 0 [] [(.i64, 99#64)] =
-          some (.ptr 0, { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 99#64)] })], nextAddr := 1 }) := by
-        simp [h0, heapReuse, Heap.lookup?, Heap.eraseCell, heapRcDecList, Heap.writeCell, scalarTy_beq_self]
+      have hReuseVal : heapReuse h0 (.ptr 0) 0 [] (layoutScalars [(.i64, 99#64)]) =
+          some (.ptr 0, { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 99#64)] })], nextAddr := 1 }) := by
+        simp [h0, heapReuse, Heap.lookup?, Heap.eraseCell, heapRcDecList, Heap.writeCell, ScalarLayout.slotBytes_fst,
+              ScalarLayout.layout_slotBytes, show (ScalarLayout.slotTys .i64 == ScalarLayout.slotTys .i64) = true from rfl]
       rw [hReuseVal] at hReuse
       injection hReuse with evh; cases evh
       cases hRet with
@@ -411,7 +423,7 @@ theorem aliasedReuseMutant_not_refines :
         have h2Lookup : ((env0.bind 1 (evalLit (.word .i64 99#64))).bind 2 (.ptr 0)).lookup? 2 = some (.ptr 0) := rfl
         rw [h2Lookup] at hR2; injection hR2 with ev2; subst ev2
         have hActual :
-            observe [0] (.ptr 0) { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 99#64)] })], nextAddr := 1 } =
+            observe [0] (.ptr 0) { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 99#64)] })], nextAddr := 1 } =
             (some expectedRetTree, [(0, true, some expectedRetTree)]) := by
           simp [expectedRetTree, observe, denote, denoteAux, denoteListAux, Heap.isLive, Heap.lookup?]
         unfold Q at hQmut
@@ -441,7 +453,7 @@ def AdmittedUniqueScalarBox (roots : List Addr) (env : VarEnv) (h : Heap) : Prop
   roots = [] ∧
   ∃ w : BitVec 64,
     env.lookup? 0 = some (.ptr 0) ∧
-    h = { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, w)] })], nextAddr := 1 }
+    h = { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, w)] })], nextAddr := 1 }
 
 theorem perceusInPlaceExec_refines (prog : ProgEnv) :
     RefinesOn prog prog AdmittedUniqueScalarBox perceusInPlaceRefCode
@@ -474,18 +486,19 @@ theorem perceusInPlaceExec_refines (prog : ProgEnv) :
           apply OmniEval.letLit
           apply OmniEval.reuse (slotVal := .ptr 0) (objVals := []) (scPairs := [(.i64, 99#64)])
             (v := .ptr 0)
-            (h' := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 99#64)] })], nextAddr := 1 })
+            (h' := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 99#64)] })], nextAddr := 1 })
           · exact h0a
           · rfl
           · simp [h1a, clamp_i64, scalarTy_beq_self]
-          · simp [heapReuse, Heap.lookup?, Heap.eraseCell, heapRcDecList, Heap.writeCell, scalarTy_beq_self]
+          · simp [heapReuse, Heap.lookup?, Heap.eraseCell, heapRcDecList, Heap.writeCell, ScalarLayout.slotBytes_fst,
+              ScalarLayout.layout_slotBytes, show (ScalarLayout.slotTys .i64 == ScalarLayout.slotTys .i64) = true from rfl]
           · apply OmniEval.ret rfl
             · simp [valWellFormed, Heap.isLive, Heap.lookup?]
             · have hObsEq :
                   ObsEquiv [] (.ptr 1)
-                    { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 99#64)] })], nextAddr := 2 }
+                    { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 99#64)] })], nextAddr := 2 }
                     (.ptr 0)
-                    { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 99#64)] })], nextAddr := 1 } := by
+                    { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 99#64)] })], nextAddr := 1 } := by
                 simp [ObsEquiv, observe, denote, denoteAux, denoteListAux, Heap.lookup?]
               exact hObs _ _ _ _ hObsEq hQ
 
@@ -699,7 +712,7 @@ theorem optimizeModule_fourPass_exec_refines :
             | cases hScrut hMatch hBranch =>
               have hSc3 : ((env.bind 2 (.word .i64 (x * 8#64))).bind 3 (.ptr 0)).lookup? 3 = some (.ptr 0) := rfl
               rw [hSc3] at hScrut; injection hScrut with eS; subst eS
-              simp [matchCases, Heap.lookup?, clamp_i64, scalarTy_beq_self] at hMatch
+              simp [matchCases, Heap.lookup?, scalarFields_i64] at hMatch
               rcases hMatch with ⟨rfl, rfl⟩
               cases hBranch with
               | rcDec hDecSrc hDecH hFinalRet =>

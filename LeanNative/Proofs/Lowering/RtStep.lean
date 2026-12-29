@@ -391,7 +391,8 @@ theorem obj_op_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns m
     exact obeys_step (tys := [.obj, .scalar .i32]) (vals := [va, .word .i32 (BitVec.ofNat 64 i)])
       (lvs := [_, _]) (L.getScalar s sym w hsh) (getScalar_llvm hsh)
       (shim_name hp hM) hR rfl ⟨h2, hi1, trivial⟩ (by simp [hE.typed ha]; rfl) (below2 h4 (by simp))
-      ⟨va, _, v, rfl, hrd va (by simp), by rw [hi2]; exact hev, rfl, rfl⟩ rfl hvar (opOld_var _ (call_lt st _ (by omega)))
+      ⟨va, _, v, rfl, hrd va (by simp), by rw [hi2]; exact hok, by rw [hi2]; exact hev, rfl, rfl⟩ rfl hvar
+      (opOld_var _ (call_lt st _ (by omega)))
   case ctorTag =>
     obtain ⟨oa, ha, rfl, rfl, rfl⟩ := lowerPrimOp_ctorTag hl
     refine ⟨_, lineB_call st 1 "lean_native_rt_obj_tag" d (.scalar .i32) (.reg (varReg d st.nextTmp)), ?_⟩

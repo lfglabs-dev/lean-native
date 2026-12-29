@@ -5,7 +5,8 @@ import LeanNative.Proofs.Ingest.IngestSimHeap
 
 * `simH_resolveArgs`: running the `resolveArgs` wrapper (one `.imm 0` literal per erased argument)
   yields an environment where the resolved ids hold exactly the semantics' `argVals`.
-* `zeroScalars_sim`: the zero padding binds the scalar slots of `ctorScalarArea` (`ctorScalarArea_eq`).
+* `zeroScalars_sim`: the zero padding binds the scalar slots of ingest's constructor padding, whose layout is
+  `ctorScalarArea` (`layout_ctorPadding`).
 * `ctorFields_sim`, `simH_ctorAlloc`.
 -/
 
@@ -158,17 +159,17 @@ theorem simH_resolveArgs_length : ∀ (args : List (Lean.Compiler.LCNF.Arg .impu
       rw [← h.1]; simp [simH_resolveArgs_length rest _ hr]
     | type e hp => cases hp
 
-/-- Ingest's constructor fields for an all-object argument list (`argVals ρ args = vs`, `|vs| = c.size`,
-    and layout-compatible scalar area `c.ssize ≤ 1`): the object ids hold `vs` and the scalar ids hold
-    `ctorScalarArea c` (zero padding). -/
+/-- Ingest's constructor fields for an all-object argument list (`argVals ρ args = vs`, `|vs| = c.size`):
+    the object ids hold `vs` and the scalar ids hold the zero padding `ctorPaddingTys c 0`, whose bytes are
+    `ctorScalarArea c` (`layout_ctorPadding`). -/
 theorem ctorFields_sim {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h : Heap} {K : LNIR0.Code}
     {Q : Val → Heap → Prop} {c : Lean.Compiler.LCNF.CtorInfo} {args : List (Lean.Compiler.LCNF.Arg .impure)}
     {ov : List VarId} {sv : List (VarId × ScalarTy)} {ctx ctx2 : IngestCtx} {wrap : LNIR0.Code → LNIR0.Code}
     {env : VarEnv} {vs : List Val}
     (hc : ctorFields ctx c args = .ok (ov, sv, ctx2, wrap)) (hw : CtxWF ctx) (hA : VarAgree ctx ρ env)
-    (hvs : args.mapM (argVal ρ) = some vs) (hlen : vs.length = c.size) (hss : c.ssize ≤ 1)
+    (hvs : args.mapM (argVal ρ) = some vs) (hlen : vs.length = c.size)
     (hK : ∀ env1, VarAgree ctx2 ρ env1 → FrameBelow ctx.nextVar env env1 → ov.mapM env1.lookup? = some vs →
-      sv.mapM (scalarRead env1) = some (ctorScalarArea c) → OmniEval progN env1 jpsN h K Q) :
+      sv.mapM (scalarRead env1) = some ((ctorPaddingTys c 0).map (·, 0#64)) → OmniEval progN env1 jpsN h K Q) :
     OmniEval progN env jpsN h (wrap K) Q := by
   have hb2 := ctorFields_bump hc
   obtain ⟨sv0, ctx1, w0, hs, rfl, rfl, rfl⟩ := ctorFields_inv hc
@@ -190,14 +191,14 @@ theorem ctorFields_sim {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h : Heap} {
   refine zeroScalars_sim _ c1 env1 (fun env2 hF2 hm2 => hK env2 ?_ (hF.trans hF2 (resolveArgs_bump args ctx hr).2) ?_ ?_)
   · exact VarAgree.ofBump hb2 ((hF.trans hF2 (resolveArgs_bump args ctx hr).2).agree hA hw)
   · rw [mapM_frame hF2 ids hb]; exact hm
-  · rw [hm2, ctorScalarArea_eq c hss]
+  · exact hm2
 
 theorem simH_ctorAlloc {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap}
     {d : Lean.Compiler.LCNF.LetDecl .impure} {c : Lean.Compiler.LCNF.CtorInfo}
     {args : Array (Lean.Compiler.LCNF.Arg .impure)} {vs : List Val} {v : Val}
     {k : Lean.Compiler.LCNF.Code .impure} {Q : Val → Heap → Prop}
     (hv : d.value = .ctor c args) (hb : isBoolCtor c = false) (hz : ¬ (c.size = 0 ∧ c.usize = 0 ∧ c.ssize = 0))
-    (hvs : argVals ρ args = some vs) (hlen : vs.length = c.size) (hss : c.ssize ≤ 1)
+    (hvs : argVals ρ args = some vs) (hlen : vs.length = c.size)
     (hal : heapAlloc h c.cidx vs (ctorScalarArea c) = some (v, h'))
     {P : IngestCtx → Prop} (hPc : HeapPClosed P) (ih : HeapIH P progN jpsN [] (ρ.bind d.fvarId v) h' k Q)
     (n : Nat) (ctx : IngestCtx) (cd : LNIR0.Code) (ctx' : IngestCtx) (env : VarEnv)
@@ -208,8 +209,8 @@ theorem simH_ctorAlloc {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap
     cases h1 : (c.size == 0) <;> cases h2 : (c.usize == 0) <;> cases h3 : (c.ssize == 0) <;> simp_all
   obtain ⟨ov, sv, ctx1, wrap, k', hc, hk, rfl⟩ := lower_let_ctor_alloc_inv hv hb.1 hb.2 hz' hl
   have hw1 : CtxWF ctx1 := (ctorFields_bump hc).wf hw
-  refine ctorFields_sim hc hw hA hvs hlen hss (fun env1 hA1 _ hm hsc => ?_)
-  exact .alloc hm hsc hal (ih n _ _ _ _ hk (allocVar_wf hw1 _ _)
+  refine ctorFields_sim hc hw hA hvs hlen (fun env1 hA1 _ hm hsc => ?_)
+  exact .alloc hm hsc (by rw [layout_ctorPadding]; exact hal) (ih n _ _ _ _ hk (allocVar_wf hw1 _ _)
     (hPc.2.2.2 _ _ _ (by simp) (hPc.2.1 _ _ (ctorFields_bump hc) hP)) (varAgreeEx_nil.2 (hA1.bind hw1 _ _ _)))
 
 end LeanNative.Proofs.Ingest

@@ -29,9 +29,11 @@ abbrev JPTys := List (JoinPointId × List LNIRType)
 
 def tyOf (Γ : TyEnv) (x : VarId) : Option LNIRType := (Γ.find? (·.1 == x)).map (·.2)
 
-/-- The one-argument operations on objects, and boxing. -/
+/-- The one-argument operations on objects, and boxing. The offset of a scalar read is a multiple of its width: C does not
+define the other reads. -/
 def objOpOK : PrimOp → List VarId → Bool
-  | .projObj _, [_] | .projScalar _ _, [_] | .box _, [_] | .unbox _, [_] | .ctorTag, [_] | .isShared, [_] => true
+  | .projScalar off s, [_] => decide (off % s.byteSize = 0)
+  | .projObj _, [_] | .box _, [_] | .unbox _, [_] | .ctorTag, [_] | .isShared, [_] => true
   | _, _ => false
 
 /-- A call of `f` with argument types `tys` and result type `ty` matches its signature. -/

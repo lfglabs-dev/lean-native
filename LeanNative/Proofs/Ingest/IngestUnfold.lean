@@ -779,7 +779,7 @@ theorem lower_let_fvar_copy_inv {n : Nat} {ctx ctx' : IngestCtx} {ld : Lean.Comp
     exact ⟨dstTy, fId, fTy, k', hty, hl, by rw [hk, h.2], h.1.symm⟩
   · simp at h
 
-/-- `fvar` with arguments is a call of `lean_apply_<n>`: the closure comes first, and no argument is dropped. -/
+/-- `fvar` with arguments is a call of `lean_native_rt_apply_<n>`: the closure comes first, and no argument is dropped. -/
 theorem lower_let_fvar_app_inv {n : Nat} {ctx ctx' : IngestCtx} {ld : Lean.Compiler.LCNF.LetDecl .impure}
     {k} {c : LNIR0.Code} {fv : FVarId} {args : Array (Lean.Compiler.LCNF.Arg .impure)}
     (hv : ld.value = .fvar fv args) (ha : args.isEmpty = false)

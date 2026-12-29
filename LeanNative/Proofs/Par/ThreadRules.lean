@@ -330,9 +330,9 @@ theorem workerOk_ro {w d} (h : workerOk w d = true) : RO d.body := by
 def one (a : Addr) (o : HeapObj) : Heap := { cells := [(a, o)], nextAddr := a + 1 }
 
 /-- `r` is the result of worker `d` on argument object `o`, in the heap that holds only `o`,
-    beside the borrowed arrays. -/
+    beside the borrowed arrays. A word of `o` is eight byte slots. -/
 def Yields (A : Arrays) (d : Decl) (a : Addr) (o : HeapObj) (r : BitVec 64) : Prop :=
-  workerOk o.scalars.length d = true ∧ ∃ env, bindParamList d.params [.ptr a] [] = some env ∧
+  workerOk (o.scalars.length / 8) d = true ∧ ∃ env, bindParamList d.params [.ptr a] [] = some env ∧
     OmniEval (readEnv A) env [] (one a o) d.body (fun v _ => v = .word .i64 r)
 
 /-- Record of a running thread; only the model has it. Its count is 0, so `lookup?` never finds it
@@ -340,7 +340,7 @@ def Yields (A : Arrays) (d : Decl) (a : Addr) (o : HeapObj) (r : BitVec 64) : Pr
 def rec (c a : Addr) (sc : List (ScalarTy × BitVec 64)) (r : BitVec 64) : HeapObj :=
   { rc := 0, tag := 0, objs := [.ptr c, .ptr a], scalars := (.i64, r) :: sc }
 
-def cellObj (t r : BitVec 64) : HeapObj := { rc := 1, tag := 0, objs := [], scalars := [(.i64, t), (.i64, r)] }
+def cellObj (t r : BitVec 64) : HeapObj := { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, t), (.i64, r)] }
 def argsObj (sc : List (ScalarTy × BitVec 64)) : HeapObj := { rc := 1, tag := 0, objs := [], scalars := sc }
 
 def ptrOf : Val → Option Addr

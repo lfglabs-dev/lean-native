@@ -70,7 +70,7 @@ theorem zero_reuses : (runDecl zeroDecl).body =
       .call 3 (.scalar .i64) "is_zero" [1] <| .rcDec 1 1 (.ret 3)) := by rfl
 
 /-- One cell, at the address 0. -/
-def zeroHeap : Heap := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 5)] })], nextAddr := 1 }
+def zeroHeap : Heap := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 5)] })], nextAddr := 1 }
 
 theorem zero_adm : startsFrom 1 callAdm "f" zeroDecl.params [] [(0, .ptr 0)] zeroHeap := by
   have hl {a o} (h : zeroHeap.lookup? a = some o) : a = 0 ∧ o.objs = [] := by
@@ -109,7 +109,7 @@ theorem zero_ref : OmniEval (progOf isZeroExt zeroModule) [(0, .ptr 0)] [] zeroH
     rfl) ?_)
   refine .alloc rfl rfl rfl (.callExtern rfl rfl
     (Qmid := fun v h => v = .word .i64 0 ∧
-      h = { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 5)] })], nextAddr := 2 })
+      h = { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 5)] })], nextAddr := 2 })
     ⟨rfl, 1, rfl, rfl, rfl⟩ ?_)
   rintro _ h ⟨rfl, rfl⟩
   exact .rcDec rfl (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell]; rfl) (.ret rfl rfl rfl)
@@ -147,7 +147,7 @@ theorem perceus_own_needs_more :
 /-- The second law excludes `is_zero`. -/
 theorem isZero_not_dead {A : String → Bool} (hA : A "is_zero" = true) : ¬ ExtDeadOnFrom A isZeroExt 1 := by
   intro h
-  let o : HeapObj := { rc := 1, tag := 0, objs := [], scalars := [(.i64, 5)] }
+  let o : HeapObj := { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 5)] }
   let ρ : AMap := fun x => if x < 2 then some 0 else none
   have live {c n x o'} (hx : Heap.lookup? { cells := [(c, o)], nextAddr := n } x = some o') : x = c ∧ o' = o := by
     simpa using ValNorm.lookup_mem hx

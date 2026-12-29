@@ -40,11 +40,11 @@ def InvOK (prog : ProgEnv) (I : Fr → VarEnv → JPEnv → Heap → Code → Pr
   (∀ F env jps h d t op as k vs v, I F env jps h (.letOp d t op as k) → as.mapM env.lookup? = some vs →
     evalPrimOp op vs h = some v → I F (env.bind d v) jps h k) ∧
   (∀ F env jps h h' d tag os ss k ovs sps v, I F env jps h (.alloc d tag os ss k) →
-    os.mapM env.lookup? = some ovs → scalarVals env ss = some sps → heapAlloc h tag ovs sps = some (v, h') →
+    os.mapM env.lookup? = some ovs → scalarVals env ss = some sps → heapAlloc h tag ovs (layoutScalars sps) = some (v, h') →
     I F (env.bind d v) jps h' k) ∧
   (∀ F env jps h h' d sl slv tag os ss k ovs sps v, I F env jps h (.reuse d sl tag os ss k) →
     env.lookup? sl = some slv → os.mapM env.lookup? = some ovs → scalarVals env ss = some sps →
-    heapReuse h slv tag ovs sps = some (v, h') → I F (env.bind d v) jps h' k) ∧
+    heapReuse h slv tag ovs (layoutScalars sps) = some (v, h') → I F (env.bind d v) jps h' k) ∧
   (∀ F env jps h h' s m k v, I F env jps h (.rcInc s m k) → env.lookup? s = some v →
     heapRcInc h v m = some h' → I F env jps h' k) ∧
   (∀ F env jps h h' s m k v, I F env jps h (.rcDec s m k) → env.lookup? s = some v →

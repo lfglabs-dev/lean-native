@@ -621,6 +621,7 @@ theorem branch_sink {v : Val} {e' : VarEnv} {b : Code} {df : Option Code} : ∀ 
           split at hm <;> try contradiction
           rename_i len
           rw [ite_eq_left len]
+          split at hm <;> try contradiction
           cases hm
           refine ⟨⟨n, rfl⟩, fun x hx => by simp [hx], fun x hx => ?_⟩
           simp only [List.mem_append, not_or] at hx

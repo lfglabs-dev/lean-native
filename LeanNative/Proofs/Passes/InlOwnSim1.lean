@@ -108,7 +108,7 @@ theorem sim_letOp (hev : CopyOnly ev) (hR : Closed ev progO R) (hI : InvOK progR
 theorem sim_alloc (hR : Closed ev progO R) (hI : InvOK progR I Po ev) {envR : VarEnv} {jpsR : JPEnv} {h h' : Heap} {d : VarId}
     {tag : Nat} {os : List VarId} {ss : List (VarId × ScalarTy)} {k : Code} {Q : Val → Heap → Prop}
     {ovs : List Val} {sps : List (ScalarTy × BitVec 64)} {v : Val} (hm : os.mapM envR.lookup? = some ovs)
-    (hs : scalarVals envR ss = some sps) (ha : heapAlloc h tag ovs sps = some (v, h'))
+    (hs : scalarVals envR ss = some sps) (ha : heapAlloc h tag ovs (layoutScalars sps) = some (v, h'))
     (ih : IMotive progR R I Po (envR.bind d v) jpsR h' k Q) :
     IMotive progR R I Po envR jpsR h (.alloc d tag os ss k) Q := by
   intro F n decls nv nj vo jo JB L M envO jpsO envS jpsS Qo c' hInv hC hE hD hmv hmj hJB hL1 hL2 hF5 hJs
@@ -132,7 +132,7 @@ theorem sim_reuse (hR : Closed ev progO R) (hI : InvOK progR I Po ev) {envR : Va
     {slv : Val} {tag : Nat} {os : List VarId} {ss : List (VarId × ScalarTy)} {k : Code}
     {Q : Val → Heap → Prop} {ovs : List Val} {sps : List (ScalarTy × BitVec 64)} {v : Val}
     (hl : envR.lookup? sl = some slv) (hm : os.mapM envR.lookup? = some ovs)
-    (hs : scalarVals envR ss = some sps) (ha : heapReuse h slv tag ovs sps = some (v, h'))
+    (hs : scalarVals envR ss = some sps) (ha : heapReuse h slv tag ovs (layoutScalars sps) = some (v, h'))
     (ih : IMotive progR R I Po (envR.bind d v) jpsR h' k Q) :
     IMotive progR R I Po envR jpsR h (.reuse d sl tag os ss k) Q := by
   intro F n decls nv nj vo jo JB L M envO jpsO envS jpsS Qo c' hInv hC hE hD hmv hmj hJB hL1 hL2 hF5 hJs

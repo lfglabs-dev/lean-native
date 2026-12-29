@@ -79,19 +79,26 @@ theorem loopWorker_ok (name : String) {k : K} (hw : k.wf = true) (hl : k.low tru
   exact ⟨⟨⟨rfl, rfl⟩, by omega, List.nodup_range'⟩, by simp⟩
 
 theorem lookup_words : ∀ (l : List UInt64) (i : Nat) (x : UInt64), l[i]? = some x →
-    lookupScalarAtByte? (8 * i) .i64 (l.map fun x => (ScalarTy.i64, x.toBitVec)) = some x.toBitVec
+    lookupScalarAtByte? (8 * i) .i64 (layoutScalars (l.map fun x => (ScalarTy.i64, x.toBitVec))) = some x.toBitVec
   | [], _, _, h => by simp at h
-  | y :: l, 0, x, h => by simp at h; subst h; simp [lookupScalarAtByte?, LeanNative.Replace.clamp_i64]
+  | y :: l, 0, x, h => by
+    simp at h; subst h
+    exact (ScalarLayout.lookup_slotBytes .i64 y.toBitVec _).trans (by rw [LeanNative.Replace.clamp_i64])
   | y :: l, i + 1, x, h => by
-    have ih := lookup_words l i x (by simpa using h)
-    rw [List.map_cons, show 8 * (i + 1) = (8 * i + 7) + 1 by omega]
-    simp only [lookupScalarAtByte?, ScalarTy.byteSize]
-    refine Eq.trans (ite_eq_right (show ¬ 8 * i + 7 + 1 < 8 by omega)) ?_
-    rw [show 8 * i + 7 + 1 - 8 = 8 * i by omega]; exact ih
+    rw [List.map_cons, show 8 * (i + 1) = 8 + 8 * i by omega]
+    exact (ScalarLayout.lookup_drop _ 8 (8 * i) .i64 _ (ScalarLayout.drop_slotBytes (.i64, y.toBitVec) _)).trans
+      (lookup_words l i x (by simpa using h))
+
+theorem length_words : ∀ l : List UInt64,
+    (layoutScalars (l.map fun x => (ScalarTy.i64, x.toBitVec))).length = 8 * l.length
+  | [] => rfl
+  | y :: l => by
+    have h : (slotBytes (ScalarTy.i64, y.toBitVec)).length = 8 := rfl
+    simp only [List.map_cons, ScalarLayout.layout_cons, List.length_append, h, length_words l, List.length_cons]; omega
 
 /-- The loads give the words of the argument object. -/
 theorem loadWords_run {P : ProgEnv} {ws : List UInt64} {a : Nat} {b : Addr} {h : Heap} {o : HeapObj} {jps r Q} (hh : h.lookup? b = some o)
-    (ho : o.scalars = ws.map fun x => (ScalarTy.i64, x.toBitVec)) (h0 : o.objs = []) (ha : ws.length ≤ a) :
+    (ho : o.scalars = layoutScalars (ws.map fun x => (ScalarTy.i64, x.toBitVec))) (h0 : o.objs = []) (ha : ws.length ≤ a) :
     ∀ (c i : Nat) {env : VarEnv}, i + c = ws.length → env.lookup? a = some (.ptr b) →
       (∀ (p : Nat) x, p < i → ws[p]? = some x → env.lookup? p = some (word x)) →
       (∀ env' : VarEnv, (∀ (p : Nat) x, ws[p]? = some x → env'.lookup? p = some (word x)) → OmniEval P env' jps h r Q) →
@@ -110,11 +117,11 @@ theorem loadWords_run {P : ProgEnv} {ws : List UInt64} {a : Nat} {b : Addr} {h :
 
 theorem loopWorker_yields (name : String) {k : K} (hw : k.wf = true) (hl : k.low true = true)
     (hr : k.Runs vs) (h : Args A k.params vs ws) (a : Addr) :
-    Yields A (loopWorker name k) a (argsObj (ws.map fun x => (.i64, x.toBitVec))) (k.run vs).toBitVec := by
-  refine ⟨by simpa [argsObj, h.len] using loopWorker_ok name hw hl, [(_, .ptr a)], rfl, ?_⟩
+    Yields A (loopWorker name k) a (argsObj (layoutScalars (ws.map fun x => (.i64, x.toBitVec)))) (k.run vs).toBitVec := by
+  refine ⟨by simpa [argsObj, length_words, h.len] using loopWorker_ok name hw hl, [(_, .ptr a)], rfl, ?_⟩
   simp only [loopWorker]
   rw [← h.len]
-  refine loadWords_run (b := a) (o := argsObj (ws.map fun x => (.i64, x.toBitVec))) (by simp [one, Heap.lookup?, argsObj]) rfl rfl
+  refine loadWords_run (b := a) (o := argsObj (layoutScalars (ws.map fun x => (.i64, x.toBitVec)))) (by simp [one, Heap.lookup?, argsObj]) rfl rfl
     (Nat.le_add_right _ _) _ 0 (Nat.zero_add _) (by simp [VarEnv.lookup?]) (fun p x hp => by omega) fun env hv => ?_
   exact (LeanNative.Replace.body_ok hw (h.reads (readEnv_ok A)) hr (h.holds (Nat.le_refl _) hv)).mono fun v t hv => hv.1
 

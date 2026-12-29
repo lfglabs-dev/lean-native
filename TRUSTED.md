@@ -337,9 +337,10 @@ the runtime.
   the semantics of `LNIR0`. They assume that a function outside the module, the runtime among them, returns a
   word of its scalar type in `externSigs` or `runtimeSig?` when it is called with words of the scalar types
   there, and that code outside the module that enters one of its functions passes words of the scalar types
-  of the parameters. They assume and show nothing about the type of an object. In the semantics a read of a
-  scalar at another type than the stored one has no result, so they say nothing about a run with such a read;
-  the compiled code reads a `usize` and an `i64` alike and would pass the 64 stored bits on.
+  of the parameters. They assume and show nothing about the type of an object. In the semantics a stored
+  `usize` or `i1` can be read only at its own type, and an `i1` only where an `i1` is stored. Such a read at another
+  type has no result, so they say nothing about a run with it; the compiled code reads a `usize` and an `i64`
+  alike and would pass the 64 stored bits on. Other reads, also of a `usize`, give the stored bytes if enough follow.
   Taken on trust in this file:
   - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
     attributes it reads name every C symbol that a module claims.

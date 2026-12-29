@@ -1,3 +1,4 @@
+import LeanNative.Semantics.ScalarLayout
 import LeanNative.Proofs.Lowering.ObjAlloc
 import LeanNative.Proofs.Lowering.LowerValue
 
@@ -43,6 +44,35 @@ theorem decodeLE_encodeLE : ∀ k x, decodeLE (encodeLE k x) = some (x % 256 ^ k
       BitVec.toNat_ofNat]
     rw [show (256 : Nat) ^ (k + 1) = 256 * 256 ^ k from by rw [Nat.pow_succ, Nat.mul_comm], Nat.mod_mul]
 
+/-- `encodeLE k` only sees `x mod 256^k`. -/
+theorem encodeLE_mod : ∀ k x, encodeLE k (x % 256 ^ k) = encodeLE k x
+  | 0, _ => rfl
+  | k + 1, x => by
+    have e : (256 : Nat) ^ (k + 1) = 256 * 256 ^ k := by rw [Nat.pow_succ, Nat.mul_comm]
+    simp only [encodeLE, e]
+    congr 1
+    · congr 1
+      apply BitVec.eq_of_toNat_eq
+      simp only [BitVec.toNat_ofNat]
+      exact Nat.mod_mul_right_mod x 256 (256 ^ k)
+    · rw [Nat.mod_mul_right_div_self, encodeLE_mod k]
+
+theorem encodeLE_congr {k x y : Nat} (h : x % 256 ^ k = y % 256 ^ k) : encodeLE k x = encodeLE k y := by
+  rw [← encodeLE_mod, h, encodeLE_mod]
+
+theorem toNat_clamp (s : ScalarTy) (b : BitVec 64) : (s.clamp b).toNat = b.toNat % 2 ^ s.bits := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_mod_two_pow]
+  exact ScalarLayout.getLsbD_clamp s b i
+
+/-- The bytes of a field do not see the bits above its width. -/
+theorem encodeLE_clamp {s : ScalarTy} (hs : s ≠ .i1) (b : BitVec 64) :
+    encodeLE s.byteSize (s.clamp b).toNat = encodeLE s.byteSize b.toNat := by
+  rw [toNat_clamp, ← encodeLE_mod s.byteSize b.toNat]
+  congr 2
+  cases s <;> first | rfl | exact absurd rfl hs
+
 /-- Total byte size of a scalar payload. -/
 def scBytes : List (ScalarTy × BitVec 64) → Nat
   | [] => 0
@@ -65,6 +95,43 @@ def HeapMemS (φ : AddrMap) (h : Heap) (σ : ByteMem) : Prop :=
   (∀ a b oa ob, h.lookup? a = some oa → h.lookup? b = some ob → a ≠ b →
       rangesDisjoint (φ a) (objSizeS oa) (φ b) (objSizeS ob) = true)
 
+/-- Bytes assembled from the first slots are the bytes in memory. -/
+theorem scalarsAt_readLE {σ : ByteMem} : ∀ {n base : Nat} {scs : List (ScalarTy × BitVec 64)} {v : BitVec 64},
+    n ≤ 8 → ScalarsAt σ base scs → readLE? n scs = some v → σ.readBytesAt base n = encodeLE n v.toNat := by
+  suffices H : ∀ {n base : Nat} {scs : List (ScalarTy × BitVec 64)} {v : BitVec 64},
+      n ≤ 8 → ScalarsAt σ base scs → readLE? n scs = some v →
+      σ.readBytesAt base n = encodeLE n v.toNat ∧ v.toNat < 256 ^ n from fun {_ _ _ _} hn h hv => (H hn h hv).1
+  intro n
+  induction n with
+  | zero => intro base scs v _ _ hv; cases hv; exact ⟨rfl, by decide⟩
+  | succ n ih =>
+    intro base scs v hn h hv
+    match scs with
+    | [] => simp [readLE?] at hv
+    | (s, b) :: rest =>
+      cases s <;> simp only [readLE?, reduceCtorEq, Option.map_eq_some_iff] at hv
+      obtain ⟨hi, hhi, rfl⟩ := hv
+      obtain ⟨hr, hrest⟩ := h
+      obtain ⟨h1, h2⟩ := ih (by omega) hrest hhi
+      have hb : (ScalarTy.i8.clamp b).toNat < 256 := by
+        rw [toNat_clamp]; exact Nat.mod_lt _ (by decide)
+      have hp : 256 ^ n * 256 ≤ 2 ^ 64 := by
+        rw [← Nat.pow_succ]; exact Nat.le_trans (Nat.pow_le_pow_right (by decide) hn) (by decide)
+      have hv : (ScalarTy.i8.clamp b ||| hi <<< 8).toNat = 256 * hi.toNat + (ScalarTy.i8.clamp b).toNat := by
+        rw [BitVec.toNat_or, BitVec.toNat_shiftLeft, Nat.shiftLeft_eq, Nat.mod_eq_of_lt (by omega), Nat.or_comm,
+          Nat.mul_comm, show (256 : Nat) = 2 ^ 8 from rfl, Nat.two_pow_add_eq_or_of_lt hb]
+      refine ⟨?_, by rw [hv, Nat.pow_succ]; omega⟩
+      have e : ∀ x y : Nat, y < 256 → (256 * x + y) / 256 = x := by omega
+      have m : ∀ x y : Nat, y < 256 → (256 * x + y) % 256 = y % 256 := by omega
+      have hr' : [σ.readByte base] = [.init (BitVec.ofNat 8 (ScalarTy.i8.clamp b).toNat)] := hr
+      rw [hv]
+      simp only [ByteMem.readBytesAt, encodeLE, e _ _ hb]
+      rw [List.singleton_inj.1 hr', ← h1]
+      congr 2
+      apply BitVec.eq_of_toNat_eq
+      rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+      exact (m _ _ hb).symm
+
 theorem scalarsAt_lookup {σ : ByteMem} : ∀ (scs : List (ScalarTy × BitVec 64)) (base off : Nat) (s : ScalarTy)
     (r : BitVec 64), ScalarsAt σ base scs → lookupScalarAtByte? off s scs = some r →
     ∃ bv, r = s.clamp bv ∧ σ.readBytesAt (base + off) s.byteSize = encodeLE s.byteSize (s.clamp bv).toNat
@@ -73,13 +140,18 @@ theorem scalarsAt_lookup {σ : ByteMem} : ∀ (scs : List (ScalarTy × BitVec 64
     cases off with
     | zero =>
       simp only [lookupScalarAtByte?] at hl
-      by_cases hs : s' = s
-      · subst hs
-        simp at hl
-        exact ⟨bv, hl.2.symm, by simpa using hr⟩
-      · simp at hl
-        have hb := hl.1
-        exact absurd hb (by revert hs; cases s' <;> cases s <;> decide)
+      split at hl
+      · rename_i hs
+        obtain rfl : s' = s := by revert hs; cases s' <;> cases s <;> decide
+        cases hl
+        exact ⟨bv, rfl, hr⟩
+      · split at hl
+        · cases hl
+        · rename_i hb
+          obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.1 hl
+          refine ⟨w, rfl, ?_⟩
+          rw [encodeLE_clamp (by rintro rfl; exact hb rfl)]
+          exact scalarsAt_readLE (scs := (s', bv) :: rest) (by cases s <;> decide) ⟨hr, hrest⟩ hw
     | succ off =>
       simp only [lookupScalarAtByte?] at hl
       by_cases hw : off + 1 < s'.byteSize
@@ -89,6 +161,55 @@ theorem scalarsAt_lookup {σ : ByteMem} : ∀ (scs : List (ScalarTy × BitVec 64
         refine ⟨bv', h1, ?_⟩
         rw [show base + (off + 1) = base + s'.byteSize + (off + 1 - s'.byteSize) by omega]
         exact h2
+
+theorem scBytes_append (l r : List (ScalarTy × BitVec 64)) : scBytes (l ++ r) = scBytes l + scBytes r := by
+  induction l with
+  | nil => simp [scBytes]
+  | cons p l ih => obtain ⟨s, _⟩ := p; simp [scBytes, ih, Nat.add_assoc]
+
+theorem scBytes_slotBytes (p : ScalarTy × BitVec 64) : scBytes (slotBytes p) = p.1.byteSize := by
+  obtain ⟨s, _⟩ := p
+  cases s <;> simp [slotBytes, byteSlots, scBytes, ScalarTy.byteSize]
+
+/-- The byte layout occupies the bytes of the fields. -/
+theorem scBytes_layout (l : List (ScalarTy × BitVec 64)) : scBytes (layoutScalars l) = scBytes l := by
+  induction l with
+  | nil => rfl
+  | cons p l ih => obtain ⟨s, _⟩ := p; simp [scBytes_append, scBytes_slotBytes, ih, scBytes]
+
+theorem scalarsAt_append {σ : ByteMem} : ∀ {l r : List (ScalarTy × BitVec 64)} {base : Nat},
+    ScalarsAt σ base (l ++ r) ↔ ScalarsAt σ base l ∧ ScalarsAt σ (base + scBytes l) r
+  | [], _, _ => by simp [ScalarsAt, scBytes]
+  | (s, b) :: l, r, base => by
+    simp only [List.cons_append, ScalarsAt, scalarsAt_append, scBytes, and_assoc, Nat.add_assoc]
+
+theorem scalarsAt_byteSlots {σ : ByteMem} : ∀ (n base : Nat) (b : BitVec 64),
+    ScalarsAt σ base (byteSlots n b) ↔ σ.readBytesAt base n = encodeLE n b.toNat
+  | 0, _, _ => by simp [byteSlots, ScalarsAt, ByteMem.readBytesAt, encodeLE]
+  | n + 1, base, b => by
+    have h1 : BitVec.ofNat 8 (ScalarTy.i8.clamp (ScalarTy.i8.clamp b)).toNat = BitVec.ofNat 8 b.toNat := by
+      apply BitVec.eq_of_toNat_eq
+      rw [toNat_clamp, toNat_clamp, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+      simp [ScalarTy.bits]
+    have h2 : (b >>> 8).toNat = b.toNat / 256 := by
+      rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+    simp only [byteSlots, ScalarsAt, scalarsAt_byteSlots n, ScalarTy.byteSize, ByteMem.readBytesAt, encodeLE, h1, h2,
+      List.cons.injEq, and_true]
+
+/-- **A field and its byte slots are the same memory.** -/
+theorem scalarsAt_layout {σ : ByteMem} : ∀ (l : List (ScalarTy × BitVec 64)) (base : Nat),
+    ScalarsAt σ base (layoutScalars l) ↔ ScalarsAt σ base l
+  | [], _ => Iff.rfl
+  | (s, b) :: l, base => by
+    have key : ScalarsAt σ base (slotBytes (s, b)) ↔
+        σ.readBytesAt base s.byteSize = encodeLE s.byteSize (s.clamp b).toNat := by
+      cases s
+      case i16 => rw [encodeLE_clamp (by decide)]; exact scalarsAt_byteSlots 2 base b
+      case i32 => rw [encodeLE_clamp (by decide)]; exact scalarsAt_byteSlots 4 base b
+      case i64 => rw [encodeLE_clamp (by decide)]; exact scalarsAt_byteSlots 8 base b
+      all_goals exact and_iff_left trivial
+    rw [ScalarLayout.layout_cons, scalarsAt_append, scBytes_slotBytes, scalarsAt_layout l, key]
+    rfl
 
 theorem scalarsAt_transfer {σ σ' : ByteMem} : ∀ (scs : List (ScalarTy × BitVec 64)) (base : Nat),
     ScalarsAt σ base scs →

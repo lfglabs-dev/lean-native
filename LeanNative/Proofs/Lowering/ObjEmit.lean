@@ -333,7 +333,7 @@ theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS 
       (16 + 8 * objs.length + scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs) + n))
     (hsz : scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs) < 1024)
     (halg : scAligned (objs.length * 8) (scs.map (·.2)) = true)
-    (hal : heapAlloc h tag objVals (List.zipWith (fun x bv => (x.2, bv)) scs bvs) = some (v, h')) :
+    (hal : heapAlloc h tag objVals (layoutScalars (List.zipWith (fun x bv => (x.2, bv)) scs bvs)) = some (v, h')) :
     ∃ es' lv φ', execInstrsBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) es ins = .inr es' ∧
       es'.regs = (d, lv) :: es.regs ∧ es'.globals = es.globals ∧
       HeapMemS φ' h' es'.mem ∧ R es'.mem (blocksOf φ' h') n ∧ PtrsBelow h' ∧ ValRel φ' v lv ∧ (∀ b, b < h.nextAddr → φ' b = φ b) := by

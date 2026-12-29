@@ -209,7 +209,7 @@ theorem fits : ExtFits 2 (rtTable table) meaning where
         trivial, by rintro _ ⟨⟩; rw [hn]; exact Nat.lt_succ_self _⟩
       rw [e, e0]
       refine (append_intro (H.read ha) (H.read hb) ta tb (fun e => hs (H.at ha _ (mem_of_lookup hb) e.symm).symm) hd').trans ?_
-      simp [heapAlloc, no, nh, Heap.writeCell]
+      simp [heapAlloc, no, nh, Heap.writeCell, ScalarLayout.layout_append]
 
 /-- Only the meaning of the functions in the table matters. -/
 theorem laws_congr {o Stops Safe Pre Rel sig} {e e' : ExtOracle} (h : RtLawsOn o Stops Safe Pre Rel sig e)
@@ -576,6 +576,14 @@ theorem accepts_append : emitsOK (oneFn (.call 2 .obj "lean_native_rt_string_app
 
 /-- An argument has the wrong type. -/
 theorem rejects_argument : emitsOK (oneFn (.call 2 .obj "lean_native_rt_string_append" [0, 1] (.ret 2))) = false := by
+  decide +kernel
+
+/-- A read of a `u32` field at offset 12, a multiple of its width. -/
+theorem accepts_aligned : emitsOK (oneFn (.letOp 2 (.scalar .i32) (.projScalar 12 .i32) [0] (.ret 0))) = true := by
+  decide +kernel
+
+/-- The same read at offset 14. LNIR0 defines it if the bytes are there, but C does not. -/
+theorem rejects_unaligned : emitsOK (oneFn (.letOp 2 (.scalar .i32) (.projScalar 14 .i32) [0] (.ret 0))) = false := by
   decide +kernel
 
 /-- The result has the wrong type. -/

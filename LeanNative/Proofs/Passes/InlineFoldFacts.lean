@@ -30,10 +30,10 @@ open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
 /-- One recorded fact holds. -/
 def FactOK (env : VarEnv) (h : Heap) (x : VarId) : KnownBinding → Prop
   | .lit l => env.lookup? x = some (evalLit l)
-  | .ctor tag objs scs => ∃ a o, env.lookup? x = some (.ptr a) ∧ a < h.nextAddr ∧
+  | .ctor tag objs scs => ∃ a o l, env.lookup? x = some (.ptr a) ∧ a < h.nextAddr ∧
       h.lookup? a = some o ∧ o.tag = tag ∧ objs.mapM env.lookup? = some o.objs ∧
-      scs.map Prod.snd = o.scalars.map Prod.fst ∧
-      (scs.map Prod.fst).mapM env.lookup? = some (o.scalars.map fun p => Val.word p.1 (p.1.clamp p.2)) ∧
+      o.scalars = layoutScalars l ∧ scs.map Prod.snd = l.map Prod.fst ∧
+      (scs.map Prod.fst).mapM env.lookup? = some (l.map fun p => Val.word p.1 (p.1.clamp p.2)) ∧
       ∀ v ∈ o.objs, valWellFormed h v = true
 
 /-- Every recorded fact holds. -/
@@ -58,8 +58,8 @@ theorem factOK_congr {env env' : VarEnv} {h : Heap} {x : VarId} :
     simp only [FactOK, factVars] at *; rw [hy x (List.mem_singleton_self _)]; exact hf
   | .ctor _ objs scs, hy, hf => by
     simp only [FactOK, factVars] at *
-    obtain ⟨a, o, h1, h2, h3, h4, h5, h6, h7, h8⟩ := hf
-    refine ⟨a, o, ?_, h2, h3, h4, ?_, h6, ?_, h8⟩
+    obtain ⟨a, o, l, h1, h2, h3, h4, h5, hl, h6, h7, h8⟩ := hf
+    refine ⟨a, o, l, ?_, h2, h3, h4, ?_, hl, h6, ?_, h8⟩
     · rw [hy x (by simp)]; exact h1
     · rw [mapM_congr (fun z hz => hy z (by simp [hz]))]; exact h5
     · rw [mapM_congr (fun z hz => hy z (by simp_all))]; exact h7
@@ -153,9 +153,9 @@ theorem kvalid_heapPres {kenv : KnownEnv} {env : VarEnv} {h h' : Heap} (hK : KVa
   cases kb with
   | lit l => exact hf
   | ctor t objs scs =>
-    obtain ⟨a, o, h1, h2, h3, h4, h5, h6, h7, h8⟩ := hf
+    obtain ⟨a, o, l, h1, h2, h3, h4, h5, hl, h6, h7, h8⟩ := hf
     obtain ⟨o', h3', e1, e2, e3⟩ := hP.2.2 a o h2 h3
-    exact ⟨a, o', h1, Nat.lt_of_lt_of_le h2 hP.1, h3', e1 ▸ h4, e2 ▸ h5, e3 ▸ h6, e3 ▸ h7,
+    exact ⟨a, o', l, h1, Nat.lt_of_lt_of_le h2 hP.1, h3', e1 ▸ h4, e2 ▸ h5, e3.trans hl, h6, h7,
       fun v hv => wf_grow hP.2.1 (h8 v (e2 ▸ hv))⟩
 
 theorem lookup_writeCell_ne {h : Heap} {a b : Addr} {o : HeapObj} (hne : b ≠ a) :

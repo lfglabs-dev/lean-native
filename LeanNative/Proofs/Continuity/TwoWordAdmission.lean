@@ -136,7 +136,11 @@ def boxedTwoI64Body (callee : String) : Code :=
 
 /-- One live `rc = 1` boxed `UInt64` heap cell. -/
 def boxedU64Cell (w : BitVec 64) : HeapObj :=
-  { rc := 1, tag := 0, objs := [], scalars := [(.i64, w)] }
+  { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, w)] }
+
+theorem lookup_boxed (w : BitVec 64) : lookupScalarAtByte? 0 .i64 (slotBytes (.i64, w)) = some w := by
+  have h := ScalarLayout.lookup_slotBytes .i64 w []
+  rwa [List.append_nil, i64_clamp] at h
 
 /-- Heap containing two distinct `rc = 1` boxed `UInt64` objects at addresses `0` and `1`. -/
 def twoBoxedHeap (w0 w1 : BitVec 64) : Heap :=
@@ -249,13 +253,13 @@ theorem boxedTwoI64Body_omni_distinct {prog : ProgEnv} {callee : String} {d : De
     OmniEval prog twoBoxedDistinctEnv [] (twoBoxedHeap w0 w1) (boxedTwoI64Body callee)
       (fun v h => v = .ptr 2 ∧
         h = { cells := [(2, boxedU64Cell res)], nextAddr := 3 } ∧
-        denote h v = some (.node 0 [] [(.i64, res)])) := by
+        denote h v = some (.node 0 [] (layoutScalars [(.i64, res)]))) := by
   have hBindCallee : bindParamList d.params [.word .i64 w0, .word .i64 w1] [] =
       some (twoWordEnv 0 1 w0 w1) := by
     rcases hParams with hp | ⟨_, _, _, _, hp⟩ <;> rw [hp] <;> rfl
   refine OmniEval.letOp (argVals := [.ptr 0]) (v := .word .i64 w0)
     (by simp [twoBoxedDistinctEnv, lookup_bind])
-    (by simp [evalPrimOp, twoBoxedHeap, Heap.lookup?, boxedU64Cell, lookupScalarAtByte?, i64_clamp]) ?_
+    (by simp [evalPrimOp, twoBoxedHeap, Heap.lookup?, boxedU64Cell, lookup_boxed]) ?_
   refine OmniEval.rcDec (v := .ptr 0)
     (h' := { cells := [(1, boxedU64Cell w1)], nextAddr := 2 })
     (by simp [twoBoxedDistinctEnv, lookup_bind])
@@ -263,7 +267,7 @@ theorem boxedTwoI64Body_omni_distinct {prog : ProgEnv} {callee : String} {d : De
           heapRcDecAux, heapRcDecList, Heap.eraseCell]) ?_
   refine OmniEval.letOp (argVals := [.ptr 1]) (v := .word .i64 w1)
     (by simp [twoBoxedDistinctEnv, lookup_bind])
-    (by simp [evalPrimOp, Heap.lookup?, boxedU64Cell, lookupScalarAtByte?, i64_clamp]) ?_
+    (by simp [evalPrimOp, Heap.lookup?, boxedU64Cell, lookup_boxed]) ?_
   refine OmniEval.rcDec (v := .ptr 1)
     (h' := { cells := [], nextAddr := 2 })
     (by simp [twoBoxedDistinctEnv, lookup_bind])
@@ -309,7 +313,7 @@ theorem twoBoxedAliasedRc1_rejected (fn callee : String) (w : BitVec 64)
       subst ha0
       have hp0' : evalPrimOp (.projScalar 0 .i64) [Val.ptr 0] (oneBoxedHeap w) =
           some (Val.word .i64 w) := by
-        simp [evalPrimOp, oneBoxedHeap, Heap.lookup?, boxedU64Cell, lookupScalarAtByte?, i64_clamp]
+        simp [evalPrimOp, oneBoxedHeap, Heap.lookup?, boxedU64Cell, lookup_boxed]
       rw [hp0'] at hp0
       injection hp0 with hp0
       subst hp0

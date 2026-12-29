@@ -95,7 +95,7 @@ theorem alloc_after {progO : ProgEnv} {sig : Sig} {rt : Bool} {env : VarEnv} {jp
     {scPairs : List (ScalarTy × BitVec 64)} {v : Val} {k : Code} {Q : Val → Heap → Prop}
     {S S1 S2 : OSt} {R : List Val} {h₀ : Heap} {ρ₀ ρr ρ' : AMap} {hO' : Heap} {envO : VarEnv}
     {jpsO : JPEnv} {ov : List VarId} {w : Val}
-    (hm : objs.mapM env.lookup? = some objVals) (ha : heapAlloc h tag objVals scPairs = some (v, h'))
+    (hm : objs.mapM env.lookup? = some objVals) (ha : heapAlloc h tag objVals (layoutScalars scPairs) = some (v, h'))
     (ih : OMotive progO sig rt (env.bind dst v) jps h' k Q)
     (hF : FInv S R env h) (hT : takeAll S objs = some S1) (hf : fresh S1 dst (1, 0, 0) = some S2)
     (hS : okCode sig rt S2 k = true) (hlive : ∀ a, h.isLive a = true → a < h.nextAddr)
@@ -149,7 +149,7 @@ theorem osim_alloc {progO : ProgEnv} {sig : Sig} {rt : Bool} {env : VarEnv} {jps
         match ← env.lookup? x with
         | .word s' bv => if s == s' then some (s, s.clamp bv) else none
         | _ => none) = some scPairs)
-    (ha : heapAlloc h tag objVals scPairs = some (v, h'))
+    (ha : heapAlloc h tag objVals (layoutScalars scPairs) = some (v, h'))
     (ih : OMotive progO sig rt (env.bind dst v) jps h' k Q) :
     OMotive progO sig rt env jps h (.alloc dst tag objs scalars k) Q := by
   intro S R h₀ ρ₀ ρr ρ hO envO jpsO ov hF hP h0 hr hd H hE hIR hJR hJ hS

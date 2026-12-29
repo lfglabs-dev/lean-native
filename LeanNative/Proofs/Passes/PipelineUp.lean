@@ -184,7 +184,7 @@ def projEnv : VarEnv := [(0, .ptr 0), (1, .ptr 2)]
 
 /-- The result is a pair of the boxes of 5 and 6. -/
 def projPost : Val → Heap → Prop := fun v h =>
-  denote h v = some (.node 1 [.node 0 [] [(.i64, 5)], .node 0 [] [(.i64, 6)]] [])
+  denote h v = some (.node 1 [.node 0 [] (layoutScalars [(.i64, 5)]), .node 0 [] (layoutScalars [(.i64, 6)])] [])
 
 theorem projModule_ref : OmniEval (progOf model' projModule) projEnv [] projHeap projCode projPost := by
   refine .letOp rfl rfl (.rcInc rfl rfl ?_)

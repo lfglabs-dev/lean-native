@@ -288,7 +288,7 @@ def printHeap : Heap :=
 
 /-- The result is a pair of the object of `stdout` and the box of 5. -/
 def printPost : Val → Heap → Prop := fun v h =>
-  denote h v = some (.node 1 [.node 0 [] [(.i64, 1)], .node 0 [] [(.i64, 5)]] [])
+  denote h v = some (.node 1 [.node 0 [] [(.i64, 1)], .node 0 [] (layoutScalars [(.i64, 5)])] [])
 
 theorem printModule_ref :
     OmniEval (progOf printExt printModule) [(0, .ptr 2)] [] printHeap printCode printPost := by

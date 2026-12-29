@@ -98,12 +98,12 @@ def ctorWrites (p : BitVec 64) (lvs : List LLVMVal) (scs : List (ScalarTy × Bit
   (lvs.zipIdx.map fun x => ("lean_native_rt_ctor_set", [.ptr p, .bits .i32 (BitVec.ofNat 32 x.2), x.1])) ++
     scWrites p (lvs.length * 8) scs
 
-/-- What an allocation does in LNIR0, with or without a cell to reuse. -/
+/-- What an allocation of a cell with the scalar fields `scs` does in LNIR0, with or without a cell to reuse. -/
 def ctorSem (h : Heap) (slot? : Option Val) (tag : Nat) (objs : List Val) (scs : List (ScalarTy × BitVec 64)) :
     Option (Val × Heap) :=
   match slot? with
-  | none => heapAlloc h tag objs scs
-  | some s => heapReuse h s tag objs scs
+  | none => heapAlloc h tag objs (layoutScalars scs)
+  | some s => heapReuse h s tag objs (layoutScalars scs)
 
 /-- Name and arguments of the first call of an allocation. -/
 def ctorFirst (slot? : Option LLVMVal) (tag n sz : Nat) : GlobalSym × List LLVMVal :=
@@ -143,9 +143,12 @@ structure RtLawsOn (oracle : Oracle) (Stops : StopsAt) (Safe : SafeHeap) (Pre Re
     ∃ v h', vs = [v] ∧ heapRcDec h v 1 = some h' ∧ Safe h' ∧ Q .unit h'
   get : ObeysOn oracle Stops Pre Rel "lean_native_rt_ctor_get" [.ptr 0, .int .i32] .obj fun vs h Q =>
     ∃ o i v, vs = [o, .word .i32 i] ∧ CtorObj h o ∧ evalPrimOp (.projObj i.toNat) [o] h = some v ∧ Q v h
+  /-- `lean_ctor_get_uint16/32/64` read through a pointer of that type, so C defines them only at an offset that is a multiple
+  of the width. LNIR0 also defines the other reads, if the bytes are there; the law says nothing about them. -/
   getScalar : ∀ s sym w, ctorGetScalarShim? s = some (sym, w) →
     ObeysOn oracle Stops Pre Rel sym [.ptr 0, .int .i32] (.scalar s) fun vs h Q =>
-      ∃ o i v, vs = [o, .word .i32 i] ∧ CtorObj h o ∧ evalPrimOp (.projScalar i.toNat s) [o] h = some v ∧ Q v h
+      ∃ o i v, vs = [o, .word .i32 i] ∧ CtorObj h o ∧ i.toNat % s.byteSize = 0 ∧
+        evalPrimOp (.projScalar i.toNat s) [o] h = some v ∧ Q v h
   tag : ObeysOn oracle Stops Pre Rel "lean_native_rt_obj_tag" [.ptr 0] (.scalar .i32) fun vs h Q =>
     ∃ v, evalPrimOp .ctorTag vs h = some v ∧ Q v h
   /-- LNIR0 and C call an object exclusive only at count 1. For a cell with count 0 LNIR0 has no answer (`Heap.lookup?`), so

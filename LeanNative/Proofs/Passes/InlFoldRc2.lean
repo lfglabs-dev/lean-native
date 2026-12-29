@@ -126,9 +126,9 @@ theorem fold_closed {ev : OpEval} (hev : CopyOnly ev) {progR progO : ProgEnv} (h
       split
       · rename_i f hf
         have hv := hK _ (lookupKnown_mem hl)
-        obtain ⟨a, o, h1, -, h3, h4, h5, h6, h7, h8⟩ := hv
+        obtain ⟨a, o, l, h1, -, h3, h4, h5, hl, h6, h7, h8⟩ := hv
         rw [hScrut] at h1; cases h1
-        obtain ⟨K', hK', hrb, hT⟩ := resolveCtor_simR hev hC (J := J') hK h3 h4 h5 h6 h7 h8
+        obtain ⟨K', hK', hrb, hT⟩ := resolveCtor_simR hev hC (J := J') hK h3 h4 h5 hl h6 h7 h8
           hMatch hrc.1 hrc.2 hf
         exact hT _ (ih K' J' hrb hN' hJ hH hK' hR)
       · exact hKept

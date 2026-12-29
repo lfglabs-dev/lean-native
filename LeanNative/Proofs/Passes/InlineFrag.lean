@@ -318,12 +318,16 @@ theorem matchCases_inv {s : Val} {h : Heap} {env : VarEnv} (hC : HeapClosed h) (
           · split at hm
             · simp only [Option.some.injEq] at hm; exact hb hm hE
             · split at hm
-              · simp only [Option.some.injEq] at hm
-                refine hb hm (foldl_bind_wf _ (fun p hp => ?_) (foldl_bind_wf _ (fun p hp => ?_) hE))
-                · obtain ⟨-, hp2⟩ := List.of_mem_zip hp
-                  obtain ⟨⟨sc, bv⟩, -, e⟩ := List.mem_map.mp hp2
-                  rw [← e]; rfl
-                · exact hC _ o hl _ (List.of_mem_zip hp).2
+              · split at hm
+                · rename_i hf
+                  obtain ⟨m, -, rfl⟩ := ScalarLayout.scalarFields_words hf
+                  simp only [Option.some.injEq] at hm
+                  refine hb hm (foldl_bind_wf _ (fun p hp => ?_) (foldl_bind_wf _ (fun p hp => ?_) hE))
+                  · obtain ⟨-, hp2⟩ := List.of_mem_zip hp
+                    obtain ⟨⟨sc, bv⟩, -, e⟩ := List.mem_map.mp hp2
+                    rw [← e]; rfl
+                  · exact hC _ o hl _ (List.of_mem_zip hp).2
+                · simp at hm
               · simp at hm
           · exact ih hm
       · simp at hm

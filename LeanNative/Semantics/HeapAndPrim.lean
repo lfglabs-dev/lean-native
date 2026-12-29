@@ -75,6 +75,35 @@ def valWellFormed (h : Heap) : Val → Bool
   | .ptr a => h.isLive a
   | .word _ _ | .imm _ | .unit => true
 
+/-! ### The scalar area of a constructor cell
+
+On the machine the area is bytes: `lean_ctor_set_uint16/32/64` store little-endian at a byte offset and no
+width is recorded. A cell built by `OmniEval.alloc`/`reuse` therefore stores `layoutScalars` of its fields:
+every 2/4/8-byte field becomes that many `.i8` slots, low byte first. `.usize` slots (`lean_ctor_set_usize`,
+always in front) and one-byte slots stay as they are. -/
+
+/-- The low `n` bytes of `bv` as `.i8` slots, low byte first. -/
+def byteSlots : Nat → BitVec 64 → List (ScalarTy × BitVec 64)
+  | 0, _ => []
+  | n + 1, bv => (.i8, ScalarTy.i8.clamp bv) :: byteSlots n (bv >>> 8)
+
+/-- The slots one stored field occupies. -/
+def slotBytes : ScalarTy × BitVec 64 → List (ScalarTy × BitVec 64)
+  | (.i16, bv) => byteSlots 2 bv
+  | (.i32, bv) => byteSlots 4 bv
+  | (.i64, bv) => byteSlots 8 bv
+  | p => [p]
+
+/-- The scalar area of a constructor cell with fields `l`. -/
+def layoutScalars (l : List (ScalarTy × BitVec 64)) : List (ScalarTy × BitVec 64) :=
+  l.flatMap slotBytes
+
+/-- The little-endian word in the first `n` slots, which must all be bytes. -/
+def readLE? : Nat → List (ScalarTy × BitVec 64) → Option (BitVec 64)
+  | 0, _ => some 0#64
+  | n + 1, (.i8, b) :: rest => (readLE? n rest).map fun hi : BitVec 64 => ScalarTy.i8.clamp b ||| hi <<< 8
+  | _ + 1, _ => none
+
 def heapAlloc (h : Heap) (tag : Nat) (objs : List Val)
     (scalars : List (ScalarTy × BitVec 64)) : Option (Val × Heap) :=
   if !objs.all (valWellFormed h) then none
@@ -118,7 +147,8 @@ def heapRcDec (h : Heap) (v : Val) (n : Nat) : Option Heap :=
   heapRcDecAux h.cells.length h v n
 
 /-- Perceus `rc == 1` conditional in-place reuse: drops `o.objs` before checking new `objs` liveness
-    (catching dangling un-incremented children and self-cycles) and checks exact scalar layout. -/
+    (catching dangling un-incremented children and self-cycles) and checks that both scalar areas have the
+    same layout in bytes. -/
 def heapReuse (h : Heap) (slotVal : Val) (tag : Nat) (objs : List Val)
     (scalars : List (ScalarTy × BitVec 64)) : Option (Val × Heap) :=
   match slotVal with
@@ -128,7 +158,7 @@ def heapReuse (h : Heap) (slotVal : Val) (tag : Nat) (objs : List Val)
     if o.rc == 1 then
       let hDropped ← heapRcDecList h.cells.length (h.eraseCell a) o.objs
       if !objs.all (valWellFormed hDropped) then none
-      else if o.objs.length == objs.length && o.scalars.map Prod.fst == scalars.map Prod.fst then
+      else if o.objs.length == objs.length && (layoutScalars o.scalars).map Prod.fst == (layoutScalars scalars).map Prod.fst then
         let cell : HeapObj := { rc := 1, tag := tag, objs := objs, scalars := scalars }
         some (.ptr a, hDropped.writeCell a cell)
       else
@@ -138,14 +168,34 @@ def heapReuse (h : Heap) (slotVal : Val) (tag : Nat) (objs : List Val)
       heapAlloc hDec tag objs scalars
   | _ => none
 
-/-- Look up a scalar of exact type `s` at byte offset `off` inside a constructor's scalar payload list. -/
+/-- Read a scalar of type `s` at byte offset `off` of a scalar area: a slot of type `s` there, or else
+    `s.byteSize` consecutive byte slots, little-endian. Stuck past the end, inside a wider slot, and
+    where the slots at `off` are neither. -/
 def lookupScalarAtByte? : Nat → ScalarTy → List (ScalarTy × BitVec 64) → Option (BitVec 64)
   | _, _, [] => none
-  | 0, s, (sStored, bv) :: _ =>
-    if sStored == s then some (s.clamp bv) else none
+  | 0, s, (sStored, bv) :: rest =>
+    if sStored == s then some (s.clamp bv)
+    else if s == .i1 then none
+    else (readLE? s.byteSize ((sStored, bv) :: rest)).map s.clamp
   | off, s, (sStored, _) :: rest =>
     let w := sStored.byteSize
     if off < w then none else lookupScalarAtByte? (off - w) s rest
+
+/-- The scalar area after its first `n` bytes; stuck past the end and inside a slot. -/
+def dropBytes? : Nat → List (ScalarTy × BitVec 64) → Option (List (ScalarTy × BitVec 64))
+  | 0, l => some l
+  | _ + 1, [] => none
+  | n + 1, (s, _) :: rest => if n + 1 < s.byteSize then none else dropBytes? (n + 1 - s.byteSize) rest
+
+/-- The values of consecutive scalar fields of types `ss`, which must use up the whole area. -/
+def scalarFields? : List ScalarTy → List (ScalarTy × BitVec 64) → Option (List Val)
+  | [], [] => some []
+  | [], _ :: _ => none
+  | s :: ss, l => do
+    let bv ← lookupScalarAtByte? 0 s l
+    let rest ← dropBytes? s.byteSize l
+    let vs ← scalarFields? ss rest
+    some (.word s bv :: vs)
 
 def evalLit : Lit → Val
   | .word ty bits => .word ty (ty.clamp bits)
@@ -278,6 +328,9 @@ def evalGuard (cond : GuardCond) (env : VarEnv) (h : Heap) : Option Bool :=
     let b2 ← evalGuard g2 env h
     some (b1 && b2)
 
+/-- The first alternative that fits. Scalar fields are read from their bytes by `scalarFields?`, at any offset: like
+    `lookupScalarAtByte?` it does not ask for the alignment that the C getters need. Ingestion binds no fields here, and
+    `rtCode` refuses an alternative that does. -/
 def matchCases (scrut : Val) (h : Heap) (env : VarEnv) :
     List (Alt Code) → Option Code → Option (VarEnv × Code)
   | [], def? => def?.map (env, ·)
@@ -295,11 +348,13 @@ def matchCases (scrut : Val) (h : Heap) (env : VarEnv) :
       | some o =>
         if o.tag == tag then
           if ob.isEmpty && sb.isEmpty then some (env, body)
-          else if ob.length == o.objs.length && sb.map Prod.snd == o.scalars.map Prod.fst then
-            let env1 := (ob.zip o.objs).foldl (fun e (x, v) => e.bind x v) env
-            let scVals := o.scalars.map fun (s, bv) => Val.word s (s.clamp bv)
-            let env2 := ((sb.map Prod.fst).zip scVals).foldl (fun e (x, v) => e.bind x v) env1
-            some (env2, body)
+          else if ob.length == o.objs.length then
+            match scalarFields? (sb.map Prod.snd) o.scalars with
+            | some scVals =>
+              let env1 := (ob.zip o.objs).foldl (fun e (x, v) => e.bind x v) env
+              let env2 := ((sb.map Prod.fst).zip scVals).foldl (fun e (x, v) => e.bind x v) env1
+              some (env2, body)
+            | none => none
           else none
         else matchCases scrut h env rest def?
     | _ => none

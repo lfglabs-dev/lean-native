@@ -1,3 +1,4 @@
+import LeanNative.Semantics.ScalarLayout
 import LeanNative.Proofs.Passes.HeapRenameOps
 
 /-!
@@ -203,7 +204,7 @@ theorem heapReuse_rel {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {sR sO : Val} (
           · simp only [hw, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hU ⊢
             rw [hrel.2.2.1, valsRel_length hrel.2.2.2, valsRel_length hobjs]
             by_cases hc : (o.objs.length == objs.length &&
-                o.scalars.map Prod.fst == scs.map Prod.fst) = true
+                (layoutScalars o.scalars).map Prod.fst == (layoutScalars scs).map Prod.fst) = true
             · simp only [hc, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hU ⊢
               obtain ⟨rfl, rfl⟩ := hU
               exact ⟨ρ, _, _, ⟨rfl, rfl⟩, aext_refl ρ, ⟨b, hab, rfl⟩,

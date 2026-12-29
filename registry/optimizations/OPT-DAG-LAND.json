@@ -43,7 +43,7 @@
     ],
     "main_theorem": "LeanNative.Proofs.Passes.DagLandProofs.landDagModule_refinesOn",
     "theorem_file": "LeanNative/Proofs/Passes/DagLandProofs.lean",
-    "theorem_line": 890,
+    "theorem_line": 892,
     "axiom_basis": [
       "propext",
       "Classical.choice",

@@ -104,9 +104,9 @@ theorem collect_sim (law : SetterSpec ext) {d tag w : Nat} {ss vs : Slots}
     (hs : ss.mapM (readSlot e) = some fs)
     (hd : cur.lookup? d = some (.ptr h.nextAddr))
     (ha : ∀ x, x ∉ bound → cur.lookup? x = e.lookup? x)
-    (he : OmniEval (progOf ext (runModule m)) cur js (fresh h tag os fs) k Q) :
+    (he : OmniEval (progOf ext (runModule m)) cur js (fresh h tag os (layoutScalars fs)) k Q) :
     ∃ out, vs.mapM (readSlot e) = some out ∧
-      OmniEval (progOf ext (runModule m)) cur js (fresh h tag os out) body Q := by
+      OmniEval (progOf ext (runModule m)) cur js (fresh h tag os (layoutScalars out)) body Q := by
   induction hz : sizeOf k using Nat.strongRecOn generalizing ss vs k body fs bound cur w with
   | ind n ih =>
     rw [collect_eq] at hc
