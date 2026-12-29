@@ -320,7 +320,7 @@ theorem simC_boxWide {P : IngestCtx → Prop} (hP : PClosed P) {progN : ProgEnv}
     {d : Lean.Compiler.LCNF.LetDecl .impure} {ty : Lean.Expr} {y : FVarId} {s : ScalarTy} {b : BitVec 64}
     {v : Val} {k : Lean.Compiler.LCNF.Code .impure} {Q : Val → Heap → Prop}
     (hv : d.value = .box ty y) (hbits : 32 < s.bits) (hyS : y ∉ S) (hy : ρ.lookup? y = some (.word s b))
-    (hal : heapAlloc h 0 [] [(s, s.clamp b)] = some (v, h'))
+    (hal : heapAlloc h 0 [] (layoutScalars [(s, s.clamp b)]) = some (v, h'))
     (ih : SimIHP P progN jpsN S (ρ.bind d.fvarId v) h' k Q)
     (n : Nat) (ctx : IngestCtx) (c : LNIR0.Code) (ctx' : IngestCtx) (env : VarEnv)
     (hsrc : ∀ vid t, ctx.lookupVar? y = some (vid, t) → t = .scalar s)

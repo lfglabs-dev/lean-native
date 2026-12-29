@@ -310,11 +310,12 @@ theorem branch {h : Heap} (hh : HeapConf h) (hG : Objs G e) {d : Option Code} {e
             exact ⟨G, hG, by simpa using w.1⟩
           · split at m
             · next g =>
-              simp only [Bool.and_eq_true, beq_iff_eq] at g
+              simp only [beq_iff_eq] at g
+              split at m <;> try contradiction
+              rename_i vs hf
               cases m
-              refine ⟨_, (hG.binds true g.1 fun _ => hh.lookup hl).binds false ?_ (by simp), w.1⟩
-              have := congrArg List.length g.2
-              simpa using this
+              refine ⟨_, (hG.binds true g fun _ => hh.lookup hl).binds false ?_ (by simp), w.1⟩
+              simpa using (ScalarLayout.scalarFields_length hf).symm
             · cases m
         · exact ih w.2 m
     · cases m

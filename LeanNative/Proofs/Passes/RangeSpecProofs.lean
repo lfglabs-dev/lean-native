@@ -299,7 +299,6 @@ theorem Inv.cases (i : Inv M Γ e o h) {cfg : Cfg} (hM : cfg.M = M) {split : Boo
               rw [ite_eq_left hs]
               split at hm <;> try contradiction
               rename_i vs hf
-              simp only [hf]
               cases hm
               rw [List.all_append, Bool.and_eq_true] at hall
               rw [List.foldl_append] at hb

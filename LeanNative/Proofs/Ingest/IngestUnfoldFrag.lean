@@ -1,46 +1,58 @@
 import LeanNative.Semantics.LCNFEval
+import LeanNative.Semantics.ScalarLayout
 import LeanNative.Proofs.Ingest.IngestUnfold
 
 /-!
 # Track C (stream C4): `InFragment` unfolding and padding agreement
 
 Fuel monotonicity / unfolding for the checked fragment predicate `inFragAux` (C1, `LCNFEval`), and the
-agreement of the constructor scalar-area layout used by `LCNFEval.ctorScalarArea` with ingest's
-`ctorPaddingTys` (the `ctorFields` padding, `haveBytes = 0`).
+agreement of the constructor scalar area of the semantics (`LCNFEval.ctorScalarArea`) with the bytes of
+ingest's `ctorPaddingTys` (the `ctorFields` padding, `haveBytes = 0`).
 -/
 
 namespace LeanNative.Proofs.Ingest
 
 open Lean (FVarId)
-open LeanNative.IR LeanNative.IR.LCNFIngest
-open LeanNative.Semantics.LCNFImpure
+open LeanNative.IR LeanNative.IR.LCNFIngest LeanNative.Semantics
+open LeanNative.Semantics.LCNFImpure LeanNative.Semantics.ScalarLayout
 
-/-! ## Padding: `scalarPaddingTys` (ingest) = `padTys` (semantics) -/
+/-! ## Padding: ingest's slots (`ctorPaddingTys`) lay out as the semantics' area (`ctorScalarArea`) -/
 
-theorem scalarPaddingTys_eq_padTys : ∀ (f n : Nat), scalarPaddingTys f n = padTys f n
-  | 0, n => by simp [scalarPaddingTys, padTys]
-  | f + 1, n => by
+/-- Greedy padding slots for `n` bytes, laid out, are `n` zero bytes. -/
+theorem layout_scalarPadding : ∀ (f n : Nat), n ≤ f →
+    layoutScalars ((scalarPaddingTys f n).map (·, 0#64)) = List.replicate n (ScalarTy.i8, 0#64)
+  | 0, n, h => by obtain rfl : n = 0 := by omega
+                  rfl
+  | f + 1, n, h => by
     by_cases hn : n = 0
-    · subst hn; simp [scalarPaddingTys, padTys]
-    · simp only [scalarPaddingTys, padTys, hn, ↓reduceIte, ge_iff_le, beq_iff_eq]
-      rw [scalarPaddingTys_eq_padTys f]
+    · subst hn; simp [scalarPaddingTys]
+    · have key : ∀ s : ScalarTy, slotBytes (s, 0#64) = List.replicate s.byteSize (ScalarTy.i8, 0#64) →
+          0 < s.byteSize → s.byteSize ≤ n →
+          layoutScalars ((s :: scalarPaddingTys f (n - s.byteSize)).map (·, 0#64)) =
+            List.replicate n (ScalarTy.i8, 0#64) := by
+        intro s hs h0 hle
+        rw [List.map_cons, layout_cons, hs, layout_scalarPadding f _ (by omega), List.replicate_append_replicate]
+        congr 1; omega
+      simp only [scalarPaddingTys, hn, ↓reduceIte, ge_iff_le, beq_iff_eq]
+      split
+      · exact key .i64 (by decide) (by decide) (by simpa [ScalarTy.byteSize])
+      · split
+        · exact key .i32 (by decide) (by decide) (by simpa [ScalarTy.byteSize])
+        · split
+          · exact key .i16 (by decide) (by decide) (by simpa [ScalarTy.byteSize])
+          · exact key .i8 (by decide) (by decide) (by simp [ScalarTy.byteSize]; omega)
 
-/-- With no explicit scalar arguments (`haveBytes = 0`), ingest pads with `usize` slots followed by
-    `padTys c.ssize c.ssize`. -/
-theorem ctorPaddingTys_zero (c : Lean.Compiler.LCNF.CtorInfo) :
-    ctorPaddingTys c 0 = List.replicate c.usize ScalarTy.usize ++ padTys c.ssize c.ssize := by
-  simp [ctorPaddingTys, scalarPaddingTys_eq_padTys]
-
-/-- When `c.ssize ≤ 1` (the scalar-layout-compatible fragment where byte-granular `ctorScalarArea`
-    and `LNIR0`'s `padTys` agree identically), `ctorScalarArea c = (ctorPaddingTys c 0).map (·, 0#64)`. -/
-theorem ctorScalarArea_eq (c : Lean.Compiler.LCNF.CtorInfo) (hss : c.ssize ≤ 1) :
-    ctorScalarArea c = (ctorPaddingTys c 0).map (·, 0#64) := by
-  rw [ctorPaddingTys_zero]
-  unfold ctorScalarArea
-  have hpad : padTys c.ssize c.ssize = List.replicate c.ssize ScalarTy.i8 := by
-    have : c.ssize = 0 ∨ c.ssize = 1 := by omega
-    rcases this with h | h <;> rw [h] <;> rfl
-  rw [hpad]
+/-- With no explicit scalar arguments (`haveBytes = 0`), the zero slots ingest allocates are, as bytes, the
+    scalar area the semantics gives the cell. -/
+theorem layout_ctorPadding (c : Lean.Compiler.LCNF.CtorInfo) :
+    layoutScalars ((ctorPaddingTys c 0).map (·, 0#64)) = ctorScalarArea c := by
+  have hu : ∀ n, layoutScalars (List.replicate n (ScalarTy.usize, 0#64)) = List.replicate n (ScalarTy.usize, 0#64) := by
+    intro n
+    induction n with
+    | zero => rfl
+    | succ n ih => rw [List.replicate_succ, layout_cons, ih]; rfl
+  simp only [ctorPaddingTys, beq_self_eq_true, ↓reduceIte, ctorScalarArea, List.map_append, List.map_replicate,
+    layout_append, hu, layout_scalarPadding _ _ (Nat.le_refl _)]
 
 /-! ## `inFragAux`: fuel monotonicity -/
 

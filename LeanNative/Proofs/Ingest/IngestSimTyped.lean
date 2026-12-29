@@ -30,10 +30,8 @@ def ssetOK (i off : Nat) (ty : Lean.Expr) : Bool :=
     (scalarOfType? ty).all fun s => decide ((8 * i + off) % s.byteSize = 0)
 
 /-- Checked (`Bool`): every `let`/join-point binder is not a world token (`notVoidTy`), no `reset`/`reuse`,
-    no `del`, every `cases` has at most one `default` (`CexDefault`), every `ctor` has layout-compatible
-    `c.ssize ≤ 1` and every `sproj` reads a single-byte scalar (`scalarOfType? d.type == some .i8`,
-    matching `LNIR0.Heap`'s single-slot `padTys` layout vs `LCNFEval`'s byte-granular scalar area), and
-    every non-intrinsic call target is covered (`calleeCoveredB`) and, when untabled, not a runtime-shim
+    no `del`, every `cases` has at most one `default` (`CexDefault`), and every
+    non-intrinsic call target is covered (`calleeCoveredB`) and, when untabled, not a runtime-shim
     name (`matchRuntimeShimFap?` maps such a call to the shim whatever the module declares; stream C2's
     `shimName_local_covered`). Field writes stay inside the domain of the C setters (`ShimAgree`): indices
     fit `unsigned`, scalar offsets are aligned (`ssetOK`), tags are constructor tags. -/
@@ -46,8 +44,6 @@ def simFrag (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (Le
       notVoidTy d.type &&
         (match d.value with
          | .reset .. | .reuse .. => false
-         | .ctor c _ _ => isBoolCtor c || decide (c.ssize ≤ 1)
-         | .sproj .. => scalarOfType? d.type == some .i8
          | .fap fn _ _ =>
            (matchScalarPrimOp? fn).isSome ||
              (calleeCoveredB decls callees fn &&
@@ -76,8 +72,6 @@ def simFragW (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (L
     | .let d k =>
       (match d.value with
        | .reset .. | .reuse .. => false
-       | .ctor c _ _ => isBoolCtor c || decide (c.ssize ≤ 1)
-       | .sproj .. => scalarOfType? d.type == some .i8
        | .fap fn _ _ =>
          (matchScalarPrimOp? fn).isSome ||
            (calleeCoveredB decls callees fn &&

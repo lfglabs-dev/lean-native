@@ -30,7 +30,8 @@ syntactic fragment classifiers (`InFragment`/`inFragAux`) share the primitive/ty
 - `reuse tok c u args` (`EmitC.emitReuse`): a scalar token allocates; a pointer token is rewritten in
   place (requiring `rc = 1`, matching object arity, and no self-reference; tag updated when `u`), its
   scalar area kept;
-- `box`/`unbox` (`lean_box`/`lean_box_uint64`/`lean_box_usize` and inverses), `isShared` (`!lean_is_exclusive`);
+- `box`/`unbox` (`lean_box`/`lean_box_uint64`/`lean_box_usize` and inverses; a wide box is a cell with the bytes of
+  the word, as `lean_ctor_set_uint64` leaves them), `isShared` (`!lean_is_exclusive`);
 - `fap`: scalar intrinsics through `lcnfScalarFap` (Lean core operations, `LCNFPrim`), local declarations
   nested like `OmniEval.callInternal`, anything else through `prog.extCall` keyed by Lean name;
 - `inc`/`dec` (`lean_inc{,_ref}{,_n}`, `lean_dec{,_ref}`): an unchecked (`check = false`) RC operation on a
@@ -136,16 +137,6 @@ def isPtrVal : Val → Bool
 
 /-! ## Constructor layout and field access -/
 
-/-- Greedy slot types covering `n` scalar bytes, largest word first (retained for `LNIR0` layout
-    comparison; `LCNFEval.ctorScalarArea` itself models `c.ssize` at byte granularity). -/
-def padTys : Nat → Nat → List ScalarTy
-  | 0, _ => []
-  | fuel + 1, n =>
-    if n = 0 then []
-    else
-      let s : ScalarTy := if 8 ≤ n then .i64 else if 4 ≤ n then .i32 else if 2 ≤ n then .i16 else .i8
-      s :: padTys fuel (n - s.byteSize)
-
 /-- Zeroed scalar area of `lean_alloc_ctor(cidx, size, usize * 8 + ssize)`: `c.usize` `.usize`
     slots first, followed by `c.ssize` `.i8` byte slots.
     TCB note: `ctorScalarArea` zero-initializes the scalar bytes, whereas C `lean_alloc_ctor`
@@ -183,7 +174,7 @@ def writeBytesLE? (sc : List (ScalarTy × BitVec 64)) (idx : Nat) (bv : BitVec 6
     else none
 
 /-- `lean_ctor_get_uint8/16/32/64`: the scalar of type `s` at byte offset `byteOff` from the start of `o`'s
-    fields, read from the bytes of the scalar area (or from the typed slot of a `boxWide` cell). -/
+    fields, read from the bytes of the scalar area (or from a slot of type `s`). -/
 def readLcnfScalar? (o : HeapObj) (byteOff : Nat) (s : ScalarTy) : Option Val :=
   if byteOff < o.objs.length * 8 then none
   else (lookupScalarAtByte? (byteOff - o.objs.length * 8) s o.scalars).map (.word s)
@@ -354,7 +345,7 @@ inductive LCNFEval (prog : LProg) :
       scalarOfType? ty = some s →
       32 < s.bits →
       ρ.lookup? y = some (.word s b) →
-      heapAlloc h 0 [] [(s, s.clamp b)] = some (v, h') →
+      heapAlloc h 0 [] (layoutScalars [(s, s.clamp b)]) = some (v, h') →
       LCNFEval prog (ρ.bind d.fvarId v) jps h' k Q →
       LCNFEval prog ρ jps h (.let d k) Q
   | unboxSmall {ρ jps h d y s n k Q} :
@@ -370,7 +361,7 @@ inductive LCNFEval (prog : LProg) :
       32 < s.bits →
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
-      readScalar? o 0 s = some v →
+      readLcnfScalar? o 0 s = some v →
       LCNFEval prog (ρ.bind d.fvarId v) jps h k Q →
       LCNFEval prog ρ jps h (.let d k) Q
   | isShared {ρ jps h d y a o k Q} :

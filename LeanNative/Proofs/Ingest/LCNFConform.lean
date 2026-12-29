@@ -744,16 +744,9 @@ theorem readLcnfScalar_conf {o : HeapObj} {off s v} (h : readLcnfScalar? o off s
   unfold readLcnfScalar? at h
   split at h
   · cases h
-  · dsimp only at h
-    split at h
-    · split at h
-      · cases h; exact valConf_canon (clamp_idem _ _)
-      · cases h
-    · split at h
-      · split at h
-        · cases h; exact valConf_canon (clamp_idem _ _)
-        · cases h
-      · cases h
+  · obtain ⟨_, hl, rfl⟩ := Option.map_eq_some_iff.1 h
+    obtain ⟨_, rfl⟩ := ScalarLayout.lookup_clamped hl
+    exact valConf_canon (clamp_idem _ _)
 
 theorem boolCtor_conf {c : Lean.Compiler.LCNF.CtorInfo} (h1 : isBoolCtor c = true) (h2 : boolCidxOK c = true) :
     ValConf (.word .i8) (.word .i8 (BitVec.ofNat 64 c.cidx)) := by
@@ -1013,7 +1006,7 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     obtain ⟨s', rfl⟩ := isWord_eq hL.1
     have := tclsOf_word hdc
     rw [h2] at this; cases this
-    exact .unboxWide h1 h2 h3 h4 h5 h6 (ih _ J r n' m' hT' hC' (hEnv.bind _ (readScalar_conf h6)) hJ hH)
+    exact .unboxWide h1 h2 h3 h4 h5 h6 (ih _ J r n' m' hT' hC' (hEnv.bind _ (readLcnfScalar_conf h6)) hJ hH)
   | isShared h1 h2 h3 hk ih =>
     intro Γ J r n m hT hC hEnv hJ hH
     obtain ⟨n', m', dc, hdc, hL, hLC, hT', hC'⟩ := let_inv hT hC
