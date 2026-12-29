@@ -1,0 +1,21 @@
+# Study of option C (out/OPTION-C.md): can the gate take the theorem about the bytes? No product knows this package.
+name = "option-c"
+defaultTargets = ["OptionC", "measure"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+
+[[require]]
+name = "x86-entry"
+path = "../machine-code/x86-64/entry"
+
+[[lean_lib]]
+name = "OptionC"
+globs = ["OptionC.+"]
+
+[[lean_exe]]
+name = "measure"
+root = "Measure"
+supportInterpreter = true
