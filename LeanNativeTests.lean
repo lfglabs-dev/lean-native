@@ -68,3 +68,4 @@ import LeanNative.Tests.Wave1ModularMbaTests
 import LeanNative.Tests.Wave2UnifiedAlgebraTests
 import LeanNative.Tests.Wave3SimdSwarTests
 import LeanNative.Tests.Wave4UnboxSelectTests
+import LeanNative.Tests.Wave6RangeCountdownTests

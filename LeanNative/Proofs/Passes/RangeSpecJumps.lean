@@ -356,4 +356,81 @@ theorem jump_ok {who : Option JoinPointId} {id : JoinPointId} {ps : List Param} 
       exact (killed _ _ hf).1 (hxy ▸ hx')
     | _ => exact H
 
+theorem kept_bind_ok (D : List VarId) :
+    ∀ {ps : List Param} {args : List VarId} {vs : List Val} {co1 co2 o1 : VarEnv},
+      OmniEvalUnused.EnvEqExcept D co1 co2 →
+      args.mapM o.lookup? = some vs →
+      bindParamList ps vs co1 = some o1 →
+      ∃ kvs ko1,
+        ((ps.zip args).filterMap fun (p, a) => if D.contains p.id then none else some a).mapM o.lookup? = some kvs ∧
+        bindParamList (ps.filter fun p => !D.contains p.id) kvs co2 = some ko1 ∧
+        OmniEvalUnused.EnvEqExcept D o1 ko1
+  | [], _, [], co1, co2, o1, hE, _, hb => by
+    cases hb
+    exact ⟨[], co2, by simp, rfl, hE⟩
+  | [], _, _ :: _, _, _, _, _, _, hb => by cases hb
+  | _ :: _, [], _, _, _, _, _, ha, hb => by simp at ha; subst ha; cases hb
+  | p :: ps, a :: args, vs, co1, co2, o1, hE, ha, hb => by
+    obtain ⟨v, vs', h1, h2, rfl⟩ := mapM_cons_some ha
+    simp only [bindParamList, List.zip_cons_cons, List.filterMap_cons, List.filter_cons] at hb ⊢
+    cases hd : D.contains p.id
+    · simp only [Bool.false_eq_true, ↓reduceIte, Bool.not_false]
+      have hE' : OmniEvalUnused.EnvEqExcept D (co1.bind p.id v) (co2.bind p.id v) :=
+        OmniEvalUnused.envEqExcept_mono (fun _ hx => (List.mem_filter.mp hx).1)
+          (OmniEvalUnused.envEqExcept_bind p.id v hE)
+      obtain ⟨kvs, ko1, hm, hbk, hEk⟩ := kept_bind_ok D hE' h2 hb
+      exact ⟨v :: kvs, ko1, by rw [List.mapM_cons, h1, hm]; rfl, hbk, hEk⟩
+    · simp only [↓reduceIte, Bool.not_true]
+      have hE' : OmniEvalUnused.EnvEqExcept D (co1.bind p.id v) co2 := by
+        intro y hy
+        have hne : y ≠ p.id := fun eq => hy (List.contains_iff_mem.mp (eq ▸ hd))
+        rw [lookup_bind, ite_eq_right hne]
+        exact hE y hy
+      exact kept_bind_ok D hE' h2 hb
+
+theorem jumpLoop_ok {L : Loop} {args : List VarId} {c : Code}
+    {vs : List Val} {ce co e' : VarEnv} {Γc : Facts} {h₀ : Heap}
+    (i : Inv M Γ e o h) (ic : Inv M Γc ce co h₀) (hC : certOk M L.params L.cert = true)
+    (hj : jumpLoop M Γ L args = .ok c) (ha : args.mapM e.lookup? = some vs)
+    (hbind : bindParamList L.params vs ce = some e') :
+    ∃ args' ws o_kept o_full,
+      c = .jmp L.id args' ∧
+      args'.mapM o.lookup? = some ws ∧
+      bindParamList (keptParams L ++ wordParams M L.cert) ws co = some o_kept ∧
+      OmniEvalUnused.EnvEqExcept L.dropped o_full o_kept ∧
+      Inv M (L.cert ++ (L.params.map (·.id)).foldl kill (calm Γc)) e' o_full h := by
+  unfold jumpLoop at hj
+  split at hj <;> try contradiction
+  rename_i hl
+  split at hj <;> try contradiction
+  rename_i hmiss
+  cases hj
+  have hj' : jump M Γ none L.id L.params L.cert args =
+      .ok (.jmp L.id (args ++ (natsOf L.cert).map (M + pick L.params args ·))) := by
+    unfold jump; rw [ite_eq_left hl, hmiss]
+  obtain ⟨_, ws_full, o_full, hceq, hmap_full, hbind_full, hinv⟩ := jump_ok i ic hC hj' ha hbind
+  cases hceq
+  simp only [Bool.and_eq_true, beq_iff_eq] at hl
+  have ha_o : args.mapM o.lookup? = some vs := i.args hl.2 ha
+  have hw_split : ∃ wvs, ((natsOf L.cert).map (M + pick L.params args ·)).mapM o.lookup? = some wvs ∧
+      ws_full = vs ++ wvs := by
+    rw [List.mapM_append, ha_o] at hmap_full
+    cases hw : ((natsOf L.cert).map (M + pick L.params args ·)).mapM o.lookup? with
+    | none => rw [hw] at hmap_full; simp at hmap_full
+    | some wvs =>
+      rw [hw] at hmap_full
+      simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at hmap_full
+      exact ⟨wvs, rfl, hmap_full.symm⟩
+  obtain ⟨wvs, hw_map, rfl⟩ := hw_split
+  simp only [certOk, Bool.and_eq_true, List.all_eq_true] at hC
+  obtain ⟨o1, hb1, -⟩ := params_ok (ic.calm (h' := h)) (List.all_eq_true.mpr hC.1.1.2) hbind
+  rw [bind_append hb1] at hbind_full
+  obtain ⟨kvs, ko1, hk_map, hk_bind, hE1⟩ :=
+    kept_bind_ok L.dropped (fun _ _ => rfl) ha_o hb1
+  obtain ⟨o_kept, hw_kept, hE2⟩ := OmniEvalUnused.envEqExcept_bindParamList hE1 hbind_full
+  refine ⟨_, kvs ++ wvs, o_kept, o_full, rfl, ?_, (bind_append hk_bind).trans hw_kept,
+    OmniEvalUnused.envEqExcept_mono (fun _ hx => (List.mem_filter.mp hx).1) hE2, hinv⟩
+  unfold keptArgs
+  rw [List.mapM_append, hk_map, hw_map]; rfl
+
 end LeanNative.Proofs.Passes.RangeSpecRules

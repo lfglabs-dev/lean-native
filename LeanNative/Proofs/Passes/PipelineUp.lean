@@ -45,8 +45,8 @@ def startAdm : DeclAdmitted := fun fn ps roots env h =>
 theorem startAdm_admitted {fn : String} {ps : List Param} {roots : List Addr} {env : VarEnv} {h : Heap}
     (hA : startAdm fn ps roots env h) : admitted fn ps roots env h := by
   refine ⟨?_, hA.2.2.2⟩
-  rintro n a rfl
-  obtain ⟨v, hv⟩ := hA.2.2.1 1 (by simp [NatCountdownSpec.params])
+  rintro nId accId n a rfl
+  obtain ⟨v, hv⟩ := hA.2.2.1 accId (by simp [NatCountdownSpec.paramsAt])
   simp [hv]
 
 /-- **Checked**: the module calls only external functions named by `A`, on entry or after the first two stages. -/

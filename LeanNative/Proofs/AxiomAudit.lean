@@ -7,6 +7,8 @@ import LeanNative.Proofs.Dataflow.TiledMatmulSoundness
 import LeanNative.Proofs.Dataflow.GPUBridgeSoundness
 import LeanNative.Proofs.Dataflow.GpuProofs
 import LeanNative.Proofs.AxiomCone
+import LeanNative.Proofs.Passes.OmniEvalUnused
+import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.Continuity.ExprToLCNFContinuity
 import LeanNative.Proofs.RV32Leaf
 import LeanNative.Proofs.RV32Memory
@@ -3626,6 +3628,32 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Transform.Decision.SelectConvert.traceDecl_fst
   , ``LeanNative.Transform.Eligible.SelectConvert.complete
   , ``LeanNative.Transform.Eligible.UnboxScalarTuple.complete
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.valRel_some_iff
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.valRel_some_refl
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.valsRel_some_refl
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.optValRel_some_iff
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envRel_some_iff
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.lookRel_some
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_mono
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_bind
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_bind_left
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_mapM
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_scalars
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_bindParamList
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_evalGuard
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.envEqExcept_matchCases
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.rjpsRel_some_refl
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.omniEval_drop_unused
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.omniEval_drop_bind_unused
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.omniEval_drop_list_unused
+  , ``LeanNative.Proofs.Passes.OmniEvalUnused.omniEval_drop_used_false
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.finish_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.kept_bind_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.jumpLoop_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.loopOf_ok
+  , ``LeanNative.Transform.NatCountdownSpec.jumpAt_eq
+  , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.noncanon_countdown_fires
+  , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.aliased_params_rejected
   ]
 
 /-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law
