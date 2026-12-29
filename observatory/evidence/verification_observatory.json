@@ -199,7 +199,7 @@
       "Proofs.Equivalence": 6,
       "Proofs.Ingest": 263,
       "Proofs.Lowering": 126,
-      "Proofs.Passes": 1174,
+      "Proofs.Passes": 1175,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -1003,8 +1003,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 3430,
-    "pure_kernel_theorem_unique": 3430,
+    "pure_kernel_theorem_entries": 3431,
+    "pure_kernel_theorem_unique": 3431,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1024,7 +1024,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "d68f329233a260e6b86cc755011c86102eb6f81b968fecbcbce8aa2a5dbe292d",
+  "continuity_tree_sha256": "669c70a93d2c8ecf5ac21de3679c93612ddfc49299b910c3717d854d845533fa",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -2024,7 +2024,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "27951f761089c89dda5e2ca1312c3ee17d059f1dcd7abe4a0bbfedb8a29213a9",
+  "evidence_tree_sha256": "62f6b6fc728562b239775324ad553091182db29cbc73679171feadb927445574",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2233,7 +2233,7 @@
       }
     ]
   },
-  "git_revision": "364235e3a7f30bcc07de1c376a6882348e25d51b",
+  "git_revision": "f1d9a25507ff46dc90af3f254dbd9f176d86e4d1",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
