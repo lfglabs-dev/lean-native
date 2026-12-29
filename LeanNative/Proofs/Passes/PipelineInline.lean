@@ -9,7 +9,7 @@ import LeanNative.Proofs.Passes.PipelineUp
 * `inlModule_run` applies the theorem to a run that `InlineCases` alone breaks.
 * The check fails on `dupModule`, `typeModule` and `InlOwn.reuseModule`. Each keeps its calls
   (`dupModule_kept`, `typeModule_kept`, `reuseModule_kept`), and `typeModule_run` applies the theorem.
-* `typeModule_unguarded`: the same twelve stages with `InlineCases` in place of `InlineGuard` do not refine
+* `typeModule_unguarded`: the same fifteen stages with `InlineCases` in place of `InlineGuard` do not refine
   `typeModule`.
 -/
 

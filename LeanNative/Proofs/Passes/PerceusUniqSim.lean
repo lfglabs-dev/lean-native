@@ -28,7 +28,7 @@ open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform.PerceusReuse
-open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
+open LeanNative.Transform.SinkBoxDrop (Boxes forget noteOp noteAlloc isBox)
 open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.PerceusSim
 open LeanNative.Proofs.Passes.PerceusFrag
@@ -40,13 +40,13 @@ theorem perceus_usim {n₀ : Nat} {progR progO : ProgEnv}
     (hExtEq : progO.extCall = progR.extCall) (hX : ExtRename n₀ progO)
     {envR : VarEnv} {jpsR : JPEnv} {hR : Heap} {c : Code} {Q : Val → Heap → Prop}
     (hEv : OmniEval progR envR jpsR hR c Q) :
-    (∀ {ρ₀ ρ : AMap} {hO : Heap} {envO : VarEnv} {jpsO : JPEnv} {ov U D : List VarId},
+    (∀ {ρ₀ ρ : AMap} {hO : Heap} {envO : VarEnv} {jpsO : JPEnv} {ov : Boxes} {U D : List VarId},
       AExt ρ₀ ρ → HeapRel n₀ ρ hR hO → EnvRel ρ D envR envO → (∀ x ∈ D, c.usesVar x = false) →
       UJpsRel ρ jpsR jpsO → luCode ov U c = true → UInv n₀ ρ₀ ρ D U envR envO jpsR jpsO hR →
       OmniEval progO envO jpsO hO (perceusCode ov c) (Lift n₀ ρ₀ Q)) ∧
     (∀ {dst : VarId} {tag : Nat} {objs : List VarId} {scs : List (VarId × ScalarTy)} {k0 : Code},
       c = .alloc dst tag objs scs k0 →
-      ∀ {ρ₀ ρ : AMap} {hR0 hO : Heap} {envO : VarEnv} {jpsO : JPEnv} {ov U D : List VarId}
+      ∀ {ρ₀ ρ : AMap} {hR0 hO : Heap} {envO : VarEnv} {jpsO : JPEnv} {ov : Boxes} {U D : List VarId}
         {slot : VarId} {a b : Addr},
       AExt ρ₀ ρ → HeapRel n₀ ρ hR0 hO → heapRcDec hR0 (.ptr a) 1 = some hR → ρ a = some b →
       n₀ ≤ a → ρ₀ a = none → CellAvoid hR0 a → envO.lookup? slot = some (.ptr b) →

@@ -3,13 +3,13 @@ import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.PerceusCancel
 
 /-!
-# Moving the drop of a boxed number preserves every result (`LeanNative.Proofs.Passes.SinkBoxDropProofs`)
+# Moving the drop of a known constructor cell preserves every result (`LeanNative.Proofs.Passes.SinkBoxDropProofs`)
 
 `sinkDrop?` moves `rcDec x 1` over literals and primitives. A decrement only removes cells or
 lowers their counts (`heapRcDec_cellSub`), so a primitive that succeeds after it gives the same
 value before it, unless it reads a count (`evalPrimOp_cellSub`). The moved code reaches the same
 heap at the allocation, so `sinkBoxDrop_passSound` keeps the postcondition itself, for every oracle
-and every admission. The box facts are not used here: they only choose which drops move.
+and every admission. The layout hints (`CellHint`) are not used here: they only choose which drops move.
 -/
 
 namespace LeanNative.Proofs.Passes.SinkBoxDropProofs
@@ -126,8 +126,8 @@ theorem evalPrimOp_cellSub {op : PrimOp} (hne : op ≠ .isShared) {h h' : Heap} 
 /-! ## The moved drop -/
 
 /-- From the heap before the decrement, the moved code reaches everything the original reaches. -/
-theorem sink_sim {prog : ProgEnv} {js : JPEnv} {x : VarId} {v : Val} {Q : Val → Heap → Prop} :
-    ∀ {c c' : Code} {e : VarEnv} {h h' : Heap}, sinkDrop? x c = some c' → e.lookup? x = some v →
+theorem sink_sim {prog : ProgEnv} {js : JPEnv} {h₀ : CellHint} {x : VarId} {v : Val} {Q : Val → Heap → Prop} :
+    ∀ {c c' : Code} {e : VarEnv} {h h' : Heap}, sinkDrop? h₀ x c = some c' → e.lookup? x = some v →
       heapRcDec h v 1 = some h' → OmniEval prog e js h' c Q → OmniEval prog e js h c' Q
   | .letLit d t l k, c', e, h, h', hs, hl, hD, he => by
     simp only [sinkDrop?_eqs] at hs
@@ -205,7 +205,7 @@ theorem findDecl (m : Module) (fn : String) :
   rw [List.find?_map]; rfl
 
 theorem branchSim {v : Val} {h : Heap} {e e' : VarEnv} {as : List (Alt Code)} {df : Option Code}
-    {b : Code} (bs : List VarId) (hm : matchCases v h e as df = some (e', b)) :
+    {b : Code} (bs : Boxes) (hm : matchCases v h e as df = some (e', b)) :
     ∃ bs', matchCases v h e (sinkAlts bs as) (sinkOpt bs df) = some (e', sinkCode bs' b) := by
   induction as with
   | nil => cases df <;> cases hm; exact ⟨bs, rfl⟩
@@ -241,11 +241,14 @@ theorem code_sim {c : Code} (he : OmniEval (progOf ext m) e js h c Q) :
     dsimp only
     split
     · rename_i hc
-      simp only [Bool.and_eq_true, beq_iff_eq] at hc
-      obtain ⟨rfl, -⟩ := hc
-      cases hs : sinkDrop? _ (sinkCode bs _) with
+      obtain rfl : _ = 1 := by simpa using hc
+      cases lookupHint? bs _ with
       | none => exact .rcDec hx hh (ih _ _ j)
-      | some c' => exact sink_sim hs hx hh (ih _ _ j)
+      | some h₀ =>
+        dsimp only
+        cases hs : sinkDrop? h₀ _ (sinkCode bs _) with
+        | none => exact .rcDec hx hh (ih _ _ j)
+        | some c' => dsimp only [Option.getD]; exact sink_sim hs hx hh (ih _ _ j)
     · exact .rcDec hx hh (ih _ _ j)
   case callInternal ha hd hp _ _ ib ik =>
     refine .callInternal (d := runDecl _) ha ((findDecl m _).trans
@@ -267,7 +270,7 @@ theorem code_sim {c : Code} (he : OmniEval (progOf ext m) e js h c Q) :
   case guardTrue hg _ ih => exact .guardTrue hg (ih _ _ j)
   case guardFalse hg _ ih => exact .guardFalse hg (ih _ _ j)
 
-/-- **Moving drops of boxed numbers is sound** for every oracle, admission and module. -/
+/-- **Moving drops of known constructor cells is sound** for every oracle, admission and module. -/
 theorem sinkBoxDrop_passSound (ext : ExtOracle) (Adm : DeclAdmitted) :
     PassSound ext Adm (fun _ => True) runModule := by
   intro m _

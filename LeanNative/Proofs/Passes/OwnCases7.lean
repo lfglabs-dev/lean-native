@@ -47,7 +47,7 @@ theorem okAlt_binders {sig : Sig} {rt : Bool} {S : OSt} {sc : VarId} (hW : SWF S
             have := hn2 q hq
             rw [e1] at this; exact lk_append_none this
 
-theorem altBinders_perceusAlt (ov : List VarId) : ∀ a : Alt Code, altBinders (perceusAlt ov a) = altBinders a
+theorem altBinders_perceusAlt (ov : LeanNative.Transform.SinkBoxDrop.Boxes) : ∀ a : Alt Code, altBinders (perceusAlt ov a) = altBinders a
   | .ctorAlt _ _ _ _ => rfl
   | .litAlt _ _ => rfl
 

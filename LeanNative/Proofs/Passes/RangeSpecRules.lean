@@ -1,6 +1,7 @@
 import LeanNative.Transform.RangeSpec
 import LeanNative.Proofs.Passes.RangeFactsProofs
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
+import LeanNative.Proofs.Passes.OmniEvalUnused
 
 /-!
 # Single steps of `Transform.RangeSpec` (`LeanNative.Proofs.Passes.RangeSpecRules`)
@@ -249,10 +250,13 @@ theorem finish_ok (S : Shims t) (i : Inv M Γ e o h) (hd : d < M) {r : Nat} (hr 
     (hs : o.lookup? (M + d) = some (word64 r)) (hf : ∀ o', All M (e.bind d (.imm r)) o' h fs)
     (hk : ∀ o', Inv M (.nat d :: fs ++ kill Γ d) (e.bind d (.imm r)) o' h → OmniEval t o' ks h k Q) :
     OmniEval t o ks h (finish M d ty k) Q := by
-  refine emit_call (one hs) (S.free _ (by decide)) (fun q => S.spec.box r hr h q) (hk _ ?_)
   have j := i.num hd hr hs
   obtain ⟨j1, j2⟩ := all_cons.mp j.facts
-  exact ⟨j.agree, all_cons.mpr ⟨j1, all_append.mpr ⟨hf _, j2⟩⟩⟩
+  have hEv := hk _ ⟨j.agree, all_cons.mpr ⟨j1, all_append.mpr ⟨hf _, j2⟩⟩⟩
+  unfold finish
+  cases hu : k.usesVar d
+  · simpa using OmniEvalUnused.omniEval_drop_bind_unused hu hEv
+  · simpa using emit_call (one hs) (S.free _ (by decide)) (fun q => S.spec.box r hr h q) hEv
 
 theorem Inv.fresh (i : Inv M Γ e o h) (hd : d < M) {n : Nat} (hn : n < 2 ^ 63) :
     Inv M (.nat d :: kill Γ d) (e.bind d (.imm n)) ((o.bind d (.imm n)).bind (M + d) (word64 n)) h := by

@@ -260,7 +260,7 @@ private theorem lowerPrimOp_sigSwap {P : String → Bool}
       ins.all (InstrCallsIn P) = true ∧
       st1.blocks = st.blocks ∧ st1.allJps = st.allJps ∧ st1.localSigs = st.localSigs := by
   have hlv : ∀ v, (sigSwap L2 E2 st).lookupVar? v = st.lookupVar? v := fun _ => rfl
-  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨_, _⟩⟩⟩⟩
   · cases op <;> simp [opOK] at hok
   · cases op <;> simp [opOK] at hok
     case not =>
@@ -365,6 +365,28 @@ private theorem lowerPrimOp_sigSwap {P : String → Bool}
               cases s2 <;> simp [emitCmpToTy, InstrCallsIn, LowerState.bindVar, LowerState.freshTmp, sigSwap]
             | obj | unit =>
               simp [emitCmpToTy]
+  · cases op <;> simp [opOK] at hok
+    case select s =>
+      cases ha : st.lookupVar? a with
+      | none => simp [lowerPrimOp, hlv, ha]
+      | some pa =>
+        obtain ⟨cTy, oa⟩ := pa
+        cases hb : st.lookupVar? b with
+        | none => simp [lowerPrimOp, hlv, ha, hb]
+        | some pb =>
+          obtain ⟨tyB, ob⟩ := pb
+          cases hc : st.lookupVar? c with
+          | none => simp [lowerPrimOp, hlv, ha, hb, hc]
+          | some pc =>
+            obtain ⟨tyC, oc⟩ := pc
+            simp only [lowerPrimOp, hlv, ha, hb, hc, bind, Option.bind]
+            split
+            · simp
+            · cases cTy with
+              | obj | unit => simp
+              | scalar cs =>
+                cases cs <;> simp [InstrCallsIn, LowerState.bindVar, LowerState.freshTmp,
+                  LowerState.freshVarReg, sigSwap]
   · cases op <;> simp [opOK] at hok
 
 private theorem lowerGuardCond_sigSwap {P : String → Bool}
