@@ -1,3 +1,4 @@
+import LeanNative.Semantics.ScalarLayout
 import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.OmniEvalRename
 import LeanNative.Proofs.Passes.ValNormPost
@@ -31,8 +32,8 @@ def SetterSpec (ext : ExtOracle) : Prop :=
   ∀ (s : ScalarTy) (fn : String) (h : Heap) (tag : Nat) (os : List Val)
     (pre post : Fields) (old off : BitVec 64) (v : Val) (Q : Val → Heap → Prop),
     shim s = some fn → off.toNat = 8 * os.length + bytes pre → off.toNat % s.byteSize = 0 →
-    ext fn [.ptr h.nextAddr, .word .i32 off, v] (fresh h tag os (pre ++ (s,old)::post)) Q →
-    ∃ w, v = .word s w ∧ Q .unit (fresh h tag os (pre ++ (s,s.clamp w)::post))
+    ext fn [.ptr h.nextAddr, .word .i32 off, v] (fresh h tag os (layoutScalars (pre ++ (s,old)::post))) Q →
+    ∃ w, v = .word s w ∧ Q .unit (fresh h tag os (layoutScalars (pre ++ (s,s.clamp w)::post)))
 
 theorem spec_none : SetterSpec (fun _ _ _ _ => False) := by
   intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
@@ -45,13 +46,25 @@ def model : ExtOracle := fun fn args h Q =>
     (os : List Val) (pre post : Fields) (old : BitVec 64),
     args = [.ptr a, .word .i32 off, .word s w] ∧ shim s = some fn ∧
     off.toNat = 8 * os.length + bytes pre ∧ off.toNat % s.byteSize = 0 ∧
-    h.lookup? a = some ⟨1, tag, os, pre ++ (s,old)::post⟩ ∧
-    Q .unit (h.writeCell a ⟨1, tag, os, pre ++ (s,s.clamp w)::post⟩)
+    h.lookup? a = some ⟨1, tag, os, layoutScalars (pre ++ (s,old)::post)⟩ ∧
+    Q .unit (h.writeCell a ⟨1, tag, os, layoutScalars (pre ++ (s,s.clamp w)::post)⟩)
 
-theorem split_unique {pre pre' post post' : Fields}
-    {x y : ScalarTy × BitVec 64} (hb : bytes pre = bytes pre')
-    (he : pre ++ x :: post = pre' ++ y :: post') :
-    pre = pre' ∧ x = y ∧ post = post' := by
+theorem bytes_append (l r : Fields) : bytes (l ++ r) = bytes l + bytes r := by
+  induction l with
+  | nil => simp [bytes]
+  | cons f l ih => obtain ⟨s, _⟩ := f; simp [bytes, ih, Nat.add_assoc]
+
+theorem bytes_slotBytes (p : ScalarTy × BitVec 64) : bytes (slotBytes p) = p.1.byteSize := by
+  obtain ⟨s, _⟩ := p
+  cases s <;> simp [slotBytes, byteSlots, bytes, ScalarTy.byteSize]
+
+theorem bytes_layout (l : Fields) : bytes (layoutScalars l) = bytes l := by
+  induction l with
+  | nil => rfl
+  | cons p l ih => obtain ⟨s, _⟩ := p; simp [ScalarLayout.layout_cons, bytes_append, bytes_slotBytes, ih, bytes]
+
+theorem prefix_unique {pre pre' post post' : Fields} (hb : bytes pre = bytes pre')
+    (he : pre ++ post = pre' ++ post') : pre = pre' ∧ post = post' := by
   have pos (s : ScalarTy) : 0 < s.byteSize := by cases s <;> decide
   induction pre generalizing pre' with
   | nil =>
@@ -74,32 +87,44 @@ theorem split_unique {pre pre' post post' : Fields}
       obtain ⟨rfl, he⟩ := he
       cases f
       simp only [bytes, Nat.add_left_cancel_iff] at hb
-      obtain ⟨rfl, rfl, rfl⟩ := ih hb he
-      exact ⟨rfl, rfl, rfl⟩
+      obtain ⟨rfl, rfl⟩ := ih hb he
+      exact ⟨rfl, rfl⟩
+
+/-- The bytes before and after a field do not depend on how the cell is cut into fields. -/
+theorem split_unique {pre pre' post post' : Fields} {x y : ScalarTy × BitVec 64}
+    (hb : bytes pre = bytes pre') (hs : x.1 = y.1)
+    (he : layoutScalars (pre ++ x :: post) = layoutScalars (pre' ++ y :: post')) :
+    layoutScalars pre = layoutScalars pre' ∧ layoutScalars post = layoutScalars post' := by
+  simp only [ScalarLayout.layout_append, ScalarLayout.layout_cons] at he
+  obtain ⟨hp, he⟩ := prefix_unique (by rw [bytes_layout, bytes_layout, hb]) he
+  exact ⟨hp, (prefix_unique (by rw [bytes_slotBytes, bytes_slotBytes, hs]) he).2⟩
 
 theorem write_fresh (h : Heap) (tag : Nat) (os : List Val) (fs gs : Fields) :
     (fresh h tag os fs).writeCell h.nextAddr ⟨1, tag, os, gs⟩ = fresh h tag os gs := by
   simp [fresh, Heap.writeCell, List.filter_filter, Bool.and_self]
 
 theorem model_spec : SetterSpec model := by
-  intro s fn h tag os pre post old off v Q _ hb _ hc
-  obtain ⟨a, off', t, w, tag', os', pre', post', old', ha, _, hb', _, hl, hQ⟩ := hc
+  intro s fn h tag os pre post old off v Q hs hb _ hc
+  obtain ⟨a, off', t, w, tag', os', pre', post', old', ha, hs', hb', _, hl, hQ⟩ := hc
   simp only [List.cons.injEq, Val.ptr.injEq, Val.word.injEq] at ha
   obtain ⟨rfl, ⟨_, rfl⟩, rfl, _⟩ := ha
   simp [fresh, Heap.lookup?, Heap.writeCell] at hl
   obtain ⟨rfl, rfl, he⟩ := hl
-  obtain ⟨rfl, hp, rfl⟩ := split_unique (Nat.add_left_cancel (hb.symm.trans hb')) he
-  cases hp
-  rw [write_fresh] at hQ
+  obtain rfl : s = t := by
+    have e := hs.trans hs'.symm
+    revert e hs; cases s <;> cases t <;> simp [shim]
+  obtain ⟨hp, hq⟩ := split_unique (x := (s, old)) (y := (s, old')) (Nat.add_left_cancel (hb.symm.trans hb')) rfl he
+  rw [write_fresh, ScalarLayout.layout_append, ScalarLayout.layout_cons, ← hp, ← hq,
+    ← ScalarLayout.layout_cons, ← ScalarLayout.layout_append] at hQ
   exact ⟨w, rfl, hQ⟩
 
 /-- Every supported aligned store has a concrete successful execution. -/
 theorem model_call (s : ScalarTy) (fn : String) (h : Heap) (tag : Nat) (os : List Val)
     (pre post : Fields) (old off w : BitVec 64) (Q : Val → Heap → Prop) (hs : shim s = some fn)
     (hb : off.toNat = 8 * os.length + bytes pre) (ha : off.toNat % s.byteSize = 0)
-    (hQ : Q .unit (fresh h tag os (pre ++ (s,s.clamp w)::post))) :
+    (hQ : Q .unit (fresh h tag os (layoutScalars (pre ++ (s,s.clamp w)::post)))) :
     model fn [.ptr h.nextAddr, .word .i32 off, .word s w]
-      (fresh h tag os (pre ++ (s,old)::post)) Q := by
+      (fresh h tag os (layoutScalars (pre ++ (s,old)::post))) Q := by
   refine ⟨_, _, _, _, tag, os, pre, post, old, rfl, hs, hb, ha, ?_, ?_⟩
   · simp [fresh, Heap.lookup?, Heap.writeCell]
   · rw [write_fresh]; exact hQ

@@ -177,7 +177,7 @@ theorem wave4ApplyShim_exactPosWitness :
           (OmniEval.alloc
             (env := satEnv)
             (dst := 1) (tag := closureTag) (objs := [0]) (scalars := [(2, .i64), (3, .i64)])
-            (objVals := [Val.imm 8]) (scPairs := closureScalars 1 2)
+            (objVals := [Val.imm 8]) (scPairs := [(.i64, 1#64), (.i64, 2#64)])
             (v := Val.ptr 1) (h := overMid) (h' := satResult)
             sat_objs sat_scalars sat_alloc
             (OmniEval.ret (x := 1) (v := Val.ptr 1) (h := satResult)
@@ -213,7 +213,7 @@ theorem wave4ApplyShim_overPosWitness :
               (OmniEval.alloc
                 (env := satEnv)
                 (dst := 1) (tag := closureTag) (objs := [0]) (scalars := [(2, .i64), (3, .i64)])
-                (objVals := [Val.imm 8]) (scPairs := closureScalars 1 2)
+                (objVals := [Val.imm 8]) (scPairs := [(.i64, 1#64), (.i64, 2#64)])
                 (v := Val.ptr 1) (h := overMid) (h' := satResult)
                 sat_objs sat_scalars sat_alloc
                 (OmniEval.ret (x := 1) (v := Val.ptr 1) (h := satResult)
@@ -323,8 +323,7 @@ theorem overApplyTailDropMutant_refuted :
       { rc := 1, tag := closureTag, objs := [], scalars := closureScalars 0 1 } from rfl] at hl
   cases hl
   have har : arity = 1 := by
-    have hsc := ho.2.1
-    simp only [closureScalars, List.cons.injEq, and_true, Prod.mk.injEq, true_and] at hsc
+    have hsc := closureScalars_inj ho.2.1
     have hlt64 : arity < 2 ^ 64 := ho.2.2.2.2.2
     have h := congrArg BitVec.toNat hsc.2
     rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat] at h
@@ -351,11 +350,7 @@ theorem overApplyTailDropMutant_refuted :
         { rc := 1, tag := closureTag, objs := [], scalars := closureScalars 0 1 } from rfl] at hl1
     cases hl1
     have hcAr : cAr = 1 := by
-      have hsc := ho1.2.1
-      have h2 : (1#64 : BitVec 64) = BitVec.ofNat 64 cAr := by
-        have := hsc
-        simp [closureScalars] at this
-        exact this.2
+      have h2 : (1#64 : BitVec 64) = BitVec.ofNat 64 cAr := (closureScalars_inj ho1.2.1).2
       have hlt64 : cAr < 2 ^ 64 := ho1.2.2.2.2.2
       have := congrArg BitVec.toNat h2
       rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat] at this
@@ -398,9 +393,9 @@ theorem overApplyTailDropMutant_refuted :
     cases h2 with
     | @alloc env' jps' hh' hh'' dst tag objs scalars objVals scPairs vv kk Q' hO hS hA hk =>
       have hObj : objVals = [Val.imm 8] := (Option.some.inj hO).symm
-      have hSc : scPairs = closureScalars 1 2 := (Option.some.inj hS).symm
+      have hSc : scPairs = [(.i64, 1#64), (.i64, 2#64)] := (Option.some.inj hS).symm
       rw [hObj, hSc] at hA
-      rw [sat_alloc] at hA
+      have hA := sat_alloc.symm.trans hA
       cases hA
       cases hk with
       | ret hl' _ hq =>
@@ -417,8 +412,7 @@ theorem overApplyTailDropMutant_refuted :
     cases hl1
     have har1 : arity = 1 := by
       have h1 : closureScalars 0 1 = closureScalars fnIdx arity := ho1.2.1
-      simp only [closureScalars, List.cons.injEq, and_true, Prod.mk.injEq, true_and] at h1
-      have h2 : (1#64 : BitVec 64) = BitVec.ofNat 64 arity := h1.2
+      have h2 : (1#64 : BitVec 64) = BitVec.ofNat 64 arity := (closureScalars_inj h1).2
       have hlt64 : arity < 2 ^ 64 := ho1.2.2.2.2.2
       have hnat := congrArg BitVec.toNat h2
       rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat] at hnat
@@ -433,8 +427,7 @@ theorem overApplyTailDropMutant_refuted :
     cases hl1
     have har1 : arity = 1 := by
       have h1 : closureScalars 0 1 = closureScalars fnIdx arity := ho1.2.1
-      simp only [closureScalars, List.cons.injEq, and_true, Prod.mk.injEq, true_and] at h1
-      have h2 : (1#64 : BitVec 64) = BitVec.ofNat 64 arity := h1.2
+      have h2 : (1#64 : BitVec 64) = BitVec.ofNat 64 arity := (closureScalars_inj h1).2
       have hlt64 : arity < 2 ^ 64 := ho1.2.2.2.2.2
       have hnat := congrArg BitVec.toNat h2
       rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat] at hnat

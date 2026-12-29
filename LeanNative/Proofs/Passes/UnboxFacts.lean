@@ -36,13 +36,13 @@ def BoxFact (env : VarEnv) : VarId × ScalarTy × VarId → Prop
 def TupleFact (env : VarEnv) (h : Heap) : VarId × Nat × List VarId × List (VarId × ScalarTy) → Prop
   | (t, tag, objs, scs) => ∃ a o, env.lookup? t = some (.ptr a) ∧ h.lookup? a = some o ∧
       o.tag = tag ∧ objs.mapM env.lookup? = some o.objs ∧ (∀ v ∈ o.objs, valWellFormed h v = true) ∧
-      scs.mapM (scRead env) = some o.scalars
+      ∃ l, scs.mapM (scRead env) = some l ∧ o.scalars = layoutScalars l
 
 /-- What a drop leaves of `TupleFact`: if the cell is still alive, it has the recorded fields. -/
 def HeldFact (env : VarEnv) (h : Heap) : VarId × Nat × List VarId × List (VarId × ScalarTy) → Prop
   | (t, _, objs, scs) => ∃ a ovs svs, env.lookup? t = some (.ptr a) ∧ a < h.nextAddr ∧
       objs.mapM env.lookup? = some ovs ∧ scs.mapM (scRead env) = some svs ∧
-      ∀ o, h.lookup? a = some o → o.objs = ovs ∧ o.scalars = svs
+      ∀ o, h.lookup? a = some o → o.objs = ovs ∧ o.scalars = layoutScalars svs
 
 def UFacts (u : UnboxEnv) (env : VarEnv) (h : Heap) : Prop :=
   (∀ f ∈ u.boxedScalars, BoxFact env f) ∧ (∀ f ∈ u.localTuples, TupleFact env h f) ∧
@@ -94,8 +94,8 @@ theorem tupleFact_congr {env env' : VarEnv} {h : Heap}
     (h1 : env'.lookup? f.1 = env.lookup? f.1) (h2 : ∀ x ∈ f.2.2.1, env'.lookup? x = env.lookup? x)
     (h3 : ∀ p ∈ f.2.2.2, env'.lookup? p.1 = env.lookup? p.1) : TupleFact env' h f := by
   obtain ⟨t, tag, objs, scs⟩ := f
-  obtain ⟨a, o, ht, ho, htag, hobjs, hwf, hscs⟩ := hf
-  refine ⟨a, o, h1 ▸ ht, ho, htag, (mapM_congr' h2).trans hobjs, hwf, ?_⟩
+  obtain ⟨a, o, ht, ho, htag, hobjs, hwf, l, hscs, hl⟩ := hf
+  refine ⟨a, o, h1 ▸ ht, ho, htag, (mapM_congr' h2).trans hobjs, hwf, l, ?_, hl⟩
   rw [← hscs]
   apply mapM_congr'
   intro p hp
@@ -128,9 +128,9 @@ theorem heldFact_of_tuple {env : VarEnv} {h : Heap} (hlive : ∀ a, h.isLive a =
     {f : VarId × Nat × List VarId × List (VarId × ScalarTy)} (hf : TupleFact env h f) :
     HeldFact env h f := by
   obtain ⟨t, tag, objs, scs⟩ := f
-  obtain ⟨a, o, ht, ho, -, hobjs, -, hscs⟩ := hf
+  obtain ⟨a, o, ht, ho, -, hobjs, -, l, hscs, hl⟩ := hf
   refine ⟨a, _, _, ht, hlive a (by simp [Heap.isLive, ho]), hobjs, hscs, fun o' ho' => ?_⟩
-  rw [ho] at ho'; cases ho'; exact ⟨rfl, rfl⟩
+  rw [ho] at ho'; cases ho'; exact ⟨rfl, hl⟩
 
 /-- Heap changes that keep every live cell's tag, fields and scalars preserve tuple facts. -/
 theorem tupleFact_heap {env : VarEnv} {h h' : Heap}
@@ -139,9 +139,9 @@ theorem tupleFact_heap {env : VarEnv} {h h' : Heap}
     {f : VarId × Nat × List VarId × List (VarId × ScalarTy)} (hf : TupleFact env h f) :
     TupleFact env h' f := by
   obtain ⟨t, tag, objs, scs⟩ := f
-  obtain ⟨a, o, ht, ho, htag, hobjs, hwf, hscs⟩ := hf
+  obtain ⟨a, o, ht, ho, htag, hobjs, hwf, l, hscs, hl⟩ := hf
   obtain ⟨o', ho', e1, e2, e3⟩ := hk a o ho
-  refine ⟨a, o', ht, ho', e1.trans htag, e2 ▸ hobjs, fun v hv => ?_, e3 ▸ hscs⟩
+  refine ⟨a, o', ht, ho', e1.trans htag, e2 ▸ hobjs, fun v hv => ?_, l, hscs, e3.trans hl⟩
   rw [e2] at hv
   have := hwf v hv
   cases v with
@@ -347,7 +347,7 @@ theorem ufacts_bindTuple {u : UnboxEnv} {env : VarEnv} {h h' : Heap} (hF : UFact
     (hold : Older h h')
     (hobjs : objs.mapM env.lookup? = some objVals) (hscs : scs.mapM (scRead env) = some scPairs)
     (hcell : h'.lookup? a = some o) (htag : o.tag = tag) (hov : o.objs = objVals)
-    (hos : o.scalars = scPairs) (hwf : ∀ w ∈ objVals, valWellFormed h' w = true) :
+    (hos : o.scalars = layoutScalars scPairs) (hwf : ∀ w ∈ objVals, valWellFormed h' w = true) :
     UFacts (u.bindTuple dst tag objs scs) (env.bind dst (.ptr a)) h' := by
   have h1 := ufacts_heap (ufacts_bind dst (.ptr a) hF) hkeep hold
   unfold UnboxEnv.bindTuple
@@ -357,9 +357,9 @@ theorem ufacts_bindTuple {u : UnboxEnv} {env : VarEnv} {h h' : Heap} (hF : UFact
     simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at e
     refine ⟨h1.1, fun f hf => ?_, h1.2.2⟩
     rcases List.mem_cons.mp hf with rfl | hf
-    · refine ⟨a, o, by rw [lookup_bind]; simp, hcell, htag, ?_, hov ▸ hwf, ?_⟩
+    · refine ⟨a, o, by rw [lookup_bind]; simp, hcell, htag, ?_, hov ▸ hwf, scPairs, ?_, hos⟩
       · rw [mapM_bind_notin' e.1.2, hobjs, hov]
-      · rw [hos, ← hscs]
+      · rw [← hscs]
         apply mapM_congr'
         intro p hp
         obtain ⟨x, s⟩ := p

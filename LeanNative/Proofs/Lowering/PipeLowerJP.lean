@@ -117,7 +117,9 @@ theorem raltsJ_branch {P : String → Bool} {s : Val} {h : Heap} {env env' : Var
         · split at hm
           · simp at hm; obtain ⟨-, rfl⟩ := hm; exact hr.1
           · split at hm
-            · simp at hm; obtain ⟨-, rfl⟩ := hm; exact hr.1
+            · split at hm
+              · simp at hm; obtain ⟨-, rfl⟩ := hm; exact hr.1
+              · cases hm
             · cases hm
         · exact raltsJ_branch hd rest hr.2 hm
     · cases hm

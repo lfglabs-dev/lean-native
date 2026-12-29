@@ -1,3 +1,4 @@
+import LeanNative.Semantics.ScalarLayout
 import LeanNative.Semantics.Equiv
 import LeanNative.Proofs.Passes.AiPccJoinProofs
 
@@ -47,11 +48,9 @@ theorem clamp_intMin (s : ScalarTy) : s.clamp s.intMin64 = s.intMin64 := by
 theorem lookupScalarAtByte_clamp : ∀ (off : Nat) (s : ScalarTy) (l : List (ScalarTy × BitVec 64))
     (bv : BitVec 64), lookupScalarAtByte? off s l = some bv → s.clamp bv = bv
   | _, _, [], _, h => by simp [lookupScalarAtByte?] at h
-  | 0, s, (s', b) :: _, bv, h => by
-    simp only [lookupScalarAtByte?] at h
-    split at h
-    · cases h; exact clamp_clamp s b
-    · cases h
+  | 0, s, _ :: _, bv, h => by
+    obtain ⟨b, rfl⟩ := ScalarLayout.lookup_clamped h
+    exact clamp_clamp s b
   | off + 1, s, (s', b) :: rest, bv, h => by
     simp only [lookupScalarAtByte?] at h
     split at h

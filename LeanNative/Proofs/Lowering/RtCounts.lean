@@ -364,7 +364,10 @@ theorem Room.branch {W : String → Option Nat} {Δ : List (JoinPointId × Nat)}
         · split at e
           · cases e; exact ⟨he, Or.inl ⟨w1, h1, Nat.le_max_left ..⟩⟩
           · split at e
-            · cases e
+            · split at e <;> try contradiction
+              rename_i hf
+              cases e
+              obtain ⟨_, -, rfl⟩ := ScalarLayout.scalarFields_words hf
               refine ⟨?_, Or.inl ⟨w1, h1, Nat.le_max_left ..⟩⟩
               refine EnvOutside.foldl (f := id) (EnvOutside.foldl (f := id) he fun x hx => hc _ (List.of_mem_zip hx).2)
                 fun x hx => ?_

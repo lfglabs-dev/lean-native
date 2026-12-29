@@ -47,15 +47,19 @@ theorem matchCases_norm {scrut : Val} {h : Heap} {env : VarEnv} (hN : EnvNorm en
           · simp only [Option.some.injEq, Prod.mk.injEq] at hM
             rw [← hM.1]; exact hN
           · split at hM
-            · simp only [Option.some.injEq, Prod.mk.injEq] at hM
-              rw [← hM.1]
-              refine foldl_bind_norm _ _ (foldl_bind_norm _ _ hN ?_) ?_
-              · intro p hp
-                exact lookup_objs_norm hH hl _ (List.of_mem_zip hp).2
-              · intro p hp
-                obtain ⟨⟨s, bv⟩, -, hq⟩ := List.mem_map.mp (List.of_mem_zip hp).2
-                rw [← hq]
-                exact valNorm_word_clamp s bv
+            · split at hM
+              · rename_i hf
+                simp only [Option.some.injEq, Prod.mk.injEq] at hM
+                rw [← hM.1]
+                refine foldl_bind_norm _ _ (foldl_bind_norm _ _ hN ?_) ?_
+                · intro p hp
+                  exact lookup_objs_norm hH hl _ (List.of_mem_zip hp).2
+                · intro p hp
+                  obtain ⟨m, -, rfl⟩ := ScalarLayout.scalarFields_words hf
+                  obtain ⟨⟨s, bv⟩, -, hq⟩ := List.mem_map.mp (List.of_mem_zip hp).2
+                  rw [← hq]
+                  exact valNorm_word_clamp s bv
+              · cases hM
             · cases hM
         · exact matchCases_norm hN hH hM
     · cases hM

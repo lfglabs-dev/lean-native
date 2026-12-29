@@ -345,7 +345,8 @@ theorem reset_reuse_exclusive {h hL hL' : Heap} {a : Addr} {o : HeapObj} {tag : 
         intro w hw
         rw [valWellFormed_eraseCell (hself w hw)]; exact hwf w hw
       simp only [heapReuse, hlook, hrc1, Option.bind_eq_bind, Option.bind_some, ite_true, hcomm,
-        hwf', Bool.not_true, Bool.false_eq_true, ite_false, hlay.1, hlay.2, beq_self_eq_true,
+        hwf', Bool.not_true, Bool.false_eq_true, ite_false, hlay.1,
+        ScalarLayout.layout_fst_congr hlay.2, beq_self_eq_true,
         writeCell_eraseCell_self, LeanNative.Semantics.Wave1Specs.scalarTys_beq_self]
       simp [o0, hrc]
     · cases hreuse

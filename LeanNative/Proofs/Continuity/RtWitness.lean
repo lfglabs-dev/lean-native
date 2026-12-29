@@ -209,7 +209,7 @@ theorem fits : ExtFits 2 (rtTable table) meaning where
         trivial, by rintro _ ⟨⟩; rw [hn]; exact Nat.lt_succ_self _⟩
       rw [e, e0]
       refine (append_intro (H.read ha) (H.read hb) ta tb (fun e => hs (H.at ha _ (mem_of_lookup hb) e.symm).symm) hd').trans ?_
-      simp [heapAlloc, no, nh, Heap.writeCell]
+      simp [heapAlloc, no, nh, Heap.writeCell, ScalarLayout.layout_append]
 
 /-- Only the meaning of the functions in the table matters. -/
 theorem laws_congr {o Stops Safe Pre Rel sig} {e e' : ExtOracle} (h : RtLawsOn o Stops Safe Pre Rel sig e)

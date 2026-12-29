@@ -180,7 +180,7 @@ theorem sim_alloc {n₀ : Nat} {progO : ProgEnv} (hX : ExtRename n₀ progO) {en
     {scalars : List (VarId × ScalarTy)} {objVals : List Val} {scPairs : List (ScalarTy × BitVec 64)}
     {v : Val} {k : Code} {Q : Val → Heap → Prop} (hm : objs.mapM envR.lookup? = some objVals)
     (hs : scalars.mapM (scRead envR) = some scPairs)
-    (ha : heapAlloc hR tag objVals scPairs = some (v, hR'))
+    (ha : heapAlloc hR tag objVals (layoutScalars scPairs) = some (v, hR'))
     (ih : SimGoal n₀ progO (envR.bind dst v) jpsR hR' k Q) :
     SimGoal n₀ progO envR jpsR hR (.alloc dst tag objs scalars k) Q := by
   intro u ρ D envO jpsO hO hI
@@ -196,7 +196,7 @@ theorem sim_alloc {n₀ : Nat} {progO : ProgEnv} (hX : ExtRename n₀ progO) {en
     fun h => mapM_rel hE h hm
   have run : ∀ ws, objs.mapM envO.lookup? = some ws → ValsRel ρ objVals ws →
       (∀ x ∈ D.filter (· != dst), (unboxCode (u.bindTuple dst tag objs scalars) k).usesVar x = false) →
-      ∃ ρ' w hO', heapAlloc hO tag ws scPairs = some (w, hO') ∧ AExt ρ ρ' ∧
+      ∃ ρ' w hO', heapAlloc hO tag ws (layoutScalars scPairs) = some (w, hO') ∧ AExt ρ ρ' ∧
         OmniEval progO (envO.bind dst w) jpsO hO' (unboxCode (u.bindTuple dst tag objs scalars) k)
           (Lift n₀ ρ Q) ∧ HeapRel n₀ ρ' hR' hO' := by
     intro ws hm' hws hU'
@@ -221,7 +221,7 @@ theorem sim_alloc {n₀ : Nat} {progO : ProgEnv} (hX : ExtRename n₀ progO) {en
       have hyd : y ≠ dst := fun e => hy (e ▸ List.mem_cons_self)
       rw [lookup_bind]; simp only [hyd, ↓reduceIte]
       exact envRel_bound_self hb hE y (fun hm => hy (List.mem_cons_of_mem _ hm))
-    have hE' := elim_sound hX dst objs (cell := { rc := 1, tag := tag, objs := ws, scalars := scPairs })
+    have hE' := elim_sound hX dst objs (cell := { rc := 1, tag := tag, objs := ws, scalars := layoutScalars scPairs })
       rfl _ hElim hEv (ghost_alloc ha' H'.posO H'.nodupO) (heapRel_self H) hEnv hU
       (by rw [lookup_bind]; simp) hm' (valsRel_id_of_bound (valsRel_bound hb hws)) (ujpsRel_self hb hJ)
     exact OmniEval.mono hE' (fun _ _ hq => lift_comp (fun a b h => idBelow_of_lt (hb a b h)) hq)

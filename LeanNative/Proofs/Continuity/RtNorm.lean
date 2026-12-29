@@ -1,11 +1,13 @@
 import LeanNative.Proofs.Lowering.RtLaws
 import LeanNative.Proofs.Passes.HeapRenameOps
 import LeanNative.Proofs.Passes.ValNorm
+import LeanNative.Semantics.ScalarLayout
 
 /-!
 # Heaps up to what C can see (`LeanNative.Proofs.Continuity.RtNorm`)
 
-The C code cannot tell `.unit` in an object field from the boxed 0, nor a `usize` field from an `i64` field. It also
+The C code cannot tell `.unit` in an object field from the boxed 0, nor a `usize` field from the eight bytes of an `i64`
+field. It also
 gives the block of a dead cell to a new cell, while LNIR0 never uses an address twice. So a heap `h` of LNIR0 appears
 in memory as `nh r n h`: values are normalized, the cell at address `a` is at block `r a`, and `n` blocks are in use.
 `r` sends no two cells of `h` to one block; dead addresses may share a block with a cell.
@@ -17,7 +19,7 @@ The heap operations commute with `nh` and keep `Inv`, the conditions under which
 namespace LeanNative.Proofs.Continuity.RtModel
 
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Proofs.Passes.HeapRename
-open LeanNative.Proofs.Lowering.ObjRel LeanNative.Proofs.Passes.ValNorm
+open LeanNative.Proofs.Lowering.ObjRel LeanNative.Proofs.Passes.ValNorm LeanNative.Semantics.ScalarLayout
 
 def ns : ScalarTy → ScalarTy
   | .usize => .i64
@@ -34,7 +36,7 @@ def nv (r : Ren) : Val → Val
 
 def nf (x : ScalarTy × BitVec 64) : ScalarTy × BitVec 64 := (ns x.1, x.1.clamp x.2)
 
-def no (r : Ren) (o : HeapObj) : HeapObj := { o with objs := o.objs.map (nv r), scalars := o.scalars.map nf }
+def no (r : Ren) (o : HeapObj) : HeapObj := { o with objs := o.objs.map (nv r), scalars := layoutScalars (o.scalars.map nf) }
 
 def nh (r : Ren) (n : Nat) (h : Heap) : Heap := { cells := h.cells.map fun c => (r c.1, no r c.2), nextAddr := n }
 
@@ -297,7 +299,7 @@ theorem alloc_nh {r : Ren} {n n' : Nat} {h : Heap} {tag objs scs v h'} {p : Nat}
     (ha : heapAlloc h tag objs scs = some (v, h')) (H : Inv r n h) (hf : ∀ v ∈ objs, Field v)
     (hp : p < n') (hn : n ≤ n') (free : ∀ c ∈ h.cells, r c.1 ≠ p) :
     v = .ptr h.nextAddr ∧ h'.nextAddr = h.nextAddr + 1 ∧ Inv (put r h.nextAddr p) n' h' ∧
-      nh (put r h.nextAddr p) n' h' = { nh r n h with nextAddr := n' }.writeCell p ⟨1, tag, objs.map (nv r), scs.map nf⟩ := by
+      nh (put r h.nextAddr p) n' h' = { nh r n h with nextAddr := n' }.writeCell p ⟨1, tag, objs.map (nv r), layoutScalars (scs.map nf)⟩ := by
   obtain ⟨hw, rfl, rfl⟩ := alloc_eq ha
   have hb : ∀ v ∈ objs, ∀ a, v = .ptr a → a < h.nextAddr := by
     rintro _ hv a rfl
@@ -327,7 +329,49 @@ theorem alloc_nh {r : Ren} {n n' : Nat} {h : Heap} {tag objs scs v h'} {p : Nat}
   rw [e1]
   simp only [no, e2]
 
-theorem scalar_nh (s : ScalarTy) : ∀ (l : List (ScalarTy × BitVec 64)) (off : Nat) b,
+theorem byteSlots_nf : ∀ (n : Nat) (b : BitVec 64), (byteSlots n b).map nf = byteSlots n b
+  | 0, _ => rfl
+  | n + 1, b => by simp only [byteSlots, List.map_cons, nf, ns, clamp_clamp, byteSlots_nf n]
+
+theorem byteSlots_congr : ∀ (n : Nat) {a b : BitVec 64}, (∀ i, i < 8 * n → a.getLsbD i = b.getLsbD i) →
+    byteSlots n a = byteSlots n b
+  | 0, _, _, _ => rfl
+  | n + 1, a, b, h => by
+    have h1 : ScalarTy.i8.clamp a = ScalarTy.i8.clamp b := BitVec.eq_of_getLsbD_eq fun i _ => by
+      rw [getLsbD_clamp, getLsbD_clamp]
+      by_cases hi : i < ScalarTy.i8.bits
+      · rw [h i (by simp only [ScalarTy.bits] at hi; omega)]
+      · simp only [hi, decide_false, Bool.false_and]
+    have h2 : byteSlots n (a >>> 8) = byteSlots n (b >>> 8) := byteSlots_congr n fun i hi => by
+      rw [BitVec.getLsbD_ushiftRight, BitVec.getLsbD_ushiftRight, h _ (by omega)]
+    simp only [byteSlots, h1, h2]
+
+theorem byteSlots_clamp {s : ScalarTy} {n : Nat} (hn : 8 * n ≤ s.bits) (b : BitVec 64) :
+    byteSlots n (s.clamp b) = byteSlots n b :=
+  byteSlots_congr n fun i hi => by
+    rw [getLsbD_clamp, decide_eq_true (Nat.lt_of_lt_of_le hi hn), Bool.true_and]
+
+/-- Normalizing the slots of a cell and normalizing its fields give the same bytes. -/
+theorem layout_nf : ∀ l : List (ScalarTy × BitVec 64), layoutScalars ((layoutScalars l).map nf) = layoutScalars (l.map nf)
+  | [] => rfl
+  | (s, b) :: l => by
+    have : layoutScalars ((slotBytes (s, b)).map nf) = slotBytes (nf (s, b)) := by
+      cases s
+      case i16 => simp only [slotBytes, byteSlots_nf, layout_byteSlots, nf, ns, byteSlots_clamp (s := .i16) (n := 2) (by decide)]
+      case i32 => simp only [slotBytes, byteSlots_nf, layout_byteSlots, nf, ns, byteSlots_clamp (s := .i32) (n := 4) (by decide)]
+      case i64 => simp only [slotBytes, byteSlots_nf, layout_byteSlots, nf, ns, byteSlots_clamp (s := .i64) (n := 8) (by decide)]
+      all_goals simp only [slotBytes, List.map_cons, List.map_nil, layout_cons, layout_nil, List.append_nil]
+    rw [layout_cons, List.map_append, layout_append, this, layout_nf l, List.map_cons, layout_cons]
+
+theorem readLE_nf : ∀ (n : Nat) (l : List (ScalarTy × BitVec 64)) {v}, readLE? n l = some v → readLE? n (l.map nf) = some v
+  | 0, _, _, h => h
+  | _ + 1, [], _, h => by cases h
+  | n + 1, (s, b) :: l, v, h => by
+    cases s <;> simp only [readLE?, reduceCtorEq, Option.map_eq_some_iff] at h
+    obtain ⟨w, hw, rfl⟩ := h
+    simp only [List.map_cons, nf, ns, readLE?, readLE_nf n l hw, Option.map_some, clamp_clamp]
+
+theorem scalar_nf (s : ScalarTy) : ∀ (l : List (ScalarTy × BitVec 64)) (off : Nat) b,
     lookupScalarAtByte? off s l = some b → lookupScalarAtByte? off (ns s) (l.map nf) = some b
   | [], _, _, h => by simp [lookupScalarAtByte?] at h
   | (s', b') :: l, off, b, h => by
@@ -338,14 +382,30 @@ theorem scalar_nh (s : ScalarTy) : ∀ (l : List (ScalarTy × BitVec 64)) (off :
       · rename_i e
         obtain rfl := eq_of_beq e
         simpa [ns_clamp, clamp_clamp] using h
-      · cases h
+      · split at h
+        · cases h
+        · rename_i hne h1
+          obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.1 h
+          -- The first slot is a byte.
+          have hb : s' = .i8 := by
+            cases s <;> cases s' <;> first | rfl | simp [ScalarTy.byteSize, readLE?] at hw
+          subst hb
+          have hr : readLE? (ns s).byteSize ((.i8, ScalarTy.i8.clamp b') :: l.map nf) = some w := by
+            rw [ns_size]; exact readLE_nf _ _ hw
+          have e1 : ((ns .i8) == ns s) = false := by cases s <;> first | rfl | exact absurd rfl hne
+          have e2 : (ns s == .i1) = false := by cases s <;> first | rfl | exact absurd rfl h1
+          simp only [e1, e2, Bool.false_eq_true, ↓reduceIte]
+          exact (congrArg (Option.map _) hr).trans (congrArg some (ns_clamp s w))
     | succ n =>
       simp only [lookupScalarAtByte?, List.map_cons, nf, ns_size] at h ⊢
       split at h
       · cases h
       · rename_i e
         simp only [e, ↓reduceIte]
-        exact scalar_nh s l _ _ h
+        exact scalar_nf s l _ _ h
+
+theorem scalar_nh {s : ScalarTy} {l : List (ScalarTy × BitVec 64)} {off : Nat} {b} (h : lookupScalarAtByte? off s l = some b) :
+    lookupScalarAtByte? off (ns s) (layoutScalars (l.map nf)) = some b := lookup_layout (scalar_nf s l off b h)
 
 /-- `heapRcDec h v 1`, with the usual cases first: a shared cell, and a cell without objects. The recursion of
     `heapRcDec` is well-founded, so the kernel cannot evaluate it; it can evaluate these cases. -/

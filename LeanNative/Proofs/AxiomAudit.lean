@@ -173,7 +173,7 @@ import LeanNative.Proofs.Ingest.IngestUnfoldHeapP
 import LeanNative.Proofs.Ingest.IngestUnfoldCexConf
 import LeanNative.Proofs.Ingest.IngestUnfoldInputs
 import LeanNative.Proofs.Ingest.IngestUnfoldCexShim
-import LeanNative.Proofs.Ingest.IngestUnfoldCexScalar
+import LeanNative.Proofs.Ingest.IngestScalarWitness
 import LeanNative.Proofs.Ingest.IngestUnfoldCexWorld
 import LeanNative.Proofs.Ingest.IngestSoundness
 import LeanNative.Proofs.Ingest.IngestSimCallLocalSim
@@ -2526,7 +2526,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.reuseTag_only_noReuse
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.declInFragment_noReuse
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.pair32_lcnfEval
-  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.pair32_progSimFrag_rejected
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.pair32_progSimFrag
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_agree_val
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_agree_cmp
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_none_of_match_none
@@ -2549,7 +2549,6 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.reset_reuse_lcnf
   , ``LeanNative.Proofs.Ingest.bindParams_varRel
   , ``LeanNative.Proofs.Ingest.ingest_sound_SL
-  , ``LeanNative.Proofs.Ingest.readLcnfScalar_i8_eq_readScalar
   , ``LeanNative.Proofs.Ingest.readLcnfScalar_projScalar
   , ``LeanNative.Proofs.Ingest.simH_uproj
   , ``LeanNative.Proofs.Ingest.simH_sproj
@@ -2746,11 +2745,34 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.CexWorld.c_progFrag_rejected
   , ``LeanNative.Proofs.Ingest.CexWorld.argsFit_eq_argsFitW
   , ``LeanNative.Proofs.Ingest.CexWorld.callWorldMatch_of_localCall
-  , ``LeanNative.Proofs.Ingest.CexScalar.p_stuck
-  , ``LeanNative.Proofs.Ingest.CexScalar.refutesProj
-  , ``LeanNative.Proofs.Ingest.CexScalar.c_target
-  , ``LeanNative.Proofs.Ingest.CexScalar.refutesCtor
-  , ``LeanNative.Proofs.Ingest.CexScalar.refutesWide
+  , ``LeanNative.Semantics.ScalarLayout.layout_idem
+  , ``LeanNative.Semantics.ScalarLayout.lookup_slotBytes
+  , ``LeanNative.Semantics.ScalarLayout.lookup_drop
+  , ``LeanNative.Semantics.ScalarLayout.lookup_clamped
+  , ``LeanNative.Semantics.ScalarLayout.lookup_layout
+  , ``LeanNative.Semantics.ScalarLayout.scalarFields_layout
+  , ``LeanNative.Semantics.ScalarLayout.scalarFields_words
+  , ``LeanNative.Proofs.Ingest.layout_scalarPadding
+  , ``LeanNative.Proofs.Ingest.layout_ctorPadding
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.shimAgree_strict
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.sound_one
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.shimN_not_vacuous
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.twoBytes_read
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.twoBytes_cell
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.twoBytes_not_typed
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.wide_read
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.packed_sum
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.packed_cell
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.reuse_source
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.reuse_sameLayout
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.reuse_regrouped
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.reuse_otherLayout
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.read_stuck
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.sproj_stuck
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.read_pastEnd_stuck
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.read_object_stuck
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.read_width_stuck
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.read_inBytes
   , ``LeanNative.Proofs.Ingest.callWorldMatch_of_mapM
   , ``LeanNative.Proofs.xorSwapFirstCode_correct
   , ``LeanNative.Proofs.safeSDiv1_eq_evalPrimOp

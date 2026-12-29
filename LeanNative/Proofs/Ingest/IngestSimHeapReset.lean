@@ -65,8 +65,8 @@ theorem simH_resetReuseExcl {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h hL h
     (hvs : argVals (ρ.bind dR.fvarId (.ptr a)) args = some vs)
     (hreuse : reuseInPlace hL a c u vs = some hL')
     {P : IngestCtx → Prop} (hPc : HeapPClosed P) (ih : HeapIH P progN jpsN [] ((ρ.bind dR.fvarId (.ptr a)).bind dU.fvarId (.ptr a)) hL' k Q)
-    -- static (`ResetDisciplined`: `info.size == n`, `args.size == n`, layout-compatible `c.ssize ≤ 1`)
-    (hcs : c.size = nR) (hsz : args.size = nR) (hss : c.ssize ≤ 1)
+    -- static (`ResetDisciplined`: `info.size == n`, `args.size == n`)
+    (hcs : c.size = nR) (hsz : args.size = nR)
     -- dynamic
     (hsc : o.scalars = ctorScalarArea c) (htag : (if u then c.cidx else o.tag) = c.cidx)
     (n : Nat) (ctx : IngestCtx) (cd : LNIR0.Code) (ctx' : IngestCtx) (env : VarEnv)
@@ -103,10 +103,10 @@ theorem simH_resetReuseExcl {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h hL h
       rw [← hoLlen, ← hc'.1.2, hlen, hcs]
     · cases hreuse
   have hR := reset_reuse_lcnf ha hrc hn hrel hreuse hsc htag
-  refine ctorFields_sim hc hwR hAR hvs hlen hss (fun env1 hA1 hF hm hsc' => ?_)
+  refine ctorFields_sim hc hwR hAR hvs hlen (fun env1 hA1 hF hm hsc' => ?_)
   have hslot1 : env1.lookup? slotId = some (.ptr a) := by
     rw [hF slotId (Nat.lt_succ_of_lt hslt), venv_lookup_bind_ne _ _ (Nat.ne_of_lt hslt), hsrc]
-  exact .reuse hslot1 hm hsc' hR (ih n _ _ _ _ hk (allocVar_wf hw1 _ _)
+  exact .reuse hslot1 hm hsc' (by rw [layout_ctorPadding]; exact hR) (ih n _ _ _ _ hk (allocVar_wf hw1 _ _)
     (hPc.2.2.2 _ _ _ (by simp) (hPc.2.1 _ _ (ctorFields_bump hc) (hPc.2.2.1 _ _ _ (hPc.2.2.2 _ _ _ (by simp) hP))))
     (varAgreeEx_nil.2 (hA1.bind hw1 _ _ _)))
 

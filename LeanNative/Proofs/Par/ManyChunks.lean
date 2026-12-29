@@ -1,5 +1,6 @@
 import LeanNative.Proofs.Par.ThreadRules
 import LeanNative.Proofs.Replace.LowerProof
+import LeanNative.Semantics.ScalarLayout
 /-! One module for calls and threads, safe entry and exit, and a parent with any number of chunks. -/
 namespace ThreadRules
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics
@@ -166,7 +167,7 @@ theorem look_other {env : VarEnv} {x y v} (h : x ≠ y) : (env.bind x v).lookup?
 
 /-- The words a worker gets: n, w, its number and the words that are the same for every chunk. -/
 def words (n w : UInt64) (xs : List UInt64) (k : Nat) : List (ScalarTy × BitVec 64) :=
-  [(.i64, n.toBitVec), (.i64, w.toBitVec), (.i64, BitVec.ofNat 64 k)] ++ xs.map fun x => (.i64, x.toBitVec)
+  layoutScalars ([(.i64, n.toBitVec), (.i64, w.toBitVec), (.i64, BitVec.ofNat 64 k)] ++ xs.map fun x => (.i64, x.toBitVec))
 
 /-- A chunk after its start: its number, objects, status word and the cells it occupies. -/
 structure St where
@@ -229,7 +230,11 @@ theorem collect_one {W : Nat} (hm : Names m) (hd : d ∈ m.decls)
     have hl := mem_lookup i' (p'.mem_iff.mpr List.mem_cons_self) (Nat.le_refl 1)
     refine .letOp (argVals := [.ptr x.c]) (v := word (g x.k)) ?_ ?_ ?_
     · simp [look_other (V_ne' (k := x.k) (i := 6) (j := 1) (by decide)), h1]
-    · simp [evalPrimOp, hl, word, cellObj, lookupScalarAtByte?, ScalarTy.byteSize]
+    · have e := (ScalarLayout.lookup_drop _ 8 0 .i64 _
+        (ScalarLayout.drop_slotBytes (.i64, t) (slotBytes (.i64, (g x.k).toBitVec)))).trans
+        (by simpa [ScalarLayout.clamp_i64] using ScalarLayout.lookup_slotBytes .i64 (g x.k).toBitVec [])
+      simp at e
+      simp [evalPrimOp, hl, word, cellObj, e]
     · exact .jmp (argVals := [word (g x.k)]) (by simp [look_same]) (by simp [JPEntry.id]; exact ⟨rfl, rfl, rfl⟩) rfl (hk _ _ t _ i' p')
   · rw [hb] at hp
     have hma : (x.a, argsObj (words n w ws x.k)) ∈ h.cells := hp.mem_iff.mpr (by simp)
@@ -378,7 +383,8 @@ theorem read_words {env : VarEnv} : ∀ {l : List VarId} {ws : List UInt64}, l.m
 
 /-- The words of the argument object, read from the variables. -/
 theorem Base.args {p env} (hb : Base p n w ws env) (k : Nat) (hk : env.lookup? (V k 0) = some (.word .i64 (BitVec.ofNat 64 k))) :
-    ([(0, ScalarTy.i64), (1, .i64), (V k 0, .i64)] ++ (extraVars p).map (·, ScalarTy.i64)).mapM (readWord env) = some (words n w ws k) := by
+    ([(0, ScalarTy.i64), (1, .i64), (V k 0, .i64)] ++ (extraVars p).map (·, ScalarTy.i64)).mapM (readWord env) =
+      some ([(.i64, n.toBitVec), (.i64, w.toBitVec), (.i64, BitVec.ofNat 64 k)] ++ ws.map fun x => (.i64, x.toBitVec)) := by
   refine read_words (l := 0 :: 1 :: V k 0 :: extraVars p) (ws := n :: w :: UInt64.ofNat k :: ws) ?_
   simp only [List.mapM_cons, hb.n, hb.w, hk, hb.x]; rfl
 
@@ -403,11 +409,11 @@ theorem start_ok {W : Nat} {p : Plan} {s0 : UInt64} (hm : Names m) (hd : d ∈ m
     rw [ez]
     have b1 := hb.bind (k := k) (i := 0) (v := .word .i64 (BitVec.ofNat 64 k))
     have z1 := (look_other (y := 2) (v := .word .i64 (BitVec.ofNat 64 k)) (V_big (k := k) (i := 0) (by decide))).trans hz
-    obtain ⟨h1, e1, i1, p1⟩ := alloc_step hi hp [(.i64, s0.toBitVec), (.i64, s0.toBitVec)]
+    obtain ⟨h1, e1, i1, p1⟩ := alloc_step hi hp (layoutScalars [(.i64, s0.toBitVec), (.i64, s0.toBitVec)])
     refine .alloc (objVals := []) (scPairs := [(.i64, s0.toBitVec), (.i64, s0.toBitVec)]) rfl (by simp [z1, word]) e1 ?_
     have b2 := b1.bind (k := k) (i := 1) (v := .ptr h.nextAddr)
     obtain ⟨h2, e2, i2, p2⟩ := alloc_step i1 p1 (words n w ws k)
-    refine .alloc (objVals := []) (scPairs := words n w ws k) rfl ?_ e2 ?_
+    refine .alloc (objVals := []) rfl ?_ e2 ?_
     · exact b2.args k (by rw [look_other (V_ne' (by decide)), look_same])
     have b3 := b2.bind (k := k) (i := 2) (v := .ptr h1.nextAddr)
     have hc := mem_lookup i2 (p2.mem_iff.mpr (List.mem_cons_of_mem _ List.mem_cons_self)) (Nat.le_refl 1)

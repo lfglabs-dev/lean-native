@@ -297,13 +297,14 @@ theorem Inv.cases (i : Inv M Γ e o h) {cfg : Cfg} (hM : cfg.M = M) {split : Boo
             split at hm
             · rename_i hs
               rw [ite_eq_left hs]
+              split at hm <;> try contradiction
+              rename_i vs hf
               cases hm
               rw [List.all_append, Bool.and_eq_true] at hall
               rw [List.foldl_append] at hb
-              rw [Bool.and_eq_true] at hs
-              have h1 := i.binds hall.1 (vs := ob'.objs) (by simpa using hs.1)
-              have hlen : sb.length = ob'.scalars.length := by
-                simpa using List.length_eq_of_beq hs.2
+              have h1 := i.binds hall.1 (vs := ob'.objs) (by simpa using hs)
+              have hlen : sb.length = vs.length := by
+                simpa using (ScalarLayout.scalarFields_length hf).symm
               exact ⟨_, _, b', rfl, hb, h1.binds hall.2 (by simpa using hlen)⟩
             · cases hm
         · rename_i hc

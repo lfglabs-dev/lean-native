@@ -427,6 +427,11 @@ def rtCtorSetScalar (h : Heap) (a : Addr) (byteOff : Nat) (ty : ScalarTy) (bv : 
     else none
   | none => none
 
+/-- The store of a field, slot after slot: a 2/4/8-byte field is that many byte slots. -/
+def rtCtorSetSlots (h : Heap) (a : Addr) (byteOff : Nat) : List (ScalarTy × BitVec 64) → Option Heap
+  | [] => some h
+  | (s, bv) :: rest => do rtCtorSetSlots (← rtCtorSetScalar h a byteOff s bv) a (byteOff + s.byteSize) rest
+
 /-- `lean_ctor_set_tag(o, t)`: exclusive tag store. -/
 def rtCtorSetTag (h : Heap) (a : Addr) (tag : Nat) : Option Heap :=
   match h.lookup? a with
@@ -552,7 +557,7 @@ def storeExtCall (fn : String) (args : List Val) (h : Heap) (Q : Val → Heap �
   (fn = "lean_native_rt_ctor_set_usize" ∧ ∃ a i bv h', args = [.ptr a, .word .i32 i, .word .usize bv] ∧
     rtCtorSetScalar h a (8 * i.toNat) .usize bv = some h' ∧ Q .unit h') ∨
   (∃ ty a off bv h', scalarStoreShim ty = some fn ∧ args = [.ptr a, .word .i32 off, .word ty bv] ∧
-    rtCtorSetScalar h a off.toNat ty bv = some h' ∧ Q .unit h') ∨
+    rtCtorSetSlots h a off.toNat (slotBytes (ty, bv)) = some h' ∧ Q .unit h') ∨
   (fn = "lean_native_rt_ctor_set_tag" ∧ ∃ a t h', args = [.ptr a, .word .i8 t] ∧ t.toNat ≤ 243 ∧
     rtCtorSetTag h a t.toNat = some h' ∧ Q .unit h')
 
@@ -563,7 +568,7 @@ def storeProg : ProgEnv := { decls := [], extCall := storeExtCall }
 def mutEnv : VarEnv := [(3, .word .i64 7#64), (2, .word .usize 5#64), (1, .imm 2), (0, .imm 1)]
 
 def fooCell (tag : Nat) (objs : List Val) (u s : BitVec 64) : HeapObj :=
-  { rc := 1, tag := tag, objs := objs, scalars := [(.usize, u), (.i64, s)] }
+  { rc := 1, tag := tag, objs := objs, scalars := layoutScalars [(.usize, u), (.i64, s)] }
 
 def mH1 : Heap := { cells := [(0, fooCell 0 [.imm 1] 0#64 0#64)], nextAddr := 1 }
 def mH2 : Heap := { cells := [(0, fooCell 0 [.imm 1] 5#64 0#64)], nextAddr := 1 }

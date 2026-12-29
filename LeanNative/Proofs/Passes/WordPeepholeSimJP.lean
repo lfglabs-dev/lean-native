@@ -138,6 +138,7 @@ theorem matchCases_sim {B : Nat} {scrut : Val} {h : Heap} {envR envO : VarEnv} {
             split at hM
             · rename_i hlen
               simp only [hlen, ite_true]
+              split at hM <;> try contradiction
               simp only [Option.some.injEq, Prod.mk.injEq] at hM; obtain ⟨rfl, rfl⟩ := hM
               refine ⟨_, _, nv, rfl, agree_foldl_bind _ (agree_foldl_bind _ hA), ?_, hnv, by omega⟩
               refine factsSound_foldl_erase_frame hF (frame_trans

@@ -1,4 +1,5 @@
 import LeanNative.Proofs.Passes.ModRefines
+import LeanNative.Semantics.ScalarLayout
 import LeanNative.Transform.ClosureUnbox
 
 /-! Closed single-application fragment. The runtime below implements unary
@@ -139,7 +140,7 @@ theorem plain_run (x : Nat) : OmniEval (progOf rt (program (plain x))) [] [] {} 
 def payload (w : BitVec 64) := ScalarTy.i64.clamp (ScalarTy.i64.clamp w)
 def answer (w : BitVec 64) := Val.imm (ScalarTy.i32.clamp (ScalarTy.i32.clamp (ScalarTy.i64.clamp w))).toNat
 def scratch (w : BitVec 64) (objs : List Val) : Heap :=
-  { cells := [(1, ⟨1, fnSymTag "first", objs, []⟩), (0, ⟨1, 0, [], [(.i64,payload w)]⟩)], nextAddr := 2 }
+  { cells := [(1, ⟨1, fnSymTag "first", objs, []⟩), (0, ⟨1, 0, [], layoutScalars [(.i64,payload w)]⟩)], nextAddr := 2 }
 
 theorem captured_run (x : Nat) (w : BitVec 64) :
     OmniEval (progOf rt (program (captured x w))) [] [] {} (captured x w)
@@ -150,7 +151,8 @@ theorem captured_run (x : Nat) (w : BitVec 64) :
   refine .letLit (.callExtern (Qmid := exactOut .unit (scratch w [.ptr 0])) rfl rfl ⟨_, rfl, rfl, rfl⟩ ?_)
   rintro _ _ ⟨rfl,rfl⟩
   refine .callExtern (Qmid := exactOut (answer w) { nextAddr := 2 }) rfl rfl ⟨_, rfl, ?_, rfl⟩ ?_
-  · change Val.imm (ScalarTy.i32.clamp (ScalarTy.i32.clamp (ScalarTy.i64.clamp (payload w)))).toNat = _
+  · refine (congrArg (fun b => Val.imm (ScalarTy.i32.clamp (ScalarTy.i32.clamp b)).toNat)
+      (Option.some.inj (LeanNative.Semantics.ScalarLayout.lookup_slotBytes .i64 (payload w) []))).trans ?_
     have idem (a : BitVec 64) : ScalarTy.i64.clamp (ScalarTy.i64.clamp a) = ScalarTy.i64.clamp a := by
       simp [ScalarTy.clamp, BitVec.and_assoc]
     simp only [answer, payload, idem]
@@ -340,7 +342,7 @@ theorem closure_unbox_rc_overdrop_mutant_not_refines :
   have ev := ref [] [] {} (fun _ _ => True) ⟨rfl,rfl,rfl⟩ (fun _ _ _ _ _ _ => trivial)
     (.alloc rfl rfl rfl (.rcInc rfl rfl (.rcDec (h' := {
       cells := [(0, ⟨1, 0, [], []⟩)], nextAddr := 1 }) rfl
-      (by simp [heapRcDec, heapRcDecAux, Heap.writeCell, Heap.lookup?])
+      (by simp [heapRcDec, heapRcDecAux, Heap.writeCell, Heap.lookup?, layoutScalars])
       (.ret rfl rfl trivial))))
   cases ev with | alloc a b c k =>
     cases a; cases b; cases c
@@ -349,7 +351,7 @@ theorem closure_unbox_rc_overdrop_mutant_not_refines :
       cases k with | rcDec l d k =>
         cases l
         simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.writeCell,
-          Heap.lookup?, Heap.eraseCell] at d
+          Heap.lookup?, Heap.eraseCell, layoutScalars] at d
         cases d
         cases k with | ret l wf => cases l; cases wf
 

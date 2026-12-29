@@ -9,8 +9,9 @@ One lemma per construct, in the shape of `sim_cf`'s induction step (`HeapIH P`, 
 premises and the induction hypothesis for the continuation (already specialised to the fragment
 predicate and the `LNIR0` join-point table `jpsN`), conclude `OmniEval` of the lowered `let`.
 
-* `simH_uproj`, `simH_sproj`, `simH_unboxWide`: `readScalar?` (the semantics' byte-offset slot
-  read) agrees with `evalPrimOp (.projScalar …)` (`readScalar_projScalar`).
+* `simH_uproj`: `readScalar?` (the semantics' read of a `.usize` slot) agrees with `evalPrimOp (.projScalar …)`
+  (`readScalar_projScalar`).
+* `simH_sproj`, `simH_unboxWide`: so does the byte read `readLcnfScalar?` (`readLcnfScalar_projScalar`).
 -/
 
 namespace LeanNative.Proofs.Ingest
@@ -107,79 +108,16 @@ theorem readScalar_projScalar {h : Heap} {a : Addr} {o : HeapObj} (ha : h.lookup
         have hl := slotAt_lookupScalarAtByte _ _ _ _ _ hj hp
         simp [evalPrimOp, ha, hge, hl]
 
-/-- When `s = .i8` (single byte), `readLcnfScalar?` agrees with `readScalar?` (both look up the
-    single `.i8` slot at `byteOff`). -/
-theorem readLcnfScalar_i8_eq_readScalar {o : HeapObj} {off : Nat} :
-    readLcnfScalar? o off .i8 = readScalar? o off .i8 := by
-  unfold readLcnfScalar? readScalar? fieldSlot?
-  split
-  · rfl
-  · rename_i hge
-    simp only [Option.bind_eq_bind]
-    cases hs : slotAt? (off - o.objs.length * 8) .i8 o.scalars with
-    | none => rfl
-    | some idx =>
-      simp only [ScalarTy.byteSize, readBytesLE?, Option.bind_eq_bind, Option.bind_some]
-      cases hp : o.scalars[idx]? with
-      | none => simp
-      | some p =>
-        simp only [Option.bind_some]
-        have hty : p.1 = .i8 := by
-          clear hge
-          suffices ∀ (k : Nat) (sc : List (ScalarTy × BitVec 64)) (j : Nat) (q : ScalarTy × BitVec 64),
-              slotAt? k .i8 sc = some j → sc[j]? = some q → q.1 = .i8 from this _ _ _ _ hs hp
-          intro k sc
-          induction sc generalizing k with
-          | nil => intro j q h; simp [slotAt?] at h
-          | cons hd tl ih =>
-            intro j q h hq
-            obtain ⟨s', bv'⟩ := hd
-            simp only [slotAt?] at h
-            split at h
-            · split at h
-              · rename_i heq
-                cases h; simp at hq; rw [← hq]; exact heq
-              · cases h
-            · split at h
-              · cases h
-              · cases hj : slotAt? (k - s'.byteSize) .i8 tl with
-                | none => rw [hj] at h; cases h
-                | some j' =>
-                  rw [hj] at h; simp only [Option.map_some, Option.some.injEq] at h
-                  subst h; simp only [List.getElem?_cons_succ] at hq
-                  exact ih _ _ _ hj hq
-        simp only [hty, ↓reduceIte, Nat.mul_zero, BitVec.shiftLeft_zero', BitVec.zero_or,
-          ScalarTy.clamp, BitVec.and_assoc, BitVec.and_self]
-
-/-- When `s` is a single-byte read or the scalar area has a direct typed slot (no `.i8` slot at
-    `off - o.objs.length * 8`), `readLcnfScalar?` agrees with `LNIR0`'s `projScalar`. -/
+/-- The semantics' byte read is `LNIR0`'s `projScalar`, at every width. -/
 theorem readLcnfScalar_projScalar {h : Heap} {a : Addr} {o : HeapObj} (ha : h.lookup? a = some o)
-    {off : Nat} {s : ScalarTy} {v : Val}
-    (hs1 : s = .i8 ∨ (o.objs.length * 8 ≤ off → slotAt? (off - o.objs.length * 8) .i8 o.scalars = none))
-    (hr : readLcnfScalar? o off s = some v) :
+    {off : Nat} {s : ScalarTy} {v : Val} (hr : readLcnfScalar? o off s = some v) :
     evalPrimOp (.projScalar off s) [.ptr a] h = some v := by
-  rcases hs1 with rfl | hno8
-  · rw [readLcnfScalar_i8_eq_readScalar] at hr
-    exact readScalar_projScalar ha hr
-  · unfold readLcnfScalar? at hr
-    split at hr
-    · cases hr
-    · rename_i hge
-      have hge' : o.objs.length * 8 ≤ off := Nat.le_of_not_lt hge
-      dsimp only at hr
-      rw [hno8 hge'] at hr
-      dsimp only at hr
-      cases hj : slotAt? (off - o.objs.length * 8) s o.scalars with
-      | none => rw [hj] at hr; cases hr
-      | some i =>
-        rw [hj] at hr
-        dsimp only at hr
-        cases hp : o.scalars[i]? with
-        | none => rw [hp] at hr; cases hr
-        | some p =>
-          rw [hp] at hr
-          cases hr
-          exact readScalar_projScalar ha (by simp [readScalar?, fieldSlot?, hge, hj, hp])
+  unfold readLcnfScalar? at hr
+  split at hr
+  · cases hr
+  · rename_i hge
+    obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.1 hr
+    simp [evalPrimOp, ha, hge, hb]
 
 /-! ## `uproj`, `sproj`, wide `unbox` -/
 
@@ -201,7 +139,6 @@ theorem simH_sproj {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h : Heap}
     {s : ScalarTy} {v : Val} {k : Lean.Compiler.LCNF.Code .impure} {Q : Val → Heap → Prop}
     (hv : d.value = .sproj m off y) (hs : scalarOfType? d.type = some s)
     (hy : ρ.lookup? y = some (.ptr a)) (ha : h.lookup? a = some o)
-    (hs1 : s = .i8 ∨ (o.objs.length * 8 ≤ m * 8 + off → slotAt? (m * 8 + off - o.objs.length * 8) .i8 o.scalars = none))
     (hr : readLcnfScalar? o (m * 8 + off) s = some v) {P : IngestCtx → Prop} (hPc : HeapPClosed P) (ih : HeapIH P progN jpsN [] (ρ.bind d.fvarId v) h k Q)
     (n : Nat) (ctx : IngestCtx) (c : LNIR0.Code) (ctx' : IngestCtx) (env : VarEnv)
     (hl : lowerImpureCode (n + 1) ctx (.let d k) = .ok (c, ctx')) (hw : CtxWF ctx)
@@ -209,7 +146,7 @@ theorem simH_sproj {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h : Heap}
   obtain ⟨srcId, sty, s', k', hty, hlk, hk, rfl⟩ := lower_let_sproj_inv hv hl
   rw [classify_of_scalarOfType hs] at hty
   cases hty
-  refine .letOp (argVals := [.ptr a]) ?_ (readLcnfScalar_projScalar ha hs1 hr)
+  refine .letOp (argVals := [.ptr a]) ?_ (readLcnfScalar_projScalar ha hr)
     (ih n _ _ _ _ hk (allocVar_wf hw _ _) (hPc.2.2.2 _ _ _ (by simp) hP) (varAgreeEx_nil.2 (hA.bind hw _ _ _)))
   simp [hA.lookup hy hlk]
 
@@ -218,7 +155,7 @@ theorem simH_unboxWide {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h : Heap}
     {s : ScalarTy} {v : Val} {k : Lean.Compiler.LCNF.Code .impure} {Q : Val → Heap → Prop}
     (hv : d.value = .unbox y) (hs : scalarOfType? d.type = some s) (hbits : 32 < s.bits)
     (hy : ρ.lookup? y = some (.ptr a)) (ha : h.lookup? a = some o)
-    (hr : readScalar? o 0 s = some v) {P : IngestCtx → Prop} (hPc : HeapPClosed P) (ih : HeapIH P progN jpsN [] (ρ.bind d.fvarId v) h k Q)
+    (hr : readLcnfScalar? o 0 s = some v) {P : IngestCtx → Prop} (hPc : HeapPClosed P) (ih : HeapIH P progN jpsN [] (ρ.bind d.fvarId v) h k Q)
     (n : Nat) (ctx : IngestCtx) (c : LNIR0.Code) (ctx' : IngestCtx) (env : VarEnv)
     (hl : lowerImpureCode (n + 1) ctx (.let d k) = .ok (c, ctx')) (hw : CtxWF ctx)
     (hP : P ctx) (hA : VarAgree ctx ρ env) : OmniEval progN env jpsN h c Q := by
@@ -227,7 +164,7 @@ theorem simH_unboxWide {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h : Heap}
   cases hty
   have hnb : ¬ s.bits ≤ 32 := by omega
   simp only [hnb, ↓reduceIte]
-  refine .letOp (argVals := [.ptr a]) ?_ (readScalar_projScalar ha hr)
+  refine .letOp (argVals := [.ptr a]) ?_ (readLcnfScalar_projScalar ha hr)
     (ih n _ _ _ _ hk (allocVar_wf hw _ _) (hPc.2.2.2 _ _ _ (by simp) hP) (varAgreeEx_nil.2 (hA.bind hw _ _ _)))
   simp [hA.lookup hy hlk]
 

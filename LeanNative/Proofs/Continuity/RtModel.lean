@@ -22,7 +22,7 @@ namespace LeanNative.Proofs.Continuity.RtModel
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Backend.TargetIR LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower
 open LeanNative.Proofs.Lowering.LowerSim LeanNative.Proofs.Lowering.RtSim
-open LeanNative.Proofs.Lowering.ObjRel (AddrMap Oracle VRel TysO scBytes scAligned ValBits)
+open LeanNative.Proofs.Lowering.ObjRel (AddrMap Oracle VRel TysO scBytes scBytes_layout scAligned ValBits)
 open LeanNative.Proofs.Passes.ValNorm
 
 /-! ## Heaps as memories -/
@@ -291,7 +291,7 @@ def shim (f : String) (vs : List Val) (H : Heap) : Result :=
     (H.lookup? a).map fun o => (none, H.writeCell a { o with objs := o.objs.set i.toNat v })
   | "lean_native_rt_ctor_set_uint8", [.ptr a, _, .word s b] | "lean_native_rt_ctor_set_uint16", [.ptr a, _, .word s b]
   | "lean_native_rt_ctor_set_uint32", [.ptr a, _, .word s b] | "lean_native_rt_ctor_set_uint64", [.ptr a, _, .word s b] =>
-    (H.lookup? a).map fun o => (none, H.writeCell a { o with scalars := o.scalars ++ [(s, b)] })
+    (H.lookup? a).map fun o => (none, H.writeCell a { o with scalars := o.scalars ++ layoutScalars [(s, b)] })
   | _, _ => none
 
 abbrev Table := String → Option (List LLVMType × LNIRType)
@@ -486,7 +486,7 @@ theorem getS_nh {i : Nat} {s : ScalarTy} (he : evalPrimOp (.projScalar i s) [o] 
       obtain ⟨b, hb', he⟩ := Option.bind_eq_some_iff.1 he
       cases he
       refine ⟨?_, ⟨rfl, lookupScalarAtByte_clamp _ _ _ _ hb'⟩, by simp⟩
-      simp [evalPrimOp, nv, H.read hl, no, hb, scalar_nh _ _ _ _ hb']
+      simp [evalPrimOp, nv, H.read hl, no, hb, scalar_nh hb']
   | _ => simp [evalPrimOp] at he
 
 end Prim
@@ -687,19 +687,19 @@ theorem sets (hB : B.nextAddr ≤ cap) (hp : p < B.nextAddr) {P : ByteMem → Pr
 /-- The scalar fields are stored one after the other. -/
 theorem scSets (hB : B.nextAddr ≤ cap) (hp : p < B.nextAddr) {os : List Val} {P : ByteMem → Prop} :
     ∀ (scs pre : List (ScalarTy × BitVec 64)) (c : Nat), (∀ x ∈ scs, (ctorSetScalarShim? x.1).isSome) →
-      P (enc (B.writeCell p ⟨1, tag, os, pre ++ scs.map nf⟩)) →
+      P (enc (B.writeCell p ⟨1, tag, os, pre ++ layoutScalars (scs.map nf)⟩)) →
       CallsThen (model sig F) Stops (scWrites (BitVec.ofNat 64 (at8 p)) c scs)
         (enc (B.writeCell p ⟨1, tag, os, pre⟩)) P
   | [], pre, _, _, h => by simpa [CallsThen, scWrites] using h
   | (s, b) :: scs, pre, c, hs, h => by
-    have ih := scSets hB hp scs (pre ++ [nf (s, b)]) (c + s.byteSize) (fun x hx => hs x (by simp [hx]))
+    have ih := scSets hB hp scs (pre ++ layoutScalars [nf (s, b)]) (c + s.byteSize) (fun x hx => hs x (by simp [hx]))
       (P := P) (by simpa using h)
     have e1 : dl (.ptr (BitVec.ofNat 64 (at8 p))) = .ptr p := ptr_back (Nat.lt_of_lt_of_le hp hB)
     have hl : (B.writeCell p ⟨1, tag, os, pre⟩).lookup? p = some _ := lookup_writeCell_self B p _ (Nat.le_refl 1)
     have h1 := hs (s, b) (by simp)
     have key : ∀ sym w, ctorSetScalarShim? s = some (sym, w) →
         step sig F sym [.ptr (BitVec.ofNat 64 (at8 p)), .bits .i32 (BitVec.ofNat 32 c), .bits w (BitVec.ofNat w.bits b.toNat)]
-          (B.writeCell p ⟨1, tag, os, pre⟩) = some (none, B.writeCell p ⟨1, tag, os, pre ++ [nf (s, b)]⟩) := by
+          (B.writeCell p ⟨1, tag, os, pre⟩) = some (none, B.writeCell p ⟨1, tag, os, pre ++ layoutScalars [nf (s, b)]⟩) := by
       intro sym w hc
       have hb := clamp_bits s b
       cases s <;> cases hc <;> (
@@ -723,7 +723,7 @@ theorem ctor_of {r r' : Ren} {n : Nat} {φ m} {h h' : Heap} {Safe : SafeHeap} {a
     (h1 : step sig F f ls (nh r n h) =
       some (some (el (.ptr p)), B.writeCell p ⟨1, tag, List.replicate os.length (.imm 0), []⟩))
     (hp : p < B.nextAddr) (N : Next r n h r' B.nextAddr h') (ha : a < h'.nextAddr) (hr : r' a = p)
-    (hh : nh r' B.nextAddr h' = B.writeCell p ⟨1, tag, os, scs.map nf⟩) :
+    (hh : nh r' B.nextAddr h' = B.writeCell p ⟨1, tag, os, layoutScalars (scs.map nf)⟩) :
     Answers (model sig F) Stops f ls m fun er =>
       ∃ p, er.dst = some (.ptr p) ∧ CallsThen (model sig F) Stops (ctorWrites p lvs scs) er.mem fun m' =>
         ∃ φ', After (Holds K) φ h φ' h' m' ∧ (∀ b, v = .ptr b → b < h'.nextAddr) ∧
@@ -770,14 +770,15 @@ theorem law_ctor {Safe : SafeHeap} {Pre : MemRel} (G : Allows K sig F Stops Safe
   have new : ∀ {f ls h1} (p n' : Nat), step sig F f ls (nh r n h) = some (some (el (.ptr p)),
         { nh r n h1 with nextAddr := n' }.writeCell p ⟨1, tag, List.replicate objs.length (.imm 0), []⟩) →
       Inv r n h1 → h1.nextAddr = h.nextAddr → p < n' → n ≤ n' → n' ≤ n + 1 → (∀ c ∈ h1.cells, r c.1 ≠ p) →
-      heapAlloc h1 tag objs scs = some (v, h') → _ := fun {f ls h1} p n' hst H1 hn1 hp hle hge free ha => by
+      heapAlloc h1 tag objs (layoutScalars scs) = some (v, h') → _ := fun {f ls h1} p n' hst H1 hn1 hp hle hge free ha => by
     obtain ⟨hv, hx, HI, hh⟩ := alloc_nh ha H1 hf' hp hle free
+    rw [layout_nf] at hh
     have hx1 : h'.nextAddr = h.nextAddr + 1 := by rw [hx, hn1]
     exact ctor_of E (f := f) (ls := ls) (p := p) (tag := tag) (B := { nh r n h1 with nextAddr := n' }) hv A hS hsafe hl' hs hlv hd
       (by simpa using hst) hp ⟨HI, hge, hx1 ▸ Nat.le_succ _, fun a ha => put_lt r (hn1 ▸ ha),
         by rw [hx1]; exact Nat.le_trans (Nat.add_le_add_right hge _) (Nat.le_of_eq (Nat.succ_add_eq_add_succ _ _))⟩ (by rw [hx]; exact Nat.lt_succ_self _) (put_self r _ p) hh
   have fr : ∀ {f ls h1}, step sig F f ls (nh r n h) = fresh (nh r n h1) tag objs.length → Inv r n h1 →
-      h1.nextAddr = h.nextAddr → heapAlloc h1 tag objs scs = some (v, h') → _ := fun {f ls h1} hst H1 hn1 ha =>
+      h1.nextAddr = h.nextAddr → heapAlloc h1 tag objs (layoutScalars scs) = some (v, h') → _ := fun {f ls h1} hst H1 hn1 ha =>
     new n (n + 1) hst H1 hn1 (Nat.lt_succ_self n) (Nat.le_succ n) (Nat.le_refl _)
       (fun c hc => Nat.ne_of_lt (H1.blocks _ (H1.cells c hc).1)) ha
   cases slot? with
@@ -842,7 +843,7 @@ theorem law_ctor {Safe : SafeHeap} {Pre : MemRel} (G : Allows K sig F Stops Safe
           simp only [show (no r o).rc = 1 from hrc, ↓reduceIte, show (no r o).objs = o.objs.map (nv r) from rfl, hdr', t1, t2, t3]
         have hre : reusable (nh r n h) (r a) objs.length (scBytes scs) =
             (o.objs.length == objs.length && scBytes o.scalars == scBytes scs) := by
-          simp [reusable, hlk', no, hrc, scBytes_nf]
+          simp [reusable, hlk', no, hrc, scBytes_layout, scBytes_nf]
         by_cases hR : reusable (nh r n h) (r a) objs.length (scBytes scs) = true
         · have hst1 := hst _ (hval _ (ite_eq_left hR))
           have hra : Nat.lt (r a) n := H.blocks a (H.look hlk).1
@@ -853,14 +854,16 @@ theorem law_ctor {Safe : SafeHeap} {Pre : MemRel} (G : Allows K sig F Stops Safe
             have ha : a < h1.nextAddr := hn1 ▸ (H.look hlk).1
             exact ctor_of E (p := r a) (tag := tag) (B := nh r n h1) rfl A hS hsafe hl' hs hlv hd (by simpa using hst1) hra
               ⟨H1.write ha Sa fun w hw => ⟨hf' w hw, fun c hc => hn1 ▸ hb w hw c hc⟩, Nat.le_succ n, Nat.le_of_eq hn1.symm,
-                fun _ _ => rfl, Nat.le_of_eq (congrArg (n + ·) hn1.symm)⟩ ha rfl (nh_write Sa _)
+                fun _ _ => rfl, Nat.le_of_eq (congrArg (n + ·) hn1.symm)⟩ ha rfl ((nh_write (n := n) Sa _).trans (by simp only [no, layout_nf]))
           · -- LNIR0 takes a new address, C the old block: the scalar types differ, but not their size.
             exact new (r a) n hst1 H1 hn1 hra (Nat.le_refl n) (Nat.le_succ n) free he
         · refine fr (hst _ (hval _ (by simp [hR]))) H1 hn1 ?_
           split at he
           · rename_i hc
             simp only [Bool.and_eq_true, beq_iff_eq] at hc
-            exact absurd (by rw [hre]; simp [hc.1, scBytes_types hc.2]) hR
+            have hsz := scBytes_types hc.2
+            simp only [scBytes_layout] at hsz
+            exact absurd (by rw [hre]; simp [hc.1, hsz]) hR
           · exact he
       · rename_i hrc
         have hrc : ¬ o.rc = 1 := by simpa using hrc

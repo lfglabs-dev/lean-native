@@ -108,11 +108,13 @@ theorem matchCases_fold {s : Val} {h : Heap} {env : VarEnv} {kenv : KnownEnv} (h
           · rename_i he
             split at hM
             · rename_i hlen
+              split at hM <;> try contradiction
+              rename_i vs hf
               simp only [Option.some.injEq, Prod.mk.injEq] at hM
               obtain ⟨rfl, rfl⟩ := hM
               refine ⟨_, kvalid_foldl_erase hK (fun y hy => bind_pairs_agree env ob o.objs _ _ y hy),
                 ha.1, ?_⟩
-              simp only [he, Bool.false_eq_true, ↓reduceIte, hlen]
+              simp only [he, Bool.false_eq_true, ↓reduceIte, hlen, hf]
             · cases hM
         · rename_i ht
           obtain ⟨K', h1, h2, h3⟩ := matchCases_fold hK hM ha.2 hd
@@ -182,13 +184,22 @@ theorem scCopies_eq : ∀ (sb scs : List (VarId × ScalarTy)), sb.length = scs.l
   | [], _ :: _, hl => by simp at hl
   | _ :: _, [], hl => by simp at hl
 
+theorem tys_eq_of_beq : ∀ {l m : List ScalarTy}, (l == m) = true → l = m
+  | [], [], _ => rfl
+  | s :: l, t :: m, h => by
+    simp only [List.cons_beq_cons, Bool.and_eq_true] at h
+    rw [show s = t by cases s <;> cases t <;> first | rfl | exact absurd h.1 (by decide), tys_eq_of_beq h.2]
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+
 /-- **Static resolution of `cases` on a known constructor.** -/
 theorem resolveCtor_sim {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} {kenv : KnownEnv}
-    {a : Addr} {o : HeapObj} {tag : Nat} {objs : List VarId} {scs : List (VarId × ScalarTy)}
+    {a : Addr} {o : HeapObj} {tag : Nat} {objs : List VarId} {scs : List (VarId × ScalarTy)} {l : ScalarLayout.Slots}
     (hK : KValid kenv env h) (hl : h.lookup? a = some o) (ht : o.tag = tag)
-    (hob : objs.mapM env.lookup? = some o.objs) (hsc1 : scs.map Prod.snd = o.scalars.map Prod.fst)
+    (hob : objs.mapM env.lookup? = some o.objs) (hsl : o.scalars = layoutScalars l)
+    (hsc1 : scs.map Prod.snd = l.map Prod.fst)
     (hsc2 : (scs.map Prod.fst).mapM env.lookup? =
-      some (o.scalars.map fun p => Val.word p.1 (p.1.clamp p.2)))
+      some (l.map fun p => Val.word p.1 (p.1.clamp p.2)))
     (hwf : ∀ v ∈ o.objs, valWellFormed h v = true) :
     ∀ {alts : List (Alt Code)} {d : Option Code} {env' : VarEnv} {b f : Code},
       matchCases (.ptr a) h env alts d = some (env', b) → rcFreeAltList alts = true → rcFreeOpt d = true →
@@ -208,7 +219,7 @@ theorem resolveCtor_sim {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} {
     simp only [rcFreeAltList, rcFreeAlt, Bool.and_eq_true] at ha
     simp only [matchCases, evalLit_ne_ptr, Bool.false_eq_true, ↓reduceIte] at hM
     simp only [foldCasesAltList, foldCasesAlt, resolveCtor_eqs] at hR
-    exact resolveCtor_sim hK hl ht hob hsc1 hsc2 hwf hM ha.2 hd hR
+    exact resolveCtor_sim hK hl ht hob hsl hsc1 hsc2 hwf hM ha.2 hd hR
   | .ctorAlt aTag ob sb body :: rest, d, env', b, f, hM, ha, hd, hR => by
     simp only [rcFreeAltList, rcFreeAlt, Bool.and_eq_true] at ha
     simp only [matchCases, hl, ht] at hM
@@ -226,17 +237,18 @@ theorem resolveCtor_sim {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} {
       · simp only [hE, Bool.false_eq_true, ↓reduceIte] at hM hR
         have hlen := mapM_length hob
         rw [hsc1, hlen] at hR
-        split at hM
-        · rename_i hc
-          simp only [hc, ↓reduceIte] at hR
-          simp only [Option.some.injEq, Prod.mk.injEq] at hM
+        by_cases hc : (ob.length == o.objs.length && sb.map Prod.snd == l.map Prod.fst) = true
+        · simp only [hc, ↓reduceIte] at hR
+          simp only [Bool.and_eq_true] at hc
+          simp only [hc.1, ↓reduceIte, tys_eq_of_beq hc.2, hsl, ScalarLayout.scalarFields_layout,
+            Option.some.injEq, Prod.mk.injEq] at hM
           obtain ⟨rfl, rfl⟩ := hM
           split at hR
           · rename_i hchk
             simp only [Option.some.injEq] at hR
             subst hR
-            simp only [Bool.and_eq_true, beq_iff_eq] at hc
             obtain ⟨hl1, hl2⟩ := hc
+            rw [beq_iff_eq] at hl1
             have hl2' : sb.length = scs.length := by
               have := List.length_eq_of_beq hl2
               simpa [← hsc1] using this
@@ -245,7 +257,7 @@ theorem resolveCtor_sim {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} {
             refine ⟨_, kvalid_foldl_erase hK (fun y hy => bind_pairs_agree env ob o.objs _ _ y hy),
               ha.1, fun Q hQ => ?_⟩
             simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, List.contains_iff_mem] at hchk
-            refine bindCopies_eval copyOnly_prim (omniEval_closed _) _ (o.objs ++ o.scalars.map fun p => Val.word p.1 (p.1.clamp p.2)) env
+            refine bindCopies_eval copyOnly_prim (omniEval_closed _) _ (o.objs ++ l.map fun p => Val.word p.1 (p.1.clamp p.2)) env
               ?_ ?_ ?_ ?_
             · rw [List.map_append, o1, s1]; exact mapM_append hob hsc2
             · intro v hv
@@ -261,13 +273,12 @@ theorem resolveCtor_sim {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} {
             · rw [List.map_append, o2, s2, List.zip_append hl1, List.foldl_append]
               exact hQ
           · cases hR
-        · rename_i hc
-          simp only [hc, Bool.false_eq_true, ↓reduceIte] at hR
+        · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hR
           cases hR
     · have h1 : (tag == aTag) = false := by simpa using Ne.symm hT
       have h2 : (aTag == tag) = false := by simpa using hT
       simp only [h1, h2, Bool.false_eq_true, ↓reduceIte] at hM hR
-      exact resolveCtor_sim hK hl ht hob hsc1 hsc2 hwf hM ha.2 hd hR
+      exact resolveCtor_sim hK hl ht hob hsl hsc1 hsc2 hwf hM ha.2 hd hR
 
 /-- **Static resolution of `cases` on a known literal.** -/
 theorem resolveLit_sim {h : Heap} {env : VarEnv} {kenv : KnownEnv} {l : Lit} (hK : KValid kenv env h) :

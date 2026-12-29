@@ -136,9 +136,9 @@ def swzφ : AddrMap := fun _ => 4096
 def swzMem : ByteMem :=
   { (ByteMem.empty.writeBytesAt 4096 (bytes8 1#64 ++ encodeLE 8 swzW.toNat)) with nextAlloc := 4112 }
 /-- The heap after the wrapper: the input cell is freed and the result cell is fresh. -/
-def swzHeapOut : Heap := { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := [(.i64, swzR), (.i64, swzW)] })], nextAddr := 2 }
+def swzHeapOut : Heap := { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, swzR), (.i64, swzW)] })], nextAddr := 2 }
 /-- The observable result: a fresh cell with `swzR` and `swzW`. -/
-def swzQ : Val → Heap → Prop := fun v h => denote h v = some (.node 0 [] [(.i64, swzR), (.i64, swzW)])
+def swzQ : Val → Heap → Prop := fun v h => denote h v = some (.node 0 [] (layoutScalars [(.i64, swzR), (.i64, swzW)]))
 
 theorem swz_obsClosed : ObsClosed [] swzQ := by
   intro v1 h1 v2 h2 hE hQ

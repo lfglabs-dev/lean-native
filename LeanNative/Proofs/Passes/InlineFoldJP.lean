@@ -70,7 +70,7 @@ theorem kvalid_alloc {kenv : KnownEnv} {env : VarEnv} {h h' : Heap} (hK : KValid
         match ← env.lookup? x with
         | .word s' bv => if s == s' then some (s, s.clamp bv) else none
         | _ => none) = some scPairs)
-    (hA : heapAlloc h tag objVals scPairs = some (v, h')) :
+    (hA : heapAlloc h tag objVals (layoutScalars scPairs) = some (v, h')) :
     KValid (bindKnownCtorSafe kenv dst tag objs scs) (env.bind dst v) h' := by
   obtain ⟨hP, rfl, hn, hl, hw⟩ := heapPres_alloc hA
   have hK' := kvalid_heapPres (kvalid_erase_bind hK dst (.ptr h.nextAddr)) hP
@@ -89,7 +89,7 @@ theorem kvalid_alloc {kenv : KnownEnv} {env : VarEnv} {h h' : Heap} (hK : KValid
         obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hy
         have : (scs.any fun x => x.1 == dst) = true := List.any_eq_true.mpr ⟨q, hq, by simp [e]⟩
         rw [hc.2] at this; cases this
-      refine ⟨h.nextAddr, _, by simp [lookup_bind], by rw [hn]; exact Nat.lt_succ_self _, hl, rfl, ?_, h1, ?_, ?_⟩
+      refine ⟨h.nextAddr, _, scPairs, by simp [lookup_bind], by rw [hn]; exact Nat.lt_succ_self _, hl, rfl, ?_, rfl, h1, ?_, ?_⟩
       · exact (mapM_congr (fun y hy => by rw [lookup_bind]; simp [hno y hy])).trans hob
       · exact (mapM_congr (fun y hy => by rw [lookup_bind]; simp [hns y hy])).trans h2
       · exact fun w hw' => wf_grow hP.2.1 (hw w hw')

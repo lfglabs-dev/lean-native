@@ -98,12 +98,12 @@ def ctorWrites (p : BitVec 64) (lvs : List LLVMVal) (scs : List (ScalarTy × Bit
   (lvs.zipIdx.map fun x => ("lean_native_rt_ctor_set", [.ptr p, .bits .i32 (BitVec.ofNat 32 x.2), x.1])) ++
     scWrites p (lvs.length * 8) scs
 
-/-- What an allocation does in LNIR0, with or without a cell to reuse. -/
+/-- What an allocation of a cell with the scalar fields `scs` does in LNIR0, with or without a cell to reuse. -/
 def ctorSem (h : Heap) (slot? : Option Val) (tag : Nat) (objs : List Val) (scs : List (ScalarTy × BitVec 64)) :
     Option (Val × Heap) :=
   match slot? with
-  | none => heapAlloc h tag objs scs
-  | some s => heapReuse h s tag objs scs
+  | none => heapAlloc h tag objs (layoutScalars scs)
+  | some s => heapReuse h s tag objs (layoutScalars scs)
 
 /-- Name and arguments of the first call of an allocation. -/
 def ctorFirst (slot? : Option LLVMVal) (tag n sz : Nat) : GlobalSym × List LLVMVal :=

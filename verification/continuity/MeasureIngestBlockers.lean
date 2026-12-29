@@ -33,21 +33,20 @@ abbrev Source := Lean.Compiler.LCNF.Decl .impure
 abbrev Callees := List (Lean.Name × CalleeInfo)
 
 inductive Construct where
-  | persistent | closureCall | closureMade | wideScalar | stringLit | bigNat | del | reset | decForm | refused | notLowered
+  | persistent | closureCall | closureMade | stringLit | bigNat | del | reset | decForm | refused | notLowered
   deriving BEq, Repr
 
 def Construct.all : List Construct :=
-  [.persistent, .closureCall, .closureMade, .wideScalar, .stringLit, .bigNat, .del, .reset, .decForm, .refused]
+  [.persistent, .closureCall, .closureMade, .stringLit, .bigNat, .del, .reset, .decForm, .refused]
 
 /-- No body with one of these is in the fragment. `ofFile` checks that on every body where the others can be judged. -/
 def Construct.outside : List Construct :=
-  [.persistent, .closureMade, .wideScalar, .stringLit, .bigNat, .del, .reset, .decForm]
+  [.persistent, .closureMade, .stringLit, .bigNat, .del, .reset, .decForm]
 
 def Construct.text : Construct → String
   | .persistent => "count of a persistent object"
   | .closureCall => "call of a closure outside the rule for it"
   | .closureMade => "closure made"
-  | .wideScalar => "scalar fields of more than one byte"
   | .stringLit => "string literal"
   | .bigNat => "Nat literal from 2^31"
   | .del => "del"
@@ -56,22 +55,10 @@ def Construct.text : Construct → String
   | .refused => "code that ingest refuses because of `unsafe`"
   | .notLowered => "in the fragment, but not lowered"
 
-/-- An accepted literal of the scalar type `ty`. -/
-def zero (ty : Lean.Expr) : LetValue .impure :=
-  match scalarOfType? ty with
-  | some .i8 => .lit (.uint8 0)
-  | some .i16 => .lit (.uint16 0)
-  | some .i32 => .lit (.uint32 0)
-  | some .i64 => .lit (.uint64 0)
-  | some .usize => .lit (.usize 0)
-  | _ => .erased
-
-def valueWithout (gone : Construct → Bool) (ty : Lean.Expr) (v : LetValue .impure) : LetValue .impure :=
+def valueWithout (gone : Construct → Bool) (v : LetValue .impure) : LetValue .impure :=
   match v with
   | .fvar _ args => if !args.isEmpty && gone .closureCall then .erased else v
   | .pap .. => if gone .closureMade then .erased else v
-  | .ctor c _ _ => if !isBoolCtor c && c.ssize > 1 && gone .wideScalar then .erased else v
-  | .sproj .. => if scalarOfType? ty != some .i8 && gone .wideScalar then zero ty else v
   | .lit (.str _) => if gone .stringLit then .erased else v
   | .lit (.nat n) => if n ≥ 2 ^ 31 && gone .bigNat then .lit (.nat 0) else v
   | .reset .. | .reuse .. => if gone .reset then .erased else v
@@ -79,7 +66,7 @@ def valueWithout (gone : Construct → Bool) (ty : Lean.Expr) (v : LetValue .imp
 
 /-- The code with an accepted construct in place of each construct in `gone`. It does not mean the same. -/
 partial def without (gone : Construct → Bool) : Lean.Compiler.LCNF.Code .impure → Lean.Compiler.LCNF.Code .impure
-  | .let d k => .let { d with value := valueWithout gone d.type d.value } (without gone k)
+  | .let d k => .let { d with value := valueWithout gone d.value } (without gone k)
   | .jp (.mk f n ps ty b) k => .jp (.mk f n ps ty (without gone b)) (without gone k)
   | .cases (.mk t r x alts) => .cases (.mk t r x (alts.map fun a => a.updateCode (without gone a.getCode)))
   | .oset y i a k => .oset y i a (without gone k)

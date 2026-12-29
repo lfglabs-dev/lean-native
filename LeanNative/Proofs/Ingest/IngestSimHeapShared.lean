@@ -145,7 +145,7 @@ theorem simH_resetReuseShared {progN : ProgEnv} {jpsN : JPEnv} {S : List FVarId}
     (hrc : o.rc ≠ 1) (hd1 : heapRcDec h (.ptr a) 1 = some h1)
     -- `reuseAlloc`
     (hvU : dU.value = .reuse dR.fvarId c u args)
-    (hvs : argVals (ρ.bind dR.fvarId (.imm 0)) args = some vs) (hlen : vs.length = c.size) (hss : c.ssize ≤ 1)
+    (hvs : argVals (ρ.bind dR.fvarId (.imm 0)) args = some vs) (hlen : vs.length = c.size)
     (hal : heapAlloc h1 c.cidx vs (ctorScalarArea c) = some (v, h2))
     {P : IngestCtx → Prop} (hPc : HeapPClosed P) (ih : HeapIH P progN jpsN (dR.fvarId :: S) ((ρ.bind dR.fvarId (.imm 0)).bind dU.fvarId v) h2 k Q)
     -- static (`inFragAux`'s `tokFree` / `argsTokFree`)
@@ -179,10 +179,10 @@ theorem simH_resetReuseShared {progN : ProgEnv} {jpsN : JPEnv} {S : List FVarId}
   have hw1 : CtxWF ctx1 := (ctorFields_bump hc).wf hwR
   have hR : heapReuse h (.ptr a) c.cidx vs (ctorScalarArea c) = some (v, h2) := by
     simp [heapReuse, ha, hrc, hd1, hal]
-  refine ctorFields_sim hc hwR hAR.toDrop hvs' hlen hss (fun env1 hA1 hF hm hsc' => ?_)
+  refine ctorFields_sim hc hwR hAR.toDrop hvs' hlen (fun env1 hA1 hF hm hsc' => ?_)
   have hslot1 : env1.lookup? slotId = some (.ptr a) := by
     rw [hF slotId (Nat.lt_succ_of_lt hslt), venv_lookup_bind_ne _ _ (Nat.ne_of_lt hslt), hsrc]
-  refine .reuse hslot1 hm hsc' hR (ih n _ _ _ _ hk (allocVar_wf hw1 _ _)
+  refine .reuse hslot1 hm hsc' (by rw [layout_ctorPadding]; exact hR) (ih n _ _ _ _ hk (allocVar_wf hw1 _ _)
     (hPc.2.2.2 _ _ _ (by simp) (hPc.2.1 _ _ (ctorFields_bump hc) (hPc.2.2.1 _ _ _ (hPc.2.2.2 _ _ _ (by simp) hP)))) ?_)
   refine VarAgreeEx.of_lookup_eq (hA1.bind hw1 dU.fvarId .obj v) (fun fv hS => ?_)
   by_cases he : fv = dU.fvarId

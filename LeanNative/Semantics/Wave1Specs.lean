@@ -1,5 +1,6 @@
 import LeanNative.Semantics.HeapAndPrim
 import LeanNative.Semantics.OmniEval
+import LeanNative.Semantics.ScalarLayout
 import LeanNative.Semantics.Equiv
 
 /-!
@@ -28,8 +29,16 @@ def closureTag : Nat := 245
 def estOkTag : Nat := 0
 def estErrTag : Nat := 1
 
+/-- The two header words of a closure, as `OmniEval.alloc` stores them. -/
 def closureScalars (fnIdx arity : Nat) : List (ScalarTy × BitVec 64) :=
-  [(.i64, BitVec.ofNat 64 fnIdx), (.i64, BitVec.ofNat 64 arity)]
+  layoutScalars [(.i64, BitVec.ofNat 64 fnIdx), (.i64, BitVec.ofNat 64 arity)]
+
+/-- The header words are read back from their bytes. -/
+theorem closureScalars_inj {f1 a1 f2 a2 : Nat} (h : closureScalars f1 a1 = closureScalars f2 a2) :
+    BitVec.ofNat 64 f1 = BitVec.ofNat 64 f2 ∧ BitVec.ofNat 64 a1 = BitVec.ofNat 64 a2 := by
+  have r (f a : Nat) := ScalarLayout.scalarFields_layout [(.i64, BitVec.ofNat 64 f), (.i64, BitVec.ofNat 64 a)]
+  have h := (r f1 a1).symm.trans ((congrArg (scalarFields? [.i64, .i64]) h).trans (r f2 a2))
+  simpa [ScalarLayout.clamp_i64] using h
 
 /-- Tag `245`, header `(fnIdx, arity)` with `0 < arity`, and a strictly partial
 capture list. Both header words fit in 64 bits, so `BitVec.ofNat 64` does not wrap. -/
@@ -127,8 +136,7 @@ theorem closureObj_header_unique {o : HeapObj} {f1 a1 f2 a2 : Nat}
   obtain ⟨_, hs1, _, _, hf1, ha1⟩ := h1
   obtain ⟨_, hs2, _, _, hf2, ha2⟩ := h2
   rw [hs1] at hs2
-  simp only [closureScalars, List.cons.injEq, Prod.mk.injEq, true_and, and_true] at hs2
-  obtain ⟨hf, ha⟩ := hs2
+  obtain ⟨hf, ha⟩ := closureScalars_inj hs2
   have hf' := congrArg BitVec.toNat hf
   have ha' := congrArg BitVec.toNat ha
   simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hf1, Nat.mod_eq_of_lt hf2,
@@ -775,7 +783,7 @@ theorem omniEval_allocNil_inv {prog : ProgEnv} {env : VarEnv} {jps : JPEnv} {h h
   | alloc hO hS hA' hk =>
     simp only [List.mapM_nil] at hO hS
     cases hO; cases hS
-    rw [hA] at hA'; cases hA'
+    rw [ScalarLayout.layout_nil, hA] at hA'; cases hA'
     exact hk
 
 theorem omniEval_alloc_inv {prog : ProgEnv} {env : VarEnv} {jps : JPEnv} {h h' : Heap}
@@ -790,7 +798,7 @@ theorem omniEval_alloc_inv {prog : ProgEnv} {env : VarEnv} {jps : JPEnv} {h h' :
   | alloc hO' hS' hA' hk =>
     rw [hO] at hO'; cases hO'
     simp only [List.mapM_nil] at hS'; cases hS'
-    rw [hA] at hA'; cases hA'
+    rw [ScalarLayout.layout_nil, hA] at hA'; cases hA'
     exact hk
 
 
@@ -872,8 +880,8 @@ theorem sat_scalars :
       (fun (x, s) => do
         match ← satEnv.lookup? x with
         | .word s' bv => if s == s' then some (s, s.clamp bv) else none
-        | _ => none) = some (closureScalars 1 2) := by
-  unfold satEnv VarEnv.bind VarEnv.lookup? evalLit closureScalars ScalarTy.clamp; rfl
+        | _ => none) = some [(.i64, 1#64), (.i64, 2#64)] := by
+  unfold satEnv VarEnv.bind VarEnv.lookup? evalLit ScalarTy.clamp; rfl
 
 theorem sat_alloc :
     heapAlloc overMid closureTag [Val.imm 8] (closureScalars 1 2) = some (Val.ptr 1, satResult) := by
@@ -898,7 +906,7 @@ theorem closureApply_satPosWitness :
           (OmniEval.alloc
             (env := satEnv)
             (dst := 1) (tag := closureTag) (objs := [0]) (scalars := [(2, .i64), (3, .i64)])
-            (objVals := [Val.imm 8]) (scPairs := closureScalars 1 2)
+            (objVals := [Val.imm 8]) (scPairs := [(.i64, 1#64), (.i64, 2#64)])
             (v := Val.ptr 1) (h := overMid) (h' := satResult)
             sat_objs sat_scalars sat_alloc
             (OmniEval.ret (x := 1) (v := Val.ptr 1) (h := satResult)
@@ -959,7 +967,7 @@ theorem closureApply_overPosWitness :
           (OmniEval.letLit
             (OmniEval.alloc (env := satEnv) (dst := 1) (tag := closureTag) (objs := [0])
               (scalars := [(2, .i64), (3, .i64)]) (objVals := [Val.imm 8])
-              (scPairs := closureScalars 1 2) (v := Val.ptr 1) (h := overMid) (h' := satResult)
+              (scPairs := [(.i64, 1#64), (.i64, 2#64)]) (v := Val.ptr 1) (h := overMid) (h' := satResult)
               sat_objs sat_scalars sat_alloc
 (OmniEval.ret (x := 1) (v := Val.ptr 1) (h := satResult) sat_ret_lookup (by decide)
                 (And.intro rfl rfl)))))
@@ -1239,7 +1247,8 @@ theorem expandResetReuseStep_eq_heapReuse {h h' : Heap} {a : Addr} {tag : Nat}
         split at hStep
         · next hAll =>
           cases hStep
-          simp [heapReuse, hLook, hRc, hD, hLen, hSc, map_fst_clampScalars, scalarTys_beq_self]
+          simp [heapReuse, hLook, hRc, hD, hLen,
+            ScalarLayout.layout_fst_congr (hSc.trans (map_fst_clampScalars scalars).symm), scalarTys_beq_self]
           exact List.all_eq_true.1 hAll
         · simp at hStep
     · simp at hStep
@@ -1261,7 +1270,7 @@ theorem expandResetReuse_refines_decAlloc (prog : ProgEnv) :
     | alloc hO hSc hA hR =>
       simp only [List.mapM_cons, List.mapM_nil, VarEnv.lookup?, List.find?] at hO hSc
       cases hO; cases hSc
-      rw [show heapAlloc reuseDecHeap 4 [.imm 7] [] = some (.ptr 2, reuseAllocHeap) by
+      rw [ScalarLayout.layout_nil, show heapAlloc reuseDecHeap 4 [.imm 7] [] = some (.ptr 2, reuseAllocHeap) by
         simp [heapAlloc, reuseDecHeap, reuseAllocHeap, valWellFormed, Heap.writeCell]] at hA
       cases hA
       cases hR with
