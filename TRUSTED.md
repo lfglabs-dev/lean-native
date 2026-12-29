@@ -57,7 +57,9 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
   `lean_string_validate_utf8`, `lean_string_from_utf8_unchecked`). `BuildExe` compiles
   `runtime/lean_native_rt.c` to bitcode. `BuildExe.compileWithRuntime` links the bitcode with the
   generated module into `lnir.o` (clang's `-mlink-bitcode-file` for the module,
-  `-mlink-builtin-bitcode` for the shims).
+  `-mlink-builtin-bitcode` for the shims). The C file is compiled with `-fno-strict-aliasing`: a load of
+  the runtime then sees every store to its bytes, whatever the C types, as in LNIR0
+  (`LeanNative/Tests/RuntimeBytesTests.lean`).
 - **Trusted:**
   - Each `lean_native_rt_*` C function forwards its `<lean/lean.h>` primitive unchanged, so
     ownership is the primitive's own (the `b_lean_obj_arg` / `lean_obj_arg` / `lean_obj_res`
@@ -214,7 +216,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 1153 lines\
-`LeanNative/Driver/BuildExe.lean`, 1404 lines
+`LeanNative/Driver/BuildExe.lean`, 1405 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`

@@ -1904,7 +1904,7 @@
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "compileGenerated"
      },
-     "note": "compiles the C file with `runtimeBitcodeArgs`"
+     "note": "compiles the C file with `runtimeBitcodeArgs`, without the assumption that accesses of different C types do not overlap"
     },
     {
      "file": "LeanNative/Driver/BuildExe.lean",
@@ -1921,6 +1921,11 @@
     {
      "file": "scripts/check_runtime_abi_sync.py",
      "what": "names and signatures",
+     "ci": true
+    },
+    {
+     "file": "LeanNative/Tests/RuntimeBytesTests.lean",
+     "what": "a load of 32 bits sees a store of 64 bits over it",
      "ci": true
     }
    ]
