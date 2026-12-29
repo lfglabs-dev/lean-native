@@ -72,7 +72,8 @@ def refusal? (program : Environment) (f : Name) (symbol stockC : String) : CoreM
     match theirs.filter (·.1 == s) with
     | [(_, b)] => if numbered b != numbered body then return some s!"{s} is not what the toolchain makes of the definition"
     | l => return some s!"{s}: {l.length} definitions in the C text"
-  IO.println s!"compared: {mine.map (·.1)}"
+  -- who frees the argument, from the code that the toolchain makes, not from the process that ran the program
+  IO.println s!"{if own.params.any (·.borrow) then "borrowed" else "owned"}; compared: {mine.map (·.1)}"
   return none
 
 unsafe def main : List String → IO UInt32

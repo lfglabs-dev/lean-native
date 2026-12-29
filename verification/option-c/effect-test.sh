@@ -38,3 +38,4 @@ one second_in_file ACCEPTED <<< "def g (xs : Array UInt32) : Array UInt32 := xs.
 $F (fun x => x % 3 == 0)
 def main : IO Unit := IO.println (repr (f (g #[1,2,3])))"
 one big_constant "a capacity" <<< "def f (xs : Array UInt32) : Array UInt32 := xs.foldl (fun a x => if x % 3 == 0 then a.push x else a) (Array.mkEmpty 1000000000000)"
+one boxed_constant "data that is not constant" <<< "def f (xs : Array UInt32) : Array UInt32 := (xs.push 3).filter (fun x => x % 3 == 0)"

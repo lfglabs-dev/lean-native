@@ -1,0 +1,54 @@
+# test.sh
+== the true theorem
+ACCEPTED f: 518 bytes; meaning 045ee85b70735358e8328ed0e2a8a6f9ccf316cf0e244f4b669a14da518884b0, 10693 constants, 9580 outside the base; 55995 ms
+wall 56.21 s, user 54.58 s, sys 1.90 s, peak 1818192 kB
+== forged: byte
+REFUSED KERNEL while replaying declaration 'f_bytes': (kernel) declaration type mismatch, 'f_bytes' has type ∀ {h : X86.User.UserConfig} {fp : X86.User.Footprint} {v : X86Lower.View} {back : X86.User.U64} {a : Kernels.Vec.Registers} {mem : X86.Contents} {file name : ByteArray} {callers : List ByteArray} {rep : Image.Report}, E
+Command exited with non-zero status 1
+wall 80.42 s, user 78.67 s, sys 1.98 s, peak 1807044 kB
+== forged: axiom
+REFUSED AXIOM f_bytes depends on the axiom f_bytes (4861 ms)
+Command exited with non-zero status 1
+wall 5.07 s, user 3.99 s, sys 1.10 s, peak 1001732 kB
+== forged: meaning
+REFUSED KERNEL while replaying declaration 'OptionC.computes': (kernel) declaration type mismatch, 'OptionC.computes' has type ∀ {size bytes : Nat} (p : Entry.PlanName), (Exists fun f => Exists fun g => Eq (Entry.check p.plan f g (Installed.bits (OptionC.bytesOf size bytes))) Bool.true) → ∀ {prog : Array UInt32 → Array U
+Command exited with non-zero status 1
+wall 68.15 s, user 66.16 s, sys 1.98 s, peak 1756844 kB
+== forged: trivial
+REFUSED MEANING OptionC.Computes has the digest 8ffee5cecee0b21ff64c0113e8cbf0f37e41d25c9c968d932990edf67372d360 (705 ms)
+Command exited with non-zero status 1
+wall 0.87 s, user 0.57 s, sys 0.71 s, peak 593032 kB
+== forged: model
+REFUSED KERNEL while replaying declaration 'Image.down_mono': (kernel) application type mismatch id (Eq.mpr (id (congrArg (fun _a => instLENat.le (instHMul.hMul (instHDiv.hDiv x _a) _a) (instHMul.hMul (instHDiv.hDiv x P) P)) (Nat.mul_comm P c))) (Eq.mpr (id (congrArg (fun _a => instLENat.le _a (instHMul.hMul (instHDiv.hDiv x P) 
+Command exited with non-zero status 1
+wall 49.64 s, user 48.54 s, sys 1.40 s, peak 1446896 kB
+== another function f
+REFUSED KERNEL while replaying declaration 'f_bytes': (kernel) declaration type mismatch, 'f_bytes' has type ∀ {h : X86.User.UserConfig} {fp : X86.User.Footprint} {v : X86Lower.View} {back : X86.User.U64} {a : Kernels.Vec.Registers} {mem : X86.Contents} {file name : ByteArray} {callers : List ByteArray} {rep : Image.Report}, E
+Command exited with non-zero status 1
+wall 60.05 s, user 58.56 s, sys 1.75 s, peak 1813084 kB
+
+# effect-test.sh
+ok   plain: borrowed; compared: [l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00f_spec__0, l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00f_spec__0___boxed, l_f, l_f___boxed] ACCEPTED (446 ms) 0.53 s 708808 kB 
+ok   helper: borrowed; compared: [l_third, l_third___boxed, l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00f_spec__0, l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00f_spec__0___boxed, l_f, l_f___boxed] ACCEPTED (435 ms) 0.51 s 709652 kB 
+ok   inline: borrowed; compared: [l_third, l_third___boxed, l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00f_spec__0, l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00f_spec__0___boxed, l_f, l_f___boxed] ACCEPTED (501 ms) 0.58 s 703864 kB 
+ok   trace: REFUSED reaches dbgTrace (467 ms) Command exited with non-zero status 1 0.53 s 707156 kB 
+ok   panic: REFUSED reaches mkPanicMessageWithDecl (423 ms) Command exited with non-zero status 1 0.49 s 706932 kB 
+ok   implemented_by: REFUSED l_third: 0 definitions in the C text (478 ms) Command exited with non-zero status 1 0.54 s 709668 kB 
+ok   csimp: REFUSED l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00f_spec__0 is not what the toolchain makes of the definition (471 ms) Command exited with non-zero status 1 0.54 s 709448 kB 
+ok   extern: REFUSED l_third: 0 definitions in the C text (463 ms) Command exited with non-zero status 1 0.53 s 708140 kB 
+ok   two_parameters: REFUSED 2 parameters (486 ms) Command exited with non-zero status 1 0.56 s 707156 kB 
+ok   changed_text: REFUSED l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00f_spec__0 is not what the toolchain makes of the definition (432 ms) Command exited with non-zero status 1 0.51 s 708352 kB 
+ok   imports_lean: REFUSED imports Lean.Compiler.LCNF.PassManager Command exited with non-zero status 1 0.10 s 107788 kB 
+ok   capacity: REFUSED an array with a capacity (477 ms) Command exited with non-zero status 1 0.55 s 708092 kB 
+ok   second_in_file: borrowed; compared: [l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00f_spec__0, l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00f_spec__0___boxed, l_f, l_f___boxed] ACCEPTED (472 ms) 0.54 s 707036 kB 
+ok   big_constant: REFUSED an array with a capacity (469 ms) Command exited with non-zero status 1 0.54 s 708436 kB 
+ok   boxed_constant: REFUSED data that is not constant: LEAN_EXPORT lean_object* l_f___boxed__const__1; (493 ms) Command exited with non-zero status 1 0.56 s 707336 kB 
+
+# link-test.sh
+feature word 0x3f: 624 cases, 0 failures
+accepted: filter_mod3 at 2102864, calls at [2102840]
+feature word 0x3f: 624 cases, 0 failures
+accepted: filter_mod3 at 5712, calls at [5688]
+one byte changed, then an object that does not call it; two refusals expected:
+refused: filter_mod3: the bytes are not the proved bytes
+refused: filter_mod3: no call of the kernel

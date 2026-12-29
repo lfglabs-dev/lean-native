@@ -6,7 +6,7 @@ nothing: whoever reads the file checks every constant again. -/
 
 open Lean LeanNative.Replace
 
-unsafe def main : List String → IO UInt32
+def main : List String → IO UInt32
   | [mod, thm, user, out] => do
     initSearchPath (← findSysroot)
     let env ← importModules #[{ module := mod.toName }] {} (trustLevel := 0) (loadExts := false)
