@@ -2,7 +2,7 @@
 Copyright (c) 2026 LFG Labs. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 -/
-import LeanNative.Driver.Main
+import LeanNative.Tests.StockCodegenPrograms
 
 /-!
 # `@[export]` names against mangled names of other local declarations
@@ -20,7 +20,7 @@ where their `.olean` lies, so a user module named `Lake.*` gets no exemption.
 
 namespace LeanNative.Tests.ExportSymbolCollision
 
-open LeanNative.Driver.BuildExe
+open LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
 
 private def diag (sym : String) : String := s!"export symbol collision on '{sym}'"
 
@@ -157,51 +157,51 @@ def check (toolchain? : Option String := none) : IO Unit := do
     -- An export name that the linked toolchain library defines: a Lean function, then a C one, then
     -- one of a C library that `libleanshared` hides and the static link does not.
     if let some backend := toolchain? then
-      refusedBuild "ImportedDecl" "l_List_range" (exportImported "l_List_range") backend
-      refusedBuild "ImportedFold" "l_Nat_foldRev" (exportImported "l_Nat_foldRev") backend
-      refusedBuild "ImportedRuntime" "lean_apply_1" (exportImported "lean_apply_1") backend
-      refusedBuild "HiddenLibrary" "uv__accept" (exportImported "uv__accept") backend
+      let imported := [("ImportedDecl", "l_List_range"), ("ImportedFold", "l_Nat_foldRev"),
+        ("ImportedRuntime", "lean_apply_1"), ("HiddenLibrary", "uv__accept")]
       -- Other inputs of the static link: each of these names once gave a program that crashed.
-      for sym in ["pthread_atfork", "logAPIs", "initialize_Lake", "ccadical_init", "mi_malloc",
+      let linked := ["pthread_atfork", "logAPIs", "initialize_Lake", "ccadical_init", "mi_malloc",
           -- Shared libraries of the link: a definition in the program goes before theirs at run time.
-          "pthread_create", "read", "exp"] do
-        refusedBuild s!"Linked_{sym}" sym (exportImported sym) backend
+          "pthread_create", "read", "exp"]
+      forEach (imported ++ linked.map fun sym => (s!"Linked_{sym}", sym)) fun (name, sym) =>
+        refusedBuild name sym (exportImported sym) backend
       runs "NormalExport" (exportImported "my_export") backend "mine=[1003] range=[0, 1, 2]\n"
       -- Controls: an `@[extern]` only calls its symbol, so these agree with stock Lean.
       runs "ExternBody" externBody backend "h=500\n"
       runs "ExternRuntime" externRuntime backend "mine=6 gcd=6\n"
       return
 
-    -- The export name of one declaration is the mangled name of another.
-    refusedBuild "BodyTheft" "l_f" (fH "l_f")
-    refusedBuild "Duplicate" "l_g" (fG "l_g")
-    -- An exported declaration called through its mangled name, which stock Lean never defines.
-    refusedBuild "ExternMangled" "l_g" (externOf "@[export zz_g] " "l_g")
+    forEach (α := IO Unit) (f := id) [
+      -- The export name of one declaration is the mangled name of another.
+      refusedBuild "BodyTheft" "l_f" (fH "l_f"),
+      refusedBuild "Duplicate" "l_g" (fG "l_g"),
+      -- An exported declaration called through its mangled name, which stock Lean never defines.
+      refusedBuild "ExternMangled" "l_g" (externOf "@[export zz_g] " "l_g"),
 
-    -- `lake-llvm` strips no stock body and keeps the stock answer.
-    runs "BodyTheftStock" (fH "l_f") "lake-llvm" "f=500 h=12\n"
-    -- Controls: no collision, a call through the export name, and through an unexported mangled name.
-    runs "DistinctExports" (fH "zz_unrelated_h") "hybrid" "f=500 h=12\n"
-    runs "OwnMangledName" (fG "l_f") "hybrid" "f=500 g=6\n"
-    runs "ExternExported" (externOf "@[export zz_g] " "zz_g") "hybrid" "e=6 g=6\n"
-    runs "ExternUnexported" (externOf "" "l_g") "hybrid" "e=6 g=6\n"
-    -- Exported declarations that stay in the C code: callers use the export name or stay there too.
-    runs "ExportCalled" exportCalled "hybrid" "20\n"
-    runs "ExportClosure" exportClosure "hybrid" "[10]\n"
-    runs "ExportPartial" exportPartial "hybrid" "15\n"
-    runs "ExportOwnName" exportOwnName "hybrid" "20\n"
+      -- `lake-llvm` strips no stock body and keeps the stock answer.
+      runs "BodyTheftStock" (fH "l_f") "lake-llvm" "f=500 h=12\n",
+      -- Controls: no collision, a call through the export name, and through an unexported mangled name.
+      runs "DistinctExports" (fH "zz_unrelated_h") "hybrid" "f=500 h=12\n",
+      runs "OwnMangledName" (fG "l_f") "hybrid" "f=500 g=6\n",
+      runs "ExternExported" (externOf "@[export zz_g] " "zz_g") "hybrid" "e=6 g=6\n",
+      runs "ExternUnexported" (externOf "" "l_g") "hybrid" "e=6 g=6\n",
+      -- Exported declarations that stay in the C code: callers use the export name or stay there too.
+      runs "ExportCalled" exportCalled "hybrid" "20\n",
+      runs "ExportClosure" exportClosure "hybrid" "[10]\n",
+      runs "ExportPartial" exportPartial "hybrid" "15\n",
+      runs "ExportOwnName" exportOwnName "hybrid" "20\n",
+      runs "ExportUnsafe" exportUnsafe "hybrid" "10\n",
+      runs "ExportConstant" exportConstant "hybrid" "50\n",
+
+      -- Names of the runtime shims are refused, however the runtime is linked; stock Lean may use them.
+      refusedBuild "ShimBoth" "lean_native_rt_nat_mul" shimBoth,
+      refusedBuild "ShimExtern" "lean_native_rt_nat_mul" shimExtern,
+      refusedBuild "ShimExport" "lean_native_rt_nat_mul" shimExport,
+      runs "ShimBothStock" shimBoth "lake-llvm" "e=14\n"]
     for (name, text, native) in [("ExportOwnName", exportOwnName, true), ("ExportCalled", exportCalled, false)] do
       let o ← cli #["emit-llvm", ← source name text]
       unless o.exitCode == 0 && ((o.stdout.splitOn "@l_f(").length > 1) == native do
         throw <| IO.userError s!"{name}: expected native f = {native}: {describe o}"
-    runs "ExportUnsafe" exportUnsafe "hybrid" "10\n"
-    runs "ExportConstant" exportConstant "hybrid" "50\n"
-
-    -- Names of the runtime shims are refused, however the runtime is linked; stock Lean may use them.
-    refusedBuild "ShimBoth" "lean_native_rt_nat_mul" shimBoth
-    refusedBuild "ShimExtern" "lean_native_rt_nat_mul" shimExtern
-    refusedBuild "ShimExport" "lean_native_rt_nat_mul" shimExport
-    runs "ShimBothStock" shimBoth "lake-llvm" "e=14\n"
     -- The same when both declarations are imported.
     let leanPath := s!"{dir}{System.SearchPath.separator}{(← IO.getEnv "LEAN_PATH").getD ""}"
     IO.FS.writeFile (p "ShimLib.lean") ((shimBoth.splitOn "@[noinline]").head!)

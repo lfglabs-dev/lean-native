@@ -507,11 +507,9 @@ def copied (h : Harness) (out f : String) : IO Bool := do
     (d.splitOn "@lean_native_rt_is_scalar(").length > 1
 
 /-- Runs one case of `cases`. -/
-def check (h : Harness) (label decls : String) (takes : List String) (refuses : List (String × String)) : IO Unit := do
-  let dir := h.path "probe"
-  IO.FS.createDirAll dir
+def check (h : Harness) (label decls : String) (takes : List String) (refuses : List (String × String)) : IO Unit := IO.FS.withTempDir fun dir => do
   IO.FS.writeFile s!"{dir}/Probe.lean" (probe decls)
-  let r ← IO.Process.output { cmd := h.lean, env := h.env, args := #["-R", dir, s!"{dir}/Probe.lean"] }
+  let r ← IO.Process.output { cmd := h.lean, env := h.env, args := #["-R", dir.toString, s!"{dir}/Probe.lean"] }
   let lines := (r.stdout.splitOn "\n").filter fun l => (l.splitOn "; ").length == 2
   -- ingest can refuse the code of a copy for another reason, as in any function
   let taken := lines.filter fun l => (l.splitOn ": accepted; ").length == 2 && !l.endsWith policy

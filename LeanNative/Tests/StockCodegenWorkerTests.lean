@@ -1,4 +1,4 @@
-import LeanNative.Tests.StockCodegenPrograms
+import LeanNative.Tests.StockCodegenTests -- one after the other, for memory: see `forEach`
 
 /-! Builds of the programs in `StockCodegenPrograms` with `--dataflow-workers`. The flag needs x86-64 Linux;
 on arm64 the build must refuse it by name and write no executable. -/
@@ -55,7 +55,7 @@ run_cmd withHarness fun h => do
     if ← System.FilePath.pathExists (h.path name) then
       h.fail s!"{name} with workers on arm64: the refused build wrote an executable"
     return
-  for (name, src, rewritten, expected, receipt) in programs do
+  forEach programs fun (name, src, rewritten, expected, receipt) => do
     IO.FS.writeFile (h.path s!"{name}.lean") src
     let w ← h.build [h.path s!"{name}.lean", workers] name
     unless w.stdout.contains receipt do

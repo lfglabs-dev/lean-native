@@ -146,6 +146,21 @@ def compile (h : Harness) (mod : String) (src : String) : IO Unit := do
 
 end Harness
 
+/-- Runs `f` for each of `xs`, two at a time, and waits for all. An error of one does not stop the others; the first is thrown at the
+end. Each `f` needs file names of its own. Not more than two: the build of a `while` loop in a program that imports `Lean` takes
+4 GB. So the modules that use this for such programs import each other and never run at the same time. -/
+def forEach {α : Type} (xs : List α) (f : α → IO Unit) : IO Unit := do
+  let rest ← IO.mkRef xs
+  let errors ← IO.mkRef ([] : List IO.Error)
+  let work : IO Unit := do
+    for _ in xs do
+      let some x ← rest.modifyGet (fun l => (l.head?, l.tail)) | return
+      try f x
+      catch e => errors.modify (e :: ·)
+  let tasks ← (List.range 2).mapM fun _ => IO.asTask work .dedicated
+  for t in tasks do IO.ofExcept (← IO.wait t)
+  if let some e := (← errors.get).getLast? then throw e
+
 /-- Runs `exercise` in a fresh directory and reports every failure it recorded. -/
 def withHarness (exercise : Harness → IO Unit) : IO Unit := do
   let dir := System.FilePath.mk ((← IO.getEnv "TMPDIR").getD "/tmp") / s!"ln-stock-{← IO.monoNanosNow}"
