@@ -24,8 +24,8 @@ open LeanNative.Semantics.LCNFImpure
 
 /-! ## Checked interim fragment -/
 
-/-- The byte offset of an `sset` fits the `unsigned` argument of the C setter and is aligned for its type. -/
-def ssetOK (i off : Nat) (ty : Lean.Expr) : Bool :=
+/-- The byte offset of an `sset` or `sproj` fits the `unsigned` argument of the C function and is aligned for its type. -/
+def scalarOffsetOK (i off : Nat) (ty : Lean.Expr) : Bool :=
   decide (8 * i + off < 2 ^ 32) &&
     (scalarOfType? ty).all fun s => decide ((8 * i + off) % s.byteSize = 0)
 
@@ -34,7 +34,8 @@ def ssetOK (i off : Nat) (ty : Lean.Expr) : Bool :=
     non-intrinsic call target is covered (`calleeCoveredB`) and, when untabled, not a runtime-shim
     name (`matchRuntimeShimFap?` maps such a call to the shim whatever the module declares; stream C2's
     `shimName_local_covered`). Field writes stay inside the domain of the C setters (`ShimAgree`): indices
-    fit `unsigned`, scalar offsets are aligned (`ssetOK`), tags are constructor tags. -/
+    fit `unsigned`, scalar offsets are aligned (`scalarOffsetOK`), tags are constructor tags. A read of a scalar field has an
+    aligned offset too: both semantics define other reads, C does not. -/
 def simFrag (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (Lean.Name × CalleeInfo)) :
     Nat → Lean.Compiler.LCNF.Code .impure → Bool
   | 0, _ => false
@@ -44,6 +45,7 @@ def simFrag (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (Le
       notVoidTy d.type &&
         (match d.value with
          | .reset .. | .reuse .. => false
+         | .sproj i off _ _ => scalarOffsetOK i off d.type
          | .fap fn _ _ =>
            (matchScalarPrimOp? fn).isSome ||
              (calleeCoveredB decls callees fn &&
@@ -56,7 +58,7 @@ def simFrag (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (Le
     | .cases (.mk _ _ _ alts) =>
       decide (defCount alts.toList ≤ 1) && alts.toList.all fun alt => simFrag decls callees fuel alt.getCode
     | .oset _ i _ k | .uset _ i _ k => decide (i < 2 ^ 32) && simFrag decls callees fuel k
-    | .sset _ i off _ ty k => ssetOK i off ty && simFrag decls callees fuel k
+    | .sset _ i off _ ty k => scalarOffsetOK i off ty && simFrag decls callees fuel k
     | .setTag _ c k => decide (c < 244) && simFrag decls callees fuel k
     | .inc _ _ _ _ k
     | .dec _ _ _ _ _ k => simFrag decls callees fuel k
@@ -72,6 +74,7 @@ def simFragW (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (L
     | .let d k =>
       (match d.value with
        | .reset .. | .reuse .. => false
+       | .sproj i off _ _ => scalarOffsetOK i off d.type
        | .fap fn _ _ =>
          (matchScalarPrimOp? fn).isSome ||
            (calleeCoveredB decls callees fn &&
@@ -83,7 +86,7 @@ def simFragW (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (L
     | .cases (.mk _ _ _ alts) =>
       decide (defCount alts.toList ≤ 1) && alts.toList.all fun alt => simFragW decls callees fuel alt.getCode
     | .oset _ i _ k | .uset _ i _ k => decide (i < 2 ^ 32) && simFragW decls callees fuel k
-    | .sset _ i off _ ty k => ssetOK i off ty && simFragW decls callees fuel k
+    | .sset _ i off _ ty k => scalarOffsetOK i off ty && simFragW decls callees fuel k
     | .setTag _ c k => decide (c < 244) && simFragW decls callees fuel k
     | .inc _ _ _ _ k
     | .dec _ _ _ _ _ k => simFragW decls callees fuel k

@@ -132,6 +132,7 @@ theorem simFrag_let {decls callees} {f : Nat} {d : Lean.Compiler.LCNF.LetDecl .i
     ∃ f', notVoidTy d.type = true ∧ simFrag decls callees f' k = true ∧
       (match d.value with
        | .reset .. | .reuse .. => false
+       | .sproj i off _ _ => scalarOffsetOK i off d.type
        | .fap fn _ _ =>
          (matchScalarPrimOp? fn).isSome ||
            (calleeCoveredB decls callees fn &&
@@ -149,6 +150,7 @@ theorem simFragW_let {decls callees} {f : Nat} {d : Lean.Compiler.LCNF.LetDecl .
     ∃ f', simFragW decls callees f' k = true ∧
       (match d.value with
        | .reset .. | .reuse .. => false
+       | .sproj i off _ _ => scalarOffsetOK i off d.type
        | .fap fn _ _ =>
          (matchScalarPrimOp? fn).isSome ||
            (calleeCoveredB decls callees fn &&
@@ -801,7 +803,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     | succ n =>
     simp only [typedAux, Bool.and_eq_true] at hT
     simp only [callsAux] at hC
-    simp only [simFragW, ssetOK, hst, Option.all_some, Bool.and_eq_true, decide_eq_true_eq] at hF
+    simp only [simFragW, scalarOffsetOK, hst, Option.all_some, Bool.and_eq_true, decide_eq_true_eq] at hF
     have hAx := varAgreeEx_nil.2 hA
     obtain ⟨xId, xTy, yId, yTy, shim, sw, k', hlx, hly, hsh, hk, rfl⟩ := lower_sset_inv hl
     refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_

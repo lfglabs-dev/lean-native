@@ -2773,6 +2773,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.ScalarWitness.read_object_stuck
   , ``LeanNative.Proofs.Ingest.ScalarWitness.read_width_stuck
   , ``LeanNative.Proofs.Ingest.ScalarWitness.read_inBytes
+  , ``LeanNative.Proofs.Ingest.ScalarWitness.frag_unaligned
   , ``LeanNative.Proofs.Ingest.callWorldMatch_of_mapM
   , ``LeanNative.Proofs.xorSwapFirstCode_correct
   , ``LeanNative.Proofs.safeSDiv1_eq_evalPrimOp

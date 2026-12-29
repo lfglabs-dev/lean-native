@@ -388,7 +388,7 @@ the caller's object and the number of live cells must agree, and the pass must s
 stated allocations. A planted fault must fail for its own reason and for no other. -/
 open LeanNative.Semantics
 
-/-- A setter writes as `ScalarSetter.SetterSpec` says: one field of an object with one reference,
+/-- A setter writes as `ScalarSetter.SetterSpec` says: the bytes of one field of an object with one reference,
 at an offset that counts 8 bytes for each object field. Anything else is stuck. -/
 private def store (fn : String) (h : Heap) : List Val → Option Heap
   | [.ptr a, .word .i32 off, .word s w] => do
@@ -396,7 +396,10 @@ private def store (fn : String) (h : Heap) : List Val → Option Heap
     let rec put : Nat → List (ScalarTy × BitVec 64) → Option (List (ScalarTy × BitVec 64))
       | _, [] => none
       | at_, (t, old) :: fs =>
-        if at_ == off.toNat then if t == s then some ((s, s.clamp w) :: fs) else none
+        let new := slotBytes (s, s.clamp w)
+        if at_ == off.toNat then
+          if (((t, old) :: fs).take new.length).map (·.1) == new.map (·.1) then some (new ++ ((t, old) :: fs).drop new.length)
+          else none
         else (put (at_ + t.byteSize) fs).map ((t, old) :: ·)
     if o.rc == 1 && FoldScalarInit.shim s == some fn && off.toNat % s.byteSize == 0 then
       some (h.writeCell a { o with scalars := ← put (8 * o.objs.length) o.scalars })
@@ -415,7 +418,7 @@ private def exec : Nat → VarEnv → JPEnv → Heap → Nat → Code → Option
       match ← e.lookup? x with
       | .word t w => if s == t then some (s, s.clamp w) else none
       | _ => none
-    let (v, h) ← heapAlloc h tag (← os.mapM e.lookup?) fields
+    let (v, h) ← heapAlloc h tag (← os.mapM e.lookup?) (layoutScalars fields)
     exec n (e.bind d v) js h (c+1) k
   | n+1, e, js, h, c, .rcInc x m k => do exec n e js (← heapRcInc h (← e.lookup? x) m) c k
   | n+1, e, js, h, c, .rcDec x m k => do exec n e js (← heapRcDec h (← e.lookup? x) m) c k
@@ -446,8 +449,8 @@ private def render (h : Heap) : Nat → Val → String
 /-- What a caller can see, for the arm `sel` and an object argument with `rc` references. -/
 private def observe (m : Module) (sel : BitVec 64) (rc : Nat) : Option (String × Nat × Nat) := do
   let d ← m.decls.head?
-  let inner : HeapObj := { rc := 1, tag := 3, objs := [], scalars := [(.i64, 77)] }
-  let arg : HeapObj := { rc, tag := 0, objs := [.ptr 100], scalars := [(.i64, 5), (.i32, 6)] }
+  let inner : HeapObj := { rc := 1, tag := 3, objs := [], scalars := layoutScalars [(.i64, 77)] }
+  let arg : HeapObj := { rc, tag := 0, objs := [.ptr 100], scalars := layoutScalars [(.i64, 5), (.i32, 6)] }
   let h : Heap := { cells := [(100, inner), (101, arg)], nextAddr := 102 }
   let e ← bindParamList d.params [.word .i8 sel, .word .i64 0x123456789, .word .i32 9, .ptr 101] []
   let (v, h, c) ← exec 200 e [] h 0 d.body
@@ -536,16 +539,22 @@ private def setters (reordered : Bool) (off : BitVec 64 := 16) : Code :=
 #guard [false, true].all fun r =>
   faults (fixture (reads answer) (arms left (setters r))) (fixture (reads answer) (arms left (.alloc 7 0 [3] slots (.jmp 9 [7])))) 0 0 == []
 #guard [false, true].all fun r => saves (fixture (reads answer) (arms left (setters r))) 1 1
--- Not a field offset, and the wrong width for the slot: the law allows no such run, and the object stays.
+-- In the object field, unaligned, and past the end: the law allows no such run, and the object stays.
 private def allocs : Code → Nat
   | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => allocs k
   | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => allocs k + 1
   | .jp _ _ b k => allocs b + allocs k
   | .cases _ [.litAlt _ a, .litAlt _ b] none => allocs a + allocs b
   | _ => 0
-#guard [12, 8].all fun off =>
+#guard [4, 14, 20].all fun off =>
   let m := fixture (reads answer) (arms left (setters false off))
   observe m 1 1 == none && allocs (ScalarJoinArgs.runModule m).decls.head!.body == 2
+-- Four bytes of the eight of another field: a possible run, since the cell holds bytes. The pass knows no such field and
+-- leaves the object.
+#guard [12, 8].all fun off =>
+  let m := fixture (reads answer) (arms left (setters false off))
+  (observe m 1 1).isSome && allocs (ScalarJoinArgs.runModule m).decls.head!.body == 2 &&
+    saves m 1 0
 
 -- Two fields of one type, so that a write to the wrong one is still a possible run.
 private def words (off off' : BitVec 64) (x y : VarId) : Code :=

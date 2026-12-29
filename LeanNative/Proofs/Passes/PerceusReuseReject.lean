@@ -89,7 +89,7 @@ theorem perceus_reuse :
   rfl
 
 /-- The one-cell input heap. -/
-def heap0 : Heap := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 0)] })], nextAddr := 1 }
+def heap0 : Heap := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 0)] })], nextAddr := 1 }
 
 /-- The postcondition "returns `imm 0`", which is `ObsClosed`. -/
 def retZero : Val → Heap → Prop := fun v h => denote h v = some (.imm 0)

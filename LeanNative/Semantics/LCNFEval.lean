@@ -9,7 +9,7 @@ import LeanNative.IR.LCNFIngest
 
 Source semantics for the impure LCNF fragment accepted by `LCNFIngest` (Track C Spec Brief,
 `docs/proof-plans/C-ingest-spec-brief.md`, §1–2). `LCNFEval prog ρ jps h c Q` reads like `OmniEval`:
-running `c` from `(ρ, jps, h)` hits no undefined behaviour, terminates, and every reachable outcome
+running `c` from `(ρ, jps, h)` hits no undefined behaviour (but see `sproj` below), terminates, and every reachable outcome
 `(v, h')` satisfies `valWellFormed h' v ∧ Q v h'`. `unreach` has no rule.
 
 Values and heap are shared with `HeapAndPrim` (`Val`, `Heap`, `HeapObj`). Every rule follows Lean 4.36
@@ -20,7 +20,9 @@ syntactic fragment classifiers (`InFragment`/`inFragAux`) share the primitive/ty
 - literals: `uintN` gives `.word`, a small `Nat` gives `lean_box n` (`.imm n`), `erased` gives `lean_box(0)`;
 - `oproj`/`uproj`/`sproj` read `lean_ctor_get{,_usize,_uintN}` at byte offset `8 * i (+ off)` from the
   start of the fields; `uproj` uses the `.usize` slot (`fieldSlot?`), while `sproj` reads 1/2/4/8
-  little-endian `.i8` byte slots (or a matching single scalar slot) via `readLcnfScalar?`;
+  little-endian `.i8` byte slots (or a matching single scalar slot) via `readLcnfScalar?`. The rule of `sproj` also
+  gives a value at an offset that is not a multiple of the width, where the C getter is undefined; the checks `simFrag`
+  and `simFragW` refuse such an `sproj`;
 - `ctor`: `Bool.false/true` give `.word .i8 0/1`; a nullary constructor gives `lean_box cidx`; otherwise
   `lean_alloc_ctor` with the object arguments and a zeroed scalar area (`ctorScalarArea`, byte-granular
   `.i8` slots after the `c.usize` `.usize` slots);
@@ -30,8 +32,8 @@ syntactic fragment classifiers (`InFragment`/`inFragAux`) share the primitive/ty
 - `reuse tok c u args` (`EmitC.emitReuse`): a scalar token allocates; a pointer token is rewritten in
   place (requiring `rc = 1`, matching object arity, and no self-reference; tag updated when `u`), its
   scalar area kept;
-- `box`/`unbox` (`lean_box`/`lean_box_uint64`/`lean_box_usize` and inverses; a wide box is a cell with the bytes of
-  the word, as `lean_ctor_set_uint64` leaves them), `isShared` (`!lean_is_exclusive`);
+- `box`/`unbox` (`lean_box`/`lean_box_uint64`/`lean_box_usize` and inverses; a wide box is a cell with the eight
+  bytes of a `UInt64`, or with one `.usize` slot), `isShared` (`!lean_is_exclusive`);
 - `fap`: scalar intrinsics through `lcnfScalarFap` (Lean core operations, `LCNFPrim`), local declarations
   nested like `OmniEval.callInternal`, anything else through `prog.extCall` keyed by Lean name;
 - `inc`/`dec` (`lean_inc{,_ref}{,_n}`, `lean_dec{,_ref}`): an unchecked (`check = false`) RC operation on a

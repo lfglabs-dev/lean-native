@@ -375,10 +375,16 @@ theorem read_width_stuck :
 
 /-- The semantics defines a word that lies in the bytes even where it crosses fields: here the high half of the
     `UInt64`, and the `UInt16` above the two high bytes of the `UInt64`. The second is at offset 14, where C leaves
-    `lean_ctor_get_uint32` undefined; `rtCode` refuses such a read (`RtWitness.rejects_unaligned`). -/
+    `lean_ctor_get_uint32` undefined; `rtCode` refuses such a read (`RtWitness.rejects_unaligned`), and so do `simFrag` and `simFragW` (`frag_unaligned`). -/
 theorem read_inBytes :
     evalPrimOp (.projScalar 12 .i32) [.ptr 0] (heapU recBytes) = some (.word .i32 0x11223344) ∧
     evalPrimOp (.projScalar 14 .i32) [.ptr 0] (heapU recBytes) = some (.word .i32 0x99aa1122) := by
   constructor <;> decide
+
+/-- The two reads of `read_inBytes` in the source, before the checks: they differ in the offset alone. -/
+theorem frag_unaligned :
+    let read (off : Nat) : Lean.Compiler.LCNF.Code .impure := .let ⟨⟨`r⟩, `r, .const ``UInt32 [], .sproj 1 off ⟨`x⟩⟩ (.return ⟨`r⟩)
+    simFrag [] [] 2 (read 4) = true ∧ simFragW [] [] 2 (read 4) = true ∧
+    simFrag [] [] 2 (read 6) = false ∧ simFragW [] [] 2 (read 6) = false := by decide
 
 end LeanNative.Proofs.Ingest.ScalarWitness

@@ -328,6 +328,9 @@ def evalGuard (cond : GuardCond) (env : VarEnv) (h : Heap) : Option Bool :=
     let b2 ← evalGuard g2 env h
     some (b1 && b2)
 
+/-- The first alternative that fits. Scalar fields are read from their bytes by `scalarFields?`, at any offset: like
+    `lookupScalarAtByte?` it does not ask for the alignment that the C getters need. Ingestion binds no fields here, and
+    `rtCode` refuses an alternative that does. -/
 def matchCases (scrut : Val) (h : Heap) (env : VarEnv) :
     List (Alt Code) → Option Code → Option (VarEnv × Code)
   | [], def? => def?.map (env, ·)

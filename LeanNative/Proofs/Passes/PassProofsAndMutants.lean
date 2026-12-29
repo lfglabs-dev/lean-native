@@ -269,7 +269,7 @@ def AdmittedLiveScalarBox (roots : List Addr) (env : VarEnv) (h : Heap) : Prop :
   roots = [0] ∧
   ∃ w : BitVec 64,
     env.lookup? 0 = some (.ptr 0) ∧
-    h = { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, w)] })], nextAddr := 1 }
+    h = { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, w)] })], nextAddr := 1 }
 
 theorem rcBorrowCancel_exec_eq :
     PerceusReuse.perceusCode [0] rcBorrowPairRef = rcBorrowPairOpt := rfl
@@ -279,6 +279,9 @@ theorem rcBorrowCancel_refines (prog : ProgEnv) :
   rw [rcBorrowCancel_exec_eq]
   intro roots env h Q ⟨hRoots, w, hEnv0, hHeap⟩ _ hEval
   subst hRoots hHeap
+  have hRead : lookupScalarAtByte? 0 .i64 (slotBytes (.i64, w)) = some w := by
+    have := ScalarLayout.lookup_slotBytes .i64 w []
+    simpa [ScalarLayout.clamp_i64] using this
   unfold rcBorrowPairRef at hEval
   cases hEval with
   | rcInc hSrc1 hInc hLet =>
@@ -289,7 +292,7 @@ theorem rcBorrowCancel_refines (prog : ProgEnv) :
     | letOp hArgs hOp hDec =>
       simp [hEnv0] at hArgs
       subst hArgs
-      simp [evalPrimOp, Heap.lookup?, lookupScalarAtByte?, clamp_i64, scalarTy_beq_self] at hOp
+      simp [evalPrimOp, Heap.lookup?, hRead] at hOp
       subst hOp
       cases hDec with
       | rcDec hSrc2 hDecH hRet =>
@@ -305,7 +308,7 @@ theorem rcBorrowCancel_refines (prog : ProgEnv) :
           unfold rcBorrowPairOpt
           apply OmniEval.letOp (argVals := [.ptr 0]) (v := .word .i64 w)
           · simp [hEnv0]
-          · simp [evalPrimOp, Heap.lookup?, lookupScalarAtByte?, clamp_i64, scalarTy_beq_self]
+          · simp [evalPrimOp, Heap.lookup?, hRead]
           · exact OmniEval.ret rfl hWf1 hQ
 
 /-! ### Two-Sided `aliasedReuseMutant`: Perceus Shared-Alias Protection vs. Missing-`rcInc` Reuse Bug -/
@@ -373,8 +376,8 @@ theorem aliasedReuseMutant_not_refines :
     ¬ RefinesOn {} {} AdmittedLiveScalarBox perceusSafeUpdateCode aliasedReuseMutant := by
   intro hRefines
   let env0 : VarEnv := [(0, .ptr 0)]
-  let h0 : Heap := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 42#64)] })], nextAddr := 1 }
-  let expectedRootTree : ValTree := .node 0 [] [(.i64, 42#64)]
+  let h0 : Heap := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 42#64)] })], nextAddr := 1 }
+  let expectedRootTree : ValTree := .node 0 [] (layoutScalars [(.i64, 42#64)])
   let expectedRetTree : ValTree := .node 0 [] (layoutScalars [(.i64, 99#64)])
   let Q : Val → Heap → Prop := fun v h =>
     observe [0] v h = (some expectedRetTree, [(0, true, some expectedRootTree)])
@@ -386,11 +389,11 @@ theorem aliasedReuseMutant_not_refines :
   have hSafeEval : OmniEval {} env0 [] h0 perceusSafeUpdateCode Q := by
     unfold perceusSafeUpdateCode
     apply OmniEval.letLit
-    apply OmniEval.rcInc (v := .ptr 0) (h' := { cells := [(0, { rc := 2, tag := 0, objs := [], scalars := [(.i64, 42#64)] })], nextAddr := 1 }) rfl rfl
+    apply OmniEval.rcInc (v := .ptr 0) (h' := { cells := [(0, { rc := 2, tag := 0, objs := [], scalars := layoutScalars [(.i64, 42#64)] })], nextAddr := 1 }) rfl rfl
     apply OmniEval.reuse (slotVal := .ptr 0) (objVals := []) (scPairs := [(.i64, 99#64)])
       (v := .ptr 1)
       (h' := { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 99#64)] }),
-                         (0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 42#64)] })], nextAddr := 2 })
+                         (0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 42#64)] })], nextAddr := 2 })
     · rfl
     · rfl
     · rfl
@@ -450,7 +453,7 @@ def AdmittedUniqueScalarBox (roots : List Addr) (env : VarEnv) (h : Heap) : Prop
   roots = [] ∧
   ∃ w : BitVec 64,
     env.lookup? 0 = some (.ptr 0) ∧
-    h = { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, w)] })], nextAddr := 1 }
+    h = { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, w)] })], nextAddr := 1 }
 
 theorem perceusInPlaceExec_refines (prog : ProgEnv) :
     RefinesOn prog prog AdmittedUniqueScalarBox perceusInPlaceRefCode
