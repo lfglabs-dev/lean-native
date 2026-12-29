@@ -1,5 +1,6 @@
 import Entry.Call
 import Entry.SlotsProof
+import Entry.Plans
 import Entry.Spec
 
 /-!
@@ -290,15 +291,16 @@ theorem multiplesOf3_correct {f g : Found} {file name code : ByteArray} {callers
     Vec.Reaches h fp v (Answer v (isCall m (n + site)) (n + site) back xs (multiplesOf3 xs) a mem) a mem :=
   (call_correct (r := filterRule) hc hk hv hl hs hm rip s.ready).trans fun _ _ d => .done (answer_of s d)
 
-/-- **The same for a function `prog` of a program**, from a proof that it is this filter. -/
-theorem program_correct {prog : Array UInt32 → Array UInt32} (e : prog = multiplesOf3)
+/-- **The same for every plan and a function `prog` of a program**, from the theorem that the replacement gate asks for. `code` is
+machine code that the checker accepts for this plan. -/
+theorem plan_correct (p : PlanName) {prog : Array UInt32 → Array UInt32} (e : prog = p.denote)
     {f g : Found} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : check filterPlan f g (bits code) = true) (hk : Image.check file name code callers = .ok rep)
+    (hc : check p.plan f g (bits code) = true) (hk : Image.check file name code callers = .ok rep)
     (hv : rep.view.machine = .x86_64) {P n : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view n m)
     {site : Nat} (hs : site ∈ rep.sites) (hm : Agree (Used (n + rep.addr) code.size (n + site)) m fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (n + site)) {xs : Array UInt32}
     (s : ArrayCall h fp v (isCall m (n + site)) back xs a mem) :
     Vec.Reaches h fp v (Answer v (isCall m (n + site)) (n + site) back xs (prog xs) a mem) a mem := by
-  subst e; exact multiplesOf3_correct hc hk hv hl hs hm rip s
+  cases p; subst e; exact multiplesOf3_correct hc hk hv hl hs hm rip s
 
 end Entry

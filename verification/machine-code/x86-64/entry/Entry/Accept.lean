@@ -1,12 +1,13 @@
 import Entry.Code
+import Entry.Plans
 import LeanNative.Driver.KernelRoute
 
 /-!
 # The replacement gate decides
 
 For each proof that the search has written, `accept` runs the gate of the root package (`Replace.Gate.acceptEquation`) on the module of
-the program, `Entry.Spec` and the proof. The gate gives the constant on the right side of the theorem; `accept` compares it with the
-specification of the plan. The gate compares `Entry.Spec` with the digest of the file that this program was compiled
+the program, `Entry.Spec` and the proof. The gate gives the right side of the theorem `f = PlanName.denote p`; `accept` reads the plan
+from it and from nothing else. The gate compares `Entry.Spec` with the digest of the file that this program was compiled
 with. Then `codeRefusal?` looks at the compiled code (`Code.lean`), in an environment with the toolchain's modules; only their
 initializers are enabled. The process that runs `accept` runs nothing of the program.
 -/
@@ -39,7 +40,6 @@ structure Accepted where
 
 /-- `symbol` is the symbol of the function, `declared` are those of all functions of the module. -/
 def accept (fs : Files) (f : Found) (symbol : String) (declared : List String) : IO (Except String Accepted) := do
-  let some k := known.find? fun k => toString k.spec == f.spec | return .error s!"{f.spec} has no plan"
   let own ← IO.FS.createTempDir
   try
     IO.setAccessRights own { user := { read := true, write := true, execution := true } }
@@ -52,9 +52,11 @@ def accept (fs : Files) (f : Found) (symbol : String) (declared : List String) :
       { toolchain := fs.sysroot, lib := fs.lib, manifest := own / "manifest", table := own / "table", fn := f.fn, thm := f.thm } own with
     | .error why => return .error s!"gate: {why}"
     | .ok a =>
-      unless a.k == k.spec do return .error s!"the theorem is not about {k.spec}"
+      let some p := PlanName.all.find? (denoteExpr · == a.k) | return .error s!"{a.k} names no plan"
       if LeanNative.IR.LCNFIngest.mangleDeclName "" fn != symbol then return .error "name: another symbol"
-      -- only the names of the declarations are looked at
+      -- `nameRefusal` looks at the names of the declarations only. The checks for a kernel that also read their bodies (`callsOnly`,
+      -- `closedRefusal`) are about its other parameters and about inlining. The wrapper has the parameters and the ownership that `fn`
+      -- had, and it is in another object, so a call from anywhere, also through an address, reaches it.
       let module : LeanNative.IR.LNIR0.Module :=
         { moduleName := "", decls := declared.map fun name => { name, params := [], retTy := .obj, body := .unreachable } }
       if let some why := Gate.nameRefusal a fn symbol module then return .error why
@@ -63,7 +65,7 @@ def accept (fs : Files) (f : Found) (symbol : String) (declared : List String) :
       IO.FS.writeBinFile main (← IO.FS.readBinFile fs.main)
       unless (← Gate.digests #[main])[0]? == some fs.mainSha256 do return .error "code: Main has changed"
       if let some why ← codeRefusal? fs.sysroot main fn symbol then return .error why
-      return .ok { plan := k.plan, statement := s!"{fn} = {k.spec}", table := rows.map fun (m, _, d) => (m, d) }
+      return .ok { plan := p.plan, statement := s!"{fn} = {a.k}", table := rows.map fun (m, _, d) => (m, d) }
   finally IO.FS.removeDirAll own
 
 end Entry.Gate

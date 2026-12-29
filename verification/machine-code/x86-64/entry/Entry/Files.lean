@@ -1,5 +1,5 @@
 import Entry.CpuWord
-import Entry.Slots
+import Entry.Plans
 import Entry.Receipt
 import Image.Object
 import Lean.Data.Json
@@ -16,7 +16,7 @@ namespace Entry.Files
 open Lean (Json toJson)
 
 /-- The plans that a program may use. -/
-def plans : List Plan := [filterPlan]
+def plans : List Plan := PlanName.all.map (·.plan)
 
 def cpuWordName : String := "cpu_feature_word"
 
@@ -35,20 +35,26 @@ def fields (name : String) (code : ByteArray) (at_ : Nat × List Nat) (more : Li
   Json.mkObj ([("name", toJson name), ("sha256", toJson (Sha256.hex code)), ("size", toJson code.size),
     ("address", toJson at_.1), ("calls", toJson at_.2)] ++ more)
 
-/-- One plan in the final file `file`; `callers` are the other objects of the program. An error is the reason of the refusal. -/
-def planChecked (file : ByteArray) (callers : List ByteArray) (p : Plan) : Except String Json := do
+/-- One plan in the final file `file`; `callers` are the objects with the callers. The functions there that call the machine code must be
+`symbols`, all and no other: `Image.check` finds each under its name in `file`, with the code of the object. An error is the reason of
+the refusal. -/
+def planChecked (file : ByteArray) (callers : List ByteArray) (p : Plan) (symbols : List String) : Except String Json := do
+  let found := (← callers.mapM (Image.uses .x86_64 p.name.toUTF8)).flatten.map fun u => (String.fromUTF8? u.name).getD "?"
+  unless found.all symbols.contains && symbols.all found.contains do
+    throw s!"{p.name}: called by {found.eraseDups}, not by {symbols}"
   let some b := compile p | throw s!"{p.name} does not compile"
   let code := raw b.bytes
   let r := receipt p b.base b.fast file code callers
   unless r.entry do throw s!"{p.name}: the checker of the entry refuses the bytes"
   match r.image with
   | .error e => throw s!"{p.name}: {e}"
-  | .ok a => return fields p.name code a [("needs", toJson r.always), ("faster_with", toJson r.ifSet)]
+  | .ok a => return fields p.name code a [("wrappers", toJson symbols), ("needs", toJson r.always), ("faster_with", toJson r.ifSet)]
 
-/-- The images of the plans, then the code that makes the feature word. -/
-def checked (file : ByteArray) (callers : List ByteArray) (ps : List Plan) : Except String (List Json) := do
+/-- The images of the plans in `uses`, a list of plans and symbols of functions, then the code that makes the feature word. -/
+def checked (file : ByteArray) (callers : List ByteArray) (uses : List (String × String)) : Except String (List Json) := do
   let some w := cpuWordBytes | throw "no bytes for the feature word"
-  let js ← ps.mapM (planChecked file callers)
+  let js ← (plans.filter fun p => uses.any (·.1 == p.name)).mapM fun p =>
+    planChecked file callers p ((uses.filter (·.1 == p.name)).map (·.2))
   match imageAnswer file cpuWordName.toUTF8 (raw w) callers with
   | .error e => throw s!"{cpuWordName}: {e}"
   | .ok a => return js ++ [fields cpuWordName (raw w) a []]
