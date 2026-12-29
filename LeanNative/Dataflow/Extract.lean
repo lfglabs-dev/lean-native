@@ -1,5 +1,5 @@
 import Lean.Expr
-import LeanNative.Dataflow.Algebra
+import LeanNative.Dataflow.Recurrence
 import LeanNative.IR.LNIR0
 import LeanNative.Dataflow.Syntax
 

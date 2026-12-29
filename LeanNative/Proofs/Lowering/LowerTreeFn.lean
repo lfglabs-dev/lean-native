@@ -18,7 +18,7 @@ theorem isBin_lfOp {op} (h : isBin op = true) : lfOp op = true := by
   cases op <;> simp [isBin] at h <;> rfl
 
 theorem opOK_lfOp {op args} (h : opOK op args = true) : lfOp op = true := by
-  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> cases op <;> simp [opOK, isBin] at h <;> rfl
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨_, _⟩⟩⟩⟩ <;> cases op <;> simp [opOK, isBin] at h <;> rfl
 
 theorem gSimple_lfGuard {g} (h : gSimple g = true) : lfGuard g = true := by
   cases g <;> simp [gSimple] at h <;> rfl

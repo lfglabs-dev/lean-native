@@ -216,7 +216,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 1153 lines\
-`LeanNative/Driver/BuildExe.lean`, 1418 lines
+`LeanNative/Driver/BuildExe.lean`, 1439 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -228,7 +228,11 @@ the runtime.
   toolchain's `while` loop, `repeatM.erased` of `Init/While.lean`, where they are code of a safe definition.
   `BuildExe.whileCopies` compiles that definition again in the fresh environment described below, after the
   definitions, theorems and types of the file that it uses, and accepts the copies that it reaches only if stock's
-  code is the same and each of them stands where the fresh compile made a copy or a part of that loop. It also
+  code is the same and each of them stands where the fresh compile made a copy or a part of that loop. Everything
+  else that the definition uses must come from a module of the toolchain and from no other. A definition of the file under
+  a name that the toolchain has, too, is refused: a `module` file does not see the private names of `Init` and can
+  declare them itself. So is a type whose `casesOn` is not the one that Lean makes for it, and a constant for which
+  the table that Lean's compiler reads holds something else than the kernel's. It also
   asks for the module `Init.While` in the toolchain, for the code this compiler was built with, and for no
   `implemented_by`, `extern` or `csimp` on the loop. It refuses every copy that comes from a compiled module, also
   of the program itself. The compiler's table must hold each piece of code under that code's own name:

@@ -1,4 +1,5 @@
 import LeanNative.Proofs.Passes.HeapRenameObs
+import LeanNative.Proofs.Passes.PerceusCancel
 import LeanNative.Transform.UnboxScalarTuple
 
 /-!
@@ -7,10 +8,11 @@ import LeanNative.Transform.UnboxScalarTuple
 `elim_sound` (Lemma E): if `k'` runs from a heap `h1` that is `h` plus a *ghost* cell `g`
 (the dead tuple, `rc = 1`, bound only to `t`), and `eliminateDeadTupleDrop? t objs k' = some kE`,
 then `kE` runs from `h` itself, with the postcondition lifted along the identity below `g`.
-The prefix of `k'` never touches `g` (`GhostRel`, `ghostRcDecAux`); at `rcDec t 1` the
-reference frees `g` and drops its fields in one `heapRcDecList`, which the explicit
+The prefix of `k'` (pure operations, RC adjustments, and independent `.alloc`s) relates `h1.eraseCell g`
+to `h` through a renaming-aware hole invariant (`GhostHoleRel`, `ghostHole_rcStable`, `ghostHole_alloc`);
+at `rcDec t 1` the reference frees `g` and drops its fields in one `heapRcDecList`, which the explicit
 `rcDec oᵢ 1` chain of `kE` reproduces (`foldr_rcDec_eval`); the rest runs under the
-address renaming `idBelow g` (`omniEval_rename`), so the oracle must satisfy `ExtRename`.
+accumulated address renaming (`omniEval_rename`), so the oracle must satisfy `ExtRename`.
 -/
 
 namespace LeanNative.Proofs.Passes.UnboxElim
@@ -20,13 +22,15 @@ open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform.UnboxScalarTuple
 open LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.PerceusSim (heapRel_congr_left)
 
 /-! ## The search without a limit
 The proofs below are about this function. `dropTuple_elim`: what the search of the pass
 finds in a limited number of steps, this one finds too. -/
 
-/-- Check if `k` consumes `t` solely via a single `.rcDec t 1 kRest` after pure `letLit`/`letOp` steps
-    that no longer reference `t`, replacing `.rcDec t 1 kRest` with `objs` drops + `kRest`. -/
+/-- Check if `k` consumes `t` solely via a single `.rcDec t 1 kRest` after pure `letLit`/`letOp`,
+    non-aliasing `rcInc`/`rcDec`, and independent `.alloc` steps that do not reference `t`,
+    replacing `.rcDec t 1 kRest` with `objs` drops + `kRest`. -/
 def eliminateDeadTupleDrop? (t : VarId) (objs : List VarId) : Code → Option Code
   | .rcDec src n kRest =>
     if src == t && n == 1 && !kRest.usesVar t then
@@ -43,6 +47,9 @@ def eliminateDeadTupleDrop? (t : VarId) (objs : List VarId) : Code → Option Co
     else (eliminateDeadTupleDrop? t objs k).map (.letOp dst ty op args)
   | .rcInc src n k =>
     if src == t then none else (eliminateDeadTupleDrop? t objs k).map (.rcInc src n)
+  | .alloc dst tag objs2 scs2 k =>
+    if dst == t || objs.contains dst || objs2.contains t || scs2.any (·.1 == t) then none
+    else (eliminateDeadTupleDrop? t objs k).map (.alloc dst tag objs2 scs2)
   | _ => none
 
 theorem contains_of_take {x : VarId} {w : Nat} {l : List VarId} (h : (l.take w).contains x = true) :
@@ -148,7 +155,11 @@ theorem dropTuple_elim {t : VarId} {objs : List VarId} : ∀ (k : Code) (w : Nat
   | .rcInc src _ k, w, kE, h => by
     have ih := fun kE => @dropTuple_elim t objs k (w - 1) kE
     simp only [dropTuple_eqs] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
-  | .ret _, _, _, h | .unreachable, _, _, h | .jmp .., _, _, h | .alloc .., _, _, h | .reuse .., _, _, h
+  | .alloc dst _ objs2 scs2 k, w, kE, h => by
+    have ih := fun kE => @dropTuple_elim t objs k
+      (w - 1 - objs.length - (objs2.take w).length - (scs2.take w).length) kE
+    simp only [dropTuple_eqs] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
+  | .ret _, _, _, h | .unreachable, _, _, h | .jmp .., _, _, h | .reuse .., _, _, h
   | .call .., _, _, h | .cases .., _, _, h | .jp .., _, _, h | .guard .., _, _, h => by simp [dropTuple_eqs] at h
 
 /-! ## Values related by the identity -/
@@ -166,67 +177,24 @@ theorem valsRel_id_eq {N : Nat} : ∀ {vs ws : List Val}, ValsRel (idBelow N) vs
   | [], _ :: _, h => h.elim
   | _ :: _, [], h => h.elim
 
-theorem valsRel_id_ptr {N : Nat} :
-    ∀ {vs : List Val}, ValsRel (idBelow N) vs vs → ∀ a, Val.ptr a ∈ vs → a < N
-  | [], _, _, h => by simp at h
-  | v :: vs, h, a, hm => by
-    rcases List.mem_cons.mp hm with rfl | hm
-    · obtain ⟨b, hb, -⟩ := h.1; exact (idBelow_some hb).2
-    · exact valsRel_id_ptr h.2 a hm
-
-/-! ## Primitive operations only read argument cells -/
-
 theorem evalPrimOp_ptr_lookup (op : PrimOp) {h1 h : Heap} {a : Addr}
     (hl : h1.lookup? a = h.lookup? a) : evalPrimOp op [.ptr a] h1 = evalPrimOp op [.ptr a] h := by
   cases op <;> simp only [evalPrimOp, valWellFormed, Heap.isLive, hl]
   all_goals rfl
 
-theorem evalPrimOp_lookup {op : PrimOp} {args : List Val} {h1 h : Heap} {v : Val}
-    (hl : ∀ a, Val.ptr a ∈ args → h1.lookup? a = h.lookup? a)
-    (he : evalPrimOp op args h1 = some v) : evalPrimOp op args h = some v := by
-  by_cases hp : NoPtr args
-  · rwa [evalPrimOp_noPtr_indep op args h h1 hp]
-  · match args, he, hl with
-    | [], _, _ => exact absurd (fun _ h => absurd h List.not_mem_nil) hp
-    | _ :: _ :: _, he, _ => exact absurd (evalPrimOp_long_noPtr he (by simp)) hp
-    | [x], he, hl =>
-      cases x with
-      | ptr a => rwa [← evalPrimOp_ptr_lookup op (hl a (List.mem_singleton_self _))]
-      | word _ _ => exact absurd (fun _ h => by simp at h) hp
-      | imm _ => exact absurd (fun _ h => by simp at h) hp
-      | unit => exact absurd (fun _ h => by simp at h) hp
+/-! ## Ghost cells & renaming-aware ghost hole relation (across independent `.alloc`) -/
 
-/-! ## Ghost cells -/
-
-/-- `h1` is `h` plus the ghost cell `cell` at `g`. -/
+/-- `h1` is `h` plus the initial ghost cell `cell` at `g`. -/
 def GhostRel (g : Addr) (cell : HeapObj) (h1 h : Heap) : Prop :=
   (∀ a, a ≠ g → h1.lookup? a = h.lookup? a) ∧ h1.lookup? g = some cell ∧
-    h.nextAddr ≤ h1.nextAddr ∧ CellsPos h1 ∧ KeysNodup h1
-
-theorem ghost_write {g : Addr} {cell : HeapObj} {h1 h : Heap} (G : GhostRel g cell h1 h) {a : Addr}
-    (ha : a ≠ g) {o : HeapObj} (ho : 1 ≤ o.rc) : GhostRel g cell (h1.writeCell a o) (h.writeCell a o) := by
-  refine ⟨fun a' ha' => ?_, ?_, G.2.2.1, cellsPos_writeCell G.2.2.2.1 a ho,
-    keysNodup_writeCell G.2.2.2.2 a o⟩
-  · by_cases e : a = a'
-    · subst e; rw [lookup_writeCell_self _ _ _ ho, lookup_writeCell_self _ _ _ ho]
-    · rw [lookup_writeCell_ne _ _ e, lookup_writeCell_ne _ _ e]; exact G.1 a' ha'
-  · rw [lookup_writeCell_ne _ _ ha]; exact G.2.1
-
-theorem ghost_erase {g : Addr} {cell : HeapObj} {h1 h : Heap} (G : GhostRel g cell h1 h) {a : Addr}
-    (ha : a ≠ g) : GhostRel g cell (h1.eraseCell a) (h.eraseCell a) := by
-  refine ⟨fun a' ha' => ?_, ?_, G.2.2.1, cellsPos_eraseCell G.2.2.2.1 a,
-    keysNodup_eraseCell G.2.2.2.2 a⟩
-  · by_cases e : a = a'
-    · subst e; rw [lookup_eraseCell_self, lookup_eraseCell_self]
-    · rw [lookup_eraseCell_ne _ e, lookup_eraseCell_ne _ e]; exact G.1 a' ha'
-  · rw [lookup_eraseCell_ne _ ha]; exact G.2.1
+    h.nextAddr ≤ h1.nextAddr ∧ CellsPos h1 ∧ KeysNodup h1 ∧ g < h1.nextAddr
 
 /-- Erasing the ghost leaves a heap related to `h` by the identity below `g`. -/
 theorem ghost_erase_rel {n₀ : Nat} {g : Addr} {cell : HeapObj} {h1 h : Heap} (G : GhostRel g cell h1 h)
     (S : HeapRel n₀ (idBelow g) h h) : HeapRel n₀ (idBelow g) (h1.eraseCell g) h := by
   refine ⟨S.inj, S.fixes, Nat.le_trans S.n0R G.2.2.1, S.n0O, fun a b hab => ?_, fun a hl => ?_,
     S.liveO, fun a b hab => ?_, cellsPos_eraseCell G.2.2.2.1 g, S.posO,
-    keysNodup_eraseCell G.2.2.2.2 g, S.nodupO⟩
+    keysNodup_eraseCell G.2.2.2.2.1 g, S.nodupO⟩
   · have := S.bound a b hab
     exact ⟨Nat.lt_of_lt_of_le this.1 G.2.2.1, this.2⟩
   · have hag : a ≠ g := fun e => by
@@ -240,87 +208,117 @@ theorem ghost_erase_rel {n₀ : Nat} {g : Addr} {cell : HeapObj} {h1 h : Heap} (
     rw [lookup_eraseCell_ne _ (Ne.symm hag), G.1 b hag]
     exact S.corr b b hab
 
-/-! ## Decrements away from the ghost -/
+/-- `h1` is `h1.eraseCell g` plus a unique ghost cell `cell` at `g`, where `h1.eraseCell g` is
+    related to `h` by an address renaming `σ` (`σ g = none`, `g < h1.nextAddr`). -/
+def GhostHoleRel (n₀ : Nat) (σ : AMap) (g : Addr) (cell : HeapObj) (h1 h : Heap) : Prop :=
+  HeapRel n₀ σ (h1.eraseCell g) h ∧
+  σ g = none ∧
+  h1.lookup? g = some cell ∧
+  g < h1.nextAddr ∧
+  CellsPos h1 ∧
+  KeysNodup h1
 
-theorem ghostRcDecList_of {n₀ : Nat} {g : Addr} {cell : HeapObj} (f : Nat)
-    (hA : ∀ {h1 h h1' : Heap} {v : Val} {n : Nat}, GhostRel g cell h1 h →
-      HeapRel n₀ (idBelow g) h h → ValRel (idBelow g) v v → heapRcDecAux f h1 v n = some h1' →
-      ∃ h', heapRcDecAux f h v n = some h' ∧ GhostRel g cell h1' h') :
-    ∀ {vs : List Val} {h1 h h1' : Heap}, GhostRel g cell h1 h → HeapRel n₀ (idBelow g) h h →
-      ValsRel (idBelow g) vs vs → heapRcDecList f h1 vs = some h1' →
-      ∃ h', heapRcDecList f h vs = some h' ∧ GhostRel g cell h1' h'
-  | [], h1, h, h1', G, _, _, hL => by
-    simp only [heapRcDecList, Option.some.injEq] at hL
-    exact ⟨h, by simp [heapRcDecList], hL ▸ G⟩
-  | v :: vs, h1, h, h1', G, S, hvs, hL => by
-    simp only [heapRcDecList] at hL ⊢
-    cases e1 : heapRcDecAux f h1 v 1 with
-    | none => simp [e1] at hL
-    | some k1 =>
-      simp only [e1, Option.bind_eq_bind, Option.bind_some] at hL
-      obtain ⟨k, ek, G1⟩ := hA G S hvs.1 e1
-      obtain ⟨k', ek', S1⟩ := heapRcDecAux_rel f S hvs.1 ek
-      rw [ek] at ek'; cases ek'
-      rw [ek]
-      simp only [Option.bind_eq_bind, Option.bind_some]
-      exact ghostRcDecList_of f hA G1 S1 hvs.2 hL
+theorem ghostHole_init {n₀ : Nat} {g : Addr} {cell : HeapObj} {h1 h : Heap}
+    (G : GhostRel g cell h1 h) (S : HeapRel n₀ (idBelow g) h h) :
+    GhostHoleRel n₀ (idBelow g) g cell h1 h :=
+  ⟨ghost_erase_rel G S, by simp [idBelow], G.2.1, G.2.2.2.2.2, G.2.2.2.1, G.2.2.2.2.1⟩
 
-theorem ghostRcDecAux_of {n₀ : Nat} {g : Addr} {cell : HeapObj} (f : Nat)
-    (hL : ∀ f', f = f' + 1 → ∀ {vs : List Val} {h1 h h1' : Heap}, GhostRel g cell h1 h →
-      HeapRel n₀ (idBelow g) h h → ValsRel (idBelow g) vs vs → heapRcDecList f' h1 vs = some h1' →
-      ∃ h', heapRcDecList f' h vs = some h' ∧ GhostRel g cell h1' h')
-    {h1 h h1' : Heap} {v : Val} {n : Nat} (G : GhostRel g cell h1 h) (S : HeapRel n₀ (idBelow g) h h)
-    (hv : ValRel (idBelow g) v v) (hD : heapRcDecAux f h1 v n = some h1') :
-    ∃ h', heapRcDecAux f h v n = some h' ∧ GhostRel g cell h1' h' := by
-  cases v with
-  | ptr a =>
-    obtain ⟨b, hb, e⟩ := hv
-    obtain ⟨rfl, hlt⟩ := idBelow_some hb
-    have hag : b ≠ g := Nat.ne_of_lt hlt
-    have hl := G.1 b hag
-    cases n with
-    | zero =>
-      simp only [heapRcDecAux, valWellFormed, Heap.isLive, hl] at hD ⊢
-      split at hD
-      · rename_i hc; cases hD; exact ⟨h, by simp [hc], G⟩
-      · cases hD
-    | succ k =>
-      simp only [heapRcDecAux, hl] at hD ⊢
-      cases ho : h.lookup? b with
-      | none => simp [ho] at hD
-      | some o =>
-        simp only [ho, Option.bind_eq_bind, Option.bind_some] at hD ⊢
-        by_cases h1c : o.rc < k + 1
-        · simp [h1c] at hD
-        · by_cases h2c : k + 1 < o.rc
-          · simp only [h1c, h2c, ↓reduceIte, Option.some.injEq] at hD ⊢
-            subst hD
-            exact ⟨_, rfl, ghost_write G hag (by simp only; omega)⟩
-          · simp only [h1c, h2c, ↓reduceIte] at hD ⊢
-            cases f with
-            | zero => simp at hD
-            | succ f' =>
-              simp only at hD ⊢
-              have hc := S.corr b b hb
-              rw [ho] at hc
-              exact hL f' rfl (ghost_erase G hag) (heapRel_erase S hb) hc.2.2.2 hD
-  | word _ _ =>
-    cases n <;> simp only [heapRcDecAux, valWellFormed, ↓reduceIte, Option.some.injEq] at hD ⊢ <;>
-      subst hD <;> exact ⟨h, rfl, G⟩
-  | imm _ =>
-    cases n <;> simp only [heapRcDecAux, valWellFormed, ↓reduceIte, Option.some.injEq] at hD ⊢ <;>
-      subst hD <;> exact ⟨h, rfl, G⟩
-  | unit =>
-    cases n <;> simp only [heapRcDecAux, valWellFormed, ↓reduceIte, Option.some.injEq] at hD ⊢ <;>
-      subst hD <;> exact ⟨h, rfl, G⟩
+theorem ghostHole_look {n₀ : Nat} {σ : AMap} {g : Addr} {cell : HeapObj} {h1 h : Heap}
+    (G : GhostHoleRel n₀ σ g cell h1 h) : LookRel σ h1 h := by
+  intro a b o hab hl
+  have hag : a ≠ g := fun e => by rw [e, G.2.1] at hab; cases hab
+  exact G.1.look a b o hab (by rwa [lookup_eraseCell_ne _ (Ne.symm hag)])
 
-theorem ghostRcDecAux {n₀ : Nat} {g : Addr} {cell : HeapObj} : ∀ (f : Nat) {h1 h h1' : Heap}
-    {v : Val} {n : Nat}, GhostRel g cell h1 h → HeapRel n₀ (idBelow g) h h →
-    ValRel (idBelow g) v v → heapRcDecAux f h1 v n = some h1' →
-    ∃ h', heapRcDecAux f h v n = some h' ∧ GhostRel g cell h1' h'
-  | 0, _, _, _, _, _, G, S, hv, hD => ghostRcDecAux_of 0 (fun _ e => absurd e (by omega)) G S hv hD
-  | f + 1, _, _, _, _, _, G, S, hv, hD => ghostRcDecAux_of (f + 1) (fun f' e => by
-      obtain rfl : f = f' := by omega
-      exact ghostRcDecList_of f (ghostRcDecAux f)) G S hv hD
+theorem ghostHole_rcStable {n₀ : Nat} {σ : AMap} {g : Addr} {cell : HeapObj} :
+    RcStable σ (GhostHoleRel n₀ σ g cell) := by
+  intro h1 h G
+  refine ⟨ghostHole_look G, fun a b o hab _ => ?_⟩
+  have hag : a ≠ g := fun e => by rw [e, G.2.1] at hab; cases hab
+  refine ⟨fun c c' hc hrel => ?_, ?_⟩
+  · refine ⟨heapRel_congr_left (heapRel_write G.1 hab hc hrel) (fun x => ?_) rfl
+      (cellsPos_eraseCell (cellsPos_writeCell G.2.2.2.2.1 a hc) g)
+      (keysNodup_eraseCell (keysNodup_writeCell G.2.2.2.2.2 a c) g),
+      G.2.1, by rw [lookup_writeCell_ne _ _ hag]; exact G.2.2.1, G.2.2.2.1,
+      cellsPos_writeCell G.2.2.2.2.1 a hc, keysNodup_writeCell G.2.2.2.2.2 a c⟩
+    by_cases hx : x = g
+    · subst hx; rw [lookup_eraseCell_self, lookup_writeCell_ne _ _ hag, lookup_eraseCell_self]
+    · rw [lookup_eraseCell_ne _ (Ne.symm hx)]
+      by_cases hxa : a = x
+      · subst hxa; rw [lookup_writeCell_self _ _ _ hc, lookup_writeCell_self _ _ _ hc]
+      · rw [lookup_writeCell_ne _ _ hxa, lookup_writeCell_ne _ _ hxa,
+          lookup_eraseCell_ne _ (Ne.symm hx)]
+  · refine ⟨heapRel_congr_left (heapRel_erase G.1 hab) (fun x => ?_) rfl
+      (cellsPos_eraseCell (cellsPos_eraseCell G.2.2.2.2.1 a) g)
+      (keysNodup_eraseCell (keysNodup_eraseCell G.2.2.2.2.2 a) g),
+      G.2.1, by rw [lookup_eraseCell_ne _ hag]; exact G.2.2.1, G.2.2.2.1,
+      cellsPos_eraseCell G.2.2.2.2.1 a, keysNodup_eraseCell G.2.2.2.2.2 a⟩
+    by_cases hx : x = g
+    · subst hx; rw [lookup_eraseCell_self, lookup_eraseCell_ne _ hag, lookup_eraseCell_self]
+    · rw [lookup_eraseCell_ne _ (Ne.symm hx)]
+      by_cases hxa : a = x
+      · subst hxa; rw [lookup_eraseCell_self, lookup_eraseCell_self]
+      · rw [lookup_eraseCell_ne _ hxa, lookup_eraseCell_ne _ hxa,
+          lookup_eraseCell_ne _ (Ne.symm hx)]
+
+theorem valsRel_ptr_dom {σ : AMap} {a : Addr} :
+    ∀ {vs ws : List Val}, ValsRel σ vs ws → Val.ptr a ∈ vs → ∃ b, σ a = some b
+  | _ :: vs, _ :: ws, h, hm => by
+    rcases List.mem_cons.mp hm with rfl | hm
+    · obtain ⟨b, hb, -⟩ := h.1; exact ⟨b, hb⟩
+    · exact valsRel_ptr_dom h.2 hm
+  | [], [], _, hm => by simp at hm
+  | [], _ :: _, h, _ => h.elim
+  | _ :: _, [], h, _ => h.elim
+
+theorem ghostHole_alloc {n₀ : Nat} {σ : AMap} {g : Addr} {cell : HeapObj} {h1 h h1' : Heap}
+    (G : GhostHoleRel n₀ σ g cell h1 h) {tag : Nat} {objs objs' : List Val}
+    {scs : List (ScalarTy × BitVec 64)} {v : Val} (hobjs : ValsRel σ objs objs')
+    (ha : heapAlloc h1 tag objs scs = some (v, h1')) :
+    ∃ σ' w h', heapAlloc h tag objs' scs = some (w, h') ∧ AExt σ σ' ∧ ValRel σ' v w ∧
+      GhostHoleRel n₀ σ' g cell h1' h' := by
+  unfold heapAlloc at ha
+  by_cases hw : objs.all (valWellFormed h1) = true
+  · simp only [hw, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
+      Prod.mk.injEq] at ha
+    obtain ⟨rfl, rfl⟩ := ha
+    have hwE : objs.all (valWellFormed (h1.eraseCell g)) = true := by
+      rw [List.all_eq_true] at hw ⊢
+      intro u hu
+      cases u with
+      | ptr a =>
+        obtain ⟨b, hab⟩ := valsRel_ptr_dom hobjs hu
+        have hag : a ≠ g := fun e => by rw [e, G.2.1] at hab; cases hab
+        simpa [valWellFormed, Heap.isLive, lookup_eraseCell_ne _ (Ne.symm hag)] using hw _ hu
+      | _ => rfl
+    have haE : heapAlloc (h1.eraseCell g) tag objs scs =
+        some (.ptr h1.nextAddr,
+          { (h1.eraseCell g).writeCell h1.nextAddr
+              { rc := 1, tag := tag, objs := objs, scalars := scs } with
+            nextAddr := h1.nextAddr + 1 }) := by
+      simp only [heapAlloc, hwE, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      rfl
+    obtain ⟨w, h', ha', hext, hv, HE'⟩ := heapAlloc_rel G.1 hobjs haE
+    have hNg : h1.nextAddr ≠ g := Nat.ne_of_gt G.2.2.2.1
+    refine ⟨_, w, h', ha', hext, hv,
+      heapRel_congr_left HE' (fun x => ?_) rfl
+        (cellsPos_eraseCell (cellsPos_writeCell G.2.2.2.2.1 _ (Nat.le_refl 1)) g)
+        (keysNodup_eraseCell (keysNodup_writeCell G.2.2.2.2.2 _ _) g),
+      by simp [allocMap, Heap.eraseCell, Ne.symm hNg, G.2.1],
+      by show (h1.writeCell h1.nextAddr _).lookup? g = some cell
+         rw [lookup_writeCell_ne _ _ hNg]; exact G.2.2.1,
+      Nat.lt_succ_of_lt G.2.2.2.1,
+      cellsPos_writeCell G.2.2.2.2.1 _ (Nat.le_refl 1),
+      keysNodup_writeCell G.2.2.2.2.2 _ _⟩
+    show ((h1.writeCell h1.nextAddr _).eraseCell g).lookup? x =
+      ((h1.eraseCell g).writeCell h1.nextAddr _).lookup? x
+    by_cases hx : x = g
+    · subst hx; rw [lookup_eraseCell_self, lookup_writeCell_ne _ _ hNg, lookup_eraseCell_self]
+    · rw [lookup_eraseCell_ne _ (Ne.symm hx)]
+      by_cases hNx : h1.nextAddr = x
+      · subst hNx
+        rw [lookup_writeCell_self _ _ _ (Nat.le_refl 1), lookup_writeCell_self _ _ _ (Nat.le_refl 1)]
+      · rw [lookup_writeCell_ne _ _ hNx, lookup_writeCell_ne _ _ hNx,
+          lookup_eraseCell_ne _ (Ne.symm hx)]
+  · simp [hw] at ha
 
 end LeanNative.Proofs.Passes.UnboxElim

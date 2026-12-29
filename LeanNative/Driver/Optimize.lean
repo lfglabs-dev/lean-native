@@ -13,6 +13,7 @@ import LeanNative.Backend.LLVMLower
 import LeanNative.Backend.VeIRValidator
 import LeanNative.Driver.BackendMode
 import LeanNative.Driver.BuildExe
+import LeanNative.Certs.WordCertLemmas
 
 /-!
 # Offline `lean-native optimize` Loop (`LeanNative.Driver.Optimize`)
@@ -332,14 +333,21 @@ def fastCheckDeclPair (dRef dOpt : Decl) (refDecls : List Decl := []) (optDecls 
             return { passed := false, samplesTested := idx + 1, counterexample? := some s!"eval_none_sample_{idx}" }
         return { passed := true, samplesTested := 256, counterexample? := none }
 
+private def isCertBoolCmpOp : PrimOp → Bool
+  | .eq .i64 | .ne .i64 | .ult .i64 | .ule .i64 => true
+  | _ => false
+
 /-- Render pure-Lean `UInt64` `let` bindings + final return variable for a 64-bit scalar `LNIR0.Code` cone
     (expanding non-recursive internal calls with disjoint prefix `pfx` for Stage-1 `@[csimp]` emission). -/
 def renderPureLeanSteps? (decls : List Decl) : Nat → String → Code → Option (List String × String)
   | 0, _, _ => none
   | _ + 1, pfx, .ret v => some ([], s!"v_{pfx}{v}")
-  | fuel + 1, pfx, .letLit dst (.scalar .i64) (.word .i64 bv) k => do
-    let (rest, retV) ← renderPureLeanSteps? decls fuel pfx k
-    some (s!"  let v_{pfx}{dst} : UInt64 := {bv.toNat}" :: rest, retV)
+  | fuel + 1, pfx, .letLit dst (.scalar sty) (.word lw bv) k =>
+    if (sty == .i64 && lw == .i64) || (sty == .i1 && lw == .i1) then do
+      let valNat := if sty == .i1 then bv.toNat &&& 1 else bv.toNat
+      let (rest, retV) ← renderPureLeanSteps? decls fuel pfx k
+      some (s!"  let v_{pfx}{dst} : UInt64 := {valNat}" :: rest, retV)
+    else none
   | fuel + 1, pfx, .call dst (.scalar .i64) fn args k => do
     let callee ← decls.find? (fun d => d.name == fn && !d.recursive &&
       d.params.length == args.length && d.params.all (·.ty == .scalar .i64) && d.retTy == .scalar .i64)
@@ -350,25 +358,35 @@ def renderPureLeanSteps? (decls : List Decl) : Nat → String → Code → Optio
     let dstBind := s!"  let v_{pfx}{dst} : UInt64 := {calRet}"
     let (rest, retV) ← renderPureLeanSteps? decls fuel pfx k
     some (argBinds ++ calSteps ++ [dstBind] ++ rest, retV)
-  | fuel + 1, pfx, .letOp dst (.scalar .i64) op args k => do
-    let rhs ←
-      match op, args with
-      | .copy, [a] => some s!"v_{pfx}{a}"
-      | .add .i64, [a, b] => some s!"(v_{pfx}{a} + v_{pfx}{b})"
-      | .sub .i64, [a, b] => some s!"(v_{pfx}{a} - v_{pfx}{b})"
-      | .mul .i64, [a, b] => some s!"(v_{pfx}{a} * v_{pfx}{b})"
-      | .udiv .i64, [a, b] => some s!"(v_{pfx}{a} / v_{pfx}{b})"
-      | .urem .i64, [a, b] => some s!"(v_{pfx}{a} % v_{pfx}{b})"
-      | .band .i64, [a, b] => some s!"(v_{pfx}{a} &&& v_{pfx}{b})"
-      | .bor .i64, [a, b] => some s!"(v_{pfx}{a} ||| v_{pfx}{b})"
-      | .bxor .i64, [a, b] => some s!"(v_{pfx}{a} ^^^ v_{pfx}{b})"
-      | .shl .i64, [a, b] => some s!"(v_{pfx}{a} <<< (v_{pfx}{b} &&& 63))"
-      | .lshr .i64, [a, b] => some s!"(v_{pfx}{a} >>> (v_{pfx}{b} &&& 63))"
-      | .not .i64, [a] => some s!"(~~~v_{pfx}{a})"
-      | .neg .i64, [a] => some s!"(-v_{pfx}{a})"
-      | _, _ => none
-    let (rest, retV) ← renderPureLeanSteps? decls fuel pfx k
-    some (s!"  let v_{pfx}{dst} : UInt64 := {rhs}" :: rest, retV)
+  | fuel + 1, pfx, .letOp dst (.scalar sty) op args k =>
+    if sty == .i64 || (sty == .i1 && (op == .copy || isCertBoolCmpOp op)) then do
+      let rhs ←
+        match op, args with
+        | .copy, [a] => some (if sty == .i1 then s!"(v_{pfx}{a} &&& 1)" else s!"v_{pfx}{a}")
+        | .add .i64, [a, b] => some s!"(v_{pfx}{a} + v_{pfx}{b})"
+        | .sub .i64, [a, b] => some s!"(v_{pfx}{a} - v_{pfx}{b})"
+        | .mul .i64, [a, b] => some s!"(v_{pfx}{a} * v_{pfx}{b})"
+        | .udiv .i64, [a, b] => some s!"(v_{pfx}{a} / v_{pfx}{b})"
+        | .urem .i64, [a, b] => some s!"(v_{pfx}{a} % v_{pfx}{b})"
+        | .band .i64, [a, b] => some s!"(v_{pfx}{a} &&& v_{pfx}{b})"
+        | .bor .i64, [a, b] => some s!"(v_{pfx}{a} ||| v_{pfx}{b})"
+        | .bxor .i64, [a, b] => some s!"(v_{pfx}{a} ^^^ v_{pfx}{b})"
+        | .shl .i64, [a, b] => some s!"(v_{pfx}{a} <<< (v_{pfx}{b} &&& 63))"
+        | .lshr .i64, [a, b] => some s!"(v_{pfx}{a} >>> (v_{pfx}{b} &&& 63))"
+        | .not .i64, [a] => some s!"(~~~v_{pfx}{a})"
+        | .neg .i64, [a] => some s!"(-v_{pfx}{a})"
+        | .eq .i64, [a, b] => some s!"(bif v_{pfx}{a} == v_{pfx}{b} then (1 : UInt64) else 0)"
+        | .ne .i64, [a, b] => some s!"(bif v_{pfx}{a} != v_{pfx}{b} then (1 : UInt64) else 0)"
+        | .ult .i64, [a, b] =>
+          some s!"(bif BitVec.ult v_{pfx}{a}.toBitVec v_{pfx}{b}.toBitVec then (1 : UInt64) else 0)"
+        | .ule .i64, [a, b] =>
+          some s!"(bif BitVec.ule v_{pfx}{a}.toBitVec v_{pfx}{b}.toBitVec then (1 : UInt64) else 0)"
+        | .zext .i1 .i64, [a] => some s!"(v_{pfx}{a} &&& 1)"
+        | .select .i64, [c, t, e] => some s!"(bif v_{pfx}{c} != 0 then v_{pfx}{t} else v_{pfx}{e})"
+        | _, _ => none
+      let (rest, retV) ← renderPureLeanSteps? decls fuel pfx k
+      some (s!"  let v_{pfx}{dst} : UInt64 := {rhs}" :: rest, retV)
+    else none
   | _, _, _ => none
 
 def renderPureLeanBody? (c : Code) (decls : List Decl := []) : Option (List String) := do
@@ -379,9 +397,12 @@ def renderPureLeanBody? (c : Code) (decls : List Decl := []) : Option (List Stri
 def renderBitVecCertSteps? (decls : List Decl) : Nat → String → Code → Option (List String × String)
   | 0, _, _ => none
   | _ + 1, pfx, .ret v => some ([], s!"v_{pfx}{v}")
-  | fuel + 1, pfx, .letLit dst (.scalar .i64) (.word .i64 bv) k => do
-    let (rest, retV) ← renderBitVecCertSteps? decls fuel pfx k
-    some (s!"  let v_{pfx}{dst} : BitVec 64 := {bv.toNat}#64" :: rest, retV)
+  | fuel + 1, pfx, .letLit dst (.scalar sty) (.word lw bv) k =>
+    if (sty == .i64 && lw == .i64) || (sty == .i1 && lw == .i1) then do
+      let valNat := if sty == .i1 then bv.toNat &&& 1 else bv.toNat
+      let (rest, retV) ← renderBitVecCertSteps? decls fuel pfx k
+      some (s!"  let v_{pfx}{dst} : BitVec 64 := {valNat}#64" :: rest, retV)
+    else none
   | fuel + 1, pfx, .call dst (.scalar .i64) fn args k => do
     let callee ← decls.find? (fun d => d.name == fn && !d.recursive &&
       d.params.length == args.length && d.params.all (·.ty == .scalar .i64) && d.retTy == .scalar .i64)
@@ -392,124 +413,89 @@ def renderBitVecCertSteps? (decls : List Decl) : Nat → String → Code → Opt
     let dstBind := s!"  let v_{pfx}{dst} : BitVec 64 := {calRet}"
     let (rest, retV) ← renderBitVecCertSteps? decls fuel pfx k
     some (argBinds ++ calSteps ++ [dstBind] ++ rest, retV)
-  | fuel + 1, pfx, .letOp dst (.scalar .i64) op args k => do
-    let rhs ←
-      match op, args with
-      | .copy, [a] => some s!"v_{pfx}{a}"
-      | .add .i64, [a, b] => some s!"(v_{pfx}{a} + v_{pfx}{b})"
-      | .sub .i64, [a, b] => some s!"(v_{pfx}{a} - v_{pfx}{b})"
-      | .mul .i64, [a, b] => some s!"(v_{pfx}{a} * v_{pfx}{b})"
-      | .udiv .i64, [a, b] => some s!"(v_{pfx}{a} / v_{pfx}{b})"
-      | .urem .i64, [a, b] => some s!"(v_{pfx}{a} % v_{pfx}{b})"
-      | .band .i64, [a, b] => some s!"(v_{pfx}{a} &&& v_{pfx}{b})"
-      | .bor .i64, [a, b] => some s!"(v_{pfx}{a} ||| v_{pfx}{b})"
-      | .bxor .i64, [a, b] => some s!"(v_{pfx}{a} ^^^ v_{pfx}{b})"
-      | .shl .i64, [a, b] => some s!"(v_{pfx}{a} <<< (v_{pfx}{b} &&& 63#64))"
-      | .lshr .i64, [a, b] => some s!"(v_{pfx}{a} >>> (v_{pfx}{b} &&& 63#64))"
-      | .not .i64, [a] => some s!"(~~~v_{pfx}{a})"
-      | .neg .i64, [a] => some s!"(-v_{pfx}{a})"
-      | _, _ => none
-    let (rest, retV) ← renderBitVecCertSteps? decls fuel pfx k
-    some (s!"  let v_{pfx}{dst} : BitVec 64 := {rhs}" :: rest, retV)
+  | fuel + 1, pfx, .letOp dst (.scalar sty) op args k =>
+    if sty == .i64 || (sty == .i1 && (op == .copy || isCertBoolCmpOp op)) then do
+      let rhs ←
+        match op, args with
+        | .copy, [a] => some (if sty == .i1 then s!"(v_{pfx}{a} &&& 1#64)" else s!"v_{pfx}{a}")
+        | .add .i64, [a, b] => some s!"(v_{pfx}{a} + v_{pfx}{b})"
+        | .sub .i64, [a, b] => some s!"(v_{pfx}{a} - v_{pfx}{b})"
+        | .mul .i64, [a, b] => some s!"(v_{pfx}{a} * v_{pfx}{b})"
+        | .udiv .i64, [a, b] => some s!"(v_{pfx}{a} / v_{pfx}{b})"
+        | .urem .i64, [a, b] => some s!"(v_{pfx}{a} % v_{pfx}{b})"
+        | .band .i64, [a, b] => some s!"(v_{pfx}{a} &&& v_{pfx}{b})"
+        | .bor .i64, [a, b] => some s!"(v_{pfx}{a} ||| v_{pfx}{b})"
+        | .bxor .i64, [a, b] => some s!"(v_{pfx}{a} ^^^ v_{pfx}{b})"
+        | .shl .i64, [a, b] => some s!"(v_{pfx}{a} <<< (v_{pfx}{b} &&& 63#64))"
+        | .lshr .i64, [a, b] => some s!"(v_{pfx}{a} >>> (v_{pfx}{b} &&& 63#64))"
+        | .not .i64, [a] => some s!"(~~~v_{pfx}{a})"
+        | .neg .i64, [a] => some s!"(-v_{pfx}{a})"
+        | .eq .i64, [a, b] => some s!"(bif v_{pfx}{a} == v_{pfx}{b} then 1#64 else 0#64)"
+        | .ne .i64, [a, b] => some s!"(bif v_{pfx}{a} != v_{pfx}{b} then 1#64 else 0#64)"
+        | .ult .i64, [a, b] => some s!"(bif BitVec.ult v_{pfx}{a} v_{pfx}{b} then 1#64 else 0#64)"
+        | .ule .i64, [a, b] => some s!"(bif BitVec.ule v_{pfx}{a} v_{pfx}{b} then 1#64 else 0#64)"
+        | .zext .i1 .i64, [a] => some s!"(v_{pfx}{a} &&& 1#64)"
+        | .select .i64, [c, t, e] => some s!"(bif v_{pfx}{c} != 0#64 then v_{pfx}{t} else v_{pfx}{e})"
+        | _, _ => none
+      let (rest, retV) ← renderBitVecCertSteps? decls fuel pfx k
+      some (s!"  let v_{pfx}{dst} : BitVec 64 := {rhs}" :: rest, retV)
+    else none
   | _, _, _ => none
 
 def renderBitVecCertBody? (c : Code) (decls : List Decl := []) : Option (List String) := do
   let (steps, retV) ← renderBitVecCertSteps? decls 64 "" c
   some (steps ++ [s!"  {retV}"])
 
-/-- General `BitVec 64` lemmas emitted once at the top of every Stage-1/2 file, each proved from
-core `BitVec` / `Nat` lemmas and checked by the kernel. They cover the `WordPeephole` / `DagLand`
-identities core states only for `allOnes`, for arbitrary associativity, or not at all: literal
-reassociation (including subtraction of a literal after call expansion), the all-ones literal, xor left-commutation and
-cancellation, constant shifts as the multiplication / division by `2^k` they strength-reduce from,
-and `x % 2^k → x &&& (2^k - 1)`; `simp` discharges their side conditions on literals with the `Nat`
-simprocs. -/
-def certHelperLemmas : List String := [
-  "private theorem lnir_add_lit_assoc (x : BitVec 64) (a b : Nat) :",
-  "    x + BitVec.ofNat 64 a + BitVec.ofNat 64 b = x + (BitVec.ofNat 64 a + BitVec.ofNat 64 b) :=",
-  "  BitVec.add_assoc _ _ _",
-  "",
-  -- Call expansion can fold (x + a) + b before the outer subtraction is visited.
-  -- Normalize even when a + b wraps to zero and the inner addition disappears.
-  "private theorem lnir_sub_lit (x : BitVec 64) (a : Nat) :",
-  "    x - BitVec.ofNat 64 a = x + -(BitVec.ofNat 64 a) :=",
-  "  BitVec.sub_eq_add_neg _ _",
-  "",
-  "private theorem lnir_and_lit_assoc (x : BitVec 64) (a b : Nat) :",
-  "    x &&& BitVec.ofNat 64 a &&& BitVec.ofNat 64 b = x &&& (BitVec.ofNat 64 a &&& BitVec.ofNat 64 b) :=",
-  "  BitVec.and_assoc _ _ _",
-  "",
-  "private theorem lnir_and_ones (x : BitVec 64) : x &&& 18446744073709551615#64 = x :=",
-  "  BitVec.and_allOnes",
-  "",
-  "private theorem lnir_ones_and (x : BitVec 64) : 18446744073709551615#64 &&& x = x :=",
-  "  BitVec.allOnes_and",
-  "",
-  "private theorem lnir_or_ones (x : BitVec 64) :",
-  "    x ||| 18446744073709551615#64 = 18446744073709551615#64 :=",
-  "  BitVec.or_allOnes",
-  "",
-  "private theorem lnir_ones_or (x : BitVec 64) :",
-  "    18446744073709551615#64 ||| x = 18446744073709551615#64 :=",
-  "  BitVec.allOnes_or",
-  "",
-  "private theorem lnir_xor_left_comm (x y z : BitVec 64) : x ^^^ (y ^^^ z) = y ^^^ (x ^^^ z) := by",
-  "  rw [← BitVec.xor_assoc, BitVec.xor_comm x y, BitVec.xor_assoc]",
-  "",
-  "private theorem lnir_xor_cancel_left (x y : BitVec 64) : x ^^^ (x ^^^ y) = y := by",
-  "  rw [← BitVec.xor_assoc, BitVec.xor_self, BitVec.zero_xor]",
-  "",
-  "private theorem lnir_shiftLeft_lit (x : BitVec 64) (k : Nat) :",
-  "    x <<< k = x * BitVec.ofNat 64 (2 ^ k) := by",
-  "  rw [BitVec.shiftLeft_eq_mul_twoPow]",
-  "  congr 1",
-  "  apply BitVec.eq_of_toNat_eq",
-  "  rw [BitVec.toNat_twoPow, BitVec.toNat_ofNat]",
-  "",
-  "private theorem lnir_ushiftRight_lit (x : BitVec 64) (k : Nat) (hk : k < 64) :",
-  "    x >>> k = x / BitVec.ofNat 64 (2 ^ k) := by",
-  "  rw [← BitVec.udiv_twoPow_eq_of_lt hk]",
-  "  congr 1",
-  "  apply BitVec.eq_of_toNat_eq",
-  "  rw [BitVec.toNat_twoPow, BitVec.toNat_ofNat]",
-  "",
-  "private theorem lnir_umod_pow2 (x : BitVec 64) (c : Nat) (h : c &&& (c - 1) = 0) (h0 : 0 < c)",
-  "    (hc : c < 2 ^ 64) : x % BitVec.ofNat 64 c = x &&& BitVec.ofNat 64 (c - 1) := by",
-  "  obtain ⟨k, rfl⟩ := (Nat.and_sub_one_eq_zero_iff_isPowerOfTwo (Nat.ne_of_gt h0)).mp h",
-  "  apply BitVec.eq_of_toNat_eq",
-  "  have hc1 : 2 ^ k - 1 < 2 ^ 64 := Nat.lt_of_le_of_lt (Nat.sub_le _ 1) hc",
-  "  rw [BitVec.toNat_umod, BitVec.toNat_and, BitVec.toNat_ofNat, BitVec.toNat_ofNat,",
-  "    Nat.mod_eq_of_lt hc, Nat.mod_eq_of_lt hc1, Nat.and_two_pow_sub_one_eq_mod]",
-  ""
-]
-
-/-- `simp only` set that normalizes both `let`-inlined `BitVec 64` endpoints of a cone to a common
-form: the `WordPeephole` / `DagLand` identities, literal folding (`BitVec` / `Nat` simprocs), constant
-shifts turned into the multiplication / division they strength-reduce from, and xor / mul
-commutation. -/
-def certBitVecSimpLemmas : String :=
+/-- Shared core `BitVec` / `Nat` / `Bool` reduction simprocs used across certificate `simp` phases
+    (omitting `BitVec.and_assoc`, `BitVec.xor_assoc`, and `BitVec.xor_comm` so Phase 1 preserves
+    compound Boolean operands `p = x &&& y`, `p = x &&& c`, `p = x ^^^ y` intact for MBA matching). -/
+def certCoreReduceSimpLemmas : String :=
   "BitVec.add_zero, BitVec.zero_add, BitVec.sub_zero, BitVec.sub_self, BitVec.add_sub_cancel, " ++
   "BitVec.mul_one, BitVec.one_mul, BitVec.mul_zero, BitVec.zero_mul, BitVec.mul_comm, " ++
   "BitVec.udiv_one, BitVec.umod_one, " ++
   "BitVec.and_self, BitVec.and_zero, BitVec.zero_and, BitVec.or_self, BitVec.or_zero, BitVec.zero_or, " ++
-  "BitVec.xor_self, BitVec.xor_zero, BitVec.zero_xor, BitVec.xor_assoc, BitVec.xor_comm, " ++
-  "BitVec.not_not, BitVec.neg_neg, " ++
+  "BitVec.xor_self, BitVec.xor_zero, BitVec.zero_xor, " ++
+  "BitVec.not_not, BitVec.neg_neg, Bool.cond_true, Bool.cond_false, bne_self_eq_false, beq_self_eq_true, " ++
   "BitVec.shiftLeft_eq', BitVec.ushiftRight_eq', BitVec.shiftLeft_zero, BitVec.ushiftRight_zero, " ++
-  "lnir_shiftLeft_lit, lnir_ushiftRight_lit, lnir_add_lit_assoc, lnir_sub_lit, lnir_and_lit_assoc, " ++
-  "lnir_and_ones, lnir_ones_and, lnir_or_ones, lnir_ones_or, " ++
-  "lnir_xor_left_comm, lnir_xor_cancel_left, lnir_umod_pow2, " ++
+  "BitVec.add_assoc, BitVec.sub_eq_add_neg, " ++
+  "BitVec.add_right_neg, BitVec.add_left_neg, BitVec.neg_zero, " ++
   "BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceDiv, BitVec.reduceMod, " ++
   "BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceNot, BitVec.reduceNeg, " ++
   "BitVec.reduceHShiftLeft, BitVec.reduceHShiftLeft', BitVec.reduceHShiftRight, BitVec.reduceHShiftRight', " ++
   "BitVec.reduceShiftLeft, BitVec.reduceUShiftRight, BitVec.reduceToNat, BitVec.reduceOfNat, " ++
-  "Nat.reduceAdd, Nat.reduceSub, Nat.reducePow, Nat.reduceAnd, Nat.reduceLT, Nat.reduceEqDiff"
+  "BitVec.reduceULE, BitVec.reduceULT, BitVec.reduceSLE, BitVec.reduceSLT, " ++
+  "BitVec.reduceBEq, BitVec.reduceBNe, BitVec.reduceEq, BitVec.reduceNe, " ++
+  "Nat.reduceAdd, Nat.reduceSub, Nat.reduceMul, Nat.reduceDiv, Nat.reduceMod, " ++
+  "Nat.reducePow, Nat.reduceAnd, Nat.reduceOr, Nat.reduceLT, Nat.reduceEqDiff"
+
+/-- Phase-1 `simp only` set: folds MBA (including compound `p = x &&& y`, `x &&& c`, `x ^^^ y`),
+    disjoint-mask/lit, power-of-2 modulo, and 2-adic Hensel odd-divisibility identities. -/
+def certBitVecSimpLemmas : String :=
+  certCoreReduceSimpLemmas ++ ", " ++
+  String.intercalate ", " LeanNative.Certs.WordCertLemmas.certPass1RuleNames
+
+/-- Phase-2 `simp only` set: pushes `<<<` and `>>>` homomorphically across `&&&`, `|||`, `^^^`
+    and composes nested shifts before Phase-3 converts shifts into `*` / `/`. -/
+def certBitVecShiftNormLemmas : String :=
+  certCoreReduceSimpLemmas ++ ", " ++
+  String.intercalate ", " LeanNative.Certs.WordCertLemmas.certShiftNormRuleNames
+
+/-- Phase-3 `simp only` set: converts shifts to `*` / `/`, AC-normalizes `&&&` / `|||` / `^^^`,
+    expands Boolean DNF, and discharges `Tnum64` KnownBits / DemandedBits / shift-mask / De Morgan / `select` goals. -/
+def certBitVecSimpPass2Lemmas : String :=
+  certCoreReduceSimpLemmas ++
+  ", BitVec.and_assoc, BitVec.and_comm, BitVec.or_assoc, BitVec.or_comm, BitVec.xor_assoc, BitVec.xor_comm, " ++
+  "Bool.or_true, Bool.true_or, Bool.or_false, Bool.false_or, Bool.and_true, Bool.true_and, Bool.and_false, Bool.false_and, " ++
+  String.intercalate ", " LeanNative.Certs.WordCertLemmas.certPass1RuleNames ++ ", " ++
+  String.intercalate ", " LeanNative.Certs.WordCertLemmas.certPass2RuleNames
 
 /-- `UInt64` → `BitVec 64` transport lemmas for the Stage-1 `@[csimp]` proof. -/
 def certUInt64SimpLemmas : String :=
   "UInt64.toBitVec_add, UInt64.toBitVec_sub, UInt64.toBitVec_mul, UInt64.toBitVec_div, " ++
   "UInt64.toBitVec_mod, UInt64.toBitVec_and, UInt64.toBitVec_or, UInt64.toBitVec_xor, " ++
   "UInt64.toBitVec_not, UInt64.toBitVec_neg, UInt64.toBitVec_shiftLeft, UInt64.toBitVec_shiftRight, " ++
-  "UInt64.toBitVec_ofNat"
+  "UInt64.toBitVec_ofNat, " ++
+  String.intercalate ", " LeanNative.Certs.WordCertLemmas.certUInt64RuleNames
 
 /-- Lowercase hex rendering of a structural fingerprint. -/
 def hexOfUInt64 (n : UInt64) : String :=
@@ -548,6 +534,8 @@ def renderCertEndpoints (dRef dOpt : Decl) (refDecls optDecls : List Decl) :
     s!"    {cleanName}_lnir_ref {pArgs} =",
     s!"    {cleanName}_lnir_opt {pArgs} := by",
     s!"  simp only [{cleanName}_lnir_ref, {cleanName}_lnir_opt, {certBitVecSimpLemmas}]",
+    s!"  all_goals try simp only [{certBitVecShiftNormLemmas}]",
+    s!"  all_goals try simp only [{certBitVecSimpPass2Lemmas}]",
     ""
   ]
 
@@ -625,7 +613,8 @@ private def writeSplitArtifacts (outDir : System.FilePath) (stem : String)
     "",
     s!"namespace {stem}Optimized",
     ""
-  ] ++ certHelperLemmas
+  ] ++ LeanNative.Certs.WordCertLemmas.certUInt64HeaderDecls ++
+    LeanNative.Certs.WordCertLemmas.certBitVecHeaderDecls ++ [""]
   let mut stage2Blocks : List String := [
     "/-!",
     s!"# Stage-2/3 Private `LNIR0`/`VeIR` Certificates for `{stem}`",
@@ -637,7 +626,7 @@ private def writeSplitArtifacts (outDir : System.FilePath) (stem : String)
     "",
     s!"namespace {stem}Certs",
     ""
-  ] ++ certHelperLemmas
+  ] ++ LeanNative.Certs.WordCertLemmas.certBitVecHeaderDecls ++ [""]
   let mut renderedNames : List String := []
 
   let mut certSections : List (String × String) := []
@@ -664,7 +653,9 @@ private def writeSplitArtifacts (outDir : System.FilePath) (stem : String)
           else
             let extVars := String.intercalate " " (dRef.params.map fun p => s!"x_{p.id}")
             s!"  funext {extVars}\n  apply UInt64.toBitVec_inj.mp\n" ++
-            s!"  simp only [{cleanName}_ref, {cleanName}_opt, {certUInt64SimpLemmas}, {certBitVecSimpLemmas}]",
+            s!"  simp only [{cleanName}_ref, {cleanName}_opt, {certUInt64SimpLemmas}, {certBitVecSimpLemmas}]\n" ++
+            s!"  all_goals try simp only [{certBitVecShiftNormLemmas}]\n" ++
+            s!"  all_goals try simp only [{certBitVecSimpPass2Lemmas}]",
           ""
         ]
         stage2Blocks := stage2Blocks ++ certSection
@@ -950,21 +941,91 @@ def runOptimizeWith (srcFile : String) (outDir : System.FilePath) (runs : Nat)
     match rawMod.findDecl? d.name, candRaw.findDecl? d.name with
     | some r, some p => if Code.exactEq r.body d.body || Code.exactEq p.body d.body then none else some d.name
     | _, _ => some d.name
-  let landedRaw := if unmeasured.isEmpty then landed0
-    else DagLand.landDagModule producer (landSkip ++ unmeasured) (gate.passed && benchmarked) rawMod
-  let landedOpt := Transform.optimizeModuleCore landedRaw
-  let landedCands := candidates.filter fun (dRef, dOpt, _) =>
-    match landedOpt.findDecl? dRef.name with
-    | some dLand => Decl.exactEq dLand dOpt
-    | none => false
+  let baseSkip := landSkip ++ unmeasured
+  -- Convergent per-cone replay & DAG-rollback fixed point (`emitSplitArtifacts` itself stays fail-closed):
+  --   1. On the fast path (all eligible cones match `dOpt`, have distinct `cleanNameOf`s, and replay in
+  --      one batch), emit Stage-1/2 certificates in a single batch call (`0` retries).
+  --   2. Whenever a candidate cone drifts from its benchmarked `dOpt` after a callee rollback, collides on
+  --      `cleanNameOf` with an earlier retained cone, or fails Stage-1/2 replay, add it to `dropped` (with
+  --      a stderr diagnostic), clear stale artifacts, and recompute `curRaw` via `DagLand.landDagModule`
+  --      until the retained set stabilizes. Because `dropped ⊆ candNames` grows strictly on every retry,
+  --      termination holds in `≤ candidates.length + 1` steps, and every uncertified candidate is
+  --      guaranteed to have `dag_landed = false`.
+  let rec stabilizeAndEmit (fuel : Nat) (dropped : List String) :
+      IO (Module × String × String × List String) := do
+    match fuel with
+    | 0 =>
+      clearStaleOptimizeArtifacts outDir stem
+      let safeRaw := DagLand.landDagModule producer (baseSkip ++ candNames)
+        (gate.passed && benchmarked) rawMod
+      return (safeRaw, "", "", [])
+    | fuel' + 1 =>
+      let curRaw :=
+        if baseSkip.isEmpty && dropped.isEmpty then landed0
+        else DagLand.landDagModule producer (baseSkip ++ dropped)
+          (gate.passed && benchmarked) rawMod
+      if !gate.passed || !benchmarked || candidates.isEmpty then
+        return (curRaw, "", "", [])
+      let curOpt := Transform.optimizeModuleCore curRaw
+      let mut seenClean : List String := []
+      let mut activeTriples : List (Decl × Decl × FastCheckResult String) := []
+      let mut newlyDropped : List String := []
+      for (dRef, dOpt, fc) in candidates do
+        if !dropped.contains dRef.name then
+          let matchesOpt :=
+            match curOpt.findDecl? dRef.name with
+            | some dLand => Decl.exactEq dLand dOpt
+            | none => false
+          if !matchesOpt then
+            IO.eprintln s!"[lean-native optimize] dropping cone `{dRef.name}`: landed body drifted from benchmarked body after rollback"
+            newlyDropped := newlyDropped ++ [dRef.name]
+          else
+            let cn := cleanNameOf dRef
+            if seenClean.contains cn then
+              IO.eprintln s!"[lean-native optimize] dropping cone `{dRef.name}`: cleanNameOf `{cn}` collides with an earlier candidate"
+              newlyDropped := newlyDropped ++ [dRef.name]
+            else
+              seenClean := seenClean ++ [cn]
+              activeTriples := activeTriples ++ [(dRef, dOpt, fc)]
+      if !newlyDropped.isEmpty then
+        stabilizeAndEmit fuel' (dropped ++ newlyDropped)
+      else if activeTriples.isEmpty then
+        clearStaleOptimizeArtifacts outDir stem
+        return (curRaw, "", "", [])
+      else
+        match ← (try Sum.inr <$> emitSplitArtifacts outDir stem rawMod.decls curOpt.decls activeTriples
+                 catch e => pure (Sum.inl e.toString)) with
+        | .inr (s1, s2, names) =>
+          return (curRaw, s1, s2, names)
+        | .inl batchErr =>
+          IO.eprintln s!"[lean-native optimize] batch certificate replay failed ({batchErr}); isolating failing cone(s)"
+          let mut acc : List (Decl × Decl × FastCheckResult String) := []
+          let mut replayDropped : List String := []
+          let mut lastOk : Option (String × String × List String) := none
+          for t in activeTriples do
+            match ← (try Sum.inr <$> emitSplitArtifacts outDir stem rawMod.decls curOpt.decls (acc ++ [t])
+                     catch e => pure (Sum.inl e.toString)) with
+            | .inr res =>
+              acc := acc ++ [t]
+              lastOk := some res
+            | .inl coneErr =>
+              IO.eprintln s!"[lean-native optimize] dropping unreplayable cone `{t.1.name}`: {coneErr}"
+              replayDropped := replayDropped ++ [t.1.name]
+          if replayDropped.isEmpty then
+            match lastOk with
+            | some (s1, s2, names) => return (curRaw, s1, s2, names)
+            | none =>
+              clearStaleOptimizeArtifacts outDir stem
+              stabilizeAndEmit fuel' (dropped ++ activeTriples.map (·.1.name))
+          else
+            clearStaleOptimizeArtifacts outDir stem
+            stabilizeAndEmit fuel' (dropped ++ replayDropped)
+  let (landedRaw, stage1Path, stage2Path, certifiedNames) ←
+    stabilizeAndEmit (candidates.length + 1) []
   let dagLandedNames := landedRaw.decls.filterMap fun d =>
     match rawMod.findDecl? d.name with
     | some r => if Code.exactEq r.body d.body then none else some d.name
     | none => none
-  let certTriples := selectCertCandidates gate landedCands
-  let (stage1Path, stage2Path, certifiedNames) ←
-    if certTriples.isEmpty then pure ("", "", [])
-    else emitSplitArtifacts outDir stem rawMod.decls landedOpt.decls certTriples
 
   let coneReceipts : List OptimizeConeReceipt := checkedTriples.map fun (dRef, dOpt, fc) =>
     let isCert := certifiedNames.contains dRef.name

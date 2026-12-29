@@ -7,7 +7,7 @@ import LeanNative.Proofs.Passes.ValNormPost
 (`LeanNative.Proofs.Passes.PerceusReuseReject`)
 
 `PerceusReuse.perceusCode` rewrites `rcDec slot 1; alloc dst …` into `reuse dst slot …` when
-`slot` is known to hold a boxed 64-bit number and the new cell is one. With `rc = 1` the reference frees
+`slot` is known to hold a compatible heap constructor cell (for example a boxed 64-bit number). With `rc = 1` the reference frees
 the cell of `slot` and allocates a fresh one, while the optimized program writes the new cell in
 place, at the address `slot` still holds. A later read of `slot` therefore sees a dangling
 pointer in the reference and a live cell in the optimized program. Every primitive that reads a

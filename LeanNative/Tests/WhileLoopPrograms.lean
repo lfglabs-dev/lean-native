@@ -4,7 +4,8 @@ import LeanNative.Tests.StockCodegenPrograms
 /-!
 # The toolchain's `while` loop on the native backend
 
-This module holds the programs and what the tests share. `WhileLoopTests` and `WhileLoopRestTests` run `cases`, `WhileLoopToolchainTests` runs
+This module holds the programs and what the tests share. `WhileLoopTests` and `WhileLoopRestTests` run `cases`, `WhileLoopNameTests` has
+programs with a function under a name of the toolchain, `WhileLoopToolchainTests` runs
 `toolchains` and `forged`, `WhileLoopRunTests` compares with stock Lean and `WhileLoopEndlessTests` runs the loops that do not end. Each module has
 its own time limit. Each imports the one before, so that they run one after the other: a process that `whileCopies` runs in can take 6 GB.
 
@@ -231,7 +232,7 @@ def cases : List (String × String × List String × List (String × String)) :=
   , ("a recursive function", "def step : Nat → Nat\n  | 0 => 0\n  | n + 1 => step n\n" ++ halves "def f" "step x", [],
       all "copy: f does not compile alone" (whole "f"))
   , ("a function without code to look at", "opaque step (x : Nat) : Nat\n" ++ halves "def f" "step x", [],
-      all "copy: f uses step, which is no safe definition" (whole "f"))
+      all "copy: f uses step, which is neither the toolchain's nor a safe definition of the file" (whole "f"))
   , ("a match with a case for the rest", sparse "def step : T Nat → Nat\n  | .b x n => x + n\n  | _ => 3", whole "f", index)
   , ("such a match with a wrong function", handmade "run_cmd modifyEnv ((shapes!).insert · `pick { indName := `T, majorPos := 1, arity := 4, insterestingCtors := #[`T.b] })\n", [],
       index ++ all "copy: f does not compile alone" (whole "f"))
@@ -544,11 +545,9 @@ def copied (h : Harness) (out f : String) : IO Bool := do
     (d.splitOn "@lean_native_rt_is_scalar(").length > 1
 
 /-- Runs one case of `cases`. -/
-def check (h : Harness) (label decls : String) (takes : List String) (refuses : List (String × String)) : IO Unit := do
-  let dir := h.path "probe"
-  IO.FS.createDirAll dir
+def check (h : Harness) (label decls : String) (takes : List String) (refuses : List (String × String)) : IO Unit := IO.FS.withTempDir fun dir => do
   IO.FS.writeFile s!"{dir}/Probe.lean" (probe decls)
-  let r ← IO.Process.output { cmd := h.lean, env := h.env, args := #["-R", dir, s!"{dir}/Probe.lean"] }
+  let r ← IO.Process.output { cmd := h.lean, env := h.env, args := #["-R", dir.toString, s!"{dir}/Probe.lean"] }
   let lines := (r.stdout.splitOn "\n").filter fun l => (l.splitOn "; ").length == 2
   -- ingest can refuse the code of a copy for another reason, as in any function
   let taken := lines.filter fun l => (l.splitOn ": accepted; ").length == 2 && !l.endsWith policy

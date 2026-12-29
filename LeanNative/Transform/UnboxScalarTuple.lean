@@ -28,6 +28,9 @@ structure UnboxEnv where
   /-- Tuples built before some later drop. That drop may have freed a field, so forwarding an
       object field from here needs a witness that the field is still alive. -/
   heldTuples   : List (VarId × Nat × List VarId × List (VarId × ScalarTy)) := []
+  /-- Scalar-only tuple layouts (`(tupleVar, numObjs, scalars)`): preserved across drops and
+      across rebinding of object-field variables, never forwarding `projObj`. -/
+  weakTuples   : List (VarId × Nat × List (VarId × ScalarTy)) := []
   /-- Steps that the search for the drop of one tuple may take. `runDecl` sets it. -/
   fuel         : Nat := 256
   /-- Field reads that may still become copies on this path. `CopyForward` looks through the rest
@@ -42,7 +45,9 @@ def UnboxEnv.erase (u : UnboxEnv) (x : VarId) : UnboxEnv :=
     localTuples  := u.localTuples.filter (fun (t, _, objs, scs) =>
       t != x && !objs.contains x && !scs.any (·.1 == x))
     heldTuples   := u.heldTuples.filter (fun (t, _, objs, scs) =>
-      t != x && !objs.contains x && !scs.any (·.1 == x)) }
+      t != x && !objs.contains x && !scs.any (·.1 == x))
+    weakTuples   := u.weakTuples.filter (fun (t, _, scs) =>
+      t != x && !scs.any (·.1 == x)) }
 
 /-- Forget every tuple: a call or a reuse may write to its cell. -/
 def UnboxEnv.clearTuples (u : UnboxEnv) : UnboxEnv :=
@@ -62,7 +67,9 @@ def UnboxEnv.drop (u : UnboxEnv) : UnboxEnv :=
     copies := u.copies
     boxedScalars := u.boxedScalars
     heldTuples := ((u.localTuples.take reach ++ u.heldTuples).take reach).filter
-      (fun (_, _, objs, scs) => atMost reach objs && atMost reach scs) }
+      (fun (_, _, objs, scs) => atMost reach objs && atMost reach scs)
+    weakTuples := (u.weakTuples.take reach).filter
+      (fun (_, _, scs) => atMost reach scs) }
 
 /-- One more field read became a copy. After the last one no tuple is known any more. -/
 def UnboxEnv.copied (u : UnboxEnv) : UnboxEnv :=
@@ -78,7 +85,10 @@ def UnboxEnv.bindTuple (u : UnboxEnv) (dst : VarId) (tag : Nat)
     (objs : List VarId) (scalars : List (VarId × ScalarTy)) : UnboxEnv :=
   let u1 := u.erase dst
   if u.copies == 0 || objs.contains dst || scalars.any (·.1 == dst) then u1
-  else { u1 with localTuples := (dst, tag, objs, scalars) :: u1.localTuples }
+  else
+    { u1 with
+      localTuples := (dst, tag, objs, scalars) :: u1.localTuples
+      weakTuples  := (dst, objs.length, scalars) :: u1.weakTuples }
 
 def UnboxEnv.lookupBox? (u : UnboxEnv) (b : VarId) (s : ScalarTy) : Option VarId :=
   (u.boxedScalars.find? (fun (id, s', _) => id == b && s' == s)).map (fun (_, _, src) => src)
@@ -102,6 +112,12 @@ def UnboxEnv.lookupScalarField? (u : UnboxEnv) (t : VarId) (byteOff : Nat) (s : 
   if byteOff < objBytes then none
   else lookupScalarVarAtByte? (byteOff - objBytes) s scs
 
+def UnboxEnv.weakScalarField? (u : UnboxEnv) (t : VarId) (byteOff : Nat) (s : ScalarTy) : Option VarId := do
+  let (_, numObjs, scs) ← u.weakTuples.find? (fun (id, _, _) => id == t)
+  let objBytes := numObjs * 8
+  if byteOff < objBytes then none
+  else lookupScalarVarAtByte? (byteOff - objBytes) s scs
+
 /-- One of the next `w` steps of `k`, the last of them included, needs `x` alive, so `x` is alive before `k`. -/
 def witnessed (x : VarId) : Nat → Code → Bool
   | w+1, .rcInc y _ k | w+1, .rcDec y _ k => y == x || witnessed x w k
@@ -120,7 +136,10 @@ def UnboxEnv.objField? (u : UnboxEnv) (t : VarId) (idx : Nat) (dst : VarId) (k :
 def UnboxEnv.scalarField? (u : UnboxEnv) (t : VarId) (byteOff : Nat) (s : ScalarTy) : Option VarId :=
   match u.lookupScalarField? t byteOff s with
   | some x => some x
-  | none => { u with localTuples := u.heldTuples }.lookupScalarField? t byteOff s
+  | none =>
+    match { u with localTuples := u.heldTuples }.lookupScalarField? t byteOff s with
+    | some x => some x
+    | none => u.weakScalarField? t byteOff s
 
 /-- Why an instruction stays, in the order in which the pass tests. -/
 inductive Kept where
@@ -385,6 +404,12 @@ def dropTuple (t : VarId) (objs : List VarId) (w : Nat) : Code → Except Kept C
     if w - 1 == 0 then (.error (.far here), 0)
     else if src == t then (.error (.drop here), w - 1)
     else let r := dropTuple t objs (w - 1) k; (r.1.map (.rcInc src n), r.2)
+  | here@(.alloc dst tag objs2 scs2 k) =>
+    let w' := w - 1 - objs.length - (objs2.take w).length - (scs2.take w).length
+    if w' == 0 then (.error (.far here), 0)
+    else if dst == t || objs.contains dst || objs2.contains t || scs2.any (·.1 == t) then
+      (.error (.drop here), w')
+    else let r := dropTuple t objs w' k; (r.1.map (.alloc dst tag objs2 scs2), r.2)
   | here => (.error (.drop here), w - 1)
 
 def dropTuple? (t : VarId) (objs : List VarId) (w : Nat) (k : Code) : Option Code × Nat :=
@@ -415,7 +440,11 @@ theorem dropTuple_eqs (t : VarId) (objs : List VarId) (w : Nat) :
       if w - 1 == 0 then (none, 0)
       else if src == t then (none, w - 1)
       else let r := dropTuple? t objs (w - 1) k; (r.1.map (.rcInc src n), r.2)) ∧
-    (∀ d g os ss k, dropTuple? t objs w (.alloc d g os ss k) = (none, w - 1)) ∧
+    (∀ dst tag objs2 scs2 k, dropTuple? t objs w (.alloc dst tag objs2 scs2 k) =
+      let w' := w - 1 - objs.length - (objs2.take w).length - (scs2.take w).length
+      if w' == 0 then (none, 0)
+      else if dst == t || objs.contains dst || objs2.contains t || scs2.any (·.1 == t) then (none, w')
+      else let r := dropTuple? t objs w' k; (r.1.map (.alloc dst tag objs2 scs2), r.2)) ∧
     (∀ d s g os ss k, dropTuple? t objs w (.reuse d s g os ss k) = (none, w - 1)) ∧
     (∀ d ty f as k, dropTuple? t objs w (.call d ty f as k) = (none, w - 1)) ∧
     (∀ y as d, dropTuple? t objs w (.cases y as d) = (none, w - 1)) ∧

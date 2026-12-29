@@ -20,12 +20,12 @@
       {
         "symbol": "checkScheduleLegal",
         "file": "LeanNative/Dataflow/Schedule.lean",
-        "line": 53
+        "line": 65
       },
       {
         "symbol": "checked",
         "file": "LeanNative/Dataflow/Schedule.lean",
-        "line": 68
+        "line": 83
       }
     ]
   },
@@ -36,11 +36,11 @@
       "LeanNative/Proofs/Dataflow/TiledMatmulSoundness.lean",
       "LeanNative/Proofs/Dataflow/GPUBridgeSoundness.lean",
       "LeanNative/Dataflow/Partition.lean",
-      "LeanNative/Dataflow/Algebra.lean"
+      "LeanNative/Dataflow/Recurrence.lean"
     ],
     "main_theorem": "LeanNative.Dataflow.checkedSound",
     "theorem_file": "LeanNative/Proofs/Dataflow/ScheduleSoundness.lean",
-    "theorem_line": 131,
+    "theorem_line": 311,
     "axiom_basis": [
       "propext",
       "Classical.choice",

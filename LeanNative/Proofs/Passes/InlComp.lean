@@ -119,12 +119,12 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
   have h4 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (perceus_modRefinesOn_of_ownClosed (ext := extOn A ext) _ S (hX 0 _) (extOwn_of_sig hE _) hS2)
   have h5 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ :=
-    ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => unboxAdm_wpAdm hA.2)
-      (ModRefines.toOn ((WordPeepholePass.wordPeephole_passSound hN
+    ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.2)
+      (ModRefines.toOn ((PipelineRefines.postPerceus_contract hN (fun _ => True)
         (PerceusReuse.runModule (twoRounds (InlineGuard.runModule m))) trivial).2))
   have h6 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ :=
     ModRefines.toOn (SignedDivBranchProofs.signedDivBranch_passSound (extOn A ext) _
-      (WordPeephole.runModule (PerceusReuse.runModule (twoRounds (InlineGuard.runModule m)))) trivial).2
+      (PipelineRefines.postPerceus (PerceusReuse.runModule (twoRounds (InlineGuard.runModule m)))) trivial).2
   exact ModRefinesOn.trans h2
     (ModRefinesOn.trans h3 (ModRefinesOn.trans hs (ModRefinesOn.trans h4 (ModRefinesOn.trans h5 h6))))
 

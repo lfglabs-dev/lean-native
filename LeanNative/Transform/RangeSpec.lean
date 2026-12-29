@@ -23,10 +23,11 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Analysis.RangeFacts LeanNative
 abbrev i64 : LNIRType := .scalar .i64
 
 structure Loop where
-  fn     : String
-  id     : JoinPointId
-  params : List Param
-  cert   : Facts
+  fn      : String
+  id      : JoinPointId
+  params  : List Param
+  cert    : Facts
+  dropped : List VarId := []
   deriving Repr, Inhabited
 
 /-- `strict` makes a self tail call that misses the certificate an error, which the planner reads. -/
@@ -36,6 +37,7 @@ structure Cfg where
   certs  : List (JoinPointId × Facts) := []
   hints  : List (VarId × Nat) := []
   strict : Bool := false
+  boxRet : Bool := false
   deriving Repr, Inhabited
 
 /-- What `tr` knows about a join point in scope. -/
@@ -95,9 +97,9 @@ def shims : List String :=
 /-- The code a binding becomes, given its continuation, and the facts it adds. -/
 abbrev Step := (Code → Code) × Facts
 
-/-- Rebind `d` from its word. -/
+/-- Rebind `d` from its word when `k` still reads the boxed `.obj` variable `d`. -/
 def finish (M : Nat) (d : VarId) (ty : LNIRType) (k : Code) : Code :=
-  .call d ty "lean_native_rt_box" [M + d] k
+  if k.usesVar d then .call d ty "lean_native_rt_box" [M + d] k else k
 
 /-- `d ≤ a + h`, so `d` stays below everything that `a` keeps a distance of `h` from. -/
 def stepped (a : VarId) (h : Nat) (d : VarId) : Facts → Facts
@@ -209,6 +211,19 @@ def jump (M : Nat) (Γ : Facts) (who : Option JoinPointId) (id : JoinPointId) (p
     | fs => .error (who, fs)
   else .error (who, [])
 
+def keptParams (L : Loop) : List Param :=
+  L.params.filter fun p => !L.dropped.contains p.id
+
+def keptArgs (L : Loop) (args : List VarId) : List VarId :=
+  (L.params.zip args).filterMap fun (p, a) => if L.dropped.contains p.id then none else some a
+
+def jumpLoop (M : Nat) (Γ : Facts) (L : Loop) (args : List VarId) : Out Code :=
+  if L.params.length == args.length && args.all (· < M) then
+    match missing Γ L.cert (pick L.params args) with
+    | [] => .ok (.jmp L.id (keptArgs L args ++ (natsOf L.cert).map (M + pick L.params args ·)))
+    | fs => .error (none, fs)
+  else .error (none, [])
+
 def bound (M : Nat) (xs : List VarId) (k : Out Code) : Out Code :=
   if xs.all (· < M) then k else .error (none, [])
 
@@ -306,7 +321,7 @@ def pushHeader (H : Header) (Δ : List Header) : List Header := H :: Δ.filter (
 /-- The jump for `d := f args; ret d` when `f` is the function being compiled. -/
 def tail? (cfg : Cfg) (Γ : Facts) (d : VarId) (f : String) (args : List VarId) (k : Code) : Option (Out Code) :=
   match cfg.loop with
-  | some L => if f == L.fn && isRet d k then some (jump cfg.M Γ none L.id L.params L.cert args) else none
+  | some L => if f == L.fn && isRet d k then some (jumpLoop cfg.M Γ L args) else none
   | none => none
 
 /-- The parameters that hold objects, in order. Only a variable that holds an object is tested: the C code of
@@ -374,7 +389,10 @@ def tr (cfg : Cfg) (split : Bool) (Δ : List Header) (Γ : Facts) : Code → Out
     | none => .error (some i, [])
   | .guard c a b => bound cfg.M c.readVars do
     return .guard c (← tr cfg split Δ Γ a) (← tr cfg split Δ Γ b)
-  | .ret x => bound cfg.M [x] (.ok (.ret x))
+  | .ret x => bound cfg.M [x] (
+    if cfg.boxRet && split && isNat Γ x then
+      .ok (.call x .obj "lean_native_rt_box" [cfg.M + x] (.ret x))
+    else .ok (.ret x))
   | .unreachable => .ok .unreachable
 
 def trAlts (cfg : Cfg) (split : Bool) (Δ : List Header) (Γ : Facts) (x : VarId) :
@@ -400,10 +418,11 @@ structure Plan where
 
 /-- `d` as a loop with the certificate `L.cert`, entered from its parameters under the facts `Γ`. -/
 def loopOf (cfg : Cfg) (split : Bool) (L : Loop) (Γ : Facts) (d : Decl) : Out Code := do
-  let cfg := { cfg with loop := some L }
+  let cfg := { cfg with loop := some L, boxRet := split && d.retTy == .obj }
   let body ← tr cfg split [] L.cert d.body
-  let enter ← jump cfg.M Γ none L.id d.params L.cert (d.params.map (·.id))
-  return .jp L.id (d.params ++ wordParams cfg.M L.cert) body enter
+  if !(L.dropped.all fun x => (natsOf L.cert).contains x && !body.usesVar x) then .error (none, []) else
+  let enter ← jumpLoop cfg.M Γ L (d.params.map (·.id))
+  return .jp L.id (keptParams L ++ wordParams cfg.M L.cert) body enter
 
 /-- The object fields that a body reads before it does anything else, of objects it does not bind there. A test
     on entry may read them too. -/
@@ -426,7 +445,7 @@ def trDecl (p : Plan) (d : Decl) : Out Code :=
   | some L =>
     if L.fn == d.name && decide (L.params = d.params) && certOk M d.params L.cert then do
       let fast ← loopOf p.cfg true L (testFacts p.tests) d
-      return branch M p.tests fast (← loopOf p.cfg false { L with cert := [] } [] d)
+      return branch M p.tests fast (← loopOf p.cfg false { L with cert := [], dropped := [] } [] d)
     else .error (none, [])
 
 def runDecl (plan : Decl → Option Plan) (d : Decl) : Decl :=

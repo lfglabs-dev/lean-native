@@ -102,7 +102,7 @@ def program():
     return data
 
 
-TREE = '1f0347e38e313f54c43f7adb607aac3f035c511aacb4e7471db09e7583aeca97'
+TREE = '3c7300bc0cca1378e81bd03e630f1d7ba4f2c2e9cb039653e8fa27a7d583061f'
 MACHINE_TREE = '4413067f247e4ef134a5c3effd515e6ebe1178956bcc10515eca6fd8b4a909b1'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -562,7 +562,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '3497db987a940c52bc156d574bce41ab138d7ba3ac431e0f739d89d0f40980c3'
+TRUSTED_TEXT = '9dabaa01b7c5a9fdc81308c35763d223081b213d8a57b3100d3aa1f5d1f20f67'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -907,6 +907,9 @@ def report(artifact_receipt: dict | None = None):
         ('copy-forward', 'CopyForward.runModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
         ('perceus-reuse', 'PerceusReuse.runModule'),
+        ('kway-loop-reassoc', 'KWayLoopReassoc.runModule'),
+        ('simd-loop-specialize', 'SimdLoopSpecialize.runModule'),
+        ('select-convert', 'SelectConvert.runModule'),
         ('word-peephole', 'WordPeephole.runModule'),
         ('nat-countdown-spec', 'NatCountdownSpec.runModule'),
         ('range-spec', 'RangeSpec.runModule'),

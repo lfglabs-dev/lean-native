@@ -26,7 +26,7 @@ open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform.PerceusReuse
-open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
+open LeanNative.Transform.SinkBoxDrop (Boxes forget noteOp noteAlloc isBox)
 open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.PerceusSim
 open LeanNative.Proofs.Passes.PerceusFrag
@@ -223,7 +223,7 @@ theorem perceus_dsimFrom {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.de
     (hXD : ExtDeadFrom n₀ progO)
     {envR : VarEnv} {jpsR : JPEnv} {hR : Heap} {c : Code} {Q : Val → Heap → Prop}
     (hEv : OmniEval progR envR jpsR hR c Q) :
-    ∀ {ρ : AMap} {hO : Heap} {envO : VarEnv} {jpsO : JPEnv} {ov : List VarId},
+    ∀ {ρ : AMap} {hO : Heap} {envO : VarEnv} {jpsO : JPEnv} {ov : Boxes},
       DRel ρ hR hO → Keeps n₀ ρ → EnvRel ρ [] envR envO → DJpsRel PercBody ρ jpsR jpsO → BoxInv ov envR →
       OmniEval progO envO jpsO hO (perceusCode ov c) (LiftD ρ Q) := by
   have hnil : ∀ x, x ∉ ([] : List VarId) := fun _ hm => absurd hm List.not_mem_nil
@@ -289,7 +289,8 @@ theorem perceus_dsimFrom {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.de
         simp only [fuses, Bool.and_eq_true] at hfu
         obtain ⟨⟨hn, hsrc⟩, hbx⟩ := hfu
         obtain rfl : n = 1 := by simpa using hn
-        obtain ⟨a, rfl⟩ := hB src (List.contains_iff_mem.mp hsrc) v hl
+        obtain ⟨ch, hmem⟩ := containsBox_mem hsrc
+        obtain ⟨a, rfl⟩ := hB ⟨src, ch⟩ hmem v hl
         obtain ⟨b, hab, rfl⟩ := hv
         simp only [hsrc, hbx]
         have hb : ∀ a b, ρ a = some b → b < hO.nextAddr := fun a b e => (H.bound a b e).2
@@ -364,7 +365,7 @@ theorem perceus_dsim {progR progO : ProgEnv} (hDecls : progO.decls = progR.decls
     (hExtEq : progO.extCall = progR.extCall) (hX : ExtRename 0 progO) (hXD : ExtDead progO)
     {envR : VarEnv} {jpsR : JPEnv} {hR : Heap} {c : Code} {Q : Val → Heap → Prop}
     (hEv : OmniEval progR envR jpsR hR c Q) :
-    ∀ {ρ : AMap} {hO : Heap} {envO : VarEnv} {jpsO : JPEnv} {ov : List VarId},
+    ∀ {ρ : AMap} {hO : Heap} {envO : VarEnv} {jpsO : JPEnv} {ov : Boxes},
       DRel ρ hR hO → EnvRel ρ [] envR envO → DJpsRel PercBody ρ jpsR jpsO → BoxInv ov envR →
       OmniEval progO envO jpsO hO (perceusCode ov c) (LiftD ρ Q) :=
   fun H => perceus_dsimFrom hDecls hExtEq hX (hXD.from 0) hEv H (keeps_zero _)

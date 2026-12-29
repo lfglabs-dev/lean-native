@@ -49,6 +49,7 @@ import LeanNative.Tests.ForeignPrimitiveTests
 import LeanNative.Tests.StockCodegenTests
 import LeanNative.Tests.WhileLoopTests
 import LeanNative.Tests.WhileLoopRestTests
+import LeanNative.Tests.WhileLoopNameTests
 import LeanNative.Tests.WhileLoopToolchainTests
 import LeanNative.Tests.WhileLoopRunTests
 import LeanNative.Tests.WhileLoopEndlessTests
@@ -62,3 +63,12 @@ import LeanNative.Tests.RuntimeLawTests
 import LeanNative.Tests.RoadmapAxiomTests
 import LeanNative.Tests.SignedPrimTests
 import LeanNative.Tests.ConstFoldTests
+import LeanNative.Tests.PassContractTests
+import LeanNative.Tests.Tnum64ConsolidationTests
+import LeanNative.Tests.Wave1ModularMbaTests
+import LeanNative.Tests.Wave2UnifiedAlgebraTests
+import LeanNative.Tests.Wave3SimdSwarTests
+import LeanNative.Tests.Wave4UnboxSelectTests
+import LeanNative.Tests.Wave6RangeCountdownTests
+import LeanNative.Tests.Wave7FbipUnboxTests
+import LeanNative.Tests.Wave8SimdSelectTests

@@ -1,4 +1,6 @@
 import LeanNative.Transform.CongruenceDag
+import LeanNative.Proofs.Passes.Tnum64Proofs
+import LeanNative.Proofs.Passes.ModularDivMbaRules
 
 /-!
 # Soundness of `CertifiedGate` and the Two-Polarity DAG Checker
@@ -180,22 +182,146 @@ theorem clampWidth_toNat_le (w : IntWidth) (b : BitVec 64) :
     (clampWidth w b).toNat ≤ b.toNat := by
   simp only [clampWidth, BitVec.toNat_and]; exact Nat.and_le_left
 
+/-- `dagTnumOp` soundly over-approximates every defined `evalOp` result. -/
+private theorem dagTnumOp_mem {op : DagOp} {vl vr : VeIRWord} {tl tr : LeanNative.Analysis.Tnum64}
+    {w : IntWidth} {b : BitVec 64}
+    (hwf : WordWf dag.width (.bits w b))
+    (hvl : WordWf dag.width vl) (hvr : WordWf dag.width vr)
+    (hl : ∀ {wl bl}, vl = .bits wl bl → tl.mem bl)
+    (hr : ∀ {wr br}, vr = .bits wr br → tr.mem br)
+    (hev : evalOp env dag.width op vl vr = .bits w b) :
+    (dagTnumOp dag.width op tl tr).mem b := by
+  cases op with
+  | const c =>
+    simp only [dagTnumOp]; simp only [evalOp, VeIRWord.bits.injEq] at hev
+    rw [← hev.2]; exact Tnum64Proofs.ofConst_mem _
+  | band =>
+    simp only [dagTnumOp]; simp only [evalOp] at hev
+    cases vl <;> cases vr <;> simp [evalBin] at hev
+    rw [← hev.2]
+    exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.and_mem (hl rfl) (hr rfl))
+  | bor =>
+    simp only [dagTnumOp]; simp only [evalOp] at hev
+    cases vl <;> cases vr <;> simp [evalBin] at hev
+    rw [← hev.2]
+    exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.or_mem (hl rfl) (hr rfl))
+  | bxor =>
+    simp only [dagTnumOp]; simp only [evalOp] at hev
+    cases vl <;> cases vr <;> simp [evalBin] at hev
+    rw [← hev.2]
+    exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.xor_mem (hl rfl) (hr rfl))
+  | lshr =>
+    simp only [dagTnumOp]
+    rcases hk : tr.isConst? with _ | k
+    · exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+    · dsimp only; simp only [evalOp] at hev
+      cases vl <;> cases vr <;> simp only [evalLshr] at hev
+      · simp at hev
+      · simp at hev
+      · simp at hev
+      · split at hev
+        · simp only [VeIRWord.bits.injEq] at hev
+          have hbk := Tnum64Proofs.isConst_sound (hr rfl) hk
+          rw [← hev.2, hvl.2, hvr.2, hbk, BitVec.ushiftRight_eq']
+          exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.lshrConst_mem _ (hl rfl))
+        · simp at hev
+  | shl =>
+    simp only [dagTnumOp]
+    rcases hk : tr.isConst? with _ | k
+    · exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+    · dsimp only; simp only [evalOp] at hev
+      cases vl <;> cases vr <;> simp only [evalShl] at hev
+      · simp at hev
+      · simp at hev
+      · simp at hev
+      · split at hev
+        · simp only [VeIRWord.bits.injEq] at hev
+          have hbk := Tnum64Proofs.isConst_sound (hr rfl) hk
+          rw [← hev.2, hvr.2, hbk, BitVec.shiftLeft_eq']
+          exact Tnum64Proofs.shlConst_mem _ _ (hl rfl)
+        · simp at hev
+  | _ => simp only [dagTnumOp]; exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+
+private theorem dagTnumFrom_sound :
+    ∀ (rest : List DagNode) (tbl : Array LeanNative.Analysis.Tnum64),
+      (∀ j, rest[j]? = dag.nodes[tbl.size + j]?) →
+      (∀ i < tbl.size, ∀ {w b}, evalDag env dag i = .bits w b → (tnumAt dag.width tbl i).mem b) →
+      ∀ i < (dagTnumFrom dag.width tbl rest).size, ∀ {w b},
+        evalDag env dag i = .bits w b → (tnumAt dag.width (dagTnumFrom dag.width tbl rest) i).mem b
+  | [], tbl, _, htbl, i, hi, _, _, hv => htbl i hi hv
+  | n :: rest, tbl, hnodes, htbl, i, hi, w, b, hv => by
+    simp only [dagTnumFrom] at hi ⊢
+    refine dagTnumFrom_sound rest _ ?_ ?_ i hi hv
+    · intro j
+      rw [Array.size_push]
+      have hj := hnodes (j + 1)
+      simpa [Nat.add_assoc, Nat.add_comm 1 j] using hj
+    · intro m hm wm bm hvm
+      rw [Array.size_push] at hm
+      have hwf := evalDag_wf (env := env) (dag := dag) m
+      rw [hvm] at hwf
+      by_cases hlt : m < tbl.size
+      · unfold tnumAt
+        rw [Array.getElem?_push, ite_eq_right (by omega)]
+        exact htbl m hlt hvm
+      · have hmeq : m = tbl.size := by omega
+        subst hmeq
+        unfold tnumAt
+        rw [Array.getElem?_push, ite_eq_left rfl, Option.getD_some]
+        split
+        · rename_i hok
+          simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hok
+          have hn0 : dag.nodes[tbl.size]? = some n := by simpa using (hnodes 0).symm
+          have hnode : nodeAt dag tbl.size = some n := by
+            simp only [nodeAt, hn0, Option.filter_eq_some_iff, Bool.and_eq_true,
+              Bool.or_eq_true, decide_eq_true_eq]
+            exact ⟨trivial, hok⟩
+          have hev := evalDag_node (env := env) hnode
+          rw [hvm] at hev
+          refine dagTnumOp_mem hwf (evalDag_wf n.lhs) (evalDag_wf n.rhs) ?_ ?_ hev.symm
+          · intro wl bl hvl
+            rcases hok.1 with ha1 | hl1
+            · have hwfL := evalDag_wf (env := env) (dag := dag) n.lhs; rw [hvl] at hwfL
+              cases hget : tbl[n.lhs]? with
+              | none =>
+                simpa [tnumAt, hget] using Tnum64Proofs.topMask_mem_of_clamped hwfL.2
+              | some _ =>
+                have hltL : n.lhs < tbl.size := Nat.lt_of_not_le fun hge => by
+                  rw [Array.getElem?_eq_none hge] at hget; cases hget
+                simpa [tnumAt, hget] using htbl n.lhs hltL hvl
+            · exact htbl n.lhs hl1 hvl
+          · intro wr br hvr
+            rcases hok.2 with ha2 | hr2
+            · have hwfR := evalDag_wf (env := env) (dag := dag) n.rhs; rw [hvr] at hwfR
+              cases hget : tbl[n.rhs]? with
+              | none =>
+                simpa [tnumAt, hget] using Tnum64Proofs.topMask_mem_of_clamped hwfR.2
+              | some _ =>
+                have hltR : n.rhs < tbl.size := Nat.lt_of_not_le fun hge => by
+                  rw [Array.getElem?_eq_none hge] at hget; cases hget
+                simpa [tnumAt, hget] using htbl n.rhs hltR hvr
+            · exact htbl n.rhs hr2 hvr
+        · exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+
+/-- Linear `O(|V|)` `dagTnum` soundly over-approximates every defined DAG node value. -/
+theorem dagTnum_mem (n : Nat) {w : IntWidth} {b : BitVec 64}
+    (hv : evalDag env dag n = .bits w b) : (dagTnum dag n).mem b := by
+  have hwf := evalDag_wf (env := env) (dag := dag) n
+  rw [hv] at hwf
+  unfold dagTnum
+  by_cases hlt : n < (dagTnumTable dag).size
+  · exact dagTnumFrom_sound dag.nodes.toList #[]
+      (fun j => by simp) (fun i hi => by simp at hi) n hlt hv
+  · unfold tnumAt
+    rw [Array.getElem?_eq_none (Nat.le_of_not_lt hlt)]
+    exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+
 /-- `bitsUpper` is an inclusive upper bound on the node's defined value in every environment. -/
 theorem bitsUpper_sound {n u : Nat} (h : bitsUpper dag n = some u) {w : IntWidth} {b : BitVec 64}
     (hv : evalDag env dag n = .bits w b) : b.toNat ≤ u := by
-  unfold bitsUpper at h; split at h
-  · rename_i c _ _ hn; cases h
-    rw [evalDag_node hn] at hv; cases hv; exact Nat.le_refl _
-  · rename_i y k hn; split at h
-    · rename_i c hk; cases h
-      rw [evalDag_node hn, evalDag_const hk] at hv; simp only [evalOp] at hv
-      revert hv; cases evalDag env dag y with
-      | poison => simp [evalBin]
-      | bits _ yb =>
-        simp only [evalBin, VeIRWord.bits.injEq, and_imp]; rintro - rfl
-        refine Nat.le_trans (clampWidth_toNat_le _ _) ?_
-        rw [BitVec.toNat_and]; exact Nat.and_le_right
-    · cases h
+  unfold bitsUpper at h; dsimp only at h; split at h
+  · simp only [Option.some.injEq] at h; rw [← h]
+    exact Tnum64Proofs.toNat_le_maxVal (dagTnum_mem n hv)
   · cases h
 
 /-- **Discharge soundness.** A structurally discharged guard holds in every environment. -/
@@ -292,190 +418,341 @@ theorem add_assoc_clamp (w : IntWidth) (b c1 c0 : BitVec 64) (hb : clampWidth w 
   exact mod_pow64_add_congr _ _ _ _ (maskWidth_toNat_add_one_dvd w) hb'
     (Nat.mod_lt _ hpos) (Nat.mod_lt _ hpos)
 
+theorem mod_pow64_mul_congr (M a b c : Nat) (hM : M ∣ 2 ^ 64) :
+    ((a * b) % 2 ^ 64 % M * c) % 2 ^ 64 % M = (a * ((b * c) % 2 ^ 64 % M)) % 2 ^ 64 % M := by
+  have h1 : ∀ x : Nat, x % 2 ^ 64 % M = x % M := fun x => Nat.mod_mod_of_dvd x hM
+  simp only [h1]
+  rw [Nat.mod_mul_mod (a * b), Nat.mul_assoc a b c, Nat.mul_mod_mod a (b * c)]
+
+theorem mul_assoc_clamp (w : IntWidth) (b c1 c0 : BitVec 64) (_hb : clampWidth w b = b) :
+    clampWidth w (clampWidth w (b * clampWidth w c1) * clampWidth w c0) =
+      clampWidth w (b * clampWidth w (clampWidth w c1 * clampWidth w c0)) := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_mul, clampWidth_toNat_mask]
+  exact mod_pow64_mul_congr ((maskWidth w).toNat + 1)
+    b.toNat
+    (c1.toNat % ((maskWidth w).toNat + 1))
+    (c0.toNat % ((maskWidth w).toNat + 1))
+    (maskWidth_toNat_add_one_dvd w)
+
+theorem assocConst_clamp (w : IntWidth) (aop : AssocConstOp) (b c1 c2 : BitVec 64)
+    (hb : clampWidth w b = b) :
+    evalOp (fun _ => .poison) w aop.dagOp
+        (evalOp (fun _ => .poison) w aop.dagOp (.bits w b) (.bits w (clampWidth w c1)))
+        (.bits w (clampWidth w c2)) =
+      evalOp (fun _ => .poison) w aop.dagOp
+        (.bits w b) (.bits w (clampWidth w (aop.combine w c1 c2))) := by
+  cases aop with
+  | add =>
+    simp only [AssocConstOp.dagOp, AssocConstOp.combine, evalOp, evalBin]
+    exact congrArg (VeIRWord.bits w) (add_assoc_clamp w b c1 c2 hb)
+  | mul =>
+    simp only [AssocConstOp.dagOp, AssocConstOp.combine, evalOp, evalBin]
+    exact congrArg (VeIRWord.bits w) (mul_assoc_clamp w b c1 c2 hb)
+  | band =>
+    simp only [AssocConstOp.dagOp, AssocConstOp.combine, evalOp, evalBin, clampWidth]
+    congr 1; apply BitVec.eq_of_getLsbD_eq; intro i _
+    simp only [BitVec.getLsbD_and]
+    cases b.getLsbD i <;> cases c1.getLsbD i <;> cases c2.getLsbD i <;>
+      cases (maskWidth w).getLsbD i <;> rfl
+  | bor =>
+    simp only [AssocConstOp.dagOp, AssocConstOp.combine, evalOp, evalBin, clampWidth]
+    congr 1; apply BitVec.eq_of_getLsbD_eq; intro i _
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
+    cases b.getLsbD i <;> cases c1.getLsbD i <;> cases c2.getLsbD i <;>
+      cases (maskWidth w).getLsbD i <;> rfl
+  | bxor =>
+    simp only [AssocConstOp.dagOp, AssocConstOp.combine, evalOp, evalBin, clampWidth]
+    congr 1; apply BitVec.eq_of_getLsbD_eq; intro i _
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_xor]
+    cases b.getLsbD i <;> cases c1.getLsbD i <;> cases c2.getLsbD i <;>
+      cases (maskWidth w).getLsbD i <;> rfl
+
+theorem evalOp_indep_env {env1 env2 : Nat → VeIRWord} {w : IntWidth} {op : DagOp}
+    (hnv : ∀ i, op ≠ .var i) (x y : VeIRWord) :
+    evalOp env1 w op x y = evalOp env2 w op x y := by
+  cases op with
+  | var i => exact absurd rfl (hnv i)
+  | _ => rfl
+
+theorem isConstOneShiftAmt_sound {amt : Nat} (h : isConstOneShiftAmt dag amt = true) :
+    evalDag env dag amt = .bits dag.width 1#64 := by
+  unfold isConstOneShiftAmt at h
+  split at h
+  · rename_i c hop
+    simp only [beq_iff_eq] at h
+    rw [evalDag_const hop, h]
+  · split at h
+    · rename_i l r hn
+      split at h
+      · rename_i c1 c2 hc1 hc2
+        simp only [beq_iff_eq] at h
+        rw [evalDag_node hn, evalDag_const hc1, evalDag_const hc2]
+        simp [evalOp, evalBin, h]
+      · simp at h
+    · simp at h
+
+theorem clampWidth_add_congr (w : IntWidth) (x y : BitVec 64) :
+    clampWidth w (clampWidth w x + clampWidth w y) = clampWidth w (x + y) := by
+  have hpos : 0 < (maskWidth w).toNat + 1 :=
+    Nat.pos_of_dvd_of_pos (maskWidth_toNat_add_one_dvd w) (Nat.pow_pos (by decide))
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_add, clampWidth_toNat_mask,
+    Nat.mod_mod_of_dvd _ (maskWidth_toNat_add_one_dvd w), ← Nat.add_mod]
+
+theorem clampWidth_shl_one_congr (w : IntWidth) (z : BitVec 64) :
+    clampWidth w (clampWidth w z <<< 1#64) = clampWidth w (z <<< 1#64) := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.shiftLeft_eq', BitVec.toNat_ofNat, show 1 % 64 = 1 by decide,
+    BitVec.toNat_shiftLeft, clampWidth_toNat_mask,
+    Nat.mod_mod_of_dvd _ (maskWidth_toNat_add_one_dvd w), Nat.shiftLeft_eq, Nat.mod_mul_mod]
+
 theorem checkDagStep_sound {ctx : List CtxFact} {facts : Array Fact} {s : DagStep} {f : Fact}
     (hctx : ∀ c ∈ ctx, c.Holds env dag) (hfacts : ∀ g ∈ facts, FactHolds env dag g)
     (h : checkDagStep dag ctx facts s = some f) : FactHolds env dag f := by
   have mem := fun {i : Nat} {g : Fact} (h : facts[i]? = some g) => hfacts g (Array.mem_of_getElem? h)
   have wf := fun x => evalDag_wf (env := env) (dag := dag) x
   have nb := fun {x} (hx : CtxFact.nonPoison x ∈ ctx) => nonPoison_bits hctx hx
-  cases s <;> simp only [checkDagStep] at h <;> repeat' (split at h <;> try (cases h; done))
-  all_goals cases h; unfold FactHolds
-  · exact polarityRel_refl _ _
-  · rename_i hi; exact Eq.symm (mem hi)
-  · rename_i hi _ _ hj he; exact polarityRel_trans (mem hi) (he ▸ mem hj)
-  · -- cong
-    rename_i p a b i j _ na ha _ nb hb hc
+  cases s with
+  | refl a =>
+    simp only [checkDagStep, Option.some.injEq] at h; subst h
+    exact polarityRel_refl _ _
+  | symm i =>
+    simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+    cases h; rename_i hi; exact Eq.symm (mem hi)
+  | trans i j =>
+    simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+    cases h; rename_i hi _ _ hj he; exact polarityRel_trans (mem hi) (he ▸ mem hj)
+  | cong p a b i j =>
+    simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+    cases h; unfold FactHolds; rename_i _ na ha _ nb hb hc
     obtain ⟨hop, hpm, -, h1, h2⟩ := hc; rw [evalDag_node ha, evalDag_node hb, ← hop]
     have r1 := h1.imp_right (factAt_sound hfacts ·); have r2 := h2.imp_right (factAt_sound hfacts ·)
     cases p
     · exact evalOp_congr r1 r2
     · exact evalOp_refines (hpm.resolve_left (by simp)) r1 r2
-  · -- add_zero
-    rename_i a _ x z ha hz
-    rw [evalDag_node ha, evalDag_const hz]
-    have := wf x; revert this
-    cases evalDag env dag x <;> simp_all [polarityRel, evalOp, evalBin, WordWf, clampWidth]
-  · -- xor_self
-    rename_i p a b _ x y ha hc; obtain ⟨rfl, hb, hp⟩ := hc
-    rw [evalDag_node ha, evalDag_const hb]
-    rcases hp with rfl | hp
-    · cases evalDag env dag x <;> simp [polarityRel, wordRefines, evalOp, evalBin, clampWidth]
-    · obtain ⟨b, hx, -⟩ := nb hp
-      cases p <;> simp [hx, polarityRel, wordRefines, evalOp, evalBin, clampWidth]
-  · -- band_idem
-    rename_i a _ x y ha hxy; subst hxy; rw [evalDag_node ha]
-    have := wf x; revert this
-    cases evalDag env dag x <;> simp_all [polarityRel, evalOp, evalBin, WordWf]
-  · -- shl_masked_nonPoison
-    rename_i a _ s _ ha _ x m hs _ y k hm _ c hk hc
-    obtain ⟨hult, hx, hy⟩ := hc; obtain ⟨⟨bx, ex, -⟩, ⟨b, ey, -⟩⟩ := And.intro (nb hx) (nb hy)
-    rw [evalDag_node ha, evalDag_node hs, evalDag_node hm, evalDag_const hk, ex, ey]
-    simp only [BitVec.ult, clampWidth, BitVec.toNat_and] at hult
-    have hlt : b.toNat &&& (c.toNat &&& (maskWidth dag.width).toNat) &&&
-        (maskWidth dag.width).toNat &&& (maskWidth dag.width).toNat <
-        (widthBound64 dag.width).toNat := Nat.lt_of_le_of_lt (Nat.le_trans
-      Nat.and_le_left (Nat.le_trans Nat.and_le_left Nat.and_le_right)) (of_decide_eq_true hult)
-    simp [polarityRel, evalOp, evalBin, evalShl, evalFreeze, BitVec.ult, clampWidth,
-      BitVec.toNat_and, hlt]
-  · -- freeze_nonPoison
-    rename_i a _ x _ ha hx; obtain ⟨b, ex, -⟩ := nb hx
-    rw [evalDag_node ha, ex]; rfl
-  · -- shift_mask_elim
-    rename_i a b _ op x m ha _ op' x' y' hb _ y k hm _ c hk hc
-    obtain ⟨hop, hop', hx', hy', hcw, hs⟩ := hc
-    rw [evalDag_node ha, evalDag_node hb, evalDag_node hm, evalDag_const hk]
-    simp only [hop', hx', hy']
-    have hl := ctxHolds_sound hctx hs; simp only [CtxFact.Holds] at hl
-    have hwy := wf y; revert hl hwy
-    cases evalDag env dag y with
-    | poison => intro _ _; rcases hop with rfl | rfl <;>
-        cases evalDag env dag x <;> simp [polarityRel, evalOp, evalBin, evalShl, evalLshr]
-    | bits w yb =>
-      rintro hl ⟨rfl, hyb⟩
-      obtain ⟨j, hj⟩ := widthBound64_pow dag.width
-      have hand : yb &&& clampWidth dag.width c = yb :=
-        and_lowmask_eq (hj ▸ hl _ _ rfl) (hj ▸ hcw)
-      simp only [polarityRel, evalOp, evalBin, hand, hyb]
-  · -- freeze_shift
-    rename_i a _ s _ ha _ op x y hs hc
-    obtain ⟨hop, hx, hy, hsl⟩ := hc
-    obtain ⟨yb, ey, hyb, hlt⟩ := shift_bits hctx hy hsl
-    have hpx := ctxHolds_sound hctx hx; simp only [CtxFact.Holds] at hpx
-    rw [evalDag_node ha, evalDag_node hs, ey]
-    have hult : (clampWidth dag.width yb).ult (widthBound64 dag.width) = true := by
-      rw [hyb]; exact decide_eq_true hlt
-    revert hpx; cases evalDag env dag x with
-    | poison => simp
-    | bits _ xb =>
-      intro _; rcases hop with rfl | rfl <;>
-        simp [polarityRel, evalOp, evalShl, evalLshr, evalFreeze, hult]
-  · -- band_lowmask
-    rename_i a j _ y k ha _ c hk _ hc
-    obtain ⟨hcw, hs⟩ := hc
-    rw [evalDag_node ha, evalDag_const hk]
-    have hl := ctxHolds_sound hctx hs; simp only [CtxFact.Holds] at hl
-    have hwy := wf y; revert hl hwy
-    cases evalDag env dag y with
-    | poison => intro _ _; simp [polarityRel, evalOp, evalBin]
-    | bits w yb =>
-      rintro hl ⟨rfl, hyb⟩
-      simp only [polarityRel, evalOp, evalBin, and_lowmask_eq (hl _ _ rfl) hcw, hyb]
-  · -- xor_cancel
-    rename_i p a _ s y ha _ x y' hs hc; obtain ⟨rfl, hp⟩ := hc
-    rw [evalDag_node ha, evalDag_node hs]
-    have hx := wf x; have hy := wf y'
-    have key : ∀ b c : BitVec 64, clampWidth dag.width b = b →
-        clampWidth dag.width (clampWidth dag.width (b ^^^ c) ^^^ c) = b := by
-      intro b c hb; rw [← hb]; simp only [clampWidth]
-      apply BitVec.eq_of_getLsbD_eq; intro i
-      simp only [BitVec.getLsbD_and, BitVec.getLsbD_xor]; cases b.getLsbD i <;> cases c.getLsbD i <;>
-        cases (maskWidth dag.width).getLsbD i <;> simp
-    revert hx hy
-    rcases hp with rfl | hp
-    · cases evalDag env dag x <;> cases evalDag env dag y' <;>
-        simp_all [polarityRel, wordRefines, evalOp, evalBin, WordWf]
-    · obtain ⟨b, hb, -⟩ := nb hp; rw [hb]
-      cases evalDag env dag x <;> cases p <;>
-        simp_all [polarityRel, wordRefines, evalOp, evalBin, WordWf]
-
-  · -- sub_self
-    rename_i p a1 b1 xOpt x y ha hcond
-    obtain ⟨rfl, hz, hp⟩ := hcond
+  | rightId rop a =>
+    simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+    cases h; unfold FactHolds; rename_i _ op x z ha hc; obtain ⟨rfl, hz⟩ := hc
     rw [evalDag_node ha, evalDag_const hz]
     have hwx := wf x; revert hwx
-    rcases hp with rfl | hp
-    · intro hwx
-      cases evalDag env dag x <;> simp [polarityRel, wordRefines, evalOp, evalBin, clampWidth]
-    · obtain ⟨b', hx, -⟩ := nb hp
-      intro _
-      cases p <;> rw [hx] <;> simp [polarityRel, wordRefines, evalOp, evalBin, clampWidth]
-  · -- sub_zero
-    rename_i a1 xOpt x z ha hz
-    rw [evalDag_node ha, evalDag_const hz]
-    have hwx := wf x; revert hwx
-    cases evalDag env dag x <;> simp_all [polarityRel, evalOp, evalBin, WordWf, clampWidth]
-  · -- or_zero
-    rename_i a1 xOpt x z ha hz
-    rw [evalDag_node ha, evalDag_const hz]
-    have hwx := wf x; revert hwx
-    cases evalDag env dag x <;> simp_all [polarityRel, evalOp, evalBin, WordWf, clampWidth]
-  · -- or_idem
-    rename_i a1 xOpt x y ha hy; subst hy; rw [evalDag_node ha]
-    have hwx := wf x; revert hwx
-    cases evalDag env dag x <;> simp_all [polarityRel, evalOp, evalBin, WordWf]
-  · -- mul_one
-    rename_i a1 xOpt x o ha ho
-    rw [evalDag_node ha, evalDag_const ho]
-    have hwx := wf x; revert hwx
-    cases evalDag env dag x with
-    | poison => simp [polarityRel, evalOp, evalBin]
+    cases rop <;> cases evalDag env dag x with
+    | poison => simp [RightIdOp.dagOp, polarityRel, evalOp, evalBin, evalShl, evalLshr]
     | bits w' b' =>
-      intro hwx; obtain ⟨rfl, hb⟩ := hwx
-      simp only [polarityRel, evalOp, evalBin]
-      rw [mul_one_clamp _ _ hb]
-  · -- shl_zero
-    rename_i a1 xOpt x m ha hm
-    rw [evalDag_node ha, evalDag_const hm]
+      intro ⟨rfl, hb⟩
+      first
+      | (simp_all [RightIdOp.dagOp, RightIdOp.unit, polarityRel, evalOp, evalBin, clampWidth]; done)
+      | (simp only [RightIdOp.dagOp, RightIdOp.unit, polarityRel, evalOp, evalBin]; rw [mul_one_clamp _ _ hb]; done)
+      | (simp only [RightIdOp.dagOp, RightIdOp.unit, polarityRel, evalOp]; exact shl_zero_bits _ _ hb)
+      | (simp only [RightIdOp.dagOp, RightIdOp.unit, polarityRel, evalOp]; exact lshr_zero_bits _ _ hb)
+  | idem iop a =>
+    simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+    cases h; unfold FactHolds; rename_i _ op x y ha hc; obtain ⟨rfl, rfl⟩ := hc
+    rw [evalDag_node ha]
     have hwx := wf x; revert hwx
-    cases evalDag env dag x with
-    | poison => simp [polarityRel, evalOp, evalShl]
-    | bits w' b' =>
-      intro hwx; obtain ⟨rfl, hb⟩ := hwx
-      simp only [polarityRel, evalOp]
-      exact shl_zero_bits _ _ hb
-  · -- lshr_zero
-    rename_i a1 xOpt x z ha hz
-    rw [evalDag_node ha, evalDag_const hz]
-    have hwx := wf x; revert hwx
-    cases evalDag env dag x with
-    | poison => simp [polarityRel, evalOp, evalLshr]
-    | bits w' b' =>
-      intro hwx; obtain ⟨rfl, hb⟩ := hwx
-      simp only [polarityRel, evalOp]
-      exact lshr_zero_bits _ _ hb
-  · -- add_assoc_const
-    rename_i a1 b1 x7o x6 z2 ha x5o x4 z1 hs x3o c1 hk1 x2o c0 hk0 x1o x0 zb hb hcond
-    obtain ⟨rfl, hk⟩ := hcond
-    rw [evalDag_node hb, evalDag_node ha, evalDag_node hs, evalDag_const hk1, evalDag_const hk0,
+    cases iop <;> cases evalDag env dag x <;>
+      simp_all [IdemOp.dagOp, polarityRel, evalOp, evalBin, WordWf]
+  | erase eop p a b =>
+    cases eop with
+    | xorSelf =>
+      simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+      cases h; unfold FactHolds; rename_i _ x y ha hc; obtain ⟨rfl, hb, hp⟩ := hc
+      rw [evalDag_node ha, evalDag_const hb]
+      rcases hp with rfl | hp
+      · cases evalDag env dag x <;> simp [polarityRel, wordRefines, evalOp, evalBin, clampWidth]
+      · obtain ⟨bx, hx, -⟩ := nb hp
+        cases p <;> simp [hx, polarityRel, wordRefines, evalOp, evalBin, clampWidth]
+    | subSelf =>
+      simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+      cases h; unfold FactHolds; rename_i _ x y ha hc; obtain ⟨rfl, hz, hp⟩ := hc
+      rw [evalDag_node ha, evalDag_const hz]
+      rcases hp with rfl | hp
+      · cases evalDag env dag x <;> simp [polarityRel, wordRefines, evalOp, evalBin, clampWidth]
+      · obtain ⟨bx, hx, -⟩ := nb hp
+        cases p <;> rw [hx] <;> simp [polarityRel, wordRefines, evalOp, evalBin, clampWidth]
+    | xorCancel =>
+      simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+      cases h; unfold FactHolds; rename_i _ s y ha _ x y' hs hc; obtain ⟨rfl, hp⟩ := hc
+      rw [evalDag_node ha, evalDag_node hs]
+      have hx := wf x; have hy := wf y'
+      have key : ∀ b c : BitVec 64, clampWidth dag.width b = b →
+          clampWidth dag.width (clampWidth dag.width (b ^^^ c) ^^^ c) = b := by
+        intro b c hb; rw [← hb]; simp only [clampWidth]
+        apply BitVec.eq_of_getLsbD_eq; intro i _
+        simp only [BitVec.getLsbD_and, BitVec.getLsbD_xor]
+        cases b.getLsbD i <;> cases c.getLsbD i <;> cases (maskWidth dag.width).getLsbD i <;> simp
+      revert hx hy
+      rcases hp with rfl | hp
+      · cases evalDag env dag x <;> cases evalDag env dag y' <;>
+          simp_all [polarityRel, wordRefines, evalOp, evalBin, WordWf]
+      · obtain ⟨by_, hby, -⟩ := nb hp; rw [hby]
+        cases evalDag env dag x <;> cases p <;>
+          simp_all [polarityRel, wordRefines, evalOp, evalBin, WordWf]
+    | bandZeroLhs =>
+      simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+      cases h; unfold FactHolds; rename_i _ x1 y1 ha hc
+      rw [evalDag_node ha, evalDag_const hc.2.1, evalDag_const hc.2.2.1]
+      have hnp := ctxHolds_sound hctx hc.2.2.2
+      simp only [CtxFact.Holds] at hnp
+      cases hyv : evalDag env dag y1 with
+      | poison => exact absurd hyv hnp
+      | bits w' b' => simp [polarityRel, evalOp, evalBin, clampWidth]
+  | assocConst aop a b =>
+    simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+    cases h; unfold FactHolds
+    rename_i _ op1 s c2 ha _ op2 x c1 hs _ v1 hc1 _ v2 hc2 _ op3 x' k hb hc
+    obtain ⟨rfl, rfl, rfl, rfl, hk⟩ := hc
+    rw [evalDag_node hb, evalDag_node ha, evalDag_node hs, evalDag_const hc1, evalDag_const hc2,
       evalDag_const hk]
-    have hwx := wf x0; revert hwx
-    cases evalDag env dag x0 with
-    | poison => simp [polarityRel, evalOp, evalBin]
+    have hnv : ∀ i, aop.dagOp ≠ .var i := by intro i; cases aop <;> simp [AssocConstOp.dagOp]
+    have hwx := wf x'; revert hwx
+    cases evalDag env dag x' with
+    | poison =>
+      intro _; cases aop <;> simp [AssocConstOp.dagOp, polarityRel, evalOp, evalBin]
     | bits w' b' =>
-      simp only [polarityRel, evalOp, evalBin]
-      intro hwx
-      have hb' : clampWidth dag.width b' = b' := hwx.2
-      exact congrArg (VeIRWord.bits dag.width) (add_assoc_clamp dag.width _ _ _ hb')
-  · -- band_zero_lhs
-    rename_i a1 b1 xo x1 y1 ha hcond
-    rw [evalDag_node ha, evalDag_const hcond.1, evalDag_const hcond.2.1]
-    have hnp := ctxHolds_sound hctx hcond.2.2
-    simp only [CtxFact.Holds] at hnp
-    cases hyv : evalDag env dag y1 with
-    | poison => exact absurd hyv hnp
-    | bits w' b' =>
-      simp only [polarityRel, evalOp, evalBin]
-      simp [clampWidth]
+      rintro ⟨rfl, hb'⟩
+      simp only [polarityRel]
+      rw [evalOp_indep_env (env2 := fun _ => .poison) hnv,
+        evalOp_indep_env (env1 := env) (env2 := fun _ => .poison) hnv (.bits dag.width b'),
+        evalOp_indep_env (env1 := env) (env2 := fun _ => .poison) hnv (.bits dag.width b')]
+      exact assocConst_clamp dag.width aop b' v1 v2 hb'
+  | guarded gop a b =>
+    cases gop with
+    | freezeNonPoison =>
+      simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+      cases h; unfold FactHolds; rename_i _ x _ ha hx; obtain ⟨bx, ex, -⟩ := nb hx
+      rw [evalDag_node ha, ex]; rfl
+    | shlMaskedNonPoison =>
+      simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+      cases h; unfold FactHolds; rename_i _ s _ ha _ x m hs _ y k hm _ c hk hc
+      obtain ⟨hult, hx, hy⟩ := hc; obtain ⟨⟨bx, ex, -⟩, ⟨by_, ey, -⟩⟩ := And.intro (nb hx) (nb hy)
+      rw [evalDag_node ha, evalDag_node hs, evalDag_node hm, evalDag_const hk, ex, ey]
+      simp only [BitVec.ult, clampWidth, BitVec.toNat_and] at hult
+      have hlt : by_.toNat &&& (c.toNat &&& (maskWidth dag.width).toNat) &&&
+          (maskWidth dag.width).toNat &&& (maskWidth dag.width).toNat <
+          (widthBound64 dag.width).toNat := Nat.lt_of_le_of_lt (Nat.le_trans
+        Nat.and_le_left (Nat.le_trans Nat.and_le_left Nat.and_le_right)) (of_decide_eq_true hult)
+      simp [polarityRel, evalOp, evalBin, evalShl, evalFreeze, BitVec.ult, clampWidth,
+        BitVec.toNat_and, hlt]
+    | freezeShift =>
+      simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+      cases h; unfold FactHolds; rename_i _ s _ ha _ op x y hs hc
+      obtain ⟨hop, hx, hy, hsl⟩ := hc
+      obtain ⟨yb, ey, hyb, hlt⟩ := shift_bits hctx hy hsl
+      have hpx := ctxHolds_sound hctx hx; simp only [CtxFact.Holds] at hpx
+      rw [evalDag_node ha, evalDag_node hs, ey]
+      have hult : (clampWidth dag.width yb).ult (widthBound64 dag.width) = true := by
+        rw [hyb]; exact decide_eq_true hlt
+      revert hpx; cases evalDag env dag x with
+      | poison => simp
+      | bits _ xb =>
+        intro _; rcases hop with rfl | rfl <;>
+          simp [polarityRel, evalOp, evalShl, evalLshr, evalFreeze, hult]
+    | shiftMaskElim =>
+      simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+      cases h; unfold FactHolds; rename_i _ op x m ha _ op' x' y' hb _ y k hm _ c hk hc
+      obtain ⟨hop, hop', hx', hy', hcw, hs⟩ := hc
+      rw [evalDag_node ha, evalDag_node hb, evalDag_node hm, evalDag_const hk]
+      simp only [hop', hx', hy']
+      have hl := ctxHolds_sound hctx hs; simp only [CtxFact.Holds] at hl
+      have hwy := wf y; revert hl hwy
+      cases evalDag env dag y with
+      | poison => intro _ _; rcases hop with rfl | rfl <;>
+          cases evalDag env dag x <;> simp [polarityRel, evalOp, evalBin, evalShl, evalLshr]
+      | bits w yb =>
+        rintro hl ⟨rfl, hyb⟩
+        obtain ⟨j, hj⟩ := widthBound64_pow dag.width
+        have hand : yb &&& clampWidth dag.width c = yb :=
+          and_lowmask_eq (hj ▸ hl _ _ rfl) (hj ▸ hcw)
+        simp only [polarityRel, evalOp, evalBin, hand, hyb]
+    | bandLowmask j =>
+      simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
+      cases h; unfold FactHolds; rename_i _ y k ha _ c hk _ hc
+      obtain ⟨hcw, hs⟩ := hc
+      rw [evalDag_node ha, evalDag_const hk]
+      have hl := ctxHolds_sound hctx hs; simp only [CtxFact.Holds] at hl
+      have hwy := wf y; revert hl hwy
+      cases evalDag env dag y with
+      | poison => intro _ _; simp [polarityRel, evalOp, evalBin]
+      | bits w yb =>
+        rintro hl ⟨rfl, hyb⟩
+        simp only [polarityRel, evalOp, evalBin, and_lowmask_eq (hl _ _ rfl) hcw, hyb]
+  | mba mop a b =>
+    cases mop with
+    | orAddAnd =>
+      simp only [checkDagStep] at h
+      rcases ha : nodeAt dag a with _ | ⟨opA, l, r⟩ <;> simp only [ha] at h; · cases h
+      cases opA <;> try (simp at h; done)
+      rcases hl : nodeAt dag l with _ | ⟨opL, x1, y1⟩ <;> simp only [hl] at h; · cases h
+      cases opL <;> try (simp at h; done)
+      rcases hr : nodeAt dag r with _ | ⟨opR, x2, y2⟩ <;> simp only [hr] at h; · cases h
+      cases opR <;> try (simp at h; done)
+      rcases hb : nodeAt dag b with _ | ⟨opB, x3, y3⟩ <;> simp only [hb] at h; · cases h
+      cases opB <;> try (simp at h; done)
+      dsimp only [bind, Option.bind] at h
+      split at h <;> try (cases h; done)
+      rename_i hc; cases h; unfold FactHolds
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := hc
+      rw [evalDag_node ha, evalDag_node hl, evalDag_node hr, evalDag_node hb]
+      cases evalDag env dag x3 <;> cases evalDag env dag y3 <;>
+        simp [polarityRel, evalOp, evalBin]
+      rw [clampWidth_add_congr, ModularDivMbaRules.mba_or_add_and]
+    | xorAddShlAnd =>
+      simp only [checkDagStep] at h
+      rcases ha : nodeAt dag a with _ | ⟨opA, l, r⟩ <;> simp only [ha] at h; · cases h
+      cases opA <;> try (simp at h; done)
+      rcases hl : nodeAt dag l with _ | ⟨opL, x1, y1⟩ <;> simp only [hl] at h; · cases h
+      cases opL <;> try (simp at h; done)
+      rcases hr : nodeAt dag r with _ | ⟨opR, bandN, amt⟩ <;> simp only [hr] at h; · cases h
+      cases opR <;> try (simp at h; done)
+      rcases hband : nodeAt dag bandN with _ | ⟨opN, x2, y2⟩ <;> simp only [hband] at h; · cases h
+      cases opN <;> try (simp at h; done)
+      rcases hb : nodeAt dag b with _ | ⟨opB, x3, y3⟩ <;> simp only [hb] at h; · cases h
+      cases opB <;> try (simp at h; done)
+      dsimp only [bind, Option.bind] at h
+      split at h <;> try (cases h; done)
+      rename_i hc; cases h; unfold FactHolds
+      obtain ⟨hw1, rfl, rfl, rfl, rfl, hamt⟩ := hc
+      rw [evalDag_node ha, evalDag_node hl, evalDag_node hr, evalDag_node hband, evalDag_node hb,
+        isConstOneShiftAmt_sound hamt]
+      have hcl1 : clampWidth dag.width 1#64 = 1#64 := by cases dag.width <;> decide
+      have hult1 : (1#64 : BitVec 64).ult (widthBound64 dag.width) = true := by
+        cases hdw : dag.width <;> first | exact absurd hdw hw1 | decide
+      cases evalDag env dag x3 <;> cases evalDag env dag y3 <;>
+        simp only [polarityRel, evalOp, evalBin, evalShl]
+      simp only [hcl1, hult1, ↓reduceIte, VeIRWord.bits.injEq, true_and]
+      rw [clampWidth_shl_one_congr, clampWidth_add_congr]
+      have hshl1 : ∀ u : BitVec 64, u <<< 1#64 = u <<< 1 := fun u => by
+        rw [BitVec.shiftLeft_eq']; rfl
+      rw [hshl1, ModularDivMbaRules.mba_xor_add_shl_and]
+    | disjointAddOr =>
+      simp only [checkDagStep] at h
+      rcases ha : nodeAt dag a with _ | ⟨opA, x, y⟩ <;> simp only [ha] at h; · cases h
+      cases opA <;> try (simp at h; done)
+      rcases hb : nodeAt dag b with _ | ⟨opB, x', y'⟩ <;> simp only [hb] at h; · cases h
+      cases opB <;> try (simp at h; done)
+      dsimp only [bind, Option.bind] at h
+      split at h <;> try (cases h; done)
+      rename_i hc; cases h; unfold FactHolds
+      obtain ⟨rfl, rfl, hdisj⟩ := hc
+      rw [evalDag_node ha, evalDag_node hb]
+      cases hex : evalDag env dag x' <;> cases hey : evalDag env dag y' <;>
+        simp [polarityRel, evalOp, evalBin]
+      rw [ModularDivMbaRules.mba_disjoint_add_eq_or (dagTnum_mem x' hex) (dagTnum_mem y' hey) hdisj]
+    | disjointOrXor =>
+      simp only [checkDagStep] at h
+      rcases ha : nodeAt dag a with _ | ⟨opA, x, y⟩ <;> simp only [ha] at h; · cases h
+      cases opA <;> try (simp at h; done)
+      rcases hb : nodeAt dag b with _ | ⟨opB, x', y'⟩ <;> simp only [hb] at h; · cases h
+      cases opB <;> try (simp at h; done)
+      dsimp only [bind, Option.bind] at h
+      split at h <;> try (cases h; done)
+      rename_i hc; cases h; unfold FactHolds
+      obtain ⟨rfl, rfl, hdisj⟩ := hc
+      rw [evalDag_node ha, evalDag_node hb]
+      cases hex : evalDag env dag x' <;> cases hey : evalDag env dag y' <;>
+        simp [polarityRel, evalOp, evalBin]
+      rw [ModularDivMbaRules.mba_disjoint_or_eq_xor (dagTnum_mem x' hex) (dagTnum_mem y' hey) hdisj]
 
 theorem runTrace_sound {ctx : List CtxFact} (hctx : ∀ c ∈ ctx, c.Holds env dag) :
     ∀ (steps : List DagStep) (facts out : Array Fact), (∀ g ∈ facts, FactHolds env dag g) →

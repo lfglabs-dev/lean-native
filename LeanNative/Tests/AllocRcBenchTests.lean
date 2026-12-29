@@ -404,18 +404,19 @@ def checkSites (mods : LNIR0.Module × LNIR0.Module) : IO Unit := do
     let observed ← declCounts mods decl
     unless withinBudget observed.2 budget do
       fail s!"optimized {decl} exceeds its budget: {repr observed.2}"
-  -- The boxed entry points decrement an argument and box a result: the pipeline must turn that
-  -- allocation into a reuse or remove it, except for `Pair`. The workload calls the unboxed
-  -- versions, so these sites are static only.
-  for kind in ["Flag", "Cell"] do
+  -- Boxed `UInt64` entry points decrement an 8-byte boxed argument (`minBytes = 8`) and box an
+  -- 8-byte `UInt64` result: the pipeline must turn that allocation into a `.reuse`.
+  for fn in ["l_elemAt___boxed", "l_mixN___boxed", "l_nodeStep___boxed"] do
+    let observed ← declCounts mods fn
+    unless observed.1.alloc == 1 && observed.1.dec ≥ 1 && observed.2.alloc == 0 && observed.2.reuse == 1 do
+      fail s!"{fn} kept its 8-byte boxed allocation: {repr observed}"
+  -- `Flag` (12 scalar bytes), `Cell` (16 scalar bytes), and `Pair` (2 object fields) cells never
+  -- fit into an 8-byte boxed word (`lean_object_byte_size != target_cap`): emitting `.reuse` here
+  -- would fail its runtime size/arity test on every run, so `CellHint` drops the cell and allocates.
+  for kind in ["Flag", "Cell", "Pair"] do
     let observed ← declCounts mods s!"l_sum{kind}___boxed"
-    unless observed.1.alloc > 0 && observed.1.dec > 0 && observed.2.alloc < observed.1.alloc do
-      fail s!"l_sum{kind}___boxed kept its allocation: {repr observed}"
-  -- A `Pair` cell has two object fields, so a boxed word never fits into it. A `.reuse` here would
-  -- fail its test on every run.
-  let pair ← declCounts mods "l_sumPair___boxed"
-  unless pair.1.alloc == 1 && pair.2.alloc == 1 && pair.2.reuse == 0 && pair.2.dec == 1 do
-    fail s!"l_sumPair___boxed does not drop the pair and allocate: {repr pair}"
+    unless observed.1.alloc == 1 && observed.2.alloc == 1 && observed.2.reuse == 0 && observed.2.dec == 1 do
+      fail s!"l_sum{kind}___boxed does not drop the oversized cell and allocate: {repr observed}"
 
   -- Boxing mutants: same printed line, another ingested digest, budgets exceeded.
   let src ← IO.FS.readFile workload

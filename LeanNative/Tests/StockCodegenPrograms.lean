@@ -120,9 +120,10 @@ def path (h : Harness) (name : String) : String := (h.dir / name).toString
 
 def fail (h : Harness) (message : String) : IO Unit := h.failed.modify (message :: ·)
 
+/-- Each build has a `TMPDIR` of its own: the compiler names its folder there after the clock, which two builds at once could share. -/
 def build (h : Harness) (input : List String) (out : String) (dataflow := true) : IO IO.Process.Output :=
-  IO.Process.output {
-    cmd := h.lean, env := h.env
+  IO.FS.withTempDir fun tmp => IO.Process.output {
+    cmd := h.lean, env := h.env.push ("TMPDIR", some tmp.toString)
     args := (["--run", h.path "Cli.lean", "build-exe"] ++ input ++
       ["--backend=hybrid"] ++ (if dataflow then ["--enable-dataflow"] else []) ++ ["-o", h.path out]).toArray }
 
@@ -145,6 +146,21 @@ def compile (h : Harness) (mod : String) (src : String) : IO Unit := do
   unless r.exitCode == 0 do throw <| IO.userError s!"{mod}: {r.stdout}{r.stderr}"
 
 end Harness
+
+/-- Runs `f` for each of `xs`, two at a time, and waits for all. An error of one does not stop the others; the first is thrown at the
+end. Each `f` needs file names of its own. Not more than two: the build of a `while` loop in a program that imports `Lean` takes
+4 GB. So the modules that use this for such programs import each other and never run at the same time. -/
+def forEach {α : Type} (xs : List α) (f : α → IO Unit) : IO Unit := do
+  let rest ← IO.mkRef xs
+  let errors ← IO.mkRef ([] : List IO.Error)
+  let work : IO Unit := do
+    for _ in xs do
+      let some x ← rest.modifyGet (fun l => (l.head?, l.tail)) | return
+      try f x
+      catch e => errors.modify (e :: ·)
+  let tasks ← (List.range 2).mapM fun _ => IO.asTask work .dedicated
+  for t in tasks do IO.ofExcept (← IO.wait t)
+  if let some e := (← errors.get).getLast? then throw e
 
 /-- Runs `exercise` in a fresh directory and reports every failure it recorded. -/
 def withHarness (exercise : Harness → IO Unit) : IO Unit := do

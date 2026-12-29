@@ -65,9 +65,11 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
     obtain ⟨ws, hm', hvs⟩ := mapM_rel hE hobjs hm
     obtain ⟨ρ', w, hO', ha', hext, hv, H'⟩ := heapReuse_rel H hsv hvs ha
     obtain ⟨hvn, hHn⟩ := heapReuse_norm hNh (mapM_norm hNe hm') ha'
-    obtain ⟨a, rfl, hcell, hwf⟩ := heapReuse_cell ha
+    have hliveR : ∀ b, h.isLive b = true → b < h.nextAddr := fun b hl => by
+      obtain ⟨c, hc⟩ := H.liveR b hl; exact (H.bound b c hc).1
+    obtain ⟨a, hlt, rfl, hcell, hwf⟩ := heapReuse_cell hliveR ha
     have hF' := ufacts_bindTuple (dst := dst) (tag := tag) (objs := objs) (scs := scalars)
-      (ufacts_clear (ufacts_erase slot hF (fun _ _ => rfl)) h') a
+      (ufacts_clear (ufacts_erase slot hF (fun _ _ => rfl)) h') a hlt
       (fun a o h => ⟨o, h, rfl, rfl, rfl⟩) (older_refl h') hm hs hcell rfl rfl rfl hwf
     refine .reuse hsl' hm' (scalars_rel hE hscs hs) ha' (OmniEval.mono (ih _ ρ' _ _ jpsO hO'
       ⟨H', envRel_bind dst hv (envRel_mono hext (fun _ hm => hm) hE), ?_, hF', ujpsRel_mono hext hJ,
@@ -183,7 +185,7 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
       have := hU x hx; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2,
       hF, ⟨?_, ujpsRel_filter id hJ⟩, hNe, hNh, ⟨⟨hNe, hNj⟩, jpsNorm_filter _ hNj⟩⟩)
     simp only [UJPRel]
-    refine ⟨trivial, trivial, hJ, D, _, hE, fun x hx hn => ?_, rfl, rfl, rfl, fun f hf => ?_⟩
+    refine ⟨trivial, trivial, hJ, D, _, hE, fun x hx hn => ?_, rfl, rfl, rfl, rfl, fun f hf => ?_⟩
     · have := hU x hx
       have hn' : params.any (·.id == x) = false := by
         simpa [List.contains_map] using hn
@@ -202,11 +204,11 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
     obtain ⟨⟨i', ps', capO, cjO, bO⟩, hf', hrel⟩ := ujpsRel_find id hJ hf
     have hrel0 := hrel
     simp only [UJPRel] at hrel
-    obtain ⟨rfl, rfl, hJc, Dc, uB, hEc, hUc, rfl, hlt, hht, hbf⟩ := hrel
+    obtain ⟨rfl, rfl, hJc, Dc, uB, hEc, hUc, rfl, hlt, hht, hwt, hbf⟩ := hrel
     obtain ⟨envO', hb', hE'⟩ := bindParamList_rel hvs hEc hb
     have hen := jpsNorm_find hNj hf'
     simp only [JPEntryNorm] at hen
-    refine .jmp hm' hf' hb' (ih uB ρ _ envO' _ hO ⟨H, hE', fun x hx => ?_, ⟨fun f hf => ?_, ?_, ?_⟩,
+    refine .jmp hm' hf' hb' (ih uB ρ _ envO' _ hO ⟨H, hE', fun x hx => ?_, ⟨fun f hf => ?_, ?_, ?_, ?_⟩,
       ⟨hrel0, ujpsRel_filter id hJc⟩, bindParamList_norm (mapM_norm hNe hm') hen.1 hb', hNh,
       ⟨⟨hen.1, hen.2⟩, jpsNorm_filter _ hen.2⟩⟩)
     · obtain ⟨h1, h2⟩ := List.mem_filter.mp hx
@@ -215,6 +217,7 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
       exact boxFact_congr hbx (bindParamList_lookup_notin hb h1) (bindParamList_lookup_notin hb h2)
     · intro f hf; rw [hlt] at hf; simp at hf
     · intro f hf; rw [hht] at hf; simp at hf
+    · intro f hf; rw [hwt] at hf; simp at hf
   | @guardTrue env jps h cond fast refFallback Q hg _ ih =>
     rintro u ρ D envO jpsO hO ⟨H, hE, hU, hF, hJ, hNe, hNh, hNj⟩
     simp only [unboxCode] at hU ⊢

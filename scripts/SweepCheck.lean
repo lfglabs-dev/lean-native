@@ -70,10 +70,89 @@ def axiomsOf (env : Environment) (names : List Name) : Array Name := Id.run do
     else axioms := axioms.push name
   return axioms
 
-/-- `certHelperLemmas` of `LeanNative/Driver/Optimize.lean`. -/
+/-- `WordCertLemmas.certInlineSimpRules` emitted as `private theorem cert_*` in Stage-1/Stage-2 certificates. -/
 def helpers : List String :=
-  ["add_lit_assoc", "sub_lit", "and_lit_assoc", "and_ones", "ones_and", "or_ones", "ones_or", "xor_left_comm",
-    "xor_cancel_left", "shiftLeft_lit", "ushiftRight_lit", "umod_pow2"].map ("lnir_" ++ ·)
+  ["cert_u64_toBitVec_cond", "cert_u64_beq_toBitVec", "cert_u64_bne_toBitVec",
+   "cert_and_ones", "cert_ones_and", "cert_or_ones", "cert_ones_or",
+   "cert_umod_pow2",
+   "cert_mba_or_and", "cert_mba_and_or", "cert_mba_xor_shl",
+   "cert_mba_or_and_comm", "cert_mba_and_or_comm",
+   "cert_mba_xor_two_mul", "cert_mba_xor_two_mul_comm",
+   "cert_mba_xor_shl1", "cert_mba_xor_shl1_comm",
+   "cert_mba_shl1_xor", "cert_mba_shl1_xor_comm",
+   "cert_disjoint_mask_add_eq_or", "cert_disjoint_mask_or_eq_xor",
+   "cert_disjoint_mask_lit_add_eq_or", "cert_disjoint_lit_mask_add_eq_or",
+   "cert_disjoint_mask_lit_or_eq_xor", "cert_disjoint_lit_mask_or_eq_xor",
+   "cert_urem_odd_eq_zero", "cert_zero_eq_urem_odd",
+   "cert_urem_odd_ne_zero", "cert_zero_ne_urem_odd",
+   "cert_and_const_ushiftRight", "cert_const_and_ushiftRight",
+   "cert_or_const_ushiftRight", "cert_const_or_ushiftRight",
+   "cert_xor_const_ushiftRight", "cert_const_xor_ushiftRight",
+   "cert_and_const_shiftLeft", "cert_const_and_shiftLeft",
+   "cert_or_const_shiftLeft", "cert_const_or_shiftLeft",
+   "cert_xor_const_shiftLeft", "cert_const_xor_shiftLeft",
+   "cert_shiftLeft_shiftLeft", "cert_ushiftRight_ushiftRight",
+   "cert_shiftLeft_lit", "cert_ushiftRight_lit",
+   "cert_and_left_comm", "cert_or_left_comm",
+   "cert_and_cancel_left", "cert_or_cancel_left",
+   "cert_and_consts_left", "cert_or_consts_left",
+   "cert_and_consts_split", "cert_or_consts_split",
+   "cert_and_or_distrib_right", "cert_mask_and_or_distrib",
+   "cert_and_xor_distrib_right", "cert_mask_and_xor_distrib",
+   "cert_or_and_absorb_self", "cert_or_and_absorb_self_comm",
+   "cert_and_or_absorb_self", "cert_and_or_absorb_self_comm",
+   "cert_or_mask_and_subsumed", "cert_or_and_mask_subsumed",
+   "cert_and_mask_or_subsumed", "cert_mask_and_or_subsumed",
+   "cert_or_mask_and_subsumed_left", "cert_or_and_mask_subsumed_left",
+   "cert_or_mask_and_subsumed_right", "cert_or_and_mask_subsumed_right",
+   "cert_not_or", "cert_not_and",
+   "cert_and_not_self", "cert_not_and_self",
+   "cert_and_not_self_left", "cert_not_and_self_left",
+   "cert_or_not_self", "cert_not_or_self",
+   "cert_or_not_self_left", "cert_not_or_self_left",
+   "cert_mask_and_mul_pow2_zero", "cert_mask_and_mul_pow2_zero_comm",
+   "cert_mask_and_mul_pow2_zero_left", "cert_mask_and_mul_pow2_zero_comm_left",
+   "cert_mask_and_mul_pow2_zero_right", "cert_mask_and_mul_pow2_zero_comm_right",
+   "cert_mask_and_mul_pow2_cover", "cert_mask_and_mul_pow2_cover_comm",
+   "cert_mask_or_mul_pow2_subsumed", "cert_mask_or_mul_pow2_subsumed_comm",
+   "cert_mul_pow2_and_mask_cover", "cert_mul_pow2_comm_and_mask_cover",
+   "cert_mask_and_udiv_pow2_cover", "cert_mask_or_udiv_pow2_subsumed",
+   "cert_mask_and_udiv_pow2_zero", "cert_mask_and_udiv_pow2_zero_left",
+   "cert_mask_and_udiv_pow2_zero_right",
+   "cert_and_mask_udiv_zero", "cert_mask_and_udiv_zero",
+   "cert_mul_consts_left", "cert_mul_consts_right",
+   "cert_mul_consts_split", "cert_mul_consts_split_right",
+   "cert_udiv_udiv_zero",
+   "cert_mul_pow2_and_udiv_zero", "cert_mul_pow2_comm_and_udiv_zero",
+   "cert_udiv_and_mul_pow2_zero", "cert_udiv_and_mul_pow2_comm_zero",
+   "cert_cond_self", "cert_cond_one_zero_bne",
+   "cert_or_pos_bne_zero", "cert_or_pos_bne_zero_comm", "cert_or_pos_bne_zero_mid",
+   "cert_ofNat_bne_zero", "cert_ofNat_beq_zero",
+   "cert_xor_left_comm", "cert_xor_cancel_left",
+   "cert_and_or_distrib_all_left", "cert_and_or_distrib_all_right",
+   "cert_and_or_absorb_right", "cert_and_comm_or_absorb_right",
+   "cert_or_and_absorb_mid1", "cert_or_and_absorb_mid2",
+   "cert_or_and_absorb_mid3", "cert_or_and_absorb_mid4",
+   "cert_or_and_absorb_mid5", "cert_or_and_absorb_mid6",
+   "cert_and_not_self_right", "cert_not_and_self_right",
+   "cert_or_not_self_right", "cert_not_or_self_right",
+   "cert_udiv_pow2_and_distrib", "cert_udiv_pow2_or_distrib",
+   "cert_mul_pow2_and_distrib_left", "cert_mul_pow2_and_distrib_right",
+   "cert_mul_pow2_or_distrib_left", "cert_mul_pow2_or_distrib_right",
+   "cert_not_udiv_pow2", "cert_not_mul_pow2_left", "cert_not_mul_pow2_right",
+   "cert_udiv_udiv_combine",
+   "cert_mul_udiv_pow2_le", "cert_mul_udiv_pow2_le_comm",
+   "cert_mul_udiv_pow2_gt", "cert_mul_udiv_pow2_gt_comm",
+   "cert_udiv_mul_pow2_le", "cert_udiv_mul_pow2_le_comm",
+   "cert_udiv_mul_pow2_gt", "cert_udiv_mul_pow2_gt_comm",
+   "cert_udiv_pow2_and_mask_cover", "cert_udiv_pow2_or_mask_subsumed",
+   "cert_mask_or_udiv_pow2_subsumed_left", "cert_mask_or_udiv_pow2_subsumed_right",
+   "cert_udiv_pow2_and_mask_zero",
+   "cert_mul_pow2_or_mask_subsumed", "cert_mul_pow2_comm_or_mask_subsumed",
+   "cert_mask_or_mul_pow2_subsumed_left", "cert_mask_or_mul_pow2_subsumed_comm_left",
+   "cert_mask_or_mul_pow2_subsumed_right", "cert_mask_or_mul_pow2_subsumed_comm_right",
+   "cert_mul_pow2_and_mask_zero", "cert_mul_pow2_comm_and_mask_zero",
+   "cert_or_bne_zero", "cert_or_beq_zero", "cert_ushiftRight_ge64"]
 
 /-- `∀ v₀ … : word, ref v₀ … = opt v₀ …` with exactly `n` variables; for `n = 0` this is `ref = opt`. -/
 def states (ref opt : Name) (word : Expr) (n : Nat) (type : Expr) : Bool :=
@@ -113,11 +192,16 @@ def certs (stage : Stage) (module ns : Name) (cones : List (String × Nat)) : IO
     unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do bad s!"something rests on {ax}"
   let functions := cones.flatMap fun (cone, _) => [s!"{cone}{mid}ref", s!"{cone}{mid}opt"]
   for c in constants do
-    -- Lean adds `f.eq_1` for a function `f` that a proof unfolds.
+    -- Lean adds `f.eq_1` for a function `f` that a proof unfolds, and `h._proof_*` for tactic subproofs of private `h ∈ helpers`.
+    let isHelperSubproof : Name → Bool
+      | .str p s => (s.startsWith "_proof_" || s.startsWith "_simp_") &&
+          (helpers.map ns.str).contains p && isPrivateName c.name
+      | _ => false
     let known := if c matches .thmInfo _ then
         (helpers ++ cones.map (·.1 ++ suffix)).map ns.str ++ functions.map (ns.str · |>.str "eq_1")
       else functions.map ns.str
-    unless known.contains (user c) do bad s!"{user c} is not expected"
+    unless known.contains (user c) || (c matches .thmInfo _ && isHelperSubproof (user c)) do
+      bad s!"{user c} is not expected"
     if (helpers.map ns.str).contains (user c) && !isPrivateName c.name then bad s!"{user c} is not private"
   for (cone, n) in cones do
     let named (s : String) : IO ConstantInfo :=
