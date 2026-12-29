@@ -779,7 +779,7 @@ theorem sipRoundV1Boxed_omni_distinct
       sipRoundV1BoxedDecl.body
       (fun v h => v = .ptr 2 ∧
         h = { cells := [(2, boxedU64Cell (sipRoundV1Spec v0 v1).toBitVec)], nextAddr := 3 } ∧
-        denote h v = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])) := by
+        denote h v = some (.node 0 [] (layoutScalars [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]))) := by
   refine ⟨twoBoxedWordAdmission "l_sipRoundV1___boxed" v0.toBitVec v1.toBitVec, ?_⟩
   exact boxedTwoI64Body_omni_distinct v0.toBitVec v1.toBitVec (sipRoundV1Spec v0 v1).toBitVec
     (d := sipRoundV1Decl) rfl (Or.inl rfl)

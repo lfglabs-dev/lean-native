@@ -67,7 +67,7 @@ import LeanNative.Proofs.Ingest.IngestUnfoldHeapP
 import LeanNative.Proofs.Ingest.IngestUnfoldCexConf
 import LeanNative.Proofs.Ingest.IngestUnfoldInputs
 import LeanNative.Proofs.Ingest.IngestUnfoldCexShim
-import LeanNative.Proofs.Ingest.IngestUnfoldCexScalar
+import LeanNative.Proofs.Ingest.IngestScalarWitness
 import LeanNative.Proofs.Ingest.IngestUnfoldCexWorld
 import LeanNative.Proofs.Ingest.IngestSoundness
 import LeanNative.Proofs.Ingest.IngestSimCallLocalSim

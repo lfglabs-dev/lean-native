@@ -81,7 +81,7 @@ private theorem lock_sipRoundV1Boxed_pipeline_bytemem_correct :
               bindArgs { mem := mem, globals := globals } fnBoxed.params [p0, p1] = some σ ∧
               (∀ j, execBlockBy (RC oracle ll k) fnBoxed (j + 1) σ entry =
                 .returned (some lv) mem') ∧
-              denote h' v' = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]) ∧
+              denote h' v' = some (.node 0 [] (layoutScalars [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])) ∧
               VRel φ' .obj v' lv ∧
               HeapMemS φ' h' mem' :=
   @LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct
@@ -106,7 +106,7 @@ private theorem lock_boxed_bytemem_l3 :
               bindArgs { mem := mem, globals := globals } fnBoxed.params [p0, p1] = some σ ∧
               (∀ j, execBlockBy (RC oracle llEmit k) fnBoxed (j + 1) σ entry =
                 .returned (some lv) mem') ∧
-              denote h' v' = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]) ∧
+              denote h' v' = some (.node 0 [] (layoutScalars [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])) ∧
               VRel φ' .obj v' lv ∧
               HeapMemS φ' h' mem' :=
   @LeanNative.Proofs.Continuity.sipRoundV1Boxed_emitted_llvm_bytemem_correct

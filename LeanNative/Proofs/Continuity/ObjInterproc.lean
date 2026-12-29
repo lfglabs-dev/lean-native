@@ -1528,7 +1528,7 @@ theorem sipRoundV1Boxed_emitted_llvm_bytemem_correct :
               bindArgs { mem := mem, globals := globals } fnBoxed.params [p0, p1] = some σ ∧
               (∀ j, execBlockBy (RC oracle llEmit k) fnBoxed (j + 1) σ entry =
                 .returned (some lv) mem') ∧
-              denote h' v' = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]) ∧
+              denote h' v' = some (.node 0 [] (layoutScalars [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])) ∧
               VRel φ' .obj v' lv ∧
               HeapMemS φ' h' mem' := by
   obtain ⟨hA, hSc, hwf, hwfAnn, hwfSc, hlf, -, -, -, -, -, -, -, -, -, -, hAm0, hsigEq⟩ := sip_cert
@@ -1559,7 +1559,7 @@ theorem sipRoundV1Boxed_emitted_llvm_bytemem_correct :
   have hb' : bindParamList sipRoundV1BoxedDecl.params [.ptr 0, .ptr 1] [] = some twoBoxedDistinctEnv := rfl
   have hO : OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf (fun _ _ _ _ => False) m0')
       twoBoxedDistinctEnv [] (twoBoxedHeap v0.toBitVec v1.toBitVec) sipRoundV1BoxedDecl.body
-      (fun v h => denote h v = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])) := by
+      (fun v h => denote h v = some (.node 0 [] (layoutScalars [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]))) := by
     have h := (sipRoundV1Boxed_omni_distinct (fun _ _ _ _ => False) v0 v1).2
     exact OmniEval.mono h (fun v h' hh => hh.2.2)
   obtain ⟨entry, σ, lv, mem', v', ty, h', φ', hblocks, hbind, hexec, hQ, hVRel, hHM', hTy⟩ :=
@@ -1767,7 +1767,7 @@ private theorem obsClosed_denote_node (t : Nat) (scs : List (ScalarTy × BitVec 
 private theorem m0Pipe_boxed_omni (v0 v1 : UInt64) :
     OmniEval (progOf (fun _ _ _ _ => False) m0Pipe') twoBoxedDistinctEnv []
       (twoBoxedHeap v0.toBitVec v1.toBitVec) sipRoundV1BoxedDecl.body
-      (fun v h => denote h v = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])) := by
+      (fun v h => denote h v = some (.node 0 [] (layoutScalars [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]))) := by
   have h1 : OmniEval (progOf (fun _ _ _ _ => False) m0Pipe')
       (twoWordEnv 0 1 v0.toBitVec v1.toBitVec) [] { cells := [], nextAddr := 2 }
       sipRoundV1Decl.body
@@ -1805,7 +1805,7 @@ theorem sipRoundV1Boxed_pipeline_bytemem_correct :
               bindArgs { mem := mem, globals := globals } fnBoxed.params [p0, p1] = some σ ∧
               (∀ j, execBlockBy (RC oracle ll k) fnBoxed (j + 1) σ entry =
                 .returned (some lv) mem') ∧
-              denote h' v' = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]) ∧
+              denote h' v' = some (.node 0 [] (layoutScalars [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])) ∧
               VRel φ' .obj v' lv ∧
               HeapMemS φ' h' mem' := by
   intro oracle R hS
@@ -1847,7 +1847,7 @@ theorem sipRoundV1Boxed_pipeline_bytemem_correct :
     rcases hc with rfl | rfl <;> decide
   obtain ⟨d', llfn', hd', -, hll', hRun⟩ :=
     hSim sipRoundV1BoxedDecl [] twoBoxedDistinctEnv (twoBoxedHeap v0.toBitVec v1.toBitVec)
-      (fun v h => denote h v = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]))
+      (fun v h => denote h v = some (.node 0 [] (layoutScalars [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])))
       [.ptr 0, .ptr 1] [p0, p1] φ
       hfind0 hAdm (obsClosed_denote_node 0 [(.i64, (sipRoundV1Spec v0 v1).toBitVec)])
       rfl hTys hVb (m0Pipe_boxed_omni v0 v1)

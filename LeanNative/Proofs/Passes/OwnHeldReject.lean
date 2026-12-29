@@ -109,7 +109,7 @@ theorem zero_ref : OmniEval (progOf isZeroExt zeroModule) [(0, .ptr 0)] [] zeroH
     rfl) ?_)
   refine .alloc rfl rfl rfl (.callExtern rfl rfl
     (Qmid := fun v h => v = .word .i64 0 ∧
-      h = { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 5)] })], nextAddr := 2 })
+      h = { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := layoutScalars [(.i64, 5)] })], nextAddr := 2 })
     ⟨rfl, 1, rfl, rfl, rfl⟩ ?_)
   rintro _ h ⟨rfl, rfl⟩
   exact .rcDec rfl (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell]; rfl) (.ret rfl rfl rfl)

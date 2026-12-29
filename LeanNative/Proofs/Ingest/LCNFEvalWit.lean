@@ -385,15 +385,15 @@ theorem declInFragment_noReuse {d : Decl .impure} (h : DeclInFragment d) :
   obtain ⟨c, hv, -, -, -, hn, -⟩ := DeclInFragment_iff.1 h
   exact ⟨c, hv, hn⟩
 
-/-! ## Packed multi-scalar constructor (`Pair32`): non-vacuous `LCNFEval` + `progSimFrag` rejection
+/-! ## Packed multi-scalar constructor (`Pair32`): non-vacuous `LCNFEval`, accepted by `progSimFrag`
 
 `Pair32` (`structure Pair32 where a b : UInt32`, `c.ssize = 8`, `c.size = 0`, `c.usize = 0`):
 - Under byte-granular `ctorScalarArea` + `writeLcnfScalar?` + `readLcnfScalar?`, `LCNFEval`
   allocates `Pair32` (8 `.i8` byte slots), writes `a = 0x11223344` at byte offset `0` and
   `b = 0x55667788` at byte offset `4`, projects both `UInt32` fields via `sproj`, and returns
   `a + b = 0x6688aacc` (non-vacuous!).
-- Because `LCNFIngest.ctorFields` still pads `c.ssize = 8` as a single `.i64` slot in `LNIR0`,
-  `progSimFrag` explicitly rejects `Pair32` (preventing silent vacuity in `ingest_sound_final`). -/
+- `LCNFIngest.ctorFields` allocates `c.ssize = 8` as one `.i64` field, which `LNIR0` stores as the same
+  8 byte slots (`layoutScalars`), so `progSimFrag` accepts `Pair32`. -/
 
 private def fvP32 : Lean.FVarId := ⟨`p32⟩
 private def fvA32 : Lean.FVarId := ⟨`a32⟩
@@ -438,10 +438,9 @@ theorem pair32_lcnfEval (prog : LProg) :
   refine .fapPrim rfl rfl (by rfl) ?_
   exact .ret rfl rfl rfl
 
-/-- `Pair32` is well-typed in `DeclInFragment`, and `progSimFrag` rejects it (preventing silent
-    vacuity against `LNIR0.Heap`'s single-slot `padTys` layout). -/
-theorem pair32_progSimFrag_rejected :
-    DeclInFragment pair32Decl ∧ Proofs.Ingest.progSimFrag pair32Prog [] = false := by
+/-- `Pair32` is well-typed in `DeclInFragment`, and `progSimFrag` accepts it. -/
+theorem pair32_progSimFrag :
+    DeclInFragment pair32Decl ∧ Proofs.Ingest.progSimFrag pair32Prog [] = true := by
   constructor
   · unfold DeclInFragment; decide
   · decide
