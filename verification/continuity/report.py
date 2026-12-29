@@ -141,6 +141,7 @@ REQUIRED = {
     'opt': {
         'Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom',
         'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own',
+        'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges',
         'Transform.optimizeModuleCore_eq',
     },
     'cone': {

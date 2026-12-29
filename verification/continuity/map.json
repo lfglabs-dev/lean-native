@@ -717,7 +717,7 @@
       "file": "LeanNative/Transform/Decision/Pipeline.lean",
       "symbol": "optimizeWith"
      },
-     "note": "twelve stages"
+     "note": "fifteen stages"
     }
    ],
    "checkers": [
@@ -743,6 +743,11 @@
      "name": "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own",
      "role": "general",
      "note": "For modules that pass the ownership check and in which these two passes change nothing."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges",
+     "role": "general",
+     "note": "For modules that pass the ownership check, also where `nat-countdown-spec` or `range-spec` changes something. Instead of that check it assumes the laws of the runtime functions that the two passes put in."
     },
     {
      "name": "LeanNative.Proofs.Passes.Own.extOwnSig_tableSig",
@@ -821,8 +826,8 @@
     }
    ],
    "not_covered": [
-    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both, for lists of names. With the old laws `callsLawful` fails for all 24 programs, because each calls `get_stdout`. With the laws of `optimizeModule_refinesUpFrom` it fails for the 8 programs that read a constant built by `lean_obj_once` and for `kmeans`, which calls runtime functions outside the table, and holds for the other 15 only because `lean_native_rt_apply_*` and compiled functions outside the module (`l_*`) are in the list of functions whose laws are assumed. The ownership check, with the table in `ownership.json`, accepts 89 of their 688 native functions.",
-    "There is no form of the ownership theorem `optimizeModule_modRefinesOn_own` with the weaker laws. `OwnHeldReject.perceus_own_needs_more` shows that `ExtRenameFrom` and the ownership check are not enough for the stage `PerceusReuse`.",
+    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK` and `pipeOwnFrontOK`. `Measure.lean` evaluates both, for lists of names. With the old laws `callsLawful` fails for all 24 programs, because each calls `get_stdout`. With the laws of `optimizeModule_refinesUpFrom` it fails for the 8 programs that read a constant built by `lean_obj_once` and for `kmeans`, which calls runtime functions outside the table, and holds for the other 15 only because `lean_native_rt_apply_*` and compiled functions outside the module (`l_*`) are in the list of functions whose laws are assumed. The ownership check, with the table in `ownership.json`, accepts 94 of their 688 native functions. For 50 of them the two loop passes change nothing in the module, so that `optimizeModule_modRefinesOn_own` can apply; for the other 44 only `optimizeModule_modRefinesOn_own_ranges` can. For both theorems the laws on addresses stay a premise, and no list of functions meets it for these programs, because each calls `get_stdout`.",
+    "There is no form of the two ownership theorems with the weaker laws. `OwnHeldReject.perceus_own_needs_more` shows that `ExtRenameFrom` and the ownership check are not enough for the stage `PerceusReuse`.",
     "When the check of the first stage refuses a module, nothing is inlined in the whole module, and the user is not told."
    ],
    "tests": [
@@ -1369,7 +1374,8 @@
     "Scalar functions with calls and join points only. No recursion, no closures. Objects: see `heap`.",
     "A function that calls a runtime function, so also each function that itself prints: the theorems here admit such a function elsewhere in the module, not in what the lowered function reaches. `pipeline_emit_llvm_rt_from` at `heap` is about these functions, under assumed laws of the runtime.",
     "No build says which functions are in the fragment. `Measure.lean` does: few are.",
-    "The meaning of the LLVM tree is `LLVMAst.execFn`, a model of this project, not a semantics of LLVM made by others."
+    "The meaning of the LLVM tree is `LLVMAst.execFn`, a model of this project, not a semantics of LLVM made by others.",
+    "With `--simd`, which is off by default, `SimdFnLower.emitModuleLLVMSimdExtAttr?` replaces some lowered functions by loops on vectors. The result is printed and parsed again, and a function must keep its parameters and its result type. That the vector loop computes the same is proved for five fixed examples and for how the range is split, not for every function that is replaced."
    ],
    "tests": [
     {
@@ -3125,6 +3131,10 @@
    "by": "nobody",
    "states": "The ownership check accepts the module before and in the middle of the pipeline, and the two loop passes (`nat-countdown-spec`, `range-spec`) change nothing."
   },
+  "pipe-own-front-ok": {
+   "by": "nobody",
+   "states": "The ownership check accepts the module before and in the middle of the pipeline. The two loop passes may change it."
+  },
   "pipe-lower-ok": {
    "by": "nobody",
    "states": "The module passes the ownership check, and the part that the function reaches is in the fragment of the lowering theorem."
@@ -3165,9 +3175,13 @@
    "by": "nobody",
    "states": "The function is entered with a state that the ownership rules allow: owned cells are live with a positive count, borrowed ones have an owner."
   },
+  "adm-ranges": {
+   "by": "nobody",
+   "states": "The entry state of `adm`, and in addition each parameter has a value, and the parameters declared `.obj` and the object fields of the heap hold objects."
+  },
   "adm-start": {
    "by": "nobody",
-   "states": "The function is entered with its parameters bound, owned cells live, and small `Nat`s where the loop passes read them."
+   "states": "The function is entered with its parameters bound and nothing else. Those declared `.obj`, and the object fields of the heap, hold objects; words are normalized; the heap has no pointer to an address that was never allocated."
   },
   "adm-start-from": {
    "by": "nobody",
@@ -4586,6 +4600,104 @@
    ],
    "gives": "LeanNative.Proofs.Passes.Own.ModRefinesOn (fun x => x ∈ S) ext LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm m (LeanNative.Transform.optimizeModule m).fst",
    "statement": "0a7447bed094cb5c712583eaa6cc1ea32a68315934242dbf7af6de7417d30042"
+  },
+  "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges": {
+   "file": "LeanNative/Proofs/Passes/InlComp.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "ext-rename",
+     "name": "hX",
+     "in": "",
+     "type": "∀ (n₀ : Nat), LeanNative.Proofs.Passes.ExtOn.ExtRenameOn A ext n₀"
+    },
+    {
+     "law": "calls-in",
+     "name": "hCalls",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.ExtOn.extCallsIn A m = true"
+    },
+    {
+     "law": "ext-norm",
+     "name": "hN",
+     "in": "",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)"
+    },
+    {
+     "law": "init-ok",
+     "name": "hSet",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineGuard.runModule m)"
+    },
+    {
+     "law": "ext-own-sig",
+     "name": "hE",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.Own.ExtOwnSig extSig ext"
+    },
+    {
+     "law": "extern-det",
+     "name": "hD",
+     "in": "",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Semantics.ExternDet (LeanNative.Proofs.Passes.ModRefines.progOf ext m)"
+    },
+    {
+     "law": "nat-shim",
+     "name": "spec",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext"
+    },
+    {
+     "law": "range-shim",
+     "name": "range",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext"
+    },
+    {
+     "law": "obj-ext",
+     "name": "objects",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt m.externSigs ext"
+    },
+    {
+     "law": "pipe-own-front-ok",
+     "name": "hC",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.InlOwn.pipeOwnFrontOK extSig m S = true"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.ModRefinesOn",
+     "type": "List.find? (fun x => x.name == fn) m.decls = some d"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.ModRefinesOn",
+     "type": "(fun x => x ∈ S) fn"
+    },
+    {
+     "law": "adm-ranges",
+     "name": "a",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "type": "(fun f ps r e h => LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm f ps r e h ∧ LeanNative.Proofs.Passes.NatCountdownSpecProofs.admitted f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) fn d.params roots env h"
+    },
+    {
+     "law": "obs-closed",
+     "name": "a",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "type": "LeanNative.Semantics.ObsClosed roots Q"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q"
+    }
+   ],
+   "gives": "LeanNative.Proofs.Passes.Own.ModRefinesOn (fun x => x ∈ S) ext (fun f ps r e h => LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm f ps r e h ∧ LeanNative.Proofs.Passes.NatCountdownSpecProofs.admitted f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) m (LeanNative.Transform.optimizeModule m).fst",
+   "statement": "96cc3a199842dcf4daad5c76a8f70cacfd689547d98d764f0a2c3b80f749b40c"
   },
   "LeanNative.Proofs.Passes.Own.extOwnSig_tableSig": {
    "file": "LeanNative/Proofs/Passes/OwnTable.lean",
@@ -11213,6 +11325,7 @@
     "mangle-inj",
     "names-nodup",
     "pipe-own-ok",
+    "pipe-own-front-ok",
     "pipe-lower-ok",
     "pipe-emit-ok",
     "opt-lower-ok",
@@ -11281,6 +11394,7 @@
    "laws": [
     "inputs-conform",
     "adm",
+    "adm-ranges",
     "adm-start",
     "adm-start-from",
     "args-ll",
@@ -11768,7 +11882,8 @@
   "| the same, with the laws of `optimizeModule_refinesUpFrom`, assumed also for `apply_*` and for compiled functions outside the module | 405 | 3770 |",
   "| the same, if `apply_*` and those compiled functions are left out | 0 | 0 |",
   "| native, and the ownership check of `opt` accepts it, with an empty table | 26 | 114 |",
-  "| the same, with the table in `ownership.json` (100 assumed rows) | 89 | 512 |",
+  "| the same, with the table in `ownership.json` (100 assumed rows) | 94 | 542 |",
+  "| of these, in modules in which the two loop passes change nothing (89 and 512 before `range-spec` also changed functions without a loop) | 50 | 300 |",
   "| native, and `heap` applies, with the same table | 0 | 0 |",
   "| the conditions of `ingest` and `lower` hold, that of `opt` left out | 12 | 51 |",
   "| **all of `ingest`, `opt`, `lower` apply, with the old laws** | **0** | **0** |",
@@ -11912,7 +12027,7 @@
   {
    "where": "verification/continuity/README.md, L3",
    "says": "\"Compositionally verified production path with discharged preconditions\".",
-   "gives": "True for `SipRound`. The theorem that `opt` cites, `optimizeModule_modRefinesOn_own`, leaves out every module in which a loop pass changes something."
+   "gives": "True for `SipRound`. Of the theorems that `opt` cites, `optimizeModule_modRefinesOn_own` leaves out every module in which a loop pass changes something, and `optimizeModule_modRefinesOn_own_ranges` assumes the laws of the runtime functions that these passes put in."
   },
   {
    "where": "verification/continuity/README.md, L4",

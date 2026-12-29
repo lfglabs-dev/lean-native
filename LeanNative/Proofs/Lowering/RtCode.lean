@@ -29,11 +29,13 @@ abbrev JPTys := List (JoinPointId × List LNIRType)
 
 def tyOf (Γ : TyEnv) (x : VarId) : Option LNIRType := (Γ.find? (·.1 == x)).map (·.2)
 
-/-- The one-argument operations on objects, and boxing. The offset of a scalar read is a multiple of its width: C does not
+/-- The one-argument operations on objects, boxing, and the conversion of an `i64` to a type that is not wider, which
+`RangeSpec` puts in for `unbox` and `uint64_of_nat`. The offset of a scalar read is a multiple of its width: C does not
 define the other reads. -/
 def objOpOK : PrimOp → List VarId → Bool
   | .projScalar off s, [_] => decide (off % s.byteSize = 0)
   | .projObj _, [_] | .box _, [_] | .unbox _, [_] | .ctorTag, [_] | .isShared, [_] => true
+  | .trunc .i64 _, [_] => true
   | _, _ => false
 
 /-- A call of `f` with argument types `tys` and result type `ty` matches its signature. -/
@@ -393,6 +395,25 @@ theorem lowerPrimOp_isShared {st : LowerState} {d : VarId} {ty : LNIRType} {a : 
       | _ => simp [lowerPrimOp, ha] at h
     | _ => cases ty <;> simp [lowerPrimOp, ha] at h
 
+/-- The conversion of an `i64`: one instruction if the result is narrower, none if it has the same width. -/
+theorem lowerPrimOp_trunc64 {st : LowerState} {d : VarId} {ty : LNIRType} {s : ScalarTy} {a : VarId}
+    {ins : List LLVMInstr} {st1 : LowerState} (h : lowerPrimOp st d ty (.trunc .i64 s) [a] = some (ins, st1)) :
+    ∃ oa, st.lookupVar? a = some (.scalar .i64, oa) ∧ ty = .scalar s ∧
+      if s.bits ≤ 32 then ins = [.trunc (varReg d st.nextTmp) .i64 oa (intWidthOfScalar s)] ∧
+        st1 = ({ st with nextTmp := st.nextTmp + 1 } : LowerState).bindVar d (.scalar s) (.reg (varReg d st.nextTmp))
+      else ins = [] ∧ st1 = st.bindVar d (.scalar s) oa := by
+  cases ha : st.lookupVar? a with
+  | none => simp [lowerPrimOp, ha] at h
+  | some p =>
+    obtain ⟨tA, oa⟩ := p
+    cases tA with
+    | scalar s' =>
+      cases ty with
+      | scalar t => cases s <;> cases s' <;> cases t <;> simp [lowerPrimOp, ha, LowerState.freshVarReg, intWidthOfScalar,
+          ScalarTy.bits, IntWidth.bits] at h ⊢ <;> (obtain ⟨rfl, rfl⟩ := h; exact ⟨rfl, rfl⟩)
+      | _ => simp [lowerPrimOp, ha] at h
+    | _ => cases ty <;> simp [lowerPrimOp, ha] at h
+
 /-- An object operation binds its destination and changes nothing else in the lowering state. -/
 theorem objOp_line {st d ty op args ins st1} (hok : objOpOK op args = true)
     (hl : lowerPrimOp st d ty op args = some (ins, st1)) : ∃ o, LineB st st1 d ty o := by
@@ -408,6 +429,12 @@ theorem objOp_line {st d ty op args ins st1} (hok : objOpOK op args = true)
   case projObj => obtain ⟨_, -, rfl, -, -, rfl⟩ := lowerPrimOp_projObj hl; exact ⟨_, lineB_call st 1 _ _ _ _⟩
   case projScalar =>
     obtain ⟨_, _, _, -, rfl, -, -, -, rfl⟩ := lowerPrimOp_projScalar hl; exact ⟨_, lineB_call st 1 _ _ _ _⟩
+  case trunc s1 s =>
+    cases s1 <;> simp at hok
+    obtain ⟨_, -, rfl, h⟩ := lowerPrimOp_trunc64 hl
+    split at h
+    · obtain ⟨-, rfl⟩ := h; exact ⟨_, (lineN_tmp st 1).bind (lineB_bind _ _ _ _)⟩
+    · obtain ⟨-, rfl⟩ := h; exact ⟨_, lineB_bind _ _ _ _⟩
   case ctorTag => obtain ⟨_, -, rfl, -, rfl⟩ := lowerPrimOp_ctorTag hl; exact ⟨_, lineB_call st 1 _ _ _ _⟩
   case isShared => obtain ⟨_, -, rfl, -, rfl⟩ := lowerPrimOp_isShared hl; exact ⟨_, lineB_call st 2 _ _ _ _⟩
 

@@ -392,6 +392,14 @@ theorem say_reads {o : Module} (ho : o.decls.map (·.name) = ["say"]) (xs ys : L
   rw [← h2, h1] at hf
   exact absurd hf (by decide)
 
+/-- The conversion of an `i64` is in the fragment, to the same width and to a narrower one. From another type it is not. -/
+example : rtCode ⟨fun _ => none, fun _ => none⟩ (.scalar .usize) [(0, .scalar .i64)] []
+      (.letOp 1 (.scalar .usize) (.trunc .i64 .usize) [0] (.ret 1)) = true ∧
+    rtCode ⟨fun _ => none, fun _ => none⟩ (.scalar .i8) [(0, .scalar .i64)] []
+      (.letOp 1 (.scalar .i8) (.trunc .i64 .i8) [0] (.ret 1)) = true ∧
+    rtCode ⟨fun _ => none, fun _ => none⟩ (.scalar .i8) [(0, .scalar .i32)] []
+      (.letOp 1 (.scalar .i8) (.trunc .i32 .i8) [0] (.ret 1)) = false := by decide +kernel
+
 /-- The decided conditions of the theorem. -/
 theorem say_ok : rtEmitOK "say" sayModule [] ["say"] table .x86_64 = true := by decide +kernel
 

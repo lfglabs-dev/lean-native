@@ -210,6 +210,8 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
           ("objects", !words && (pipeLowerFnObjOK sig raw S sym ||
             pipeLowerFnObjCallsOK sig raw S sym (T.filter (· != sym)) arch)),
           ("ownership", pipeOwnOK sig raw S), ("ownership, empty table", pipeOwnOK (tableSig []) raw S),
+          ("ownership, loop passes may act", pipeOwnFrontOK sig raw S),
+          ("ownership, loop passes may act, empty table", pipeOwnFrontOK (tableSig []) raw S),
           ("ownership at entry", ownClosed sig raw S), ("ownership at entry, empty table", ownClosed (tableSig []) raw S)] }
   return {
     file, functions
@@ -237,6 +239,8 @@ def Answer.json (a : Answer) : Json :=
     ("objects", share fun r => native r && r.has "objects"),
     ("ownership", share fun r => native r && r.has "ownership"),
     ("ownership_empty_table", share fun r => native r && r.has "ownership, empty table"),
+    ("ownership_ranges", share fun r => native r && r.has "ownership, loop passes may act"),
+    ("ownership_ranges_empty_table", share fun r => native r && r.has "ownership, loop passes may act, empty table"),
     ("ownership_at_entry", share fun r => native r && r.has "ownership at entry"),
     ("ownership_at_entry_empty_table", share fun r => native r && r.has "ownership at entry, empty table"),
     ("covered", share fun r => a.opt.isEmpty && native r && r.has "ingest" && r.has "words"),
