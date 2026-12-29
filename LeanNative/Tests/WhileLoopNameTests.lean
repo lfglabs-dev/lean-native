@@ -1,12 +1,13 @@
 import LeanNative.Tests.WhileLoopRestTests
 
 /-!
-# Loops that use a function under a name of the toolchain
+# Loops that use a function which is not what its name says
 
 `BuildExe.whileCopies` compiles a loop again in an environment with the toolchain's modules. A function that the loop uses must be the same
 there. A `module` file, and a library that it imports, does not see the private functions of `Init` and can declare a function under such a
-name. A program can also declare the `casesOn` of a type itself, and Lean compiles every `casesOn` as a `match`. In each program here `odd` is
-such a function: the kernel gives it another value than the code of the loop uses. Each has a control that is accepted.
+name. A program can also declare the `casesOn` of a type itself, and Lean compiles every `casesOn` as a `match`. And it can give Lean's
+compiler another value for a constant than the kernel checked. Each of these programs has a function for which the kernel has another value
+than the code of the loop uses, and beside it stands a control that is accepted. One more program uses an ordinary function of a library.
 -/
 namespace LeanNative.Tests.WhileLoop
 open Lean LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
@@ -80,12 +81,38 @@ run_cmd Elab.Command.liftCoreM do
   return x
 "
 
+/-- A program that adds the constant `name` of type `Unit → Nat`. The kernel has the value `kernel`, and the table that the compiler reads has
+`table`. If `result` is given, a theorem says that this is what the kernel knows. -/
+def twoValues (name kernel table result : String) := s!"run_cmd Elab.Command.liftTermElabM do
+  let value (s : Syntax.Term) := do instantiateMVars (← Elab.Term.withSynthesize <| Elab.Term.elabTermEnsuringType s (mkForall `u .default (mkConst ``Unit) (mkConst ``Nat)))
+  let info (value : Expr) : DefinitionVal :=
+    \{ name := `{name}, levelParams := [], type := mkForall `u .default (mkConst ``Unit) (mkConst ``Nat), value, hints := .abbrev, safety := .safe }
+  let checked := info (← value (← `(fun _ => {kernel})))
+  let seen := info (← value (← `(fun _ => {table})))
+  let made ← (← getEnv).addConstAsync `{name} .defn
+  let env ← ofExceptKernelException <| made.asyncEnv.addDeclCore 0 1024 (.defnDecl checked) none
+  made.commitConst env (info? := some (.defnInfo seen)) (exportedInfo? := some (.defnInfo seen))
+  made.commitCheckEnv env
+  setEnv made.mainEnv
+  compileDecls #[`{name}]
+" ++ if result.isEmpty then "" else s!"  addDecl (.thmDecl \{ name := `result, levelParams := [], type := ← Meta.mkEq (mkApp (mkConst `{name}) (mkConst ``Unit.unit)) (mkNatLit {result}),
+                       value := ← Meta.mkEqRefl (mkNatLit {result}) })
+"
+
+/-- A loop that counts to `step ()`. -/
+def countingLoop := "def f (u : Unit) : Nat := Id.run do
+  let mut i := 0
+  while i < step u do i := i + 1
+  return i
+"
+
 /-- `(what is tried, library, program, what the check says of the loop)`. -/
 def clashes : List (String × String × String × String) :=
   let (module, name) := ("Init.Prelude", "Lean.replaceRef.match_1")
   let odd := s!"copy: f uses _private.{module}.0.{name}, which is neither the toolchain's nor a safe definition of the file"
   let program := moduleHeader ++ "open Lean\n"
   let own := "(fun (_ : Option String.Pos.Raw → Type) (x : Option String.Pos.Raw) (a : String.Pos.Raw → Nat) (_ : Option String.Pos.Raw → Nat) => a (x.getD ⟨0⟩))"
+  let loop := "Id.run do\n      let mut i := 0\n      while i < 100 do i := i + 1\n      return i"
   let importing := "module\nimport all Lib\npublic meta import Lean\nopen Lean\n"
   [ ("a function beside one with a name of `Init`", "", program ++ forgedOption module name ++ addingLoop "honest", "accepted")
   , ("a function with a name of `Init`", "", program ++ forgedOption module name ++ oddTerm module name ++ addingLoop "odd!", odd)
@@ -94,7 +121,12 @@ def clashes : List (String × String × String × String) :=
       "copy: f uses honest, which is neither the toolchain's nor a safe definition of the file")
   , ("a function of a library with a name of `Init`", program ++ forgedOption module name, importing ++ oddTerm module name ++ addingLoop "odd!", odd)
   , ("a type with Lean's `casesOn`", "", ownCases true, "accepted")
-  , ("a type with another `casesOn`", "", ownCases false, "copy: f does not compile alone") ]
+  , ("a type with another `casesOn`", "", ownCases false, "copy: f does not compile alone")
+  , ("a function with one value", "", "import Lean\nopen Lean\n" ++ twoValues "step" "100" "100" "100" ++ countingLoop, "accepted")
+  , ("a function with two values", "", "import Lean\nopen Lean\n" ++ twoValues "step" "0" "100" "0" ++ countingLoop,
+      "copy: f uses step, which is neither the toolchain's nor a safe definition of the file")
+  , ("a loop with one value", "", "import Lean\nopen Lean\n" ++ twoValues "f" loop loop "", "accepted")
+  , ("a loop with two values", "", "import Lean\nopen Lean\n" ++ twoValues "f" "0" loop "0", "copy: of no safe definition") ]
 
 run_cmd withHarness fun h => do
   let run (args : Array String) : IO String := do

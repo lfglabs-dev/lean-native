@@ -597,6 +597,11 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
       if same then follows := symbol :: follows
   return cands.filter fun c => !recognized c || follows.contains c.1
 
+/-- The constant `name` as the kernel has it, if the compiler sees the same. Lean keeps a second table of constants, for work done in
+    parallel, and looks there first. A program can put a definition into it with another value than the kernel checked. -/
+private def agreed? (env : Lean.Environment) (name : Lean.Name) : Option Lean.ConstantInfo :=
+  (env.constants.find? name).filter (env.find? name == some ·)
+
 /-- `name` and the definitions of this file that it uses, each one after those that it uses; or a name that is no safe
     definition, theorem or type. `isStock` says which imported constants are the toolchain's own. A definition of the file under a name that
     `base`, the toolchain alone, has, too, is refused: a `module` file does not see the private names of `Init` and can declare
@@ -604,21 +609,22 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
 private partial def localDefinitions (env base : Lean.Environment) (isStock : Lean.Name → Bool) (name : Lean.Name) :
     ExceptT Lean.Name (StateM (Lean.NameSet × Array Lean.ConstantInfo)) Unit := do
   if (← get).1.contains name then return
+  let some ci := agreed? env name | throw name
   if !env.constants.map₂.contains name then if isStock name then return else throw name
   if base.contains name then throw name
   modify fun s => (s.1.insert name, s.2)
-  let some ci := env.find? name | throw name
   match ci with
   | .defnInfo { safety := .safe, .. } | .thmInfo _ =>
     -- `casesOn` comes with its type
-    if let .str t "casesOn" := name then if env.find? t matches some (.inductInfo _) then return ← localDefinitions env base isStock t
+    if let .str t "casesOn" := name then if agreed? env t matches some (.inductInfo _) then return ← localDefinitions env base isStock t
     for n in ci.getUsedConstantsAsSet do localDefinitions env base isStock n
   | .ctorInfo c => return ← localDefinitions env base isStock c.induct
   | .inductInfo { isUnsafe := false, all, .. } =>
     modify fun s => (all.foldl (·.insert ·) s.1, s.2)
     for t in all do
-      let some (.inductInfo t) := env.find? t | throw name
-      for n in t.type.getUsedConstants ++ (t.ctors.filterMap env.find?).toArray.flatMap (·.type.getUsedConstants) do localDefinitions env base isStock n
+      let some (.inductInfo t) := agreed? env t | throw name
+      let some ctors := t.ctors.mapM (agreed? env) | throw name
+      for n in t.type.getUsedConstants ++ ctors.toArray.flatMap (·.type.getUsedConstants) do localDefinitions env base isStock n
   | _ => throw name
   modify fun s => (s.1, s.2.push ci)
 
@@ -665,7 +671,7 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
   let mut fresh := base
   let mut found : Lean.NameMap (Option String) := {}
   for name in impure do
-    unless (env.find? name matches some (.defnInfo { safety := .safe, .. })) do continue
+    unless (agreed? env name matches some (.defnInfo { safety := .safe, .. })) do continue
     let reached := ((reachedCopies env name).run {}).2.toList.filter fun n => copies.contains n && isWhileCopy env n
     if reached.all fun n => (found.find? n).any (·.isNone) then continue
     let mut reason := none
@@ -692,13 +698,13 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
           | .thmInfo t => Lean.addDecl (.thmDecl t)
           | .inductInfo t =>
             let types ← t.all.mapM fun n => do
-              let t ← Lean.ofExcept <| (env.find? n).elim (.error "no type") .ok
-              return { name := n, type := t.type, ctors := (t.inductiveVal!.ctors.filterMap env.find?).map fun c => { name := c.name, type := c.type } : Lean.InductiveType }
+              let t ← Lean.ofExcept <| (agreed? env n).elim (.error "no type") .ok
+              return { name := n, type := t.type, ctors := (t.inductiveVal!.ctors.filterMap (agreed? env)).map fun c => { name := c.name, type := c.type } : Lean.InductiveType }
             Lean.addDecl (.inductDecl t.levelParams t.numParams types false)
             for n in t.all do
               (Lean.mkCasesOn n).run'
               -- the compiler reads `casesOn` as a `match` whatever it is defined to be
-              let mine := (env.find? (.str n "casesOn")).map fun c => (c.levelParams, c.type, c.value?)
+              let mine := (agreed? env (.str n "casesOn")).map fun c => (c.levelParams, c.type, c.value?)
               unless mine == ((← Lean.getEnv).find? (.str n "casesOn")).map fun c => (c.levelParams, c.type, c.value?) do
                 throwError "another `casesOn`"
             Lean.compileDecls t.all.toArray
