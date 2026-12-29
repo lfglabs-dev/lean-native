@@ -5,19 +5,19 @@ open LeanNative.Semantics LeanNative.Semantics.LCNFImpure
 
 theorem replay_liveWeight_le_rc {ρ : LEnv} {h : Heap} {os : Owners} {p : PerceusCode}
     {r : CheckedRun ρ h p} (hr : replayPerceus ρ h os p = some r)
-    {a : LeanNative.IR.Addr} {o : HeapObj} (ho : (a, o) ∈ h.cells) : liveWeight ρ h os a ≤ o.rc := by
+    {a : LeanNative.IR.Addr} {o : HeapObj} (ho : (a, o) ∈ h.cells) (hp : o.pers = false) : liveWeight ρ h os a ≤ o.rc := by
   have hw : owned ρ h os = true := by
     cases he : owned ρ h os with
     | true => rfl
     | false => cases p <;> simp [replayPerceus, he, guard] at hr <;> cases hr
   simp only [owned, Bool.and_eq_true] at hw
   have hb := List.all_eq_true.mp hw.2 (a, o) ho
-  exact of_decide_eq_true hb
+  simpa [hp] using hb
 
 theorem replay_countPtr_le_rc {ρ : LEnv} {h : Heap} {os : Owners} {p : PerceusCode}
     {r : CheckedRun ρ h p} (hr : replayPerceus ρ h os p = some r)
-    {a : LeanNative.IR.Addr} {o : HeapObj} (ho : (a, o) ∈ h.cells) : countPtr ρ os a ≤ o.rc :=
-  Nat.le_trans (Nat.le_add_right _ _) (replay_liveWeight_le_rc hr ho)
+    {a : LeanNative.IR.Addr} {o : HeapObj} (ho : (a, o) ∈ h.cells) (hp : o.pers = false) : countPtr ρ os a ≤ o.rc :=
+  Nat.le_trans (Nat.le_add_right _ _) (replay_liveWeight_le_rc hr ho hp)
 
 theorem perceusCert_sound {ρ : LEnv} {h : Heap} {m : MonoDecl} {p : PerceusCode}
     (hc : checkPerceusDecl ρ h m p = true) (prog : LProg) :
@@ -60,6 +60,11 @@ theorem exclusive_reuses : checkPerceusDecl inputs (cell 1) source target = true
 theorem shared_allocates : checkPerceusDecl inputs (cell 2) source target = true ∧
     (replayPerceus inputs (cell 2) [x, y] target).map (fun r => (r.result, r.finalHeap.lookup? 0)) =
       some (.ptr 1, some ⟨1, 0, [.imm 5], [], false⟩) := by cbv
+
+/-- A persistent object is not reused, and it stays as it is. -/
+theorem persistent_allocates : checkPerceusDecl inputs ⟨[(0, ⟨2, 0, [.imm 5], [], true⟩)], 1⟩ source target = true ∧
+    (replayPerceus inputs ⟨[(0, ⟨2, 0, [.imm 5], [], true⟩)], 1⟩ [x, y] target).map
+      (fun r => (r.result, r.finalHeap.lookup? 0)) = some (.ptr 1, some ⟨2, 0, [.imm 5], [], true⟩) := by cbv
 
 theorem fresh_allocates : checkPerceusDecl inputs (cell 1) source
     (.inc x (.dec x (.dec x (.ctor z info [y] (.ret z))))) = true := by

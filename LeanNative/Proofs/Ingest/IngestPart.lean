@@ -232,6 +232,8 @@ theorem lcnf_to_part {lp : LProg} {keep : List Lean.Name} {out : Lean.Name → B
     exact .fapExt h1 h2 h3 hf ⟨callable_out (tabled_filter ht) hf, .inr ⟨h4, h5⟩⟩ fun v hm q => ihK v hm q hk hj
   | inc h1 h2 h3 _ ih => exact .inc h1 h2 h3 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
   | dec h1 h2 h3 _ ih => exact .dec h1 h2 h3 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
+  | incPersistent h1 h2 _ ih => exact .incPersistent h1 h2 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
+  | decPersistent h1 h2 _ ih => exact .decPersistent h1 h2 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
   | decKnown h1 h2 h3 h4 _ ih =>
     exact .decKnown h1 h2 h3 h4 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
   | delPtr h1 h2 h3 _ ih => exact .delPtr h1 h2 h3 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
