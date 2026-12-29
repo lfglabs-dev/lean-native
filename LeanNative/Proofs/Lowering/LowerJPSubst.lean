@@ -383,7 +383,7 @@ def mapScalarInstrOps (f : Operand → Operand) : LLVMInstr → LLVMInstr
   | .or_ d w a b => .or_ d w (f a) (f b)
   | .xor d w a b => .xor d w (f a) (f b)
   | .icmp d pr ty a b => .icmp d pr ty (f a) (f b)
-  | .select d c ty a b => .select d c ty (f a) (f b)
+  | .select d c ty a b => .select d (f c) ty (f a) (f b)
   | .zext d t1 a t2 => .zext d t1 (f a) t2
   | i => i
 
@@ -469,10 +469,11 @@ theorem stepInstrBy_mapScalar {R : RunCall} {σ τ : ExecState} {i : LLVMInstr}
     repeat' (split at hst)
     all_goals (cases hst; try exact hs.bind_nonJ _ hd)
   case select d c ty a b =>
-    obtain ⟨hd, -, ha, hb⟩ := hi
+    obtain ⟨hd, hc, ha, hb⟩ := hi
+    have ec := (hc τ (.int .i1) hs).1
     have ea := (ha τ ty hs).2
     have eb := (hb τ ty hs).2
-    refine ⟨by simp [mapScalarInstrOps, stepInstrBy, ea, eb], ?_⟩
+    refine ⟨by simp [mapScalarInstrOps, stepInstrBy, ec, ea, eb], ?_⟩
     intro τ' hst
     simp only [stepInstrBy] at hst
     repeat' (split at hst)
@@ -530,7 +531,7 @@ theorem op_stepJ {st d ty op args ins st1} (hok : opOK op args = true)
       evalPrimOp op vals h = some v → ∃ σ', execInstrsBy R σ ins = .inr σ' ∧ EnvLLJ st1 (env.bind d v) σ' := by
   obtain ⟨s1, s2, s3, s4, s5, -⟩ := op_step hok hl
   have hpres : st1.activeJps = st.activeJps ∧ st1.nextBlk = st.nextBlk ∧ st1.nextJpUid = st.nextJpUid := by
-    rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+    rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨_, _⟩⟩⟩⟩
     · cases op <;> simp [opOK] at hok
     · cases op <;> simp [opOK] at hok
       case not =>
@@ -568,6 +569,25 @@ theorem op_stepJ {st d ty op args ins st1} (hok : opOK op args = true)
         split at hl <;> simp [LowerState.freshTmp, LowerState.bindVar] at hl
         obtain ⟨-, rfl⟩ := hl; exact ⟨rfl, rfl, rfl⟩
     · cases op <;> simp [opOK] at hok
+      case select =>
+        cases ha : st.lookupVar? a with
+        | none => simp [lowerPrimOp, ha] at hl
+        | some pa =>
+          cases hb : st.lookupVar? b with
+          | none => simp [lowerPrimOp, ha, hb] at hl
+          | some pb =>
+            cases hc : st.lookupVar? c with
+            | none => simp [lowerPrimOp, ha, hb, hc] at hl
+            | some pc =>
+              obtain ⟨cTy, oc⟩ := pa
+              simp [lowerPrimOp, ha, hb, hc] at hl
+              obtain ⟨-, hl⟩ := hl
+              cases cTy with
+              | obj | unit => simp at hl
+              | scalar cs =>
+                cases cs <;> simp [LowerState.freshTmp, LowerState.freshVarReg, LowerState.bindVar] at hl <;>
+                  (obtain ⟨-, rfl⟩ := hl; exact ⟨rfl, rfl, rfl⟩)
+    · cases op <;> simp [opOK] at hok
   refine ⟨s1, s2, s3, s4, s5, hpres.1, hpres.2.1, hpres.2.2, ?_⟩
   intro R env σ h vals v hE hargs hev
   -- Commute `lowerPrimOp` with `ghostSt σ`:
@@ -599,7 +619,7 @@ theorem op_stepJ {st d ty op args ins st1} (hok : opOK op args = true)
         have hx0 : st.lookupVar? x = some (ty', op') := by
           simpa [LowerState.lookupVar?, hvt, hvo] using hx
         exact baseOps _ _ hnt (by simp [LowerState.bindVar, hnj]) x ty' op' hx0
-    rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+    rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨_, _⟩⟩⟩⟩
     · cases op <;> simp [opOK] at hok
     · cases op <;> simp [opOK] at hok
       case not s =>
@@ -734,6 +754,60 @@ theorem op_stepJ {st d ty op args ins st1} (hok : opOK op args = true)
                 ← ghostSt_bindVar, ghostOp_tmpReg, mapScalarInstrOps, LowerState.freshTmp]; simp [ghostSt]
             · intro i hi; simp at hi; subst hi
               exact ⟨by simp [tmpReg], ghostInv_of_envLLJ hE ha, ghostInv_of_envLLJ hE hb⟩
+    · cases op <;> simp [opOK] at hok
+      case select s =>
+        cases ha : st.lookupVar? a with
+        | none => simp [lowerPrimOp, ha] at hl
+        | some pa =>
+          cases hb : st.lookupVar? b with
+          | none => simp [lowerPrimOp, ha, hb] at hl
+          | some pb =>
+            cases hc : st.lookupVar? c with
+            | none => simp [lowerPrimOp, ha, hb, hc] at hl
+            | some pc =>
+              obtain ⟨cTy, oa⟩ := pa; obtain ⟨tB, ob⟩ := pb; obtain ⟨tC, oc⟩ := pc
+              cases cTy with
+              | obj | unit => simp [lowerPrimOp, ha, hb, hc] at hl
+              | scalar cs =>
+                have selNonI1 :
+                    ins = [.icmp (tmpReg st.nextTmp) .ne (.int (intWidthOfScalar cs)) oa
+                             (.constInt (intWidthOfScalar cs) 0),
+                           .select (varReg d (st.nextTmp + 1)) (.reg (tmpReg st.nextTmp))
+                             (.int (intWidthOfScalar s)) ob oc] →
+                    st1 = (({ st with nextTmp := st.nextTmp + 1 + 1 } : LowerState).bindVar d (.scalar s)
+                             (.reg (varReg d (st.nextTmp + 1)))) →
+                    tB = .scalar s → tC = .scalar s → ty = .scalar s →
+                    (∀ i ∈ ins, ScalarInstrInv σ i) ∧
+                    (∀ x ty' op', st1.lookupVar? x = some (ty', op') →
+                      OpOldJ st1.nextTmp st1.nextJpUid op' ∧
+                      ((∃ w bv, evalOperand σ op' = .bits w bv) ∨ ghostOp σ op' = op')) := by
+                  rintro rfl rfl rfl rfl rfl
+                  refine ⟨?_, bindNonJ ({ st with nextTmp := st.nextTmp + 1 + 1 })
+                    (varReg d (st.nextTmp + 1)) rfl rfl
+                    (by show st.nextTmp ≤ st.nextTmp + 1 + 1; omega) rfl
+                    (Or.inl ⟨d, st.nextTmp + 1, by show st.nextTmp + 1 < st.nextTmp + 1 + 1; omega, rfl⟩)⟩
+                  intro i hi; simp at hi
+                  rcases hi with rfl | rfl
+                  · exact ⟨by simp [tmpReg], ghostInv_of_envLLJ hE ha, ghostInv_constInt _ _ _⟩
+                  · exact ⟨by simp [varReg], ghostInv_tmpReg _ _, ghostInv_of_envLLJ hE hb, ghostInv_of_envLLJ hE hc⟩
+                cases cs with
+                | i1 =>
+                  simp [lowerPrimOp, ha, hb, hc, LowerState.freshVarReg] at hl
+                  obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl, rfl⟩ := hl
+                  refine ⟨?_, ?_, bindNonJ (st.freshVarReg d).2 (varReg d st.nextTmp) rfl rfl (Nat.le_succ _) rfl
+                    (Or.inl ⟨d, st.nextTmp, Nat.lt_succ_self _, rfl⟩)⟩
+                  · simp [lowerPrimOp, lookupVar_ghostSt, ha, hb, hc, ← ghostSt_bindVar,
+                      ghostOp_varReg, mapScalarInstrOps, LowerState.freshVarReg]; simp [ghostSt]
+                  · intro i hi; simp at hi; subst hi
+                    exact ⟨by simp [varReg], ghostInv_of_envLLJ hE ha, ghostInv_of_envLLJ hE hb, ghostInv_of_envLLJ hE hc⟩
+                | i8 | i16 | i32 | i64 | usize =>
+                  simp [lowerPrimOp, ha, hb, hc, LowerState.freshTmp, LowerState.freshVarReg] at hl
+                  obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl, rfl⟩ := hl
+                  obtain ⟨h1, h2⟩ := selNonI1 rfl rfl rfl rfl rfl
+                  refine ⟨?_, h1, h2⟩
+                  simp [lowerPrimOp, lookupVar_ghostSt, ha, hb, hc, ← ghostSt_bindVar,
+                    ghostOp_tmpReg, ghostOp_varReg, ghostOp_constInt, mapScalarInstrOps,
+                    LowerState.freshTmp, LowerState.freshVarReg]; simp [ghostSt]
     · cases op <;> simp [opOK] at hok
   obtain ⟨hlg, hinsInv, hops1⟩ := hcomm
   obtain ⟨-, -, -, -, -, hstG⟩ := op_step hok hlg

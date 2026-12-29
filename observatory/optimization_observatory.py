@@ -11,7 +11,8 @@ Modes:
 """
 from __future__ import annotations
 
-import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest.mock
+import argparse, hashlib, json, os, platform, re, shutil, subprocess, sys, tempfile, unittest.mock
+from fractions import Fraction
 from pathlib import Path
 
 OBS_DIR = Path(__file__).resolve().parent
@@ -134,7 +135,7 @@ def collect_consolidation_ledger(root: Path = REPO_ROOT) -> dict:
         "word_peephole_monolithic": "def rewriteOp" in wp,
         "congruence_dag_ad_hoc_steps": dag_steps > 0,
         "optimize_raw_string_theorems": str_proofs > 0,
-        "aipcc_fixed_64bit_nat_model": "def wordBits : Nat := 64" in ai and "structure Tnum64" not in ai,
+        "aipcc_fixed_64bit_nat_model": "def wordBits : Nat := 64" in ai and "((Tnum64.ofTnum a).and (Tnum64.ofTnum b)).toTnum" not in ai,
         "dataflow_separate_monoid_laws": (root / "LeanNative/Dataflow/Algebra.lean").exists(),
     }
     return {
@@ -159,7 +160,9 @@ def collect_knowledge_tiers(root: Path = REPO_ROOT, ledger: dict | None = None) 
     wls = list((root / "registry/workloads").glob("*.json"))
     opts = [json.loads(p.read_text()) for p in sorted((root / "registry/optimizations").glob("*.json"))]
     benches = [json.loads(p.read_text()) for p in sorted((root / "registry/benchmark_results").glob("*.json"))]
-    verified_stmts = len(re.findall(r"``[A-Za-z0-9_'.]+", (root / "LeanNative/Proofs/AxiomAudit.lean").read_text()))
+    ax_txt = (root / "LeanNative/Proofs/AxiomAudit.lean").read_text()
+    ax_reg = ax_txt.split("def pureKernelTheoremsPart1", 1)[1].split("def pureKernelTheorems :", 1)[0]
+    verified_stmts = len(set(re.findall(r"``[A-Za-z0-9_.?']+", ax_reg)))
     default_stages = len(re.findall(r'\{\s*name\s*:=\s*"[^"]+"', (root / "LeanNative/Transform/Pipeline.lean").read_text()))
     has_dag_gate = int("def landDagModule" in (root / "LeanNative/Transform/DagLand.lean").read_text())
     df_txt = "\n".join(p.read_text() for p in sorted((root / "LeanNative/Dataflow").glob("*.lean")))
@@ -362,7 +365,7 @@ def seal_stock(row: dict, open_rows: list[dict]) -> dict:
 
 
 def decision_row(name: str, facts: dict, profile: dict | None) -> dict:
-    """One program. `time_permille`: CPU samples in declarations that hold at least one such site."""
+    """One program. `time_permille`: Callgrind Ir share (permille) in declarations that hold at least one such site."""
     if facts.get("schema") != FACTS_SCHEMA:
         raise ValueError(f"{name}: unexpected --opt-facts schema")
     samples = (profile or {}).get("samples", 0)
@@ -495,9 +498,359 @@ def built_origin(ordinary: Path, native: Path, root: Path = REPO_ROOT) -> dict[s
     return origin(ordinary, native, root)
 
 
+NATIVE_BENCH_SMALL_N = {
+    "chacha20": 16384, "compaction": 100_000, "crc32c": 16384, "divisor_sum": 100_000,
+    "expr_trees": 10, "histogram": 16384, "life": 64, "lower_bound": 4096,
+    "matmul": 64, "max_subarray": 2000, "nqueens": 7, "pipeline": 100_000, "walsh_hadamard": 1024,
+}
+
+
+def _is_nonneg_int(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def is_forbidden_holdout_name(prog: str, held_ids: set[str] | None = None) -> bool:
+    forbidden = {x.lower() for x in SEALED_HOLDOUT_IDS} | {x.lower() for x in (held_ids or set())}
+    p = Path(prog)
+    tokens = {
+        prog.lower(),
+        p.name.lower(),
+        p.stem.lower(),
+        p.name.split(".", 1)[0].lower(),
+    }
+    for part in p.parts:
+        tokens.add(part.lower())
+        tokens.add(Path(part).stem.lower())
+        tokens.add(part.split(".", 1)[0].lower())
+    return bool(tokens & forbidden)
+
+
+def validate_profiles_dict(prof: dict, held_ids: set[str] | None = None) -> None:
+    """Fail-closed check: no held-out program may appear in profiles, types are strict ints, and Ir mass is conserved."""
+    if not isinstance(prof, dict):
+        raise ValueError("profiles payload must be a JSON object")
+    for prog, entry in prof.items():
+        if not isinstance(prog, str) or is_forbidden_holdout_name(prog, held_ids):
+            raise ValueError(f"sealed holdout program {prog!r} is forbidden in profiles")
+        if not isinstance(entry, dict):
+            raise ValueError(f"{prog}: profile entry must be a JSON object")
+        samples = entry.get("samples", 0)
+        decls = entry.get("decls", {})
+        if not _is_nonneg_int(samples) or samples <= 0:
+            raise ValueError(f"{prog}: profile samples must be a positive integer")
+        if not isinstance(decls, dict):
+            raise ValueError(f"{prog}: profile decls must be a JSON object")
+        if any(not isinstance(k, str) or not _is_nonneg_int(v) for k, v in decls.items()):
+            raise ValueError(f"{prog}: negative, boolean, or non-integer declaration Ir count")
+        unattr = entry.get("unattributed_ir", 0)
+        if not _is_nonneg_int(unattr):
+            raise ValueError(f"{prog}: unattributed_ir must be a non-negative integer")
+        if sum(decls.values()) + unattr != samples:
+            raise ValueError(
+                f"{prog}: declaration Ir ({sum(decls.values())}) + unattributed_ir ({unattr}) != samples ({samples})"
+            )
+
+
+def _solve_linear_system_exact(mat: list[list[Fraction]], rhs: list[Fraction]) -> list[Fraction]:
+    """Exact sparse-aware Gaussian elimination over Q for nonsingular M-matrix (I - P_C^T) of any SCC size."""
+    k = len(rhs)
+    aug = [row[:] + [rhs[i]] for i, row in enumerate(mat)]
+    for col in range(k):
+        piv = next((r for r in range(col, k) if aug[r][col] != 0), None)
+        if piv is None:
+            raise ValueError("singular cyclic runtime component")
+        if piv != col:
+            aug[col], aug[piv] = aug[piv], aug[col]
+        inv_p = Fraction(1, 1) / aug[col][col]
+        aug[col][col] = Fraction(1, 1)
+        nz_cols = []
+        for j in range(col + 1, k + 1):
+            if aug[col][j] != 0:
+                aug[col][j] *= inv_p
+                nz_cols.append(j)
+        for r in range(k):
+            if r != col and aug[r][col] != 0:
+                factor = aug[r][col]
+                aug[r][col] = Fraction(0, 1)
+                for j in nz_cols:
+                    aug[r][j] -= factor * aug[col][j]
+    return [aug[i][k] for i in range(k)]
+
+
+def parse_callgrind_profile(text: str, local_decls: set[str]) -> dict:
+    """Exact iterative Tarjan-SCC rational Callgrind `Ir` attribution: absorbs non-local C/runtime callees
+    (including arbitrary-depth chains and arbitrary-size recursive runtime SCCs over Q) into their nearest
+    calling module declarations (`local_decls`) without losing mass or double-counting."""
+    ir_idx, pos_cols = 0, 1
+    cur_fn: str | None = None
+    pending_callee: str | None = None
+    awaiting_call = False
+    self_ir: dict[str, int] = {}
+    call_ir: dict[tuple[str, str], int] = {}
+    summary_ir: int | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("positions:"):
+            pos_cols = max(1, len(line.split()) - 1)
+        elif line.startswith("events:"):
+            evs = line.split()[1:]
+            if "Ir" not in evs:
+                raise ValueError("Callgrind profile lacks Ir event column")
+            ir_idx = evs.index("Ir")
+        elif line.startswith("summary:"):
+            summary_ir = int(line.split()[1 + ir_idx])
+        elif line.startswith("fn="):
+            if awaiting_call:
+                raise ValueError(f"dangling calls= record before {line}")
+            cur_fn = line[3:].strip()
+            pending_callee = None
+            awaiting_call = False
+        elif line.startswith("cfn="):
+            if awaiting_call:
+                raise ValueError(f"dangling calls= record before {line}")
+            pending_callee = line[4:].strip()
+            awaiting_call = False
+        elif line.startswith("calls="):
+            if cur_fn is None or pending_callee is None:
+                raise ValueError("calls= record without preceding fn= and cfn=")
+            if awaiting_call:
+                raise ValueError("consecutive calls= records without call cost line")
+            awaiting_call = True
+        elif cur_fn and line[0] in "0123456789+-*":
+            parts = line.split()
+            if len(parts) <= pos_cols + ir_idx:
+                continue
+            val = int(parts[pos_cols + ir_idx])
+            if val < 0:
+                raise ValueError(f"negative Callgrind Ir count ({val})")
+            if awaiting_call:
+                assert pending_callee is not None
+                if cur_fn != pending_callee and val > 0:
+                    call_ir[(cur_fn, pending_callee)] = call_ir.get((cur_fn, pending_callee), 0) + val
+                awaiting_call = False
+            elif val > 0:
+                self_ir[cur_fn] = self_ir.get(cur_fn, 0) + val
+    if awaiting_call:
+        raise ValueError("dangling calls= record at end of Callgrind profile")
+
+    sum_self = sum(self_ir.values())
+    if summary_ir is not None and sum_self > summary_ir:
+        raise ValueError(f"parsed self Ir ({sum_self}) exceeds summary Ir ({summary_ir})")
+    total = summary_ir if summary_ir is not None else sum_self
+    if total <= 0:
+        raise ValueError("callgrind profile recorded 0 instructions")
+
+    base = lambda fn: fn.split("'", 1)[0]
+    is_local = lambda fn: base(fn) in local_decls
+    all_nodes = sorted(set(self_ir) | {a for a, _ in call_ir} | {b for _, b in call_ir})
+    incoming: dict[str, list[tuple[str, int]]] = {fn: [] for fn in all_nodes}
+    forward_from_caller: dict[str, list[str]] = {fn: [] for fn in all_nodes}
+    for (caller, callee), inc in sorted(call_ir.items()):
+        if inc > 0 and caller != callee:
+            incoming[callee].append((caller, inc))
+            forward_from_caller[caller].append(callee)
+    in_sum = {fn: sum(w for _, w in incoming[fn]) for fn in all_nodes}
+
+    reaches_local: set[str] = {fn for fn in all_nodes if is_local(fn)}
+    queue = list(reaches_local)
+    while queue:
+        caller = queue.pop()
+        for callee in forward_from_caller.get(caller, ()):
+            if not is_local(callee) and callee not in reaches_local:
+                reaches_local.add(callee)
+                queue.append(callee)
+
+    active_nonlocal = [fn for fn in all_nodes if not is_local(fn) and fn in reaches_local]
+    active_set = set(active_nonlocal)
+    adj_back: dict[str, list[str]] = {
+        fn: [caller for caller, _ in incoming[fn] if caller in active_set]
+        for fn in active_nonlocal
+    }
+
+    idx_counter = 0
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    sccs: list[list[str]] = []
+
+    for start_v in active_nonlocal:
+        if start_v in indices:
+            continue
+        indices[start_v] = lowlink[start_v] = idx_counter
+        idx_counter += 1
+        stack.append(start_v)
+        on_stack.add(start_v)
+        dfs_stack: list[tuple[str, int]] = [(start_v, 0)]
+        while dfs_stack:
+            v, ei = dfs_stack[-1]
+            nbrs = adj_back[v]
+            if ei < len(nbrs):
+                dfs_stack[-1] = (v, ei + 1)
+                w = nbrs[ei]
+                if w not in indices:
+                    indices[w] = lowlink[w] = idx_counter
+                    idx_counter += 1
+                    stack.append(w)
+                    on_stack.add(w)
+                    dfs_stack.append((w, 0))
+                elif w in on_stack and indices[w] < lowlink[v]:
+                    lowlink[v] = indices[w]
+            else:
+                dfs_stack.pop()
+                if dfs_stack:
+                    parent = dfs_stack[-1][0]
+                    if lowlink[v] < lowlink[parent]:
+                        lowlink[parent] = lowlink[v]
+                if lowlink[v] == indices[v]:
+                    comp: list[str] = []
+                    while True:
+                        w = stack.pop()
+                        on_stack.remove(w)
+                        comp.append(w)
+                        if w == v:
+                            break
+                    sccs.append(comp)
+
+    mass_frac: dict[str, Fraction] = {fn: Fraction(self_ir.get(fn, 0), 1) for fn in all_nodes}
+    for comp in reversed(sccs):
+        if len(comp) == 1:
+            v = comp[0]
+            mv = mass_frac[v]
+            mass_frac[v] = Fraction(0, 1)
+            tot_w = in_sum[v]
+            if mv > 0 and tot_w > 0:
+                for caller, w in incoming[v]:
+                    if is_local(caller) or caller in active_set:
+                        mass_frac[caller] += mv * Fraction(w, tot_w)
+        else:
+            k = len(comp)
+            pos = {fn: i for i, fn in enumerate(comp)}
+            mat = [[Fraction(1 if i == j else 0, 1) for j in range(k)] for i in range(k)]
+            rhs = [mass_frac[fn] for fn in comp]
+            for fn in comp:
+                j = pos[fn]
+                tot_w = in_sum[fn]
+                for caller, w in incoming[fn]:
+                    if caller in pos:
+                        mat[pos[caller]][j] -= Fraction(w, tot_w)
+            sol = _solve_linear_system_exact(mat, rhs)
+            for fn, xv in zip(comp, sol):
+                mass_frac[fn] = Fraction(0, 1)
+                if xv > 0:
+                    tot_w = in_sum[fn]
+                    for caller, w in incoming[fn]:
+                        if caller not in pos and (is_local(caller) or caller in active_set):
+                            mass_frac[caller] += xv * Fraction(w, tot_w)
+
+    decl_frac: dict[str, Fraction] = {}
+    for fn, val in mass_frac.items():
+        b = base(fn)
+        if b in local_decls and val > 0:
+            decl_frac[b] = decl_frac.get(b, Fraction(0, 1)) + val
+
+    decls: dict[str, int] = {d: int(v) for d, v in decl_frac.items() if int(v) > 0}
+    target_sum = min(total, int(sum(decl_frac.values(), Fraction(0, 1))))
+    rem = sorted(
+        ((v - int(v), d) for d, v in decl_frac.items() if v - int(v) > 0),
+        reverse=True,
+    )
+    budget = min(len(rem), max(0, target_sum - sum(decls.values())))
+    for _, d in rem[:budget]:
+        decls[d] = decls.get(d, 0) + 1
+
+    attr_sum = sum(decls.values())
+    out = {
+        "profile_kind": "valgrind_callgrind_Ir",
+        "samples": total,
+        "unattributed_ir": max(0, total - attr_sum),
+        "decls": dict(sorted(decls.items())),
+    }
+    validate_profiles_dict({"_sample": out})
+    return out
+
+
+def local_decls_from_build(facts: dict, ll_path: Path) -> set[str]:
+    decls = {x["decl"] for s in facts.get("stages", []) for x in s.get("decisions", [])}
+    for kind in STOCK_KINDS:
+        decls.update(d["decl"] for d in facts.get(kind, []))
+    if ll_path.exists():
+        decls.update(re.findall(r'^define\s+[^\n@]*@"?([^"(\s]+)"?\s*\(', ll_path.read_text(), flags=re.M))
+    return decls
+
+
+def collect_open_profiles(ordinary: Path, native: Path) -> dict:
+    """Deterministic Callgrind (`Ir`) profile collection across the 29 open programs (`--lto=off --no-kernel`).
+    Never reads, compiles, or executes any sealed holdout program."""
+    if not shutil.which("valgrind"):
+        raise SystemExit("valgrind (callgrind) is required for --collect-open-profiles")
+    bin_ln = REPO_ROOT / COMPILER
+    if not bin_ln.exists():
+        if subprocess.run(["lake", "build", "lean-native"], cwd=REPO_ROOT, stdout=sys.stderr).returncode or not bin_ln.exists():
+            raise SystemExit("lake build lean-native failed")
+    suite = json.loads((ordinary / "suite.json").read_text())["programs"]
+    held = {r["name"] for r in suite if r["held_out"]} | set(SEALED_HOLDOUT_IDS)
+    head, tail = ((native / f"common/harness.lean.{p}").read_text() for p in ("head", "tail"))
+    arch = platform.machine()
+    setarch = [shutil.which("setarch"), arch, "-R"] if shutil.which("setarch") else []
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("LEAN_NATIVE_")}
+    clean["LEAN_NATIVE_TELEMETRY"] = "off"
+    profiles: dict[str, dict] = {}
+    with tempfile.TemporaryDirectory(prefix="ln-open-prof-") as td:
+        tdir = Path(td)
+
+        def profile_one(name: str, src: Path, run_args: list[str]) -> None:
+            if is_forbidden_holdout_name(name, held) or is_forbidden_holdout_name(str(src), held):
+                raise SystemExit(f"refusing to profile sealed holdout {name}")
+            exe = tdir / f"{name}.bin"
+            facts_path = tdir / f"{name}.facts.json"
+            cg_path = tdir / f"{name}.cg"
+            exe.unlink(missing_ok=True)
+            facts_path.unlink(missing_ok=True)
+            cg_path.unlink(missing_ok=True)
+            r = subprocess.run(
+                [str(bin_ln), "build-exe", str(src), "-o", str(exe), "--backend=hybrid", "--no-kernel", "--lto=off",
+                 "--opt-facts", str(facts_path)],
+                cwd=REPO_ROOT, env=clean, capture_output=True, text=True,
+            )
+            if r.returncode:
+                raise SystemExit(f"build-exe failed while profiling {name}: {r.stderr[-500:]}")
+            local_decls = local_decls_from_build(json.loads(facts_path.read_text()), Path(f"{exe}.lnir.ll"))
+            cmd = [*setarch, "valgrind", "--tool=callgrind", "--compress-strings=no", "--compress-pos=no",
+                   "--separate-callers=2", f"--callgrind-out-file={cg_path}", str(exe), *run_args]
+            rc = subprocess.run(cmd, cwd=tdir, env=clean, capture_output=True, text=True)
+            if rc.returncode:
+                raise SystemExit(f"callgrind run failed on {name}: {rc.stderr[-500:]}")
+            parsed = parse_callgrind_profile(cg_path.read_text(errors="replace"), local_decls)
+            parsed["profile_args"] = list(run_args)
+            profiles[name] = parsed
+            sys.stderr.write(f"[profiles] {name}: {profiles[name]['samples']} Ir across {len(profiles[name]['decls'])} decls\n")
+
+        for row in sorted(suite, key=lambda r: r["name"]):
+            if row.get("held_out") or is_forbidden_holdout_name(row["name"], held):
+                continue
+            n_scaled = max(1000, min(int(row["n"]), 20_000))
+            profile_one(row["name"], ordinary / "programs" / f"{row['name']}.lean", [str(n_scaled), "1"])
+        for src in sorted((native / "programs").glob("*/naive.lean")):
+            prog = src.parent.name
+            if is_forbidden_holdout_name(prog, held) or is_forbidden_holdout_name(str(src), held):
+                continue
+            wrapped = tdir / f"{prog}.lean"
+            wrapped.write_text(head + src.read_text() + tail)
+            n_small = NATIVE_BENCH_SMALL_N.get(prog, 1024)
+            profile_one(prog, wrapped, [str(n_small), "1"])
+    validate_profiles_dict(profiles, held)
+    return dict(sorted(profiles.items()))
+
+
 def collect_decisions(ordinary: Path, native: Path, profiles: Path | None) -> dict:
     bin_ln = REPO_ROOT / COMPILER
     prof = json.loads(profiles.read_text()) if profiles else {}
+    held_check = {r["name"] for r in json.loads((ordinary / "suite.json").read_text())["programs"] if r["held_out"]} | set(SEALED_HOLDOUT_IDS)
+    if prof:
+        validate_profiles_dict(prof, held_check)
     collected_from = built_origin(ordinary, native)
 
     held = {r["name"] for r in json.loads((ordinary / "suite.json").read_text())["programs"] if r["held_out"]} | set(SEALED_HOLDOUT_IDS)
@@ -554,6 +907,7 @@ def summarize_decisions(ev: dict, catalog: list[dict]) -> dict:
                        "programs_applied": s["applied_in"]["programs"], "mean_time_permille_applied": mean(s["applied_in"]),
                        "reasons": sorted(rows, key=lambda r: (-r["sites"], r["reason"]))})
     return {"collected_from": ev["collected_from"], "programs": {g: sums[g]["programs"] for g in CORPUS_GROUPS},
+            "profile_kind": "valgrind_callgrind_Ir" if total["profiled"] else None,
             "profiled": {g: sums[g]["profiled"] for g in CORPUS_GROUPS}, "stages": stages,
             "once_more": total["once_more"], "clang": summarize_clang(ev),
             "stock_time": {"mean_permille": round(total["stock_time"]["permille"] / max(1, total["profiled"])),
@@ -603,7 +957,7 @@ def render_clang(rows: list[dict]) -> list[str]:
              "native-benchmarks share a harness, and its functions count in each.", "",
              "clang writes remarks and not loops. Where the remarks of a function do not say which loop they belong to, the group is under "
              "`Cannot tell` and in no other column. A loop about which clang writes nothing is not counted at all.", "",
-             "| Suite | LTO | Pass | Sites | Vectorized | Cannot tell | Functions with a refusal | Of these with a call | Refused sites with one obstacle only | Time in functions with a refusal |",
+             "| Suite | LTO | Pass | Sites | Vectorized | Cannot tell | Functions with a refusal | Of these with a call | Refused sites with one obstacle only | Callgrind Ir in functions with a refusal |",
              "| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for r in rows:
         calls = r["call_functions"]
@@ -614,7 +968,7 @@ def render_clang(rows: list[dict]) -> list[str]:
     for r in rows:
         lines.append(f"| {label[r['suite']]} | {r['lto']} | `{r['pass']}` | {r['refused']['sites']} | "
                      + ", ".join(f"`{x['reason']}` {x['sites']}" for x in r["named"]) + " |")
-    lines += ["", "By the one reason of each site:", "", "| Suite | LTO | Pass | Reason | Sites | Functions | Programs | Time in such functions |",
+    lines += ["", "By the one reason of each site:", "", "| Suite | LTO | Pass | Reason | Sites | Functions | Programs | Callgrind Ir in such functions |",
               "| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: |"]
     for r in rows:
         for x in r["reasons"]:
@@ -635,19 +989,19 @@ def render_decisions(d: dict) -> list[str]:
         f"native-benchmarks `{src['native_benchmarks'][:12]}`. Later compiler changes show only after a new `--collect-decisions`.", "",
         "**These are counts of code sites, not speed.** A reason is the answer of the pass's own decision, not an "
         "interpretation; `stopped-at-…` names the instruction where its walk ended. A pass that runs twice has two stages and counts a site in both.", "",
-        "The time columns say `no profile`: no CPU samples were taken for this collection." if not profiled else
-        f"Time column: mean share of CPU samples in declarations that hold at least one such site, runtime calls included, over "
-        f"{sum(d['profiled'].values())} profiled programs. It says where the code is hot, is no gain estimate, and does not add up. "
+        "The Callgrind Ir columns say `no profile`: no Callgrind Ir profile was supplied for this collection." if not profiled else
+        f"Callgrind Ir column: mean share of dynamic instructions (Valgrind Callgrind `Ir`, not wall-clock CPU sampling) in declarations that hold at least one such site, absorbed runtime calls included, over "
+        f"{sum(d['profiled'].values())} profiled open programs. It measures deterministic instruction-fetch weight, is no wall-clock latency or gain estimate, and does not add up. "
         f"No profile exists for {n - sum(d['profiled'].values())} programs"
-        + (" (the real modules, which have no `main`)." if d["profiled"]["real_world"] == 0 and sum(d["profiled"].values()) == n - pr["real_world"] else "."), "",
-        "| Stage | Pass | Runs | Considered | Applied | Not applied | Programs with a rewrite | Time in rewritten declarations |",
+        + (" (the 8 sealed holdouts and the real modules, which have no `main`)." if d["profiled"]["real_world"] == 0 and d["profiled"]["ordinary_held_out"] == 0 else "."), "",
+        "| Stage | Pass | Runs | Considered | Applied | Not applied | Programs with a rewrite | Callgrind Ir in rewritten declarations |",
         "| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for s in d["stages"]:
         lines.append(f"| {s['stage']} | `{s['pass']}` | `{s['runs']}` | {s['considered']} | {s['applied']} | {s['not_applied']} | "
                      f"{s['programs_applied']} of {n} | {time(s['mean_time_permille_applied'])} |")
     lines += ["", "Programs: all (ordinary open / ordinary held out / native-benchmarks / real modules).", "",
-              "| Stage | Pass | Reason | Sites | Share of the stage's sites | Programs | Time in such declarations |",
+              "| Stage | Pass | Reason | Sites | Share of the stage's sites | Programs | Callgrind Ir in such declarations |",
               "| ---: | :--- | :--- | ---: | ---: | :--- | ---: |"]
     shown: dict[str, dict] = {}
     for s in d["stages"]:
@@ -671,30 +1025,30 @@ def render_decisions(d: dict) -> list[str]:
               *(f"| `{p}` | {c['declarations']} | {c['programs']} of {n} |" for p, c in d["once_more"].items()), "",
               "### Functions left to stock Lean", "",
               "No rewrite of any pass is in their machine code. Each function has one reason."
-              + (f" They hold {d['stock_time']['mean_permille'] / 10:.1f} % of the CPU samples "
-              f"(mean over the {profiled} profiled programs) and more than half in {d['stock_time']['programs_over_half']} "
-              "of them. These shares add up. They bound where time is spent, not what a rewrite would gain." if profiled else ""), "",
+              + (f" They hold {d['stock_time']['mean_permille'] / 10:.1f} % of the dynamic instructions (`Callgrind Ir`, "
+              f"mean over the {profiled} profiled open programs) and more than half in {d['stock_time']['programs_over_half']} "
+              "of them. These shares add up. They bound dynamic instruction share, not wall-clock time or what a rewrite would gain." if profiled else ""), "",
               "`never reached`: refused before the first pass. `fell back`: the passes ran, then the result was dropped.", "",
-              "| When | Reason | Functions | Programs | Time in them |", "| :--- | :--- | ---: | ---: | ---: |"]
+              "| When | Reason | Functions | Programs | Callgrind Ir in them |", "| :--- | :--- | ---: | ---: | ---: |"]
     label = {"never_reached_a_pass": "never reached", "fell_back_after_the_passes": "fell back"}
     hottest = lambda v: -1 if v is None else v
     for r in sorted(d["stock_reasons"], key=lambda r: (-hottest(r["mean_time_permille"]), r["reason"])):
         lines.append(f"| {label[r['when']]} | `{r['reason']}` | {r['functions']} | {r['programs']} | {time(r['mean_time_permille'])} |")
     lines += ["", "What the functions that fell back call and nothing provides. One can lack several, so these shares do not add up:", "",
-              "| Callee | Functions | Programs | Time in them |", "| :--- | ---: | ---: | ---: |"]
+              "| Callee | Functions | Programs | Callgrind Ir in them |", "| :--- | ---: | ---: | ---: |"]
     for r in sorted(d["unresolved_callees"], key=lambda r: (-hottest(r["mean_time_permille"]), r["callee"])):
         lines.append(f"| `{r['callee']}` | {r['functions']} | {r['programs']} | {time(r['mean_time_permille'])} |")
     clang = render_clang(d["clang"])
-    if not profiled:  # the two tables below list functions by their time
+    if not profiled:  # the two tables below list functions by their Ir weight
         return lines + clang
-    lines += ["", "By the library function they are copies of (0.1 % of the time or more; programs: all, then the four groups as above):", "",
-              "| Copy of | When | Reason | Functions | Programs | Time in them |", "| :--- | :--- | :--- | ---: | :--- | ---: |"]
+    lines += ["", "By the library function they are copies of (0.1 % of Callgrind Ir or more; programs: all, then the four groups as above):", "",
+              "| Copy of | When | Reason | Functions | Programs | Callgrind Ir in them |", "| :--- | :--- | :--- | ---: | :--- | ---: |"]
     for r in sorted(d["stock_functions"], key=lambda r: (-hottest(r["mean_time_permille"]), r["reason"], r["template"])):
         if r["mean_time_permille"]:
             split = " / ".join(str(r["programs_by_group"][g]) for g in CORPUS_GROUPS)
             lines.append(f"| `{r['template']}` | {label[r['when']]} | `{r['reason']}` | {r['functions']} | {r['programs']} ({split}) | {time(r['mean_time_permille'])} |")
-    lines += ["", f"Each such function with {HOT_PERMILLE / 10:.0f} % or more of its program's samples (open programs only):", "",
-              "| Program | Function | When | Reason | Time |", "| :--- | :--- | :--- | :--- | ---: |"]
+    lines += ["", f"Each such function with {HOT_PERMILLE / 10:.0f} % or more of its program's Callgrind Ir (open programs only):", "",
+              "| Program | Function | When | Reason | Callgrind Ir |", "| :--- | :--- | :--- | :--- | ---: |"]
     for h in sorted(d["hot_stock_functions"], key=lambda h: (-h["time_permille"], h["program"], h["function"])):
         lines.append(f"| `{h['program']}` | `{h['function']}` | {label[h['when']]} | `{h['reason']}` | {time(h['time_permille'])} |")
     return lines + clang
@@ -831,8 +1185,9 @@ def run_self_test() -> None:
     assert scan_snippet_for_specialization("LeanNative/Transform/Baz.lean", "if d.structuralHash == 42 then y")
     assert not scan_snippet_for_specialization("LeanNative/Transform/Ok.lean", '-- nqueens in comment\nif fn.name == "lean_native_rt_box" then x')
     decision_self_test()
+    profile_self_test()
     origin_self_test()
-    print("optimization_observatory self-test: PASS (58 checks, including epistemic, firewall & decision-record mutants)")
+    print("optimization_observatory self-test: PASS (62 checks, including epistemic, firewall, profile & decision-record mutants)")
 
 
 def decision_self_test() -> None:
@@ -927,11 +1282,100 @@ def decision_self_test() -> None:
     assert "not speed" in "\n".join(render_decisions(summary))
     # The table names the function that the stage runs: the first one is `InlineCases` behind its check.
     assert "| 0 | `inline-cases` | `InlineGuard.runModule` | " in "\n".join(render_decisions(summary))
-    # Without a profile the report claims no share of the time.
+    # Without a profile the report claims no share of dynamic instructions.
     bare = "\n".join(render_decisions({**summary, "profiled": dict.fromkeys(CORPUS_GROUPS, 0)}))
-    assert "no CPU samples were taken" in bare and "of the CPU samples" not in bare
+    assert "no Callgrind Ir profile was supplied" in bare and "of the dynamic instructions" not in bare
     # What clang said is counted, not timed, so it is there without a profile too.
     assert "\n".join(render_clang(summary["clang"])) in bare
+
+
+def profile_self_test() -> None:
+    cg = "\n".join([
+        "positions: line", "events: Ir",
+        "fn=_start", "1 100", "cfn=l_outer", "calls=1 1", "1 900",
+        "fn=l_outer", "10 200", "cfn=lean_apply_1", "calls=1 12", "12 700",
+        "fn=lean_apply_1", "5 50", "cfn=l_inner", "calls=1 6", "6 650",
+        "fn=l_inner", "20 250", "cfn=lean_nat_add", "calls=10 21", "21 400",
+        "fn=lean_nat_add", "3 400", "summary: 1000",
+    ])
+    got = parse_callgrind_profile(cg, {"l_outer", "l_inner"})
+    assert got == {"profile_kind": "valgrind_callgrind_Ir", "samples": 1000, "unattributed_ir": 100,
+                   "decls": {"l_inner": 650, "l_outer": 250}}, got
+    # Slowly escaping cyclic runtime SCC (exact rational absorption, 0 mass lost)
+    cg_cycle = "\n".join([
+        "events: Ir", "summary: 1003",
+        "fn=L", "1 1", "cfn=A'L", "calls=1 1", "1 1002",
+        "fn=A'L", "1 1", "cfn=B'A'L", "calls=1 1", "1 1001",
+        "fn=B'A'L", "1 1", "cfn=A'B'A", "calls=1 1", "1 1000",
+        "fn=A'B'A", "1 500", "cfn=B'A'B", "calls=100 1", "1 100000",
+        "fn=B'A'B", "1 500", "cfn=A'B'A", "calls=100 1", "1 99000",
+    ])
+    assert parse_callgrind_profile(cg_cycle, {"L"})["decls"] == {"L": 1003}
+    # 5,000-deep runtime chain in both lexical name orders (iterative Tarjan SCC, zero RecursionError)
+    depth = 5000
+    for rev in (False, True):
+        nm = (lambda i: f"R{depth - 1 - i:05d}") if rev else (lambda i: f"R{i:05d}")
+        chain_lines = ["events: Ir", f"summary: {depth + 1}", "fn=L", "1 1", f"cfn={nm(0)}", "calls=1 1", f"1 {depth}"]
+        for i in range(depth):
+            chain_lines += [f"fn={nm(i)}", "1 1"]
+            if i + 1 < depth:
+                chain_lines += [f"cfn={nm(i + 1)}", "calls=1 1", f"1 {depth - 1 - i}"]
+        g_chain = parse_callgrind_profile("\n".join(chain_lines), {"L"})
+        assert g_chain["decls"] == {"L": depth + 1} and g_chain["unattributed_ir"] == 0, g_chain
+    # 55-node (> 48) cyclic runtime ring with 10^15 back-edge weights (exact Q Gaussian elimination, 0 Ir lost)
+    k_ring = 55
+    ring_lines = [
+        "events: Ir", f"summary: {2 + k_ring * 100}",
+        "fn=L", "1 1", "cfn=R00", "calls=1 1", "1 1000",
+        "fn=M", "1 1", "cfn=R00", "calls=1 1", "1 3000",
+    ]
+    for i in range(k_ring):
+        nxt = f"R{(i + 1) % k_ring:02d}"
+        ring_lines += [f"fn=R{i:02d}", "1 100", f"cfn={nxt}", "calls=1000 1", f"1 {10**15}"]
+    g_ring = parse_callgrind_profile("\n".join(ring_lines), {"L", "M"})
+    assert g_ring["decls"] == {"L": 1 + 25 * k_ring, "M": 1 + 75 * k_ring} and g_ring["unattributed_ir"] == 0, g_ring
+    # Closed unreachable runtime cycle + repeated calls= under one cfn=
+    cg_closed = "\n".join([
+        "events: Ir", "summary: 300", "fn=L", "1 100",
+        "fn=C1", "1 100", "cfn=C2", "calls=1 1", "1 200",
+        "fn=C2", "1 100", "cfn=C1", "calls=1 1", "1 200",
+    ])
+    g_closed = parse_callgrind_profile(cg_closed, {"L"})
+    assert g_closed["decls"] == {"L": 100} and g_closed["unattributed_ir"] == 200
+    cg_rep = "\n".join([
+        "events: Ir", "summary: 100",
+        "fn=L", "1 10", "cfn=R", "calls=1 1", "1 50", "calls=1 1", "2 40",
+        "fn=R", "1 90",
+    ])
+    assert parse_callgrind_profile(cg_rep, {"L"})["decls"] == {"L": 100}
+    for bad_cg in (
+        "events: Ir\nsummary: 50\nfn=L\n1 60\n",
+        "events: Ir\nfn=L\ncalls=1 1\n1 10\n",
+        "positions: line\nevents: Dw\nsummary: 10\nfn=L\n1 10\n",
+    ):
+        try:
+            parse_callgrind_profile(bad_cg, {"L"})
+        except ValueError:
+            continue
+        raise AssertionError(f"bad callgrind text accepted: {bad_cg}")
+    for bad in (
+        {SEALED_HOLDOUT_IDS[0]: {"samples": 10, "decls": {"l_f": 5}}},
+        {SEALED_HOLDOUT_IDS[0].upper(): {"samples": 10, "decls": {"l_f": 5}}},
+        {"programs/rle/naive.lean": {"samples": 10, "decls": {"l_f": 5}}},
+        {"rle.bin.cg": {"samples": 10, "decls": {"l_f": 5}}},
+        {"open_prog": {"samples": True, "decls": {"l_f": 1}}},
+        {"open_prog": {"samples": 10, "decls": {"l_f": True}}},
+        {"open_prog": {"samples": 0, "decls": {}}},
+        {"open_prog": {"samples": 10, "decls": {"l_f": 11}}},
+        {"open_prog": {"samples": 10, "decls": {"l_f": 5}}},
+        {"open_prog": {"samples": 10, "unattributed_ir": 10, "decls": {"l_f": 10}}},
+        {"open_prog": {"samples": 10, "decls": {"l_f": -1}}},
+    ):
+        try:
+            validate_profiles_dict(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"bad profile accepted: {bad}")
 
 
 def origin_self_test() -> None:
@@ -988,6 +1432,7 @@ def main() -> int:
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--measure-live", nargs="*")
     ap.add_argument("--collect-decisions", action="store_true")
+    ap.add_argument("--collect-open-profiles", type=Path, help="Write deterministic Callgrind Ir profiles for the 29 open programs")
     ap.add_argument("--ordinary", type=Path, help="benchmarks/ordinary of a checkout that has it")
     ap.add_argument("--native-benchmarks", type=Path, help="checkout of native-benchmarks")
     ap.add_argument("--profiles", type=Path, help='JSON {program: {"samples": n, "decls": {declaration: samples}}}')
@@ -999,6 +1444,14 @@ def main() -> int:
         return 0
     if args.measure_live is not None:
         print(json.dumps(measure_live(args.measure_live, args.runs, args.lean_native_bin), indent=2))
+        return 0
+    if args.collect_open_profiles:
+        if not (args.ordinary and args.native_benchmarks):
+            ap.error("--collect-open-profiles needs --ordinary and --native-benchmarks")
+        prof = collect_open_profiles(args.ordinary.resolve(), args.native_benchmarks.resolve())
+        args.collect_open_profiles.parent.mkdir(parents=True, exist_ok=True)
+        args.collect_open_profiles.write_text(dump_compact_json(prof))
+        print(f"wrote {args.collect_open_profiles} ({len(prof)} open programs profiled)")
         return 0
     if args.collect_decisions:
         if not (args.ordinary and args.native_benchmarks):

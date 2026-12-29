@@ -119,4 +119,50 @@ theorem store_rep {n : Nat} {w : IntWidth} (h : wide W n w = true) (b : ByteArra
       rw [(wide_bits h).2, Nat.mul_left_comm], congrArg (2 ^ ·) (wide_bits h).2] at this
     simpa using this.symm
 
+/-! ## Packed Machine-Register Bitwise XOR & Harley–Seal `3 → 2` Carry-Save Adder -/
+
+theorem laneAt_xor (k : Nat) (a b : BitVec W) (i : Nat) :
+    laneAt k (a ^^^ b) i = laneAt k a i ^^^ laneAt k b i := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  simp [laneAt, hj]
+
+/-- Packed `W`-bit machine-register Harley–Seal `3 → 2` CSA sum (`a ^^^ b ^^^ c`). -/
+def machCsaSum (a b c : BitVec W) : BitVec W :=
+  a ^^^ b ^^^ c
+
+/-- Packed `W`-bit machine-register Harley–Seal `3 → 2` CSA carry (`(a &&& b) ||| ((a ^^^ b) &&& c)`). -/
+def machCsaCarry (a b c : BitVec W) : BitVec W :=
+  (a &&& b) ||| ((a ^^^ b) &&& c)
+
+/-- A single `W`-bit machine-register `machCsaSum` computes exact lane-wise CSA sum across all `n`
+packed vector lanes for every valid `Loop.Mach` shape (`shape W n w = true`). -/
+theorem rep_machCsaSum {n : Nat} {w : IntWidth} (h : shape W n w = true)
+    (a b c : Vector (BitVec w.bits) n) :
+    machCsaSum (rep a : BitVec W) (rep b) (rep c) =
+      rep (Vector.ofFn fun i : Fin n => a[i] ^^^ b[i] ^^^ c[i]) := by
+  have hn := shape_lanes h
+  refine eq_rep hn fun i hi => ?_
+  have hx1 := bin_lane h (op := .xor) (p := false) rfl a[i] b[i]
+  have hx2 := bin_lane h (op := .xor) (p := false) rfl (a[i] ^^^ b[i]) c[i]
+  simp only [VBin.eval] at hx1 hx2
+  simp only [machCsaSum, laneAt_xor, rep_lane hn _ hi, Vector.getElem_ofFn, Fin.getElem_fin,
+    hx1, hx2]
+
+/-- A single `W`-bit machine-register `machCsaCarry` computes exact lane-wise CSA carry across all `n`
+packed vector lanes for every valid `Loop.Mach` shape (`shape W n w = true`). -/
+theorem rep_machCsaCarry {n : Nat} {w : IntWidth} (h : shape W n w = true)
+    (a b c : Vector (BitVec w.bits) n) :
+    machCsaCarry (rep a : BitVec W) (rep b) (rep c) =
+      rep (Vector.ofFn fun i : Fin n => (a[i] &&& b[i]) ||| ((a[i] ^^^ b[i]) &&& c[i])) := by
+  have hn := shape_lanes h
+  refine eq_rep hn fun i hi => ?_
+  have ha1 := bin_lane h (op := .and_) (p := false) rfl a[i] b[i]
+  have hx1 := bin_lane h (op := .xor) (p := false) rfl a[i] b[i]
+  have ha2 := bin_lane h (op := .and_) (p := false) rfl (a[i] ^^^ b[i]) c[i]
+  have ho1 := bin_lane h (op := .or_) (p := false) rfl (a[i] &&& b[i]) ((a[i] ^^^ b[i]) &&& c[i])
+  simp only [VBin.eval] at ha1 hx1 ha2 ho1
+  simp only [machCsaCarry, laneAt_or, laneAt_and, laneAt_xor, rep_lane hn _ hi,
+    Vector.getElem_ofFn, Fin.getElem_fin, ha1, hx1, ha2, ho1]
+
 end LeanNative.Loop.Mach

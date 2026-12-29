@@ -2,11 +2,14 @@ import LeanNative.Transform.Pipeline
 import LeanNative.Transform.Decision.CopyForward
 import LeanNative.Transform.Decision.FoldScalarInit
 import LeanNative.Transform.Decision.InlineCases
+import LeanNative.Transform.Decision.KWayLoopReassoc
 import LeanNative.Transform.Decision.NatCountdownSpec
 import LeanNative.Transform.Decision.PerceusReuse
 import LeanNative.Transform.Decision.RangeSpec
 import LeanNative.Transform.Decision.ScalarJoinArgs
+import LeanNative.Transform.Decision.SelectConvert
 import LeanNative.Transform.Decision.SignedDivBranch
+import LeanNative.Transform.Decision.SimdLoopSpecialize
 import LeanNative.Transform.Decision.UnboxScalarTuple
 import LeanNative.Transform.Decision.WordPeephole
 
@@ -92,6 +95,27 @@ def perceusReuse : RecordedPass where
   same := PerceusReuse.traceModule_fst
   listed _ := listed_overDecls _ _
 
+def kWayLoopReassoc : RecordedPass where
+  pass := { name := "kway-loop-reassoc", runModule := KWayLoopReassoc.runModule }
+  reasons := Explains.codes KWayLoopReassoc.Reason
+  trace := overDecls KWayLoopReassoc.traceDecl
+  same := overDecls_fst KWayLoopReassoc.traceDecl_fst
+  listed _ := listed_overDecls _ _
+
+def simdLoopSpecialize : RecordedPass where
+  pass := { name := "simd-loop-specialize", runModule := SimdLoopSpecialize.runModule }
+  reasons := Explains.codes SimdLoopSpecialize.Reason
+  trace := overDecls SimdLoopSpecialize.traceDecl
+  same := overDecls_fst SimdLoopSpecialize.traceDecl_fst
+  listed _ := listed_overDecls _ _
+
+def selectConvert : RecordedPass where
+  pass := { name := "select-convert", runModule := SelectConvert.runModule }
+  reasons := Explains.codes SelectConvert.Reason
+  trace := overDecls SelectConvert.traceDecl
+  same := overDecls_fst SelectConvert.traceDecl_fst
+  listed _ := listed_overDecls _ _
+
 def wordPeephole : RecordedPass where
   pass := { name := "word-peephole", runModule := WordPeephole.runModule }
   reasons := Explains.codes WordPeephole.Reason
@@ -127,7 +151,8 @@ def signedDivBranch : RecordedPass where
 /-- The passes of `defaultPasses`, in their order. -/
 def recordedPasses : List RecordedPass :=
   [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple, copyForward
-  , unboxScalarTuple, perceusReuse, wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
+  , unboxScalarTuple, perceusReuse, kWayLoopReassoc, simdLoopSpecialize, selectConvert
+  , wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
 
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
 theorem recordedPasses_eq : recordedPasses.map (·.pass) = defaultPasses := rfl

@@ -880,6 +880,7 @@ def assembleCachedModule? (m : LNIR0.Module) (arch : TargetArch) (ltoMode : Stri
 
 def scheduleToJson : Schedule → Json
   | .seq => Json.mkObj [("op", .str "seq")]
+  | .kWay lanes => Json.mkObj [("op", .str "kWay"), ("lanes", .num lanes)]
   | .simd lanes => Json.mkObj [("op", .str "simd"), ("lanes", .num lanes)]
   | .parChunked workers => Json.mkObj [("op", .str "parChunked"), ("workers", .num workers)]
   | .treeReduce workers => Json.mkObj [("op", .str "treeReduce"), ("workers", .num workers)]
@@ -892,6 +893,7 @@ def decodeScheduleJson? : Nat → Json → Option Schedule
     let op ← (j.getObjValAs? String "op").toOption
     match op with
     | "seq" => some .seq
+    | "kWay" => .kWay <$> (j.getObjValAs? Nat "lanes").toOption
     | "simd" => .simd <$> (j.getObjValAs? Nat "lanes").toOption
     | "parChunked" => .parChunked <$> (j.getObjValAs? Nat "workers").toOption
     | "treeReduce" => .treeReduce <$> (j.getObjValAs? Nat "workers").toOption

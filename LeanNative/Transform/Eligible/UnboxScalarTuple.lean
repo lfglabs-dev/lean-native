@@ -44,6 +44,7 @@ structure Quiet (w : Nat) (own : List VarId) (u : UnboxEnv) : Prop where
   fuel : u.fuel = w
   box : u.boxedScalars = []
   held : ∀ t ∈ u.heldTuples, own.contains t.1 = true
+  weak : ∀ t ∈ u.weakTuples, own.contains t.1 = true
   own : ∀ t ∈ u.localTuples, own.contains t.1 = true
 
 variable {w : Nat} {own : List VarId} {u : UnboxEnv}
@@ -51,20 +52,22 @@ variable {w : Nat} {own : List VarId} {u : UnboxEnv}
 theorem Quiet.erase (q : Quiet w own u) (x : VarId) : Quiet w own (u.erase x) where
   fuel := q.fuel
   box := by simp only [UnboxEnv.erase, q.box, List.filter_nil]
-  own t h := q.own t (List.mem_filter.mp h).1
   held t h := q.held t (List.mem_filter.mp h).1
+  weak t h := q.weak t (List.mem_filter.mp h).1
+  own t h := q.own t (List.mem_filter.mp h).1
 
 theorem Quiet.forget (q : Quiet w own u) : Quiet w [] u.clearTuples :=
-  ⟨q.fuel, q.box, fun _ h => (nomatch h), fun _ h => (nomatch h)⟩
+  ⟨q.fuel, q.box, fun _ h => (nomatch h), fun _ h => (nomatch h), fun _ h => (nomatch h)⟩
 
 theorem Quiet.drop (q : Quiet w own u) : Quiet w own u.drop where
   fuel := q.fuel
   box := q.box
-  own _ h := nomatch h
   held t h := by
     rcases List.mem_append.mp (List.mem_of_mem_take (List.mem_filter.mp h).1) with h | h
     · exact q.own t (List.mem_of_mem_take h)
     · exact q.held t h
+  weak t h := q.weak t (List.mem_of_mem_take (List.mem_filter.mp h).1)
+  own _ h := nomatch h
 
 theorem Quiet.eraseAll {α : Type} (f : α → VarId) :
     ∀ (xs : List α) {u}, Quiet w own u → Quiet w own (xs.foldl (fun u x => u.erase (f x)) u)
@@ -80,17 +83,22 @@ theorem Quiet.tuple (q : Quiet w own u) (d : VarId) (tag : Nat) (os : List VarId
     simp only [List.contains_cons, (q.erase d).own t h, Bool.or_true]
   have held : ∀ t ∈ (u.erase d).heldTuples, (d :: own).contains t.1 = true := fun t h => by
     simp only [List.contains_cons, (q.erase d).held t h, Bool.or_true]
+  have weak : ∀ t ∈ (u.erase d).weakTuples, (d :: own).contains t.1 = true := fun t h => by
+    simp only [List.contains_cons, (q.erase d).weak t h, Bool.or_true]
   simp only [UnboxEnv.bindTuple]
   split
-  · exact ⟨q.fuel, (q.erase d).box, held, old⟩
-  · refine ⟨q.fuel, (q.erase d).box, held, fun t ht => ?_⟩
-    rcases List.mem_cons.mp ht with rfl | ht
-    · simp only [List.contains_cons, beq_self_eq_true, Bool.true_or]
-    · exact old t ht
+  · exact ⟨q.fuel, (q.erase d).box, held, weak, old⟩
+  · refine ⟨q.fuel, (q.erase d).box, held, fun t ht => ?_, fun t ht => ?_⟩
+    · rcases List.mem_cons.mp ht with rfl | ht
+      · simp only [List.contains_cons, beq_self_eq_true, Bool.true_or]
+      · exact weak t ht
+    · rcases List.mem_cons.mp ht with rfl | ht
+      · simp only [List.contains_cons, beq_self_eq_true, Bool.true_or]
+      · exact old t ht
 
-theorem find_none {ts : List (VarId × Nat × List VarId × List (VarId × ScalarTy))} {x : VarId}
+theorem find_none {β : Type} {ts : List (VarId × β)} {x : VarId}
     (all : ∀ t ∈ ts, own.contains t.1 = true) (h : own.contains x = false) :
-    ts.find? (fun (t, _, _, _) => t == x) = none := by
+    ts.find? (fun t => t.1 == x) = none := by
   refine List.find?_eq_none.mpr fun t ht e => ?_
   have := all t ht
   rw [beq_iff_eq.mp e, h] at this
@@ -98,17 +106,18 @@ theorem find_none {ts : List (VarId × Nat × List VarId × List (VarId × Scala
 
 theorem Quiet.objField (q : Quiet w own u) {x : VarId} (h : own.contains x = false) (i : Nat) (d : VarId) (k : Code) :
     u.objField? x i d k = none := by
-  have own : u.lookupObjField? x i = none := by simp only [UnboxEnv.lookupObjField?, find_none q.own h]; rfl
-  have held : { u with localTuples := u.heldTuples }.lookupObjField? x i = none := by
+  have hown : u.lookupObjField? x i = none := by simp only [UnboxEnv.lookupObjField?, find_none q.own h]; rfl
+  have hheld : { u with localTuples := u.heldTuples }.lookupObjField? x i = none := by
     simp only [UnboxEnv.lookupObjField?, find_none q.held h]; rfl
-  simp only [UnboxEnv.objField?, own, held, ite_self]
+  simp only [UnboxEnv.objField?, hown, hheld, ite_self]
 
 theorem Quiet.scalarField (q : Quiet w own u) {x : VarId} (h : own.contains x = false) (o : Nat) (s s' : ScalarTy)
     (v : VarId) : u.field x o s s' ≠ .ok v := by
-  have own : u.lookupScalarField? x o s = none := by simp only [UnboxEnv.lookupScalarField?, find_none q.own h]; rfl
-  have held : { u with localTuples := u.heldTuples }.lookupScalarField? x o s = none := by
+  have hown : u.lookupScalarField? x o s = none := by simp only [UnboxEnv.lookupScalarField?, find_none q.own h]; rfl
+  have hheld : { u with localTuples := u.heldTuples }.lookupScalarField? x o s = none := by
     simp only [UnboxEnv.lookupScalarField?, find_none q.held h]; rfl
-  simp only [UnboxEnv.field, UnboxEnv.scalarField?, own, held]
+  have hweak : u.weakScalarField? x o s = none := by simp only [UnboxEnv.weakScalarField?, find_none q.weak h]; rfl
+  simp only [UnboxEnv.field, UnboxEnv.scalarField?, hown, hheld, hweak]
   split <;> simp
 
 theorem Quiet.noBox (q : Quiet w own u) (x : VarId) (s s' : ScalarTy) (v : VarId) : u.raw x s s' ≠ .ok v := by
@@ -185,7 +194,7 @@ end
 /-- Skipping loses no rewrite. -/
 theorem complete (d : Decl) (h : eligible d = false) : runDecl d = d := by
   have q : Quiet (dropFuel d.body) [] { fuel := dropFuel d.body } :=
-    ⟨rfl, rfl, fun _ h => (nomatch h), fun _ h => (nomatch h)⟩
+    ⟨rfl, rfl, fun _ h => (nomatch h), fun _ h => (nomatch h), fun _ h => (nomatch h)⟩
   simp only [runDecl, unboxCode_same q d.body h]
 
 end LeanNative.Transform.Eligible.UnboxScalarTuple

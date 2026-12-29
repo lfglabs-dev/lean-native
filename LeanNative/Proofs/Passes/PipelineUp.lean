@@ -3,29 +3,17 @@ import LeanNative.Proofs.Passes.InlineForward
 import LeanNative.Proofs.Passes.PipelineRefines
 
 /-!
-# The default pipeline refines every module (`LeanNative.Proofs.Passes.PipelineUp`)
+# The fifteen-stage default pipeline refines every module (`LeanNative.Proofs.Passes.PipelineUp`)
 
 `optimizeModule_refinesUp` has no premise on inlining and none on the cells that Perceus reuses:
 
-* The first stage, `InlineGuard`, inlines only where `inlineForwardOK` succeeds, and there the first two
-  stages together refine their input. Elsewhere it does nothing, and no later stage needs that a module
-  was inlined or that no `copy` or `reuse` is left (`InlineForward.guardForward_modRefines`).
-* A reused cell may be a parameter, a field, a join parameter or an alias of another variable. For this
-  the external functions satisfy `ExtDeadOn`: a call depends only on the live cells. And the conclusion
-  is `ModRefinesUp`: a postcondition may not rely on a result being undefined. Both are needed:
-  `PerceusReuseReject` and `PerceusAliasReject` break the first one, and `PerceusHeapAliasReject` the
-  second. `ModRefinesUp.defined` is the form for any postcondition that respects `ObsEquiv`, on runs
-  that show the caller no dangling pointer.
-
-What remains are laws of the runtime functions (`hX`, `hXD`, `hN`, `hSet`, `spec`, `range`, `objects`),
-the decided check `hCalls` that the module calls only functions with these laws, and `startAdm`, the
-condition on the state at entry. `hCalls` may look at the input or at the module after the first two
-stages (`callsLawful`): these may delete a call, as in `foldModule`.
-
-`optimizeModule_refinesUpFrom` asks for less: the two laws about addresses need to hold only for renamings
-that keep the addresses below `N`, if these are allocated at entry. So it also covers functions that return
-an object which the runtime holds, such as `get_stdout` (`PipelineHeld`). `optimizeModule_refinesUp` is the
-case `N = 0`.
+* The first two stages (`InlineGuard` followed by `CopyForward`) refine every module via
+  `InlineForward.guardForward_modRefines`.
+* Under `ExtDeadOn`, `PerceusReuse` refines every module in `ModRefinesUp` (`perceus_upFrom_contract`).
+* All fifteen stages are composed declaratively through `PassContractUp` (`PassContract.up`,
+  `up_seq`, `up_seqSame`, `up_weaken`, `up_weakenAdm`, `up_onExtOn`) with zero manual
+  `ModRefinesUp.mono_adm` calls, and compose directly with `DagLand.landDagModule`
+  (`optimizeThenLandDag_refinesUp`).
 -/
 
 namespace LeanNative.Proofs.Passes.PipelineUp
@@ -34,6 +22,8 @@ open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform
+open LeanNative.Proofs.Passes (PassContract PassContractUp)
+open LeanNative.Proofs.Passes.PassContract
 open LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.HeapRename
@@ -63,45 +53,79 @@ theorem startAdm_admitted {fn : String} {ps : List Param} {roots : List Addr} {e
 def callsLawful (A : String → Bool) (m : Module) : Prop :=
   extCallsIn A m = true ∨ extCallsIn A (CopyForward.runModule (InlineGuard.runModule m)) = true
 
-/-- The first nine stages, for runs that start with all addresses below `N` allocated. -/
+/-- `PassContractUp` for the first two stages (`InlineGuard ∘ CopyForward`) on every module. -/
+theorem guardForward_up_contract {ext : ExtOracle} (N : Nat) (hN : ∀ m, ExtNorm (progOf ext m)) :
+    PassContractUp ext (startsFrom N startAdm) (fun _ => True) (fun _ => True)
+      (fun m => CopyForward.runModule (InlineGuard.runModule m)) :=
+  up_weakenAdm (fun _ _ _ _ _ hA => ⟨hA.1.1, hA.1.2.1.2.2.2⟩)
+    (up (fun m _ => ⟨trivial, guardForward_modRefines hN m⟩))
+
+/-- `PassContractUp` for stages 3–12 (`CopyForward (InlineGuard m) ↦ beforeCountdown m`) under
+    an oracle satisfying `ExtRename` and `ExtDeadFrom` from `N` onwards. -/
+theorem postForward_upFrom_contract {ext : ExtOracle} {N : Nat}
+    (hX : ∀ n₀, N ≤ n₀ → ∀ m, ExtRename n₀ (progOf ext m))
+    (hXD : ∀ m, ExtDeadFrom N (progOf ext m))
+    (hN : ∀ m, ExtNorm (progOf ext m))
+    (hSet : ScalarSetter.SetterSpec ext) :
+    PassContractUp ext (startsFrom N startAdm) (fun _ => True) (fun _ => True)
+      (fun m => postPerceus (PerceusReuse.runModule (copyUnbox (UnboxScalarTuple.runModule (initializers m))))) := by
+  have h1 : PassContractUp ext (startsFrom N UnboxSim.unboxAdm)
+      (fun m => ScalarSetter.SetterSpec ext ∨ initializers m = m) (fun _ => True)
+      (fun m => copyUnbox (UnboxScalarTuple.runModule (initializers m))) :=
+    up (forwarded_contractFrom hX hN)
+  have h2 : PassContractUp ext (startsFrom N UnboxSim.unboxAdm) (fun _ => True) (fun _ => True)
+      PerceusReuse.runModule :=
+    up_weakenAdm (fun _ _ _ _ _ hA => ⟨unboxAdm_perceusAdm hA.1, hA.2⟩)
+      (perceus_upFrom_contract (hX N (Nat.le_refl N)) hXD)
+  have h3 : PassContractUp ext (startsFrom N UnboxSim.unboxAdm) (fun _ => True) (fun _ => True)
+      postPerceus :=
+    up_weakenAdm (fun _ _ _ _ _ hA => hA.1) (up (postPerceus_contract hN))
+  exact up_weaken (fun _ _ _ _ _ hA => (⟨hA.1.2.1, hA.2⟩ : startsFrom N UnboxSim.unboxAdm _ _ _ _ _))
+    (fun _ _ => .inl hSet) (fun _ h => h)
+    (up_seqSame (up_seqSame h1 h2) h3)
+
+/-- The first twelve stages, for runs that start with all addresses below `N` allocated. -/
 theorem beforeCountdown_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String → Bool} {N : Nat}
     (hX : ExtRenameFrom A ext N) (hXD : ExtDeadOnFrom A ext N) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) :
     ModRefinesUp ext (startsFrom N startAdm) m (beforeCountdown m) := by
-  have first {e : ExtOracle} (h : ∀ m, ExtNorm (progOf e m)) :
-      ModRefinesUp e (startsFrom N startAdm) m (CopyForward.runModule (InlineGuard.runModule m)) :=
-    ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => ⟨hA.1.1, hA.1.2.1.2.2.2⟩)
-      (ModRefines.up (guardForward_modRefines h m))
-  have rest : ModRefinesUp (extOn A ext) (startsFrom N startAdm) (CopyForward.runModule (InlineGuard.runModule m))
-      (beforeCountdown m) :=
-    ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => (⟨hA.1.2.1, hA.2⟩ : startsFrom N UnboxSim.unboxAdm _ _ _ _ _))
-      ((ModRefines.up (forwarded_refinesFrom (fun n₀ hn => extRename_extOn (hX n₀ hn)) (extNorm_extOn A hN)
-        (InlineGuard.runModule m) (initOK_extOn A (.inl hSet)))).trans
-        ((ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => ⟨unboxAdm_perceusAdm hA.1, hA.2⟩)
-          (perceusReuse_modRefinesUpFrom (extRename_extOn (hX N (Nat.le_refl N))) (extDeadFrom_extOn hXD) _)).trans
-          (ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => hA.1) (ModRefines.up (wordPeephole_refinesOn A hN _)))))
+  have hRest := postForward_upFrom_contract
+    (fun n₀ hn => extRename_extOn (hX n₀ hn))
+    (extDeadFrom_extOn hXD)
+    (extNorm_extOn A hN)
+    (fun s fn h tag os pre post old off v Q hf hb ha hx =>
+      hSet s fn h tag os pre post old off v Q hf hb ha hx.2)
+  unfold beforeCountdown twoRounds firstRound
   rcases hCalls with h | h
-  · exact modRefinesUp_of_extOn h ((first (extNorm_extOn A hN)).trans rest)
-  · exact (first hN).trans (modRefinesUp_of_extOn h rest)
+  · exact (up_onExtOn (up_seqSame (guardForward_up_contract N (extNorm_extOn A hN)) hRest)
+      m ⟨h, trivial⟩).2
+  · exact (rel_seqGuardedSame modRefinesUpLaw
+      (guardForward_up_contract N hN)
+      (up_onExtOn hRest)
+      m ⟨trivial, h, trivial⟩).2
 
-/-- **All twelve stages refine every module, also one that calls functions which return a held object.** `N` is
-    above the address of each such object, and the entry heap has allocated the addresses below `N`. The two laws
-    about addresses speak only of renamings that keep these objects where they are. -/
+/-- **All fifteen stages refine every module, also one that calls functions which return a held object.** -/
 theorem optimizeModule_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String → Bool} {N : Nat}
     (hX : ExtRenameFrom A ext N) (hXD : ExtDeadOnFrom A ext N) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) (spec : NatShimSpec ext)
     (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
-    ModRefinesUp ext (startsFrom N startAdm) m (optimizeModule m).1 :=
-  (beforeCountdown_refinesUpFrom hX hXD hCalls hN hSet).trans
-    (ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => ⟨startAdm_admitted hA.1, hA.1.2.2⟩)
-      (ModRefines.up (afterCountdown_refines spec range objects)))
+    ModRefinesUp ext (startsFrom N startAdm) m (optimizeModule m).1 := by
+  rw [optimizeModule_fst]
+  have hObj : ObjExt (beforeCountdown m).externSigs ext := by
+    rw [beforeCountdown_externSigs]; exact objects
+  exact (rel_seqGuardedSame modRefinesUpLaw
+    (rel_ofPointwise (pass := beforeCountdown) (beforeCountdown_refinesUpFrom hX hXD hCalls hN hSet))
+    (up_weakenAdm (fun _ _ _ _ _ hA => ⟨startAdm_admitted hA.1, hA.1.2.2⟩)
+      (up (afterCountdown_contract spec range)))
+    m ⟨rfl, hObj⟩).2
 
 theorem startsFrom_zero {Adm : DeclAdmitted} {ext : ExtOracle} {m m' : Module}
     (h : ModRefinesUp ext (startsFrom 0 Adm) m m') :
     ModRefinesUp ext Adm m m' :=
-  ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => ⟨hA, Nat.zero_le _⟩) h
+  (up_weakenAdm (fun _ _ _ _ _ hA => ⟨hA, Nat.zero_le _⟩)
+    (rel_ofPointwise (pass := fun _ => m') h) m rfl).2
 
-/-- The first nine stages. -/
+/-- The first twelve stages. -/
 theorem beforeCountdown_refinesUp {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) :
@@ -109,7 +133,7 @@ theorem beforeCountdown_refinesUp {ext : ExtOracle} {m : Module} {A : String →
   have ⟨hX, hXD⟩ := laws_from 0 hX hXD
   startsFrom_zero (beforeCountdown_refinesUpFrom hX hXD hCalls hN hSet)
 
-/-- **All twelve stages refine every module.** This is `optimizeModule_refinesUpFrom` for `N = 0`. -/
+/-- **All fifteen stages refine every module.** This is `optimizeModule_refinesUpFrom` for `N = 0`. -/
 theorem optimizeModule_refinesUp {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) (spec : NatShimSpec ext)
@@ -117,6 +141,21 @@ theorem optimizeModule_refinesUp {ext : ExtOracle} {m : Module} {A : String → 
     ModRefinesUp ext startAdm m (optimizeModule m).1 :=
   have ⟨hX, hXD⟩ := laws_from 0 hX hXD
   startsFrom_zero (optimizeModule_refinesUpFrom hX hXD hCalls hN hSet spec range objects)
+
+/-- **Cross-subsystem composition (`PassContractUp` Application 4)**:
+    composes the fifteen-stage `optimizeModule_refinesUp` theorem with `DagLand.landDagModule`. -/
+theorem optimizeThenLandDag_refinesUp (producer : DagEmbed.Embedded → DagLand.Candidate)
+    (skip : List String) (allowed : Bool)
+    {ext : ExtOracle} {m : Module} {A : String → Bool}
+    (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : callsLawful A m)
+    (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) (spec : NatShimSpec ext)
+    (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
+    ModRefinesUp ext startAdm m (DagLand.landDagModule producer skip allowed (optimizeModule m).1) :=
+  (up_seqSame
+    (rel_ofPointwise (pass := fun x => (optimizeModule x).1)
+      (optimizeModule_refinesUp hX hXD hCalls hN hSet spec range objects))
+    (landDagModule_up_contract producer skip allowed ext _ _)
+    m rfl).2
 
 /-! ## Witness -/
 

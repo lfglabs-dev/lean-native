@@ -79,7 +79,7 @@ theorem op_restrict {st : LowerState} {d ty op args ins st1} (hok : opOK op args
     ∃ r, LineB st st1 d ty r ∧ ∀ T O, (∀ a ∈ args, (reVar st T O).lookupVar? a = st.lookupVar? a) →
         ∃ st2, lowerPrimOp (reVar st T O) d ty op args = some (ins, st2) ∧ LineB (reVar st T O) st2 d ty r ∧
           st2.nextTmp = st1.nextTmp := by
-  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨e, _ | ⟨_, _⟩⟩⟩⟩
   · cases op <;> simp [opOK] at hok
   · cases ha : st.lookupVar? a with
     | none => cases op <;> simp [opOK] at hok <;> simp [lowerPrimOp, ha] at hl
@@ -166,6 +166,37 @@ theorem op_restrict {st : LowerState} {d ty op args ins st1} (hok : opOK op args
           exact ⟨_, by simp [lowerPrimOp, h1, h2, emitCmpToTy, LowerState.freshTmp],
             (lineN_tmp (reVar st T O) 1).bind (lineB_bind _ _ _ _), rfl⟩
         | _ => simp [lowerPrimOp, ha, hb, emitCmpToTy] at hl
+  · cases ha : st.lookupVar? a with
+    | none => cases op <;> simp [opOK] at hok <;> simp [lowerPrimOp, ha] at hl
+    | some pa =>
+    cases hb : st.lookupVar? b with
+    | none => cases op <;> simp [opOK] at hok <;> simp [lowerPrimOp, ha, hb] at hl
+    | some pb =>
+    cases he : st.lookupVar? e with
+    | none => cases op <;> simp [opOK] at hok <;> simp [lowerPrimOp, ha, hb, he] at hl
+    | some pe =>
+      obtain ⟨tA, oa⟩ := pa
+      obtain ⟨tB, ob⟩ := pb
+      obtain ⟨tE, oe⟩ := pe
+      cases op <;> simp [opOK] at hok
+      case select s =>
+        cases tA with
+        | scalar cs =>
+          cases cs <;>
+            simp [lowerPrimOp, ha, hb, he, LowerState.freshVarReg, LowerState.freshTmp] at hl <;>
+            obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl, rfl⟩ := hl
+          · refine ⟨by simp [ha, hb, he], ⟨_, rfl⟩, _, (lineN_tmp st 1).bind (lineB_bind _ _ _ _), fun T O h => ?_⟩
+            have h1 := h a (by simp); have h2 := h b (by simp); have h3 := h e (by simp)
+            rw [ha] at h1; rw [hb] at h2; rw [he] at h3
+            exact ⟨_, by simp [lowerPrimOp, h1, h2, h3, LowerState.freshVarReg],
+              (lineN_tmp (reVar st T O) 1).bind (lineB_bind _ _ _ _), rfl⟩
+          all_goals
+            refine ⟨by simp [ha, hb, he], ⟨_, rfl⟩, _, (lineN_tmp st 2).bind (lineB_bind _ _ _ _), fun T O h => ?_⟩
+            have h1 := h a (by simp); have h2 := h b (by simp); have h3 := h e (by simp)
+            rw [ha] at h1; rw [hb] at h2; rw [he] at h3
+            exact ⟨_, by simp [lowerPrimOp, h1, h2, h3, LowerState.freshVarReg, LowerState.freshTmp],
+              (lineN_tmp (reVar st T O) 2).bind (lineB_bind _ _ _ _), rfl⟩
+        | _ => simp [lowerPrimOp, ha, hb, he] at hl
   · cases op <;> simp [opOK] at hok
 
 theorem mem_unchanged {R : RunCall} {nt : Nat} : ∀ {ins : List LLVMInstr} {σ σ' : ExecState},

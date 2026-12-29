@@ -18,6 +18,10 @@ import LeanNative.Proofs.Passes.PassProofsAndMutants
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.SignedDivBranchProofs
+import LeanNative.Proofs.Passes.KWayLoopReassocProofs
+import LeanNative.Proofs.Passes.SimdLoopSpecializeProofs
+import LeanNative.Proofs.Passes.SelectConvertProofs
+import LeanNative.Proofs.Passes.PassContract
 import LeanNative.Proofs.Passes.SinkBoxDropProofs
 import LeanNative.Proofs.Passes.OwnReject2
 import LeanNative.Proofs.Passes.CongruenceDagProofs
@@ -27,6 +31,11 @@ import LeanNative.Proofs.Passes.FirewallProofs
 import LeanNative.Proofs.Passes.AiPccProofs
 import LeanNative.Proofs.Passes.AiPccJoinProofs
 import LeanNative.Proofs.Passes.RangeSpecWitness
+import LeanNative.Proofs.Passes.Tnum64Proofs
+import LeanNative.Proofs.Passes.ModularDivMbaRules
+import LeanNative.Proofs.Passes.Wave3SimdSwarRules
+import LeanNative.Proofs.Passes.Wave4UnboxSelectRules
+import LeanNative.Certs.WordCertLemmas
 import LeanNative.Proofs.VeIRValidatorProofs
 import LeanNative.Proofs.SimdCandidates
 import LeanNative.Proofs.SimdLoweringProofs
@@ -119,6 +128,7 @@ import LeanNative.Proofs.Dataflow.ScheduleSoundness
 import LeanNative.Proofs.Dataflow.ProgressiveSoundness
 import LeanNative.Proofs.Dataflow.TiledMatmulSoundness
 import LeanNative.Proofs.Dataflow.GPUBridgeSoundness
+import LeanNative.Proofs.Dataflow.UnifiedAlgebraSoundness
 import LeanNative.Proofs.Par.Recognise
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
