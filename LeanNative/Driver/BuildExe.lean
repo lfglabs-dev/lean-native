@@ -606,10 +606,11 @@ private partial def localDefinitions (env : Lean.Environment) (name : Lean.Name)
   let some ci := env.find? name | throw name
   match ci with
   | .defnInfo { safety := .safe, .. } | .thmInfo _ =>
-    -- `casesOn` comes with its type
+    -- `casesOn` comes with its type, as a recursor does
     if let .str t "casesOn" := name then if env.find? t matches some (.inductInfo _) then return ← localDefinitions env t
     for n in ci.getUsedConstantsAsSet do localDefinitions env n
   | .ctorInfo c => return ← localDefinitions env c.induct
+  | .recInfo { all := t :: _, .. } => return ← localDefinitions env t
   | .inductInfo { isUnsafe := false, all, .. } =>
     modify fun s => (all.foldl (·.insert ·) s.1, s.2)
     for t in all do
@@ -639,7 +640,10 @@ private partial def reachedCopies (env : Lean.Environment) (name : Lean.Name) : 
     for `stockCandidates`, and where the code reaches a copy or a part of one, the fresh compile made one there, too. So nothing
     that the file does to the compiler is in it, such as a `@[csimp]` theorem or `implemented_by`, and no code of an `unsafe`
     function. What a fresh compile cannot take is refused: a use of a `partial`, recursive or `@[extern]` function of the file,
-    for example. `match` functions have no code of their own and are unfolded. Nothing is assumed about whether the loop ends. -/
+    for example. `match` functions have no code of their own and are unfolded. A match with a case for all other constructors calls a
+    function that Lean makes for it and marks: the compiler takes the cases from its type and does not look at its value. So the mark is
+    set again only if Lean, asked there for the same constructors, makes the same type and value; the list of constructors is read from
+    the file's own table, and a wrong one gives another function. Nothing is assumed about whether the loop ends. -/
 def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
   let env ← Lean.getEnv
   let table := (Lean.Compiler.LCNF.impureExt.getState env).toList
@@ -668,10 +672,18 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
           if (← Lean.getEnv).contains ci.name then continue
           match ci with
           | .defnInfo d =>
+            if Lean.isSparseCasesOn env d.name then
+              let some shape := Lean.Meta.getSparseCasesOnInfoCore env d.name | throwError "no shape"
+              let own ← Lean.withoutModifyingEnv do
+                Lean.getConstInfoDefn (← (Lean.Meta.mkSparseCasesOn shape.indName shape.insterestingCtors).run')
+              unless own.levelParams == d.levelParams && own.type == d.type && own.value == d.value do throwError "not what Lean makes"
+              Lean.addDecl (.defnDecl d)
+              Lean.modifyEnv (Lean.markSparseCasesOn · d.name)
+              continue
             let value ← Lean.Core.transform d.value (pre := fun e => do
               let .const n us := e.getAppFn | return .continue
               let some (.defnInfo m) := needed.find? (·.name == n) | return .continue
-              if impure.contains n then return .continue
+              if impure.contains n || Lean.isSparseCasesOn env n then return .continue
               return .visit ((m.value.instantiateLevelParams m.levelParams us).beta e.getAppArgs))
             Lean.addDecl (.defnDecl { d with value })
             if let some mark := Lean.Compiler.getInlineAttribute? env d.name then
