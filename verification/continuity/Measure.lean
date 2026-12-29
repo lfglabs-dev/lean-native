@@ -220,8 +220,8 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
   let (raw, fallbacks) ← Driver.BuildExe.ingestValidatedForMode file .hybrid (loops := loops)
   let (ds, callees) ← IngestValidate.localImpureSources pkgPfx loops
   let arch := TargetArch.x86_64
-  -- The theorems about the emitted text start behind the stage `unpackLoops`. The ownership check has no theorem about that
-  -- stage, so its conditions count only where the stage changes nothing.
+  -- Behind the stage `unpackLoops`. The ownership theorems about the build check the module that the stage returns. Those
+  -- about the emitted text ("objects") have no form that starts before the stage, so they count only where it changes nothing.
   let mid := unpackLoops raw
   let same := unchanged raw
   let opt := optimizeModuleCore mid
@@ -248,13 +248,13 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
           ("emission", emissionOK emits opt sel sym),
           ("objects", !words && same && (pipeLowerFnObjOK sig mid S sym ||
             pipeLowerFnObjCallsOK sig mid S sym (T.filter (· != sym)) arch)),
-          ("ownership", same && pipeOwnOK sig mid S), ("ownership, empty table", same && pipeOwnOK (tableSig []) mid S),
-          ("ownership, loop passes may act", same && pipeOwnFrontOK sig mid S),
-          ("ownership, loop passes may act, empty table", same && pipeOwnFrontOK (tableSig []) mid S),
-          ("ownership at entry", same && ownClosed sig mid S), ("ownership at entry, empty table", same && ownClosed (tableSig []) mid S)] }
+          ("ownership", pipeOwnOK sig mid S), ("ownership, empty table", pipeOwnOK (tableSig []) mid S),
+          ("ownership, loop passes may act", pipeOwnFrontOK sig mid S),
+          ("ownership, loop passes may act, empty table", pipeOwnFrontOK (tableSig []) mid S),
+          ("ownership at entry", ownClosed sig mid S), ("ownership at entry, empty table", ownClosed (tableSig []) mid S)] }
   return {
     file, functions
-    own := failing [("unpack-loops idle", same)] ++ ownFailuresOfModule mid
+    own := failing [("UnpackLawful", unpackOK allowed raw)] ++ ownFailuresOfModule mid
     unpacked := (mid.decls.filter fun d => !(raw.decls.any (·.exactEq d))).map (·.name)
     opt := failing [("callsLawful", optOK allowed mid), ("UnpackLawful", unpackOK allowed raw)]
     optFrom := failing [("callsLawful", optOK (allowedFrom raw callees) mid), ("UnpackLawful", unpackOK (allowedFrom raw callees) raw)]

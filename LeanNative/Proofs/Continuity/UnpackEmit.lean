@@ -1,5 +1,6 @@
 import LeanNative.Proofs.Continuity.IngestEmitContinuity
 import LeanNative.Proofs.Continuity.RtEmit
+import LeanNative.Proofs.Continuity.SipRoundSlice
 import LeanNative.Proofs.Passes.UnpackWitness
 
 /-!
@@ -10,7 +11,8 @@ the new stage: they hold for every module, so also for `unpackLoops raw`. The th
 premises are those of the old ones about `unpackLoops raw`, and `UnpackLawful` about `raw`.
 
 The theorems that use the ownership check (`pipeline_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`) have no form
-here. They speak of a build where `unpackLoops raw = raw`.
+here. They speak of a build where `unpackLoops raw = raw`, as it is for `SipRound` (`unpackLoops_sipRound`). For the
+optimizer alone, `UnpackOwn.lean` has the ownership theorems that start with `raw`.
 -/
 
 namespace LeanNative.Proofs.Continuity
@@ -145,5 +147,9 @@ theorem lcnf_build_emit_llvm_sim_fn_from
   obtain ⟨envN, hbindN, hOmni, _⟩ :=
     ingest_sound_final hP hPF hX hXA hO hOA hShim hm hs hd hlow hcode hI hbind hEv
   exact H d roots envN h Q vals args hdRaw (hAdm envN hbindN) hObs hbindN hArgsLL hArgsN hOmni
+
+/-- The stage leaves `SipRound` as it is, so the theorems about its optimized module are about what a build runs. -/
+theorem unpackLoops_sipRound : unpackLoops sipRoundRawModule = sipRoundRawModule :=
+  runModule_idle (List.isEmpty_iff.1 (by decide +kernel)) (List.isEmpty_iff.1 (by decide +kernel))
 
 end LeanNative.Proofs.Continuity

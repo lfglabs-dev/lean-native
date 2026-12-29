@@ -143,6 +143,8 @@ REQUIRED = {
         'Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom',
         'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own',
         'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges',
+        'Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own',
+        'Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges',
         'Transform.optimizeModuleCore_eq',
     },
     'cone': {
@@ -317,7 +319,7 @@ EDGES = [
      'Connect ingest_sound_final to production-ingested SipRound declarations and widen the conforming fragment.'),
     ('opt', ['ingest'], PIPE, 'optimizeModuleCore', 'LNIR0 / OmniEval', 'optimized LNIR0 / OmniEval',
      'ExtRename, ExtNorm, InitOK (setter law or unchanged initializer composition), ExtOwnSig, ExternDet, pipeOwnOK, pipeOwnAdm and ObsClosed',
-     'Pure-kernel optimizeModule_modRefinesOn_own instantiated on sipRoundRawModule', 'kernel', 'high',
+     'Pure-kernel optimizeModule_modRefinesOn_own instantiated on sipRoundRawModule, which the stage before it (unpackLoops) leaves as it is (unpackLoops_sipRound)', 'kernel', 'high',
      'Generalize automatic pipeOwnAdm discharge beyond scalar and 2-cell boxed entries.'),
     ('cone', ['opt'], DRIVER, 'closeNativeCone', 'optimized LNIR0 / OmniEval', 'selected LNIR0',
      'Root retained; resolution of local, runtime, constant, indirect and external calls',

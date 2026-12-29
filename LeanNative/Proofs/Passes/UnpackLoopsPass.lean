@@ -114,4 +114,25 @@ theorem runModule_externSigs (plan : Module → Plan) (m : Module) : (runModule 
     · exact build_externSigs hb
     · rfl
 
+/-- A plan without workers and without functions to change leaves the module as it is. -/
+theorem runModule_idle {plan : Module → Plan} {m : Module} (hw : (plan m).workers = [])
+    (hd : (plan m).decls = []) : runModule plan m = m := by
+  have h (m') (hb : build (plan m) m = some m') : m' = m := by
+    unfold build at hb
+    have hid : newDecl (plan m) m = id := by funext d; simp [newDecl, hd]
+    simp only [hw, hid, List.mapM_nil, List.map_id] at hb
+    split at hb
+    · cases hb
+    · split at hb
+      · cases hb
+      · split at hb
+        · cases hb
+        · simp [pure, Except.pure, Except.toOption] at hb; exact hb.symm
+  unfold runModule
+  split
+  · split
+    · exact h _ (by assumption)
+    · rfl
+  · rfl
+
 end LeanNative.Proofs.Passes.UnpackLoopsPass
