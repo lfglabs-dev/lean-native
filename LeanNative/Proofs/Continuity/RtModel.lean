@@ -983,7 +983,7 @@ theorem no_laws_without_stop {oracle Rel sig ext φ h m} (L : RtLaws oracle (fun
 /-- **Why a persistent object needs the mark: with `Safe := True`, no C code with a frozen count meets the laws for a cell without it.** `lean.h` never
 changes the count of a persistent object, and `is_exclusive_obj` answers 0 for it. In LNIR0 `rcDec` takes the count of a cell without the mark down to 1,
 and then the cell is exclusive. So `Rel` relates no heap that has such a cell at the pointer of a persistent object: the cell has to be marked, or
-`Safe` has to keep its count at 2 or more, which takes the last step out of the laws, as `RtWitness.Counts` does for the streams. -/
+`Safe` has to keep its count at 2 or more, which takes the last step out of the laws. `RtWitness.Counts` asks for the mark. -/
 theorem no_laws_with_frozen_count {oracle Stops Rel sig ext} (L : RtLaws oracle Stops (fun _ => True) Rel sig ext) (p : BitVec 64)
     (hd : ∀ m, oracle "lean_native_rt_dec" [.ptr p] m ≠ none)
     (hx : ∀ m, ∃ m', oracle "lean_native_rt_is_exclusive_obj" [.ptr p] m = some ⟨some (.bits .i8 0#8), m'⟩) :
