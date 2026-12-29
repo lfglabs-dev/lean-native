@@ -48,7 +48,7 @@ def driver : String := r##"
 /* The allocator. A cell is a `Cell`, the payload and the next `Cell`. */
 typedef struct { uint64_t size, magic; } Cell;
 typedef struct { char *at; size_t size; unsigned state; } Entry;
-enum { LIVE = 1, FREED = 2, FOUND = 4 };
+enum { LIVE = 1, FREED = 2, FOUND = 4, GONE = 8 /* freed before the call */ };
 #define MAGIC 0x6c61777465737431ull
 #define ROUND(n) (((size_t)(n) + 15) & ~(size_t)15)
 #define WINDOW ((size_t)1 << 20)
@@ -255,13 +255,13 @@ static Node *parse(void) {
   nodes[nnodes++] = t;
   t->kind = w[0]; t->mode = w[1];
   switch (t->kind) {
-  case 'w': case 'F': case '=': t->n[0] = num(); break;
+  case 'w': case 'F': case '=': case '@': t->n[0] = num(); break;
   case 'i': case 'z': case 'j': t->text = word(); break;
   case 'c': t->n[0] = num(); t->kids = num(); break;
   case 'a': t->n[0] = num(); t->kids = num(); break;
   case 'b': case 'f': t->n[0] = num(); t->text = word(); break;
   case 's': t->n[0] = num(); t->n[1] = num(); t->text = word(); break;
-  case 'r': t->kids = 1; break;
+  case 'r': case 'd': t->kids = 1; break;
   case 'k': t->n[0] = num(); t->n[1] = num(); t->kids = num(); break;
   default: _exit(93);
   }
@@ -303,6 +303,7 @@ static void build(Node *t, int back_to_front) {
     break;
   }
   case 'r': o = lean_st_mk_ref(t->kid[0]->o); break;
+  case 'd': t->o = t->kid[0]->o; release(t->o); return;
   case 'k':
     o = lean_alloc_closure(CODE[t->n[0]], (unsigned)t->n[1], t->kids);
     for (unsigned i = 0; i < t->kids; i++) lean_closure_set(o, i, t->kid[i]->o);
@@ -333,6 +334,7 @@ static void changes(unsigned n, const char *image) {
   unsigned found = 0;
   for (unsigned k = 0; k < n; k++) {
     Entry *c = &cells[k];
+    if (c->state & GONE) continue; /* `intact` looks at it */
     const char *old = image + (c->at - first);
     int gone = (c->state & FREED) != 0;
     if (!gone && !memcmp(c->at, old, c->size)) continue;
@@ -363,8 +365,10 @@ static void run(char *line, unsigned number) {
   *(Cell *)next = (Cell){0, MAGIC};
   for (unsigned i = 0; i < n; i++) build(arg[variant == 1 ? n - 1 - i : i], variant == 1);
   for (unsigned i = 0; i < n; i++) if (arg[i]->kind == '=') { arg[i]->o = arg[arg[i]->n[0]]->o; lean_inc(arg[i]->o); }
+  for (unsigned i = 0; i < n; i++) if (arg[i]->kind == '@') arg[i]->o = arg[arg[i]->n[0]]->o;
+  for (unsigned i = 0; i < ncells; i++) if (cells[i].state & FREED) cells[i].state |= GONE;
   for (unsigned i = 0; i < nnodes; i++)
-    if (nodes[i]->kind != '=' && nodes[i]->o && !lean_is_scalar(nodes[i]->o)) {
+    if (nodes[i]->kind != '=' && nodes[i]->kind != '@' && nodes[i]->kind != 'd' && nodes[i]->o && !lean_is_scalar(nodes[i]->o)) {
       if (!in_arena(nodes[i]->o)) _exit(95);
       input[ninput++] = nodes[i]->o;
     }
@@ -522,6 +526,17 @@ void bad_ctor_set_uint16_wide(lean_object *o, unsigned off, uint16_t v) {
 /* the right store, and an object that is free again at the end */
 void bad_ctor_set_uint16_temp(lean_object *o, unsigned off, uint16_t v) {
   lean_object *t = lean_alloc_ctor(0, 1, 0); lean_ctor_set(t, 0, lean_box(0)); lean_dec(t); lean_ctor_set_uint16(o, off, v);
+}
+/* the right store, and a reference counted for the new object, or given back for the old one */
+void bad_ctor_set_inc(lean_object *o, unsigned i, lean_object *v) { lean_ctor_set(o, i, v); if (!lean_is_scalar(v)) v->m_rc += 1; }
+void bad_ctor_set_dec(lean_object *o, unsigned i, lean_object *v) {
+  lean_object *old = lean_ctor_get(o, i); lean_ctor_set(o, i, v); if (!lean_is_scalar(old) && lean_is_st(old)) old->m_rc -= 1;
+}
+/* right for less than 128 fields, for small tags, and for objects that are not freed */
+void bad_ctor_set_index(lean_object *o, unsigned i, lean_object *v) { lean_ctor_set(o, i & 127, v); }
+void bad_ctor_set_tag243(lean_object *o, unsigned i, lean_object *v) { if (lean_ptr_tag(o) != 243) lean_ctor_set(o, i, v); }
+void bad_ctor_set_dead(lean_object *o, unsigned i, lean_object *v) {
+  lean_ctor_set(o, i, !lean_is_scalar(v) && (v->m_rc == 0x33333333 || v->m_rc == 0x5a5a5a5a) ? lean_box(0) : v);
 }
 /* a store to the neighbour */
 void bad_ctor_set_uint8(lean_object *o, unsigned off, uint8_t v) { lean_ctor_set_uint8(o, off ^ 1, v); }

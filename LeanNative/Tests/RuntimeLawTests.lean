@@ -3,11 +3,13 @@ import LeanNative.Tests.StockCodegenPrograms
 import LeanNative.Analysis.ObjTypes
 import LeanNative.Transform.FoldScalarInit
 import LeanNative.Transform.RangeSpec
+import LeanNative.Transform.UnpackLoops
 
 /-! The laws that the theorems assume of C functions, tested against the compiled runtime.
 
 `ExtRenameOn`, `ExtDeadOn`, `ExtNorm`, `ObjExt`, `SetterSpec`, `NatShimSpec` and `RangeShimSpec` are premises of
-`PipelineUp.optimizeModule_refinesUp` about functions written in C. **This is testing, not proof**: a law can still
+`PipelineUp.optimizeModule_refinesUp` about functions written in C, and with `ObjSetterSpec` of
+`UnpackLoopsPass.optimizeAll_refinesUp`. **This is testing, not proof**: a law can still
 be false for an input that is not among the cases, and a law allows a function to have several results while a run
 shows one. The table that this module prints says for each function and law how many cases ran; `notes` says what no
 column checks.
@@ -59,6 +61,10 @@ inductive V where
   | clo (mode : Char) (code arity : Nat) (objs : List V)
   /-- The object of an earlier argument. -/
   | same (i : Nat)
+  /-- The same without a reference of its own: a pointer that no count knows of. -/
+  | raw (i : Nat)
+  /-- A pointer to an object that is freed before the call. -/
+  | gone (v : V)
   /-- The address of a function. -/
   | code (i : Nat)
   deriving Inhabited, BEq
@@ -83,6 +89,8 @@ def V.text : V → String
   | .ref m v => s!"r{m} {v.text}"
   | .clo m f a os => (s!"k{m} {f} {a} {os.length} {V.texts os}").trimAsciiEnd.toString
   | .same i => s!"= {i}"
+  | .raw i => s!"@ {i}"
+  | .gone v => s!"d {v.text}"
   | .code i => s!"F {i}"
 def V.texts : List V → String
   | [] => ""
@@ -356,6 +364,14 @@ def byHand (f : String) : IO (Option (String × Array (List V))) := do
     let mut l := #[]
     for a in [1, 2, 4] do for i in List.range a do for v in objects do for d in [[], le 8 77] do
       l := l.push [.ctor 'X' a (List.replicate a (imm 0)) d, .word i, v]
+    -- the limits of `ObjSetterSpec`: the tag, the number of fields, the last index
+    let kid := V.ctor 'X' 3 [.str 'X' 0 "a"] []
+    for t in [0, 243] do for (a, is) in [(1, [0]), (2, [0, 1]), (255, [0, 1, 127, 128, 254])] do for i in is do
+      for d in [[], le 8 77] do for v in [imm 1, kid, .str 'S' 0 "b", .gone (.str 'X' 0 "c"), .gone (.ctor 'X' 0 [] []), .raw 0] do
+        l := l.push [.ctor 'X' t (List.replicate a (imm 0)) d, .word i, v]
+    -- the field holds an object before
+    for i in [0, 1, 2] do for v in objects ++ [.gone kid, .raw 0] do
+      l := l.push [.ctor 'X' 1 [kid, .str 'S' 0 "b", .nat 'X' (2 ^ 64)] [], .word i, v]
     return l
   | _ =>
     for (s, w) in scalars do
@@ -401,7 +417,7 @@ def function (decls : Std.HashMap String (Array Name)) (f : String) : MetaM Fn :
 /-! ## The laws -/
 
 inductive Law where
-  | rename | dead | norm | objExt | setter | natShim | rangeShim
+  | rename | dead | norm | objExt | setter | objSetter | natShim | rangeShim
   /-- No law: the memory of the test's allocator is as it left it. -/
   | memory
   /-- No law: the runtime said why it ended the process. -/
@@ -409,7 +425,7 @@ inductive Law where
   deriving BEq, Repr, Inhabited
 
 def laws : List (Law × String) := [(.rename, "Rename"), (.dead, "Dead"), (.norm, "Norm"), (.objExt, "ObjExt"),
-  (.setter, "Setter"), (.natShim, "NatShim"), (.rangeShim, "RangeShim"), (.memory, "memory"), (.stops, "stops")]
+  (.setter, "Setter"), (.objSetter, "ObjSetter"), (.natShim, "NatShim"), (.rangeShim, "RangeShim"), (.memory, "memory"), (.stops, "stops")]
 
 /-- What a law says of a call: the result, and that the heap is as before. -/
 inductive Want where
@@ -482,9 +498,39 @@ def setter (f : String) (args : List V) : Option (List String × List String) :=
   return (words s!"#0 (c{tag} 1 {objs.length} {String.join (objs.map show')}{d} ){kids}", changed)
 where words (s : String) := (s.splitOn " ").filter (· != "")
 
+/-- How many objects of the input an argument stands for. -/
+partial def V.cells : V → Nat
+  | .nat _ n => if n < 2 ^ 63 then 0 else 1
+  | .int _ n => if -(2 ^ 31) ≤ n && n < 2 ^ 31 then 0 else 1
+  | .word _ | .same _ | .raw _ | .code _ => 0
+  | .ctor _ _ l _ | .arr _ _ l | .clo _ _ _ l => 1 + (l.map V.cells).sum
+  | .bytes .. | .floats .. | .str .. => 1
+  | .ref _ v => 1 + v.cells
+  | .gone v => v.cells
+
+/-- `ObjSetterSpec`: the bytes that change in the memory of the input, given the addresses of its objects. No others
+    change, so the counts of the old and of the new object stay as they are. The object has one reference, the index is
+    in range, the tag is that of a constructor and there are at most 255 fields. -/
+def objSetter (f : String) (args : List V) (addresses : List Nat) : Option (List String) := do
+  if f != LeanNative.Transform.UnpackLoops.setter then none else
+  let [.ctor 'X' tag objs _, .word i, v] := args | none
+  unless i < objs.length && tag < 244 && objs.length < 256 do none
+  -- the word that stands for `v`, the first object of which is number `k` of the input
+  let word (v : V) (k : Nat) : Option Nat := match v with
+    | .word _ | .same _ | .code _ => none
+    | .raw j => if j == 0 then addresses[0]? else none
+    | v => match small v with
+      | some n => some (2 * n + 1)
+      | none => addresses[k]?
+  let old ← word (← objs[i]?) (1 + ((objs.take i).map V.cells).sum)
+  let new ← word v (1 + (objs.map V.cells).sum)
+  return ((le 8 old).zip (le 8 new)).zipIdx.filterMap fun ((a, b), j) =>
+    if a == b then none else some s!"#0+{8 + 8 * i + j}={hex [b]}"
+
 /-- The functions that each law on values names. -/
 def speaks : Law → String → Bool
   | .setter, f => LeanNative.Transform.FoldScalarInit.shims.contains f
+  | .objSetter, f => f == LeanNative.Transform.UnpackLoops.setter
   | .natShim, f => (natShim f [.nat 'X' 0, .nat 'X' 0]).isSome
   | .rangeShim, f => LeanNative.Transform.RangeSpec.shims.contains f
   | _, _ => false
@@ -604,10 +650,14 @@ def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict :
   | .rename => alike a b
   | .dead => alike a c
   | .norm => none
-  | .objExt => each fun d => all [(!(d.result ++ d.heap).contains "!", .object)]
+  -- The runtime need not look at a pointer that it stores, so an object that is gone may stay in the heap.
+  | .objExt => if args.any (· matches .gone _) then none else each fun d => all [(!(d.result ++ d.heap).contains "!", .object)]
   | .setter => (setter f.law args).bind fun (heap, changes) => each fun d =>
       all [(d.result == ["v"], .result), (d.heap == heap && d.changes == changes, .heap), (d.made == "0", .allocation),
         (d.intact, .memory)]
+  | .objSetter => if (objSetter f.law args (List.replicate 4096 0)).isNone then none else each fun d =>
+      all [(d.result == ["v"], .result), (some d.changes == objSetter f.law args d.addresses, .heap),
+        (d.made == "0", .allocation), (d.intact, .memory)]
   | .natShim => wanted (natShim f.law args)
   | .rangeShim => wanted (rangeShim f.law args)
   | .memory => each fun d => all [(d.intact, .memory)]
@@ -631,8 +681,11 @@ Norm: no run can break it. The compiler checks that the C type of the result has
 What the law says of words in the heap is not checked.
 How many objects the call made and freed again is not compared: these two laws leave it open.
 They say nothing of what is right: a function that does the same wrong thing in all runs breaks neither.
-ObjExt: each object is a small number or a cell in use.
+ObjExt: each object is a small number or a cell in use. Not asked of a call that gets a pointer to a freed object.
 Setter: exactly that word at that place, all other bytes as before, no object made. The result is `void`.
+ObjSetter: the word that stands for the object, at that field, no other byte of the input, no count, no object made.
+Also when the pointer is one to a freed object or to the object itself. Asked only of an object with one reference, a
+tag below 244, at most 255 fields and an index in range.
 NatShim, RangeShim: the result, and the heap as before (also for the sizes, where the law leaves it open). A call without
 a result breaks NatShim, and RangeShim for `is_scalar`, `unbox` and `box`. For the other functions RangeShim says
 something only of a call with a result, so there a stop does not count.
@@ -696,6 +749,11 @@ def faults : List (String × String × List (Law × List Why)) := [
   ("ctor_set_uint8", "ctor_set_uint8", [(.setter, [.heap])]),
   ("ctor_set_uint32", "ctor_set_uint32", [(.setter, [.heap])]),
   ("ctor_set_uint64", "ctor_set_uint64", [(.setter, [.memory]), (.memory, [.memory])]),
+  ("ctor_set_inc", "ctor_set", [(.objSetter, [.heap, .memory]), (.memory, [.memory])]),
+  ("ctor_set_dec", "ctor_set", [(.objSetter, [.heap])]),
+  ("ctor_set_index", "ctor_set", [(.objSetter, [.heap])]),
+  ("ctor_set_tag243", "ctor_set", [(.objSetter, [.heap])]),
+  ("ctor_set_dead", "ctor_set", [(.objSetter, [.heap])]),
   ("string_hash", "string_hash", [(.rename, [.result]), (.dead, [.result])]),
   ("apply_2", "apply_2", [(.rename, [.result, .heap])]),
   ("array_pop", "array_pop", [(.rename, [.heap]), (.dead, [.heap])]),
