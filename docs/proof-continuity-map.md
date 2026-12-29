@@ -76,7 +76,7 @@ Who gives a premise:
 | [fold](#fold) | impure LCNF → impure LCNF with constants of known value replaced | **conditionally proved** | 1 runtime law |
 | [ingest](#ingest) | impure LCNF → LNIR0 | **conditionally proved** | 17 runtime law; 17 nobody |
 | [dataflow](#dataflow) | LNIR0 → LNIR0 with rewritten loops | **conditionally proved** | none; one assumption beside the theorems |
-| [opt](#opt) | LNIR0 → optimized LNIR0 | **conditionally proved** | 12 runtime law; 7 nobody |
+| [opt](#opt) | LNIR0 → optimized LNIR0 | **conditionally proved** | 12 runtime law; 9 nobody |
 | [offer](#offer) | a theorem `f = k.denote` in the program → accepted kernel term k | **validated** | - |
 | [handover](#handover) | module, stock C and proof in `build-exe` → the same in the process `kernel-install` | **trusted** | - |
 | [install](#install) | optimized LNIR0 → LNIR0 with the body of f replaced by `lower f k` | **conditionally proved** | 1 runtime law; 3 checked per program; 2 nobody |
@@ -256,7 +256,7 @@ LNIR0 → optimized LNIR0. **conditionally proved**. Routes: `hybrid`, `hybrid-o
 Done by:
 
 - `optimizeWith` in `LeanNative/Transform/Decision/Pipeline.lean`, called from `classifyFromIngested`: the same function, with or without records of what each pass did
-- `optimizeModuleCore` in `LeanNative/Transform/Pipeline.lean`, called from `optimizeWith`: twelve stages
+- `optimizeModuleCore` in `LeanNative/Transform/Pipeline.lean`, called from `optimizeWith`: fifteen stages
 
 Checked by:
 
@@ -267,6 +267,7 @@ Theorems:
 - general, `LeanNative/Proofs/Passes/PipelineUp.lean`: `optimizeModule_refinesUp`. For every module, also where `nat-countdown-spec` or `range-spec` rewrites a loop. No premise about inlining. Open premises: [ext-rename](#law-ext-rename), [ext-dead](#law-ext-dead), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [nat-shim](#law-nat-shim), [range-shim](#law-range-shim), [obj-ext](#law-obj-ext), [adm-start](#law-adm-start), [obs-up](#law-obs-up).
 - general, `LeanNative/Proofs/Passes/PipelineUp.lean`: `optimizeModule_refinesUpFrom`. The same with the weaker laws `ext-rename-from` and `ext-dead-from`, which a function that returns an object of the runtime can meet. So it can speak about a module that calls `get_stdout`. That the C code meets the laws is assumed. Open premises: [ext-rename-from](#law-ext-rename-from), [ext-dead-from](#law-ext-dead-from), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [nat-shim](#law-nat-shim), [range-shim](#law-range-shim), [obj-ext](#law-obj-ext), [adm-start-from](#law-adm-start-from), [obs-up](#law-obs-up).
 - general, `LeanNative/Proofs/Passes/InlComp.lean`: `optimizeModule_modRefinesOn_own`. For modules that pass the ownership check and in which these two passes change nothing. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [init-ok](#law-init-ok), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-own-ok](#law-pipe-own-ok), [adm](#law-adm), [obs-closed](#law-obs-closed).
+- general, `LeanNative/Proofs/Passes/InlComp.lean`: `optimizeModule_modRefinesOn_own_ranges`. For modules that pass the ownership check, also where `nat-countdown-spec` or `range-spec` changes something. Instead of that check it assumes the laws of the runtime functions that the two passes put in. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [init-ok](#law-init-ok), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [nat-shim](#law-nat-shim), [range-shim](#law-range-shim), [obj-ext](#law-obj-ext), [pipe-own-front-ok](#law-pipe-own-front-ok), [adm-ranges](#law-adm-ranges), [obs-closed](#law-obs-closed).
 - support, `LeanNative/Proofs/Passes/OwnTable.lean`: `extOwnSig_tableSig`. The premise `ExtOwnSig` follows from the law of each row of a table. A function without a row is claimed nothing about. Open premises: [row-law](#law-row-law), [adm](#law-adm).
 - support, `LeanNative/Proofs/Passes/OwnTable.lean`: `rowLaw_of_tableSig`. The other direction: the premise says nothing less than the rows. Open premises: [table-unique](#law-table-unique), [ext-own-sig](#law-ext-own-sig), [adm](#law-adm).
 - instance, `LeanNative/Proofs/Passes/OwnTable.lean`: `extOwnSig_empty`. The empty table claims nothing. Open premises: [adm](#law-adm).
@@ -285,8 +286,8 @@ Theorems:
 
 Not covered:
 
-- No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both, for lists of names. With the old laws `callsLawful` fails for all 24 programs, because each calls `get_stdout`. With the laws of `optimizeModule_refinesUpFrom` it fails for the 8 programs that read a constant built by `lean_obj_once` and for `kmeans`, which calls runtime functions outside the table, and holds for the other 15 only because `lean_native_rt_apply_*` and compiled functions outside the module (`l_*`) are in the list of functions whose laws are assumed. The ownership check, with the table in `ownership.json`, accepts 89 of their 688 native functions.
-- There is no form of the ownership theorem `optimizeModule_modRefinesOn_own` with the weaker laws. `OwnHeldReject.perceus_own_needs_more` shows that `ExtRenameFrom` and the ownership check are not enough for the stage `PerceusReuse`.
+- No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK` and `pipeOwnFrontOK`. `Measure.lean` evaluates both, for lists of names. With the old laws `callsLawful` fails for all 24 programs, because each calls `get_stdout`. With the laws of `optimizeModule_refinesUpFrom` it fails for the 8 programs that read a constant built by `lean_obj_once` and for `kmeans`, which calls runtime functions outside the table, and holds for the other 15 only because `lean_native_rt_apply_*` and compiled functions outside the module (`l_*`) are in the list of functions whose laws are assumed. The ownership check, with the table in `ownership.json`, accepts 94 of their 688 native functions. For 50 of them the two loop passes change nothing in the module, so that `optimizeModule_modRefinesOn_own` can apply; for the other 44 only `optimizeModule_modRefinesOn_own_ranges` can. For both theorems the laws on addresses stay a premise, and no list of functions meets it for these programs, because each calls `get_stdout`.
+- There is no form of the two ownership theorems with the weaker laws. `OwnHeldReject.perceus_own_needs_more` shows that `ExtRenameFrom` and the ownership check are not enough for the stage `PerceusReuse`.
 - When the check of the first stage refuses a module, nothing is inlined in the whole module, and the user is not told.
 
 Tests: `LeanNative/Tests/CountdownNoUnrollTests.lean` (in CI); `LeanNative/Tests/WordPeepholeExtTests.lean` (in CI); `LeanNative/Tests/WaveNext3PerceusSpecLock.lean` (in CI).
@@ -462,6 +463,7 @@ Not covered:
 - A function that calls a runtime function, so also each function that itself prints: the theorems here admit such a function elsewhere in the module, not in what the lowered function reaches. `pipeline_emit_llvm_rt_from` at `heap` is about these functions, under assumed laws of the runtime.
 - No build says which functions are in the fragment. `Measure.lean` does: few are.
 - The meaning of the LLVM tree is `LLVMAst.execFn`, a model of this project, not a semantics of LLVM made by others.
+- With `--simd`, which is off by default, `SimdFnLower.emitModuleLLVMSimdExtAttr?` replaces some lowered functions by loops on vectors. The result is printed and parsed again, and a function must keep its parameters and its result type. That the vector loop computes the same is proved for five fixed examples and for how the range is split, not for every function that is replaced.
 
 Tests: `LeanNative/Tests/WaveT4ObjShimsSpecLock.lean` (in CI); `LeanNative/Tests/Wave1CoverageTests.lean` (in CI).
 
@@ -1017,6 +1019,7 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-names-nodup"></a>names-nodup | No two declarations of the module have the same name. | cone |
 | <a id="law-calls-in"></a>calls-in | The program calls outside only functions of a set `A`, for which the laws on addresses are assumed. `optimizeModule_refinesUp` and the theorems with `_from` accept this for the module at entry or after the first two stages, the other theorems at entry only. This is a real condition: with all functions in `A` the laws are false. With `ext-rename` and `ext-dead`, `A` must leave out `get_stdout`, so a module that calls an excluded stream getter both at entry and after the first two stages does not pass. With the two `_from` laws `A` can contain it. It looks at names of calls, not at what a closure holds. | ingest, opt, par-install, lower, heap, print |
 | <a id="law-pipe-own-ok"></a>pipe-own-ok | The ownership check accepts the module before and in the middle of the pipeline, and the two loop passes (`nat-countdown-spec`, `range-spec`) change nothing. | opt |
+| <a id="law-pipe-own-front-ok"></a>pipe-own-front-ok | The ownership check accepts the module before and in the middle of the pipeline. The two loop passes may change it. | opt |
 | <a id="law-pipe-lower-ok"></a>pipe-lower-ok | The module passes the ownership check, and the part that the function reaches is in the fragment of the lowering theorem. | lower, heap |
 | <a id="law-pipe-emit-ok"></a>pipe-emit-ok | All conditions of the emission theorem at once: ownership check, closed part, lowering fragment, wide signatures. | ingest, print |
 | <a id="law-opt-lower-ok"></a>opt-lower-ok | The part of `pipe-lower-ok` that is about lowering: the part of the optimized module that the function reaches is in the fragment of the lowering theorem. No ownership check. | lower, heap |
@@ -1027,7 +1030,8 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-inline-premise"></a>inline-premise | The first stage (`InlineGuard.runModule`) refines the module. Only the older `optimizeModule_refines` asks for it; `optimizeModule_refinesUp` does not, because the stage checks its own result. | opt |
 | <a id="law-local-unique"></a>local-unique | After the unbox stages every reused cell has one owner. | opt |
 | <a id="law-adm"></a>adm | The function is entered with a state that the ownership rules allow: owned cells are live with a positive count, borrowed ones have an owner. | ingest, opt, lower, heap, print |
-| <a id="law-adm-start"></a>adm-start | The function is entered with its parameters bound, owned cells live, and small `Nat`s where the loop passes read them. | opt |
+| <a id="law-adm-ranges"></a>adm-ranges | The entry state of `adm`, and in addition each parameter has a value, and the parameters declared `.obj` and the object fields of the heap hold objects. | opt |
+| <a id="law-adm-start"></a>adm-start | The function is entered with its parameters bound and nothing else. Those declared `.obj`, and the object fields of the heap, hold objects; words are normalized; the heap has no pointer to an address that was never allocated. | opt |
 | <a id="law-adm-start-from"></a>adm-start-from | The entry state of `adm-start`, and in addition the entry allocation frontier is at least `N` (`N ≤ h.nextAddr`). So the objects that the runtime holds are older than the run. | ingest, opt, lower, heap, print |
 | <a id="law-obs-closed"></a>obs-closed | What the caller observes does not depend on addresses or on garbage. | ingest, opt, par-install, lower, heap, print |
 | <a id="law-obs-up"></a>obs-up | `ObsUp roots Q`: what the caller looks at in the result is kept when more becomes defined. If it accepts one result, it accepts each other one that shows at least the same values for the result and for the objects in `roots`. So it cannot ask for an address, for a cell that is not reachable, or that something is undefined. | ingest, opt, lower, heap, print |
@@ -1205,7 +1209,8 @@ Sum over the 24 programs in `benchmarks/ordinary/programs`, 2026-12-29, with the
 | the same, with the laws of `optimizeModule_refinesUpFrom`, assumed also for `apply_*` and for compiled functions outside the module | 405 | 3770 |
 | the same, if `apply_*` and those compiled functions are left out | 0 | 0 |
 | native, and the ownership check of `opt` accepts it, with an empty table | 26 | 114 |
-| the same, with the table in `ownership.json` (100 assumed rows) | 89 | 512 |
+| the same, with the table in `ownership.json` (100 assumed rows) | 94 | 542 |
+| of these, in modules in which the two loop passes change nothing (89 and 512 before `range-spec` also changed functions without a loop) | 50 | 300 |
 | native, and `heap` applies, with the same table | 0 | 0 |
 | the conditions of `ingest` and `lower` hold, that of `opt` left out | 12 | 51 |
 | **all of `ingest`, `opt`, `lower` apply, with the old laws** | **0** | **0** |
@@ -1317,7 +1322,7 @@ conditions at entry are assumed for each function. No relation between heap and 
 | `README.md, "What is proven"` | "Splitting a recognized `UInt64` sum-of-squares loop" returns the sequential sum. | Older than the code, which also accepts other sums and folds. The theorems have the premises of `par-install` and `par-lower`. |
 | `docs/rv32-refinement-graph.md, "Source to LLVM"` | "The semantic ingest theorem is on a separate PR"; PR 228 is "open, draft, unmerged". | `ingest_sound_final` is in the tree, in `Proofs/Ingest/IngestSoundFinal.lean`. |
 | `verification/continuity/README.md, "Remaining discontinuities"` | "`ingest` is `L1` syntactic uniqueness only". | `report.py` cites the semantic theorems for it. For the program `SipRound` the statement is right. |
-| `verification/continuity/README.md, L3` | "Compositionally verified production path with discharged preconditions". | True for `SipRound`. The theorem that `opt` cites, `optimizeModule_modRefinesOn_own`, leaves out every module in which a loop pass changes something. |
+| `verification/continuity/README.md, L3` | "Compositionally verified production path with discharged preconditions". | True for `SipRound`. Of the theorems that `opt` cites, `optimizeModule_modRefinesOn_own` leaves out every module in which a loop pass changes something, and `optimizeModule_modRefinesOn_own_ranges` assumes the laws of the runtime functions that these passes put in. |
 | `verification/continuity/README.md, L4` | "Validated final executable artifact". | For one program with `--lto=off`. Where ThinLTO is on, which is the default for `hybrid`, no such check exists. |
 | `TRUSTED.md, "Replacement gate"` | "One assumption: the replacement is right." | The same entry then lists more: the handover, the entry into the module, `find`, outside functions, the list `quiet`. |
 | `LeanNative/Driver/ArtifactCache.lean, comments` | "Zero-TCB" cache. | The threaded route compares cached text with a fresh result, which needs no trust in the cache; but it trusts the comparison and the file system in between. No theorem is about it. |

@@ -523,6 +523,36 @@ theorem obj_op_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns m
         · rw [eval_bindReg_self]
           exact ⟨⟨rfl, by rw [trunc_clamp hw]⟩, by simp [ValNorm, clamp_idem]⟩
       | _ => simp [evalPrimOp] at hev
+  case trunc s1 s =>
+    cases s1 <;> simp at hok
+    obtain ⟨oa, ha, rfl, hcase⟩ := lowerPrimOp_trunc64 hl
+    obtain ⟨va, h1, h2, h3, h4⟩ := hE a _ _ ha
+    simp [h1] at hargs; subst hargs
+    obtain ⟨x, rfl, hx⟩ := valLL_scalar h2.1
+    replace hx : evalOperand σ oa = .bits .i64 x := by
+      rw [hx]; exact congrArg (LLVMVal.bits .i64) (BitVec.setWidth_eq x)
+    have hv : v = .word s (s.clamp x) := by
+      cases s <;> simpa [evalPrimOp, ScalarTy.bits] using hev.symm
+    subst hv
+    split at hcase
+    · rename_i hw
+      obtain ⟨rfl, rfl⟩ := hcase
+      refine ⟨_, (lineN_tmp st 1).bind (lineB_bind _ _ _ _), ?_⟩
+      refine .pure (bindReg σ (varReg d st.nextTmp) (.bits (intWidthOfScalar s) (x.truncate (intWidthOfScalar s).bits)))
+        (fun R => ?_) ⟨φ, _, _, ⟨rfl, rfl⟩, (Moved.refl hR).bind (agree_var d (Nat.le_refl _) _), ?_,
+          opOld_var _ (Nat.lt_succ_self _), by simp⟩
+      · simp only [execInstrsBy, stepInstrBy, hx]
+        cases s <;> simp [ScalarTy.bits] at hw <;> simp [intWidthOfScalar, IntWidth.bits]
+      · rw [eval_bindReg_self]
+        have := trunc_clamp hw x.toNat
+        simp only [BitVec.ofNat_toNat, BitVec.setWidth_eq] at this
+        exact ⟨⟨rfl, by rw [this, BitVec.ofNat_toNat]⟩, by simp [ValNorm, clamp_idem]⟩
+    · rename_i hw
+      obtain ⟨rfl, rfl⟩ := hcase
+      refine ⟨_, lineB_bind _ _ _ _, .pure σ (fun _ => rfl) ⟨φ, _, _, ⟨rfl, rfl⟩, .refl hR, ?_, h3, by simp⟩⟩
+      have hc : s.clamp x = x := by cases s <;> simp [ScalarTy.bits] at hw <;> exact clamp_i64 x
+      rw [hc]
+      cases s <;> simp [ScalarTy.bits] at hw <;> exact ⟨⟨rfl, h2.1.2⟩, hc⟩
 
 /-! ## Reference counts -/
 

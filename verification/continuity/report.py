@@ -102,7 +102,7 @@ def program():
     return data
 
 
-TREE = 'd68f329233a260e6b86cc755011c86102eb6f81b968fecbcbce8aa2a5dbe292d'
+TREE = 'b851adf588738d705dbeab50ae59e8f6848bcffa90ee4eccd309a7904c887bbd'
 MACHINE_TREE = '4413067f247e4ef134a5c3effd515e6ebe1178956bcc10515eca6fd8b4a909b1'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -141,6 +141,7 @@ REQUIRED = {
     'opt': {
         'Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom',
         'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own',
+        'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges',
         'Transform.optimizeModuleCore_eq',
     },
     'cone': {

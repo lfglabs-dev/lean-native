@@ -2262,6 +2262,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Lowering.LowerSim.callWit_end_to_end
   , ``LeanNative.Proofs.Lowering.LowerSim.declWit_end_to_end
   , ``LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own
+  , ``LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges
   , ``LeanNative.Proofs.Lowering.LowerSim.lower_sim_call_closed
   , ``LeanNative.Proofs.Ingest.ingest_validated_unique
   , ``LeanNative.Proofs.Ingest.validateDecl_eq_core
