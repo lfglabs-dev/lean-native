@@ -29,3 +29,13 @@ supportInterpreter = true
 name = "accept-bytes"
 root = "AcceptBytes"
 supportInterpreter = true
+
+[[lean_exe]]
+name = "forge"
+root = "Forge"
+supportInterpreter = true
+
+[[lean_exe]]
+name = "effect"
+root = "Effect"
+supportInterpreter = true
