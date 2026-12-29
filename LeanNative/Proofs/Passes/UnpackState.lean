@@ -517,13 +517,11 @@ end
 /-! ## Steps with code -/
 
 /-- What the simulation uses of `lean_native_rt_ctor_set`, for every value `v`. The assumption about the C function is
-    `UnpackExt.ObjSetterSpec`, which promises a store only for objects. -/
+    `UnpackExt.ObjSetterSpec`, which speaks only of objects as `v`. -/
 def SetterStep (ext : String → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
   ∀ (a : Addr) (w : BitVec 64) (v : Val) (h : Heap) (o : HeapObj) (Q : Val → Heap → Prop),
-    h.lookup? a = some o → o.rc = 1 → w.toNat < o.objs.length →
-    (ext setter [.ptr a, .word .i32 w, v] h Q → Q .unit (h.writeCell a { o with objs := o.objs.set w.toNat v })) ∧
-    (o.tag < 244 → o.objs.length < 256 → Q .unit (h.writeCell a { o with objs := o.objs.set w.toNat v }) →
-      ext setter [.ptr a, .word .i32 w, v] h Q)
+    h.lookup? a = some o → o.rc = 1 → w.toNat < o.objs.length → o.tag < 244 → o.objs.length < 256 →
+    (ext setter [.ptr a, .word .i32 w, v] h Q ↔ Q .unit (h.writeCell a { o with objs := o.objs.set w.toNat v }))
 
 /-- The program calls the runtime's setter, and its contract holds. -/
 structure SetterOK (prog : ProgEnv) : Prop where
@@ -605,7 +603,7 @@ theorem fill_ok (hs : SetterOK prog) {jo : JPEnv} {h : Heap} {b : Addr} {tag N :
     · have hi : (ScalarTy.i32.clamp (BitVec.ofNat 64 i)).toNat = i := clamp32_small (by omega)
       let os0 : List Val := pre ++ (x :: xs).map fun _ => .imm 0
       refine (hs.spec b _ w (built h b tag scs N os0) ⟨1, tag, os0, scs⟩ _
-        (lookup_writeCell_self h b ⟨1, tag, os0, scs⟩ (Nat.le_refl 1)) rfl (by rw [hi]; simp [os0, hp])).2 ht (by simp [os0]; omega) ?_
+        (lookup_writeCell_self h b ⟨1, tag, os0, scs⟩ (Nat.le_refl 1)) rfl (by rw [hi]; simp [os0, hp]) ht (by simp [os0]; omega)).2 ?_
       refine ⟨rfl, ?_⟩
       show Heap.writeCell _ _ ⟨1, tag, os0.set _ w, scs⟩ = _
       rw [hi, built_write]
@@ -1257,14 +1255,14 @@ theorem store_ok {s s' : Cells} {svs : List SV} {hR hO : Heap} {vs : List Val} {
       case isFalse => cases h
       rename_i hc
       simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
-      obtain ⟨rfl, hi⟩ := hc
+      obtain ⟨⟨⟨rfl, hi⟩, ht⟩, hn⟩ := hc
       cases h
       match vs, hvs with
       | [_, _, v], ⟨⟨_, e1⟩, e2, hv, _⟩ =>
         subst e1
         rw [show _ = evalLit _ from e2] at hx
         obtain ⟨-, o, hl, hrc, rfl, hos, hss⟩ := H.virt _ _ _ _ _ hg
-        have hq := (hs _ _ v hR o Q hl hrc (by rw [← hos.length]; exact hi)).1 hx
+        have hq := (hs _ _ v hR o Q hl hrc (by rw [← hos.length]; exact hi) ht (by rw [← hos.length]; exact hn)).1 hx
         refine ⟨_, hq, ?_⟩
         have := H.upd hg (o := { o with objs := o.objs.set (ScalarTy.i32.clamp i).toNat v })
           (by simp only [hrc, Nat.le_refl]) (hos.set hv _) hss

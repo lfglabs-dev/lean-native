@@ -292,14 +292,14 @@ def fold (s : Cells) (op : PrimOp) (vs : List SV) : Option SV :=
     | none => none
   | _, _ => none
 
-/-- `lean_native_rt_ctor_set` on a virtual object. -/
+/-- `lean_native_rt_ctor_set` on a virtual object that a constructor can have made. -/
 def store (s : Cells) (vs : List SV) : Option Cells :=
   match vs with
   | [.cell c, .lit (.word .i32 i), v] =>
     match s.get c with
     | some (.virt rc tag os ss) =>
       let i := (ScalarTy.i32.clamp i).toNat
-      if rc == 1 && i < os.length then some (s.set c (.virt 1 tag (os.set i v) ss)) else none
+      if rc == 1 && i < os.length && tag < 244 && os.length < 256 then some (s.set c (.virt 1 tag (os.set i v) ss)) else none
     | _ => none
   | _ => none
 
@@ -605,11 +605,11 @@ def build (P : Plan) (m : Module) : Option Module := do
   let ws ← (P.workers.mapM (workerDecl P m)).toOption
   return { m with decls := m.decls.map (newDecl P m) ++ ws }
 
-/-- The pass. `plan` is untrusted. New code that fails `ObjTypes.typed` is not used: the check shows that the
-    runtime's setter is handed nothing but objects. -/
+/-- The pass. `plan` is untrusted. The code before and after must pass `ObjTypes.typed`, or the module stays as it is:
+    the check shows that the runtime's setter is handed nothing but objects. -/
 def runModule (plan : Module → Plan) (m : Module) : Module :=
   match build (plan m) m with
-  | some m' => if Analysis.ObjTypes.typed m' then m' else m
+  | some m' => if Analysis.ObjTypes.typed m && Analysis.ObjTypes.typed m' then m' else m
   | none => m
 
 end LeanNative.Transform.UnpackLoops
