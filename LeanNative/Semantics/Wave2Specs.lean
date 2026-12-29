@@ -564,7 +564,7 @@ theorem writeCell_writeCell (h : Heap) (a : Addr) (o1 o2 : HeapObj) :
     (h.writeCell a o1).writeCell a o2 = h.writeCell a o2 := by
   simp [Heap.writeCell, List.filter_filter]
 
-theorem lookup_writeCell_self {h : Heap} {a : Addr} {o : HeapObj} (ho : 1 ≤ o.rc) :
+theorem lookup_writeCell_self {h : Heap} {a : Addr} {o : HeapObj} (ho : o.minRc ≤ o.rc) :
     (h.writeCell a o).lookup? a = some o := by
   simp [Heap.writeCell, Heap.lookup?, ho]
 
@@ -587,7 +587,7 @@ theorem refLane_commute (st : Stencil) (f : List Val → Option Val) (L : MapLau
             (h'.writeCell L.outAddr { outO with objs := objs }).lookup? L.outAddr =
               some { outO with objs := objs } :=
           fun h' objs => lookup_writeCell_self (o := { outO with objs := objs })
-            (show 1 ≤ outO.rc from lookup_rc_pos hO)
+            (by have := Heap.lookup?_minRc hO; exact this)
         cases hrx : (st.args inO.objs x).bind f <;> cases hry : (st.args inO.objs y).bind f <;>
           by_cases hlx : x < outO.objs.length <;> by_cases hly : y < outO.objs.length <;>
           simp [hI, hrx, hry, hlx, hly, hIn, hSelf, writeCell_writeCell, List.set_comm _ _ hxy]

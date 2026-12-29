@@ -93,17 +93,18 @@ theorem scDec_code : Reads scCode scDec := by
   rintro ⟨s, b⟩ r; simp [scCode, scDec, tyDec_code]
 
 def cellCode (c : Addr × HeapObj) : List Nat :=
-  c.1 :: c.2.rc :: c.2.tag :: (listCode valCode c.2.objs ++ listCode scCode c.2.scalars)
+  c.1 :: c.2.rc :: c.2.tag :: c.2.pers.toNat :: (listCode valCode c.2.objs ++ listCode scCode c.2.scalars)
 
 def cellDec : List Nat → Option ((Addr × HeapObj) × List Nat)
-  | a :: rc :: tag :: r => (listRead valDec r).bind fun os => (listRead scDec os.2).map fun ss =>
-      ((a, ⟨rc, tag, os.1, ss.1⟩), ss.2)
+  | a :: rc :: tag :: p :: r => (listRead valDec r).bind fun os => (listRead scDec os.2).map fun ss =>
+      ((a, ⟨rc, tag, os.1, ss.1, p == 1⟩), ss.2)
   | _ => none
 
 theorem cellDec_code : Reads cellCode cellDec := by
-  rintro ⟨a, rc, tag, os, ss⟩ r
+  rintro ⟨a, rc, tag, os, ss, p⟩ r
   simp only [cellCode, List.cons_append, List.append_assoc, cellDec, listRead_code valDec_code os,
     listRead_code scDec_code ss, Option.bind_some, Option.map_some]
+  cases p <;> rfl
 
 /-- The memory that stands for the heap `H`. -/
 def enc (H : Heap) : ByteMem :=
@@ -251,7 +252,7 @@ def reusable (H : Heap) (a n sz : Nat) : Bool :=
 /-- A new cell with `n` fields, at the next address. -/
 def fresh (H : Heap) (tag n : Nat) : Result :=
   some (some (el (.ptr H.nextAddr)),
-    { H with nextAddr := H.nextAddr + 1 }.writeCell H.nextAddr ⟨1, tag, List.replicate n (.imm 0), []⟩)
+    { H with nextAddr := H.nextAddr + 1 }.writeCell H.nextAddr ⟨1, tag, List.replicate n (.imm 0), [], false⟩)
 
 /-- The functions that lowering calls by itself. -/
 def shim (f : String) (vs : List Val) (H : Heap) : Result :=
@@ -284,7 +285,7 @@ def shim (f : String) (vs : List Val) (H : Heap) : Result :=
         | none => none
         | some H' =>
           if reusable H a n.toNat sz.toNat then
-            some (some (el (.ptr a)), H'.writeCell a ⟨1, t.toNat, List.replicate n.toNat (.imm 0), []⟩)
+            some (some (el (.ptr a)), H'.writeCell a ⟨1, t.toNat, List.replicate n.toNat (.imm 0), [], false⟩)
           else fresh H' t.toNat n.toNat
       else (heapRcDec H (.ptr a) 1).bind fun H' => fresh H' t.toNat n.toNat
   | "lean_native_rt_ctor_set", [.ptr a, .word _ i, v] =>
@@ -661,10 +662,10 @@ include E
 /-- The object fields are stored one after the other. -/
 theorem sets (hB : B.nextAddr ≤ cap) (hp : p < B.nextAddr) {P : ByteMem → Prop} :
     ∀ (objs pre : List Val), pre.length + objs.length < 2 ^ 32 → (∀ v ∈ objs, dl (el v) = v) →
-      P (enc (B.writeCell p ⟨1, tag, pre ++ objs, []⟩)) →
+      P (enc (B.writeCell p ⟨1, tag, pre ++ objs, [], false⟩)) →
       CallsThen (model sig F) Stops (((objs.map el).zipIdx pre.length).map fun x =>
           ("lean_native_rt_ctor_set", [.ptr (BitVec.ofNat 64 (at8 p)), .bits .i32 (BitVec.ofNat 32 x.2), x.1]))
-        (enc (B.writeCell p ⟨1, tag, pre ++ List.replicate objs.length (.imm 0), []⟩)) P
+        (enc (B.writeCell p ⟨1, tag, pre ++ List.replicate objs.length (.imm 0), [], false⟩)) P
   | [], pre, _, _, h => by simpa [CallsThen] using h
   | v :: vs, pre, hl, hv, h => by
     simp only [List.length_cons] at hl
@@ -672,15 +673,15 @@ theorem sets (hB : B.nextAddr ≤ cap) (hp : p < B.nextAddr) {P : ByteMem → Pr
       (P := P) (by simpa using h)
     simp only [List.length_append, List.length_cons, List.length_nil, Nat.zero_add] at ih
     simp only [List.map_cons, List.zipIdx_cons, CallsThen]
-    refine answer (d := none) (H' := B.writeCell p ⟨1, tag, (pre ++ [v]) ++ List.replicate vs.length (.imm 0), []⟩)
+    refine answer (d := none) (H' := B.writeCell p ⟨1, tag, (pre ++ [v]) ++ List.replicate vs.length (.imm 0), [], false⟩)
       ?_ hB ih
     rw [step_shim (E.shims _ (by decide))]
     have hi : pre.length < 2 ^ 32 := by omega
-    have hl : (B.writeCell p ⟨1, tag, pre ++ List.replicate (vs.length + 1) (.imm 0), []⟩).lookup? p = some _ :=
+    have hl : (B.writeCell p ⟨1, tag, pre ++ List.replicate (vs.length + 1) (.imm 0), [], false⟩).lookup? p = some _ :=
       lookup_writeCell_self B p _ (Nat.le_refl 1)
     have e1 : dl (.ptr (BitVec.ofNat 64 (at8 p))) = .ptr p := ptr_back (Nat.lt_of_lt_of_le hp hB)
     simp only [List.map_cons, List.map_nil, e1, idx_back hi, hv v (by simp), List.length_cons]
-    show ((B.writeCell p ⟨1, tag, pre ++ List.replicate (vs.length + 1) (.imm 0), []⟩).lookup? p).map _ = _
+    show ((B.writeCell p ⟨1, tag, pre ++ List.replicate (vs.length + 1) (.imm 0), [], false⟩).lookup? p).map _ = _
     rw [hl]
     simp only [Option.map_some, write_write, idx_nat hi]
     simp [List.replicate_succ]
@@ -688,25 +689,25 @@ theorem sets (hB : B.nextAddr ≤ cap) (hp : p < B.nextAddr) {P : ByteMem → Pr
 /-- The scalar fields are stored one after the other. -/
 theorem scSets (hB : B.nextAddr ≤ cap) (hp : p < B.nextAddr) {os : List Val} {P : ByteMem → Prop} :
     ∀ (scs pre : List (ScalarTy × BitVec 64)) (c : Nat), (∀ x ∈ scs, (ctorSetScalarShim? x.1).isSome) →
-      P (enc (B.writeCell p ⟨1, tag, os, pre ++ layoutScalars (scs.map nf)⟩)) →
+      P (enc (B.writeCell p ⟨1, tag, os, pre ++ layoutScalars (scs.map nf), false⟩)) →
       CallsThen (model sig F) Stops (scWrites (BitVec.ofNat 64 (at8 p)) c scs)
-        (enc (B.writeCell p ⟨1, tag, os, pre⟩)) P
+        (enc (B.writeCell p ⟨1, tag, os, pre, false⟩)) P
   | [], pre, _, _, h => by simpa [CallsThen, scWrites] using h
   | (s, b) :: scs, pre, c, hs, h => by
     have ih := scSets hB hp scs (pre ++ layoutScalars [nf (s, b)]) (c + s.byteSize) (fun x hx => hs x (by simp [hx]))
       (P := P) (by simpa using h)
     have e1 : dl (.ptr (BitVec.ofNat 64 (at8 p))) = .ptr p := ptr_back (Nat.lt_of_lt_of_le hp hB)
-    have hl : (B.writeCell p ⟨1, tag, os, pre⟩).lookup? p = some _ := lookup_writeCell_self B p _ (Nat.le_refl 1)
+    have hl : (B.writeCell p ⟨1, tag, os, pre, false⟩).lookup? p = some _ := lookup_writeCell_self B p _ (Nat.le_refl 1)
     have h1 := hs (s, b) (by simp)
     have key : ∀ sym w, ctorSetScalarShim? s = some (sym, w) →
         step sig F sym [.ptr (BitVec.ofNat 64 (at8 p)), .bits .i32 (BitVec.ofNat 32 c), .bits w (BitVec.ofNat w.bits b.toNat)]
-          (B.writeCell p ⟨1, tag, os, pre⟩) = some (none, B.writeCell p ⟨1, tag, os, pre ++ layoutScalars [nf (s, b)]⟩) := by
+          (B.writeCell p ⟨1, tag, os, pre, false⟩) = some (none, B.writeCell p ⟨1, tag, os, pre ++ layoutScalars [nf (s, b)], false⟩) := by
       intro sym w hc
       have hb := clamp_bits s b
       cases s <;> cases hc <;> (
         rw [step_shim (E.shims _ (by decide))]
         simp only [List.map_cons, List.map_nil, e1]
-        show ((B.writeCell p ⟨1, tag, os, pre⟩).lookup? p).map _ = _
+        show ((B.writeCell p ⟨1, tag, os, pre, false⟩).lookup? p).map _ = _
         rw [hl]
         simp only [Option.map_some, write_write]
         simp only [intWidthOfScalar] at hb
@@ -722,15 +723,15 @@ theorem ctor_of {r r' : Ren} {n : Nat} {φ m} {h h' : Heap} {Safe : SafeHeap} {a
     (hl : os.length < 256)
     (hs : ∀ x ∈ scs, (ctorSetScalarShim? x.1).isSome) (he : lvs = os.map el) (ho : ∀ v ∈ os, dl (el v) = v)
     (h1 : step sig F f ls (nh r n h) =
-      some (some (el (.ptr p)), B.writeCell p ⟨1, tag, List.replicate os.length (.imm 0), []⟩))
+      some (some (el (.ptr p)), B.writeCell p ⟨1, tag, List.replicate os.length (.imm 0), [], false⟩))
     (hp : p < B.nextAddr) (N : Next r n h r' B.nextAddr h') (ha : a < h'.nextAddr) (hr : r' a = p)
-    (hh : nh r' B.nextAddr h' = B.writeCell p ⟨1, tag, os, layoutScalars (scs.map nf)⟩) :
+    (hh : nh r' B.nextAddr h' = B.writeCell p ⟨1, tag, os, layoutScalars (scs.map nf), false⟩) :
     Answers (model sig F) Stops f ls m fun er =>
       ∃ p, er.dst = some (.ptr p) ∧ CallsThen (model sig F) Stops (ctorWrites p lvs scs) er.mem fun m' =>
         ∃ φ', After (Holds K) φ h φ' h' m' ∧ (∀ b, v = .ptr b → b < h'.nextAddr) ∧
           LeanNative.Proofs.Lowering.ObjRel.ValRel φ' v (.ptr p) := by
   subst he hv
-  refine answers (H' := B.writeCell p ⟨1, tag, List.replicate os.length (.imm 0), []⟩) H (stop_of H N hS (.inr hsafe)) h1 N.one
+  refine answers (H' := B.writeCell p ⟨1, tag, List.replicate os.length (.imm 0), [], false⟩) H (stop_of H N hS (.inr hsafe)) h1 N.one
     fun hc => ⟨_, rfl, callsThen_append (sets E (B := B) (tag := tag) hc hp os [] (by simp; omega) ho
     (scSets E (B := B) (tag := tag) hc hp scs [] _ hs ?_))⟩
   refine ⟨blk r', ?_, by rintro _ ⟨⟩; exact ha, _, rfl, by rw [← hr]; rfl⟩
@@ -769,7 +770,7 @@ theorem law_ctor {Safe : SafeHeap} {Pre : MemRel} (G : Allows K sig F Stops Safe
   have b3 := idx_back (show scBytes scs < 2 ^ 32 by omega)
   -- A new LNIR0 cell in a heap `h1` that follows `h`, in block `p`.
   have new : ∀ {f ls h1} (p n' : Nat), step sig F f ls (nh r n h) = some (some (el (.ptr p)),
-        { nh r n h1 with nextAddr := n' }.writeCell p ⟨1, tag, List.replicate objs.length (.imm 0), []⟩) →
+        { nh r n h1 with nextAddr := n' }.writeCell p ⟨1, tag, List.replicate objs.length (.imm 0), [], false⟩) →
       Inv r n h1 → h1.nextAddr = h.nextAddr → p < n' → n ≤ n' → n' ≤ n + 1 → (∀ c ∈ h1.cells, r c.1 ≠ p) →
       heapAlloc h1 tag objs (layoutScalars scs) = some (v, h') → _ := fun {f ls h1} p n' hst H1 hn1 hp hle hge free ha => by
     obtain ⟨hv, hx, HI, hh⟩ := alloc_nh ha H1 hf' hp hle free
@@ -832,7 +833,7 @@ theorem law_ctor {Safe : SafeHeap} {Pre : MemRel} (G : Allows K sig F Stops Safe
         have hdr' : heapRcDecList (nh r n h).cells.length ((nh r n h).eraseCell (r a)) (o.objs.map (nv r)) = some (nh r n h1) := by
           rw [nh_length, ← nh_erase (H.at hlk)]; exact hdr'
         have hval : ∀ R, (if reusable (nh r n h) (r a) objs.length (scBytes scs) then
-              some (some (el (.ptr (r a))), (nh r n h1).writeCell (r a) ⟨1, tag, List.replicate objs.length (.imm 0), []⟩)
+              some (some (el (.ptr (r a))), (nh r n h1).writeCell (r a) ⟨1, tag, List.replicate objs.length (.imm 0), [], false⟩)
             else fresh (nh r n h1) tag objs.length) = R → shim "lean_native_rt_reuse_or_alloc_ctor" [nv r (.ptr a),
               .word .i32 (BitVec.ofNat 64 tag), .word .i32 (BitVec.ofNat 64 objs.length),
               .word .i32 (BitVec.ofNat 64 (scBytes scs))] (nh r n h) = R := by
@@ -979,15 +980,15 @@ theorem no_laws_without_stop {oracle Rel sig ext φ h m} (L : RtLaws oracle (fun
     fun a hm b hm' e => L.inj φ h m h1 a b (ha a hm) (ha b hm') (BitVec.eq_of_toNat_eq e)
   omega
 
-/-- **Why the laws have `Safe`: with `Safe := True`, no C code with a frozen count meets them.** `lean.h` never changes the count of a persistent object, and
-`is_exclusive_obj` answers 0 for it. LNIR0 has no such objects: `rcDec` takes the count of every cell down to 1, and then
-the cell is exclusive. So `Rel` relates no heap that has a live cell at the pointer of a persistent object. A `Safe` that keeps the count of such
-a cell at 2 or more takes the last step out of the laws, as `RtWitness.Counts` does for the streams. -/
+/-- **Why a persistent object needs the mark: with `Safe := True`, no C code with a frozen count meets the laws for a cell without it.** `lean.h` never
+changes the count of a persistent object, and `is_exclusive_obj` answers 0 for it. In LNIR0 `rcDec` takes the count of a cell without the mark down to 1,
+and then the cell is exclusive. So `Rel` relates no heap that has such a cell at the pointer of a persistent object: the cell has to be marked, or
+`Safe` has to keep its count at 2 or more, which takes the last step out of the laws, as `RtWitness.Counts` does for the streams. -/
 theorem no_laws_with_frozen_count {oracle Stops Rel sig ext} (L : RtLaws oracle Stops (fun _ => True) Rel sig ext) (p : BitVec 64)
     (hd : ∀ m, oracle "lean_native_rt_dec" [.ptr p] m ≠ none)
     (hx : ∀ m, ∃ m', oracle "lean_native_rt_is_exclusive_obj" [.ptr p] m = some ⟨some (.bits .i8 0#8), m'⟩) :
-    ∀ (k : Nat) φ h m a o, Rel φ h m → h.lookup? a = some o → o.rc = k + 1 → BitVec.ofNat 64 (φ a) ≠ p
-  | 0, φ, h, m, a, o, hR, ho, hk, e => by
+    ∀ (k : Nat) φ h m a o, Rel φ h m → h.lookup? a = some o → o.pers = false → o.rc = k + 1 → BitVec.ofNat 64 (φ a) ≠ p
+  | 0, φ, h, m, a, o, hR, ho, hp, hk, e => by
     subst e
     have hb := ((L.wf φ h m hR).1 _ _ ho).1
     obtain ⟨m', hx⟩ := hx m
@@ -999,16 +1000,16 @@ theorem no_laws_with_frozen_count {oracle Stops Rel sig ext} (L : RtLaws oracle 
       · cases h
       · cases h1; simp only [ValLL] at h2; revert h2; decide
     · rw [hx] at hn; cases hn
-  | k + 1, φ, h, m, a, o, hR, ho, hk, e => by
+  | k + 1, φ, h, m, a, o, hR, ho, hp, hk, e => by
     subst e
     have hb := ((L.wf φ h m hR).1 _ _ ho).1
     have h1 : heapRcDec h (.ptr a) 1 = some (h.writeCell a { o with rc := k + 1 }) := by
-      simp [heapRcDec, heapRcDecAux, ho, hk]
+      simp [heapRcDec, heapRcDecAux, ho, hp, hk]
     rcases L.dec φ h m [.obj] [.ptr a] [.ptr (BitVec.ofNat 64 (φ a))] (fun _ h' => h' = h.writeCell a { o with rc := k + 1 }) rfl hR
       ⟨⟨_, rfl, rfl⟩, trivial⟩ (by rintro _ hv _ rfl; cases List.mem_singleton.1 hv; exact hb)
       ⟨_, _, rfl, h1, trivial, rfl⟩ with ⟨er, -, _, _, φ', rfl, A, -, -⟩ | ⟨hn, -⟩
-    · exact no_laws_with_frozen_count L _ hd hx k φ' _ _ a _ A.rel (lookup_writeCell_self h a _ (Nat.succ_le_succ (Nat.zero_le k)))
-        rfl (by rw [A.keep a hb])
+    · exact no_laws_with_frozen_count L _ hd hx k φ' _ _ a _ A.rel (lookup_writeCell_self h a _ (by simp [HeapObj.minRc, hp]))
+        hp rfl (by rw [A.keep a hb])
     · exact hd m hn
 
 end LeanNative.Proofs.Continuity.RtModel

@@ -82,7 +82,8 @@ theorem nh_lookup (S : Sep r h a) : (nh r n h).lookup? (r a) = (h.lookup? a).map
   cases h.cells.find? (fun c => c.1 == a) with
   | none => rfl
   | some c =>
-    simp only [Option.map_some, no]
+    show (if c.2.rc ≥ c.2.minRc then some (no r c.2) else none) =
+      (if c.2.rc ≥ c.2.minRc then some c.2 else none).map (no r)
     split <;> rfl
 
 end Rename
@@ -180,10 +181,11 @@ theorem inc_nh {v k h'} (hi : heapRcInc h v k = some h') (H : Inv r n h) :
       cases hl : h.lookup? a with
       | none => simp [hl] at hi
       | some o =>
-        simp only [hl, Option.some.injEq] at hi
-        subst hi
+        simp only [hl] at hi
         simp only [nv, H.read hl]
-        exact ⟨by rw [nh_write (H.at hl)]; rfl, .write H hl (H.look hl).2⟩
+        split at hi <;> rename_i hp <;> cases hi
+        · exact ⟨if_pos hp, .refl H⟩
+        · exact ⟨(if_neg hp).trans (by rw [nh_write (H.at hl)]; rfl), .write H hl (H.look hl).2⟩
     | word _ _ => cases hi; exact ⟨rfl, .refl H⟩
     | imm _ => cases hi; exact ⟨rfl, .refl H⟩
     | unit => cases hi; exact ⟨rfl, .refl H⟩
@@ -219,12 +221,14 @@ theorem decAux_nh : ∀ (f : Nat) h v k h', heapRcDecAux f h v k = some h' → I
       | ptr a =>
         simp only [heapRcDecAux, nv, Option.bind_eq_bind, Option.bind_eq_some_iff] at hd ⊢
         obtain ⟨o, hl, hd⟩ := hd
+        split at hd <;> rename_i hp
+        · cases hd; exact ⟨⟨no r o, H.read hl, if_pos hp⟩, .refl H⟩
         split at hd
         · cases hd
         · split at hd <;> cases hd
           rename_i h1 h2
           refine ⟨⟨no r o, H.read hl, ?_⟩, .write H hl (H.look hl).2⟩
-          simp only [no, h1, h2, ↓reduceIte, nh_write (H.at hl)]
+          simp only [no, hp, Bool.false_eq_true, h1, h2, ↓reduceIte, nh_write (H.at hl)]
       | word _ _ => simp only [heapRcDecAux, Option.some.injEq] at hd; subst hd; exact ⟨by simp [heapRcDecAux, nv], .refl H⟩
       | imm _ => simp only [heapRcDecAux, Option.some.injEq] at hd; subst hd; exact ⟨by simp [heapRcDecAux, nv], .refl H⟩
       | unit => simp only [heapRcDecAux, Option.some.injEq] at hd; subst hd; exact ⟨by simp [heapRcDecAux, nv], .refl H⟩
@@ -241,6 +245,8 @@ theorem decAux_nh : ∀ (f : Nat) h v k h', heapRcDecAux f h v k = some h' → I
       | ptr a =>
         simp only [heapRcDecAux, nv, Option.bind_eq_bind, Option.bind_eq_some_iff] at hd ⊢
         obtain ⟨o, hl, hd⟩ := hd
+        split at hd <;> rename_i hp
+        · cases hd; exact ⟨⟨no r o, H.read hl, if_pos hp⟩, .refl H⟩
         split at hd
         · cases hd
         · rename_i h1
@@ -248,11 +254,11 @@ theorem decAux_nh : ∀ (f : Nat) h v k h', heapRcDecAux f h v k = some h' → I
           · cases hd
             rename_i h2
             refine ⟨⟨no r o, H.read hl, ?_⟩, .write H hl (H.look hl).2⟩
-            simp only [no, h1, h2, ↓reduceIte, nh_write (H.at hl)]
+            simp only [no, hp, Bool.false_eq_true, h1, h2, ↓reduceIte, nh_write (H.at hl)]
           · rename_i h2
             obtain ⟨e, I⟩ := decList_nh ih _ _ _ hd (H.erase a)
             refine ⟨⟨no r o, H.read hl, ?_⟩, (Same.erase H a).trans I⟩
-            simp only [no, h1, h2, ↓reduceIte, ← nh_erase (H.at hl), e]
+            simp only [no, hp, Bool.false_eq_true, h1, h2, ↓reduceIte, ← nh_erase (H.at hl), e]
       | word _ _ => simp only [heapRcDecAux, Option.some.injEq] at hd; subst hd; exact ⟨by simp [heapRcDecAux, nv], .refl H⟩
       | imm _ => simp only [heapRcDecAux, Option.some.injEq] at hd; subst hd; exact ⟨by simp [heapRcDecAux, nv], .refl H⟩
       | unit => simp only [heapRcDecAux, Option.some.injEq] at hd; subst hd; exact ⟨by simp [heapRcDecAux, nv], .refl H⟩
@@ -273,7 +279,7 @@ end Invariant
 
 theorem alloc_eq {h tag objs scs v h'} (ha : heapAlloc h tag objs scs = some (v, h')) :
     objs.all (valWellFormed h) = true ∧ v = .ptr h.nextAddr ∧
-      h' = { h with nextAddr := h.nextAddr + 1 }.writeCell h.nextAddr ⟨1, tag, objs, scs⟩ := by
+      h' = { h with nextAddr := h.nextAddr + 1 }.writeCell h.nextAddr ⟨1, tag, objs, scs, false⟩ := by
   unfold heapAlloc at ha
   split at ha
   · cases ha
@@ -299,7 +305,7 @@ theorem alloc_nh {r : Ren} {n n' : Nat} {h : Heap} {tag objs scs v h'} {p : Nat}
     (ha : heapAlloc h tag objs scs = some (v, h')) (H : Inv r n h) (hf : ∀ v ∈ objs, Field v)
     (hp : p < n') (hn : n ≤ n') (free : ∀ c ∈ h.cells, r c.1 ≠ p) :
     v = .ptr h.nextAddr ∧ h'.nextAddr = h.nextAddr + 1 ∧ Inv (put r h.nextAddr p) n' h' ∧
-      nh (put r h.nextAddr p) n' h' = { nh r n h with nextAddr := n' }.writeCell p ⟨1, tag, objs.map (nv r), layoutScalars (scs.map nf)⟩ := by
+      nh (put r h.nextAddr p) n' h' = { nh r n h with nextAddr := n' }.writeCell p ⟨1, tag, objs.map (nv r), layoutScalars (scs.map nf), false⟩ := by
   obtain ⟨hw, rfl, rfl⟩ := alloc_eq ha
   have hb : ∀ v ∈ objs, ∀ a, v = .ptr a → a < h.nextAddr := by
     rintro _ hv a rfl
@@ -407,13 +413,13 @@ theorem scalar_nf (s : ScalarTy) : ∀ (l : List (ScalarTy × BitVec 64)) (off :
 theorem scalar_nh {s : ScalarTy} {l : List (ScalarTy × BitVec 64)} {off : Nat} {b} (h : lookupScalarAtByte? off s l = some b) :
     lookupScalarAtByte? off (ns s) (layoutScalars (l.map nf)) = some b := lookup_layout (scalar_nf s l off b h)
 
-/-- `heapRcDec h v 1`, with the usual cases first: a shared cell, and a cell without objects. The recursion of
+/-- `heapRcDec h v 1`, with the usual cases first: a persistent cell, a shared cell, and a cell without objects. The recursion of
     `heapRcDec` is well-founded, so the kernel cannot evaluate it; it can evaluate these cases. -/
 def dec1 (h : Heap) (v : Val) : Option Heap :=
   match v with
   | .ptr a => match h.lookup? a with
     | none => none
-    | some o => if 1 < o.rc then some (h.writeCell a { o with rc := o.rc - 1 })
+    | some o => if o.pers then some h else if 1 < o.rc then some (h.writeCell a { o with rc := o.rc - 1 })
       else if o.rc = 1 ∧ o.objs.isEmpty then some (h.eraseCell a) else heapRcDec h v 1
   | _ => some h
 
@@ -423,16 +429,18 @@ theorem dec1_eq (h : Heap) (v : Val) : dec1 h v = heapRcDec h v 1 := by
     cases hl : h.lookup? a with
     | none => simp [dec1, heapRcDec, heapRcDecAux, hl]
     | some o =>
+      by_cases hp : o.pers = true
+      · simp [dec1, heapRcDec, heapRcDecAux, hl, hp]
       by_cases h1 : 1 < o.rc
       · have : ¬ o.rc = 0 := by omega
-        simp [dec1, heapRcDec, heapRcDecAux, hl, h1, this]
+        simp [dec1, heapRcDec, heapRcDecAux, hl, hp, h1, this]
       · by_cases h2 : o.rc = 1 ∧ o.objs.isEmpty
         · obtain ⟨n, hn⟩ : ∃ n, h.cells.length = n + 1 := by
             cases hc : h.cells with
             | nil => simp [Heap.lookup?, hc] at hl
             | cons c r => exact ⟨r.length, rfl⟩
-          simp [dec1, heapRcDec, heapRcDecAux, hl, h2.1, List.isEmpty_iff.1 h2.2, hn, heapRcDecList]
-        · simp only [dec1, hl, h1, h2, ↓reduceIte]
+          simp [dec1, heapRcDec, heapRcDecAux, hl, hp, h2.1, List.isEmpty_iff.1 h2.2, hn, heapRcDecList]
+        · simp only [dec1, hl, hp, Bool.false_eq_true, h1, h2, ↓reduceIte]
   | _ => simp [dec1, heapRcDec, heapRcDecAux]
 
 end LeanNative.Proofs.Continuity.RtModel

@@ -159,7 +159,7 @@ theorem addrEq_not_laws {fn : String} (hA : A fn = true) : ¬ ExtDeadOnFrom A ad
       have : o = { rc := 1, tag := 0, objs := [], scalars := [] } := by
         simpa [one, Heap.lookup?, eq_comm] using ho
       subst this
-      exact ⟨_, _, hN, by simp [one, Heap.lookup?], rfl, rfl, rfl, trivial⟩
+      exact ⟨_, _, hN, by simp [one, Heap.lookup?], rfl, rfl, rfl, trivial, rfl⟩
     · exact (one_live N a₁ h₁).trans (one_live N a₂ h₂).symm
     · rw [one_live _ b hb]
       exact ⟨N, by simp [one, Heap.isLive, Heap.lookup?], hN⟩

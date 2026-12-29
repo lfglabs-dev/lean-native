@@ -157,7 +157,7 @@ theorem isZero_not_dead {A : String → Bool} (hA : A "is_zero" = true) : ¬ Ext
       split at hab <;> cases hab
       exact ⟨‹_›, Nat.one_pos⟩
     · obtain ⟨rfl, rfl⟩ := live ho
-      exact ⟨0, _, rfl, rfl, rfl, rfl, rfl, trivial⟩
+      exact ⟨0, _, rfl, rfl, rfl, rfl, rfl, trivial, rfl⟩
     · obtain ⟨o₁, h₁⟩ := Option.isSome_iff_exists.mp h₁
       obtain ⟨o₂, h₂⟩ := Option.isSome_iff_exists.mp h₂
       exact (live h₁).1.trans (live h₂).1.symm

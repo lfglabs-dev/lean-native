@@ -170,9 +170,10 @@ theorem HeapConf.rcInc {h h' : Heap} {v n} (hc : HeapConf h) (hI : heapRcInc h v
       cases hl : h.lookup? a with
       | none => simp [hl] at hI
       | some o =>
-        simp only [hl, Option.some.injEq] at hI
-        subst hI
-        exact hc.writeCell a (fun v hv => hc.lookup hl v hv)
+        simp only [hl] at hI
+        split at hI <;> cases hI
+        · exact hc
+        · exact hc.writeCell a (fun v hv => hc.lookup hl v hv)
 
 theorem HeapConf.rcDec {h h' : Heap} {v n} (hc : HeapConf h) (hD : heapRcDec h v n = some h') :
     HeapConf h' := by

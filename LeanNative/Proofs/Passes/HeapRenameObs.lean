@@ -38,7 +38,7 @@ theorem denoteAux_rel (H : HeapRel n₀ ρ hR hO) :
       obtain ⟨o', ho', hrel⟩ := lookup_rel H hab hl
       rw [ho']
       simp only [Option.bind_eq_bind, Option.bind_some]
-      rw [denoteListAux_rel H f hrel.2.2.2, hrel.2.1, hrel.2.2.1]
+      rw [denoteListAux_rel H f hrel.2.2.2.1, hrel.2.1, hrel.2.2.1]
 
 theorem denoteListAux_rel (H : HeapRel n₀ ρ hR hO) :
     ∀ (f : Nat) {vs ws : List Val}, ValsRel ρ vs ws → denoteListAux f hO ws = denoteListAux f hR vs
@@ -147,7 +147,7 @@ theorem heapRel_self (H : HeapRel n₀ ρ hR hO) : HeapRel n₀ (idBelow hO.next
       revert hc
       cases hR.lookup? a0 with
       | none => simp [OptObjRel]
-      | some o => intro hc; exact ⟨rfl, rfl, rfl, valsRel_self hb hc.2.2.2⟩
+      | some o => intro hc; exact ⟨rfl, rfl, rfl, valsRel_self hb hc.2.2.2.1, rfl⟩
 
 theorem envRel_self (H : HeapRel n₀ ρ hR hO) {D : List VarId} {envR envO : VarEnv}
     (hE : EnvRel ρ D envR envO) : EnvRel (idBelow hO.nextAddr) D envO envO := by
@@ -218,7 +218,7 @@ theorem heapRel_init {h : Heap} (hw : HeapWF h) : HeapRel h.nextAddr (idBelow h.
   · rw [(idBelow_some hab).1]
     cases hla : h.lookup? a with
     | none => trivial
-    | some o => exact ⟨rfl, rfl, rfl, valsRel_id_of_bound (ho a o hla)⟩
+    | some o => exact ⟨rfl, rfl, rfl, valsRel_id_of_bound (ho a o hla), rfl⟩
 
 theorem envRel_init {N : Nat} {env : VarEnv}
     (he : ∀ x a, env.lookup? x = some (.ptr a) → a < N) : EnvRel (idBelow N) [] env env := by
@@ -298,7 +298,7 @@ theorem heapRel_comp {n₀ : Nat} {σ ρ : AMap} {h1 h2 h3 : Heap} (H1 : HeapRel
       simp only [OptObjRel, imp_self, implies_true, false_implies]
     intro r1 r2
     exact ⟨r2.1.trans r1.1, r2.2.1.trans r1.2.1, r2.2.2.1.trans r1.2.2.1,
-      valsRel_comp r1.2.2.2 r2.2.2.2⟩
+      valsRel_comp r1.2.2.2.1 r2.2.2.2.1, r2.2.2.2.2.trans r1.2.2.2.2⟩
 
 /-- Composition of lifts, when the outer renaming fixes the range of the inner one. -/
 theorem lift_comp {n₀ : Nat} {σ ρ : AMap} {Q : Val → Heap → Prop}

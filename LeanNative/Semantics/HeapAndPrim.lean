@@ -21,12 +21,29 @@ inductive Val where
   | unit
   deriving Repr, DecidableEq, Inhabited, BEq
 
+/-- A heap cell. `pers` marks a persistent object, one with `m_rc == 0` in `lean.h`: `lean_inc_ref_n` and
+    `lean_dec_ref` write nothing, so it is never freed, and `lean_is_exclusive` is false, so it is never
+    updated in place. The `rc` of a marked cell is a dummy: no operation changes it or counts with it. -/
 structure HeapObj where
   rc      : Nat
   tag     : Nat
   objs    : List Val
   scalars : List (ScalarTy × BitVec 64)
+  pers    : Bool := false
   deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- The least `rc` of a live cell. A marked cell needs 2, so `rc = 1` on a live cell always means exclusive. -/
+def HeapObj.minRc (o : HeapObj) : Nat := if o.pers then 2 else 1
+
+@[simp] theorem HeapObj.minRc_mk (rc tag : Nat) (objs : List Val) (scalars : List (ScalarTy × BitVec 64))
+    (pers : Bool) : HeapObj.minRc ⟨rc, tag, objs, scalars, pers⟩ = if pers then 2 else 1 := rfl
+
+@[simp high] theorem HeapObj.minRc_with (o : HeapObj) (rc tag : Nat) (objs : List Val)
+    (scalars : List (ScalarTy × BitVec 64)) : HeapObj.minRc ⟨rc, tag, objs, scalars, o.pers⟩ = o.minRc := rfl
+
+/-- A new cell is live. -/
+theorem HeapObj.minRc_new {tag : Nat} {objs : List Val} {scalars : List (ScalarTy × BitVec 64)} :
+    HeapObj.minRc ⟨1, tag, objs, scalars, false⟩ ≤ HeapObj.rc ⟨1, tag, objs, scalars, false⟩ := Nat.le_refl 1
 
 structure Heap where
   cells    : List (Addr × HeapObj) := []
@@ -60,8 +77,30 @@ def bindParamList : List Param → List Val → VarEnv → Option VarEnv
 
 def Heap.lookup? (h : Heap) (a : Addr) : Option HeapObj :=
   match h.cells.find? (·.1 == a) with
-  | some (_, o) => if o.rc ≥ 1 then some o else none
+  | some (_, o) => if o.rc ≥ o.minRc then some o else none
   | none => none
+
+theorem Heap.lookup?_minRc {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) :
+    o.minRc ≤ o.rc := by
+  unfold Heap.lookup? at hl
+  split at hl
+  · split at hl
+    · cases hl; assumption
+    · cases hl
+  · cases hl
+
+theorem Heap.lookup?_pos {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) : 1 ≤ o.rc := by
+  have := Heap.lookup?_minRc hl
+  unfold HeapObj.minRc at this
+  split at this <;> omega
+
+/-- A live cell with count 1 is not marked persistent: count 1 means exclusive. -/
+theorem Heap.lookup?_one {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) (h1 : o.rc = 1) :
+    o.pers = false := by
+  have := Heap.lookup?_minRc hl
+  cases hp : o.pers
+  · rfl
+  · simp [HeapObj.minRc, hp, h1] at this
 
 def Heap.isLive (h : Heap) (a : Addr) : Bool := (h.lookup? a).isSome
 
@@ -120,16 +159,18 @@ def heapRcInc (h : Heap) (v : Val) (n : Nat) : Option Heap :=
     | .ptr a =>
       match h.lookup? a with
       | none => none
-      | some o => some (h.writeCell a { o with rc := o.rc + n })
+      | some o => if o.pers then some h else some (h.writeCell a { o with rc := o.rc + n })
 
 mutual
-/-- Fuel is consumed ONLY when a cell's `rc` drops to `0` and is erased (`h.cells.length` strictly shrinks). -/
+/-- Fuel is consumed ONLY when a cell's `rc` drops to `0` and is erased (`h.cells.length` strictly shrinks).
+    A marked cell is left as it is, whatever `n` is. -/
 def heapRcDecAux : Nat → Heap → Val → Nat → Option Heap
   | _, h, v, 0 => if valWellFormed h v then some h else none
   | _, h, .word _ _, _ | _, h, .imm _, _ | _, h, .unit, _ => some h
   | fuel, h, .ptr a, n => do
     let o ← h.lookup? a
-    if o.rc < n then none
+    if o.pers then some h
+    else if o.rc < n then none
     else if n < o.rc then some (h.writeCell a { o with rc := o.rc - n })
     else
       match fuel with

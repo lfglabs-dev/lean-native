@@ -46,7 +46,7 @@ theorem aliasCfg_not_ownAdm :
     ¬ ownAdm "f" PerceusAliasReject.aliasDecl.params [] PerceusAliasReject.aliasEnv
       PerceusReuseReject.heap0 := by
   rintro ⟨-, -, -, R, hI, -⟩
-  have hC := hI.2.2 0
+  have hC := hI.2.2 0 rfl
   have h1 : ownedVals PerceusAliasReject.aliasDecl.params PerceusAliasReject.aliasEnv =
       [.ptr 0, .ptr 0] := rfl
   have h2 : rcOf PerceusReuseReject.heap0 0 = 1 := rfl

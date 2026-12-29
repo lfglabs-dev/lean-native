@@ -107,7 +107,7 @@ theorem pair_emitted : ∃ llText llEmit fnEmit,
     rcases hv with h | h | h <;> cases h <;> decide
   · simp [CountsAgree, heap]
   · intro x hx hp
-    refine ⟨?_, fun v hv => by rw [(heap_cells hx).2] at hv; cases hv⟩
+    refine ⟨fun _ => ?_, fun v hv => by rw [(heap_cells hx).2] at hv; cases hv⟩
     simp only [heap, List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl | rfl
     · exact absurd (show 0 < 2 by decide) hp
