@@ -138,7 +138,7 @@ theorem sim_letOp {n₀ : Nat} {progO : ProgEnv} {envR : VarEnv} {jpsR : JPEnv} 
     obtain ⟨w, hw, hvw⟩ := envRel_lookup hE hfv' hfv
     refine letOp_step ih H hE hJ hNe hNh hNj hU (ufacts_copied (ufacts_bind dst _ hF)) (mapM_single' hw) ?_ hvw
     simp [evalPrimOp, (valWellFormed_rel H hvw).trans hwf]
-  · -- projScalar of a known tuple
+  · -- projScalar of a known tuple (localTuples or weakTuples across rcDec)
     obtain ⟨vs, hvs, rfl⟩ := mapM_single hm
     obtain ⟨bv, hfv, rfl⟩ : ∃ bv, envR.lookup? fv = some (.word s bv) ∧ v = .word s (s.clamp bv) := by
       unfold UnboxEnv.scalarField? at hl
@@ -150,7 +150,11 @@ theorem sim_letOp {n₀ : Nat} {progO : ProgEnv} {envR : VarEnv} {jpsR : JPEnv} 
         simp only [evalPrimOp, ho, hoff, hsc, Option.bind_eq_bind, Option.bind_some, ↓reduceIte,
           Option.some.injEq] at hop
         exact ⟨bv, hfv, hop.symm⟩
-      · exact heldScalarField_fact hF hl hvs hop
+      · split at hl
+        · rename_i hh'
+          cases hl
+          exact heldScalarField_fact hF hh' hvs hop
+        · exact weakScalarField_fact hF hl hvs hop
     rw [hr] at hU ⊢
     have hfv' : fv ∉ D := notDead_of_args hU fv (List.mem_singleton_self _)
     obtain ⟨w, hw, hvw⟩ := envRel_lookup hE hfv' hfv

@@ -5,9 +5,9 @@ import LeanNative.Proofs.Lowering.LowerTree
 
 The simulation is proved for `tCode`. Every `letOp` outside `opOK` is rejected by `tCode`, and so
 is every guard outside `gSimple` and every `cases` that has a default branch. `opOK` covers the ring and bitwise binary ops, `not`, `copy`,
-the masked shifts `shl` and `lshr`, guarded `udiv` and `urem`, `zext`, and `eq`/`ne`/`ult`/`ule`
-into `i1`. It leaves out the signed ops (`sdiv`, `srem`, `slt`, `sle`, `ashr`, `sext`), `neg`,
-`trunc` and `select`. Their value algebra under clamping is not proved, so these theorems keep them off the
+the masked shifts `shl` and `lshr`, guarded `udiv` and `urem`, `zext`, `eq`/`ne`/`ult`/`ule`
+into `i1`, and 3-operand `select`. It leaves out the signed ops (`sdiv`, `srem`, `slt`, `sle`, `ashr`, `sext`), `neg`
+and `trunc`. Their value algebra under clamping is not proved, so these theorems keep them off the
 verified path rather than assume it.
 -/
 
@@ -33,8 +33,8 @@ theorem excluded_signed_shift (s s' : ScalarTy) (args : List VarId) :
     opOK (.sdiv s) args = false ∧ opOK (.srem s) args = false ∧ opOK (.slt s) args = false ∧
     opOK (.sle s) args = false ∧ opOK (.ashr s) args = false ∧
     opOK (.neg s) args = false ∧ opOK (.sext s s') args = false ∧
-    opOK (.trunc s s') args = false ∧ opOK (.select s) args = false := by
-  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> simp [opOK, isBin]
+    opOK (.trunc s s') args = false := by
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [opOK, isBin]
 
 /-- Concretely, `tCode` rejects any program that uses one of them. -/
 theorem tCode_rejects_signed_shift (s : ScalarTy) {d t args k} :

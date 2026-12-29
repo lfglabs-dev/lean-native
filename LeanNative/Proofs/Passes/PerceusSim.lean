@@ -38,7 +38,7 @@ theorem perceus_sim {n₀ : Nat} {progR progO : ProgEnv}
     (hExtEq : progO.extCall = progR.extCall) (hX : ExtRename n₀ progO)
     {envR : VarEnv} {jpsR : JPEnv} {hR : Heap} {c : Code} {Q : Val → Heap → Prop}
     (hEv : OmniEval progR envR jpsR hR c Q) :
-    ∀ {ρ : AMap} {hO : Heap} {envO : VarEnv} {jpsO : JPEnv} {ov : List VarId},
+    ∀ {ρ : AMap} {hO : Heap} {envO : VarEnv} {jpsO : JPEnv} {ov : LeanNative.Transform.SinkBoxDrop.Boxes},
       HeapRel n₀ ρ hR hO → EnvRel ρ [] envR envO → PJpsRel ρ jpsR jpsO →
       siteCode noFuseSite ov c = true →
       OmniEval progO envO jpsO hO (perceusCode ov c) (Lift n₀ ρ Q) := by

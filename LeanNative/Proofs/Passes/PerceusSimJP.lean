@@ -17,6 +17,7 @@ open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform.PerceusReuse
+open LeanNative.Transform.SinkBoxDrop (Boxes)
 open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.PerceusFrag
 
@@ -100,27 +101,27 @@ end
 /-! ## Alternatives -/
 
 /-- The `boxes` with which `perceusAlt` transforms an alternative's body. -/
-def altOv (ov : List VarId) : Alt Code → List VarId
+def altOv (ov : Boxes) : Alt Code → Boxes
   | .ctorAlt _ ob sb _ =>
     sb.foldl (fun acc p => LeanNative.Transform.SinkBoxDrop.forget acc p.1)
       (ob.foldl LeanNative.Transform.SinkBoxDrop.forget ov)
   | .litAlt _ _ => ov
 
-theorem samePat_perceusAlt (ov : List VarId) : ∀ a : Alt Code, SamePat a (perceusAlt ov a)
+theorem samePat_perceusAlt (ov : Boxes) : ∀ a : Alt Code, SamePat a (perceusAlt ov a)
   | .ctorAlt _ _ _ _ => ⟨rfl, rfl, rfl⟩
   | .litAlt _ _ => rfl
 
-theorem altBody_perceusAlt (ov : List VarId) :
+theorem altBody_perceusAlt (ov : Boxes) :
     ∀ a : Alt Code, altBody (perceusAlt ov a) = perceusCode (altOv ov a) (altBody a)
   | .ctorAlt _ _ _ _ => rfl
   | .litAlt _ _ => rfl
 
-theorem perceusAltList_eq (ov : List VarId) :
+theorem perceusAltList_eq (ov : Boxes) :
     ∀ alts : List (Alt Code), perceusAltList ov alts = alts.map (perceusAlt ov)
   | [] => rfl
   | a :: r => by simp only [perceusAltList, List.map_cons, perceusAltList_eq ov r]
 
-theorem altsRel_perceus (ov : List VarId) :
+theorem altsRel_perceus (ov : Boxes) :
     ∀ alts : List (Alt Code),
       AltsRel (fun a a' => a' = perceusAlt ov a ∧ a ∈ alts) alts (perceusAltList ov alts) := by
   intro alts
@@ -135,7 +136,7 @@ theorem altsRel_perceus (ov : List VarId) :
     exact ⟨samePat_perceusAlt ov a, ⟨rfl, hm a List.mem_cons_self⟩,
       ih (fun b hb => hm b (List.mem_cons_of_mem _ hb))⟩
 
-theorem siteAltList_mem {site : List VarId → VarId → Nat → Code → Bool} {ov : List VarId} :
+theorem siteAltList_mem {site : Boxes → VarId → Nat → Code → Bool} {ov : Boxes} :
     ∀ {alts : List (Alt Code)} {a : Alt Code}, siteAltList site ov alts = true → a ∈ alts →
       siteCode site (altOv ov a) (altBody a) = true
   | [], _, _, hm => by simp at hm

@@ -32,7 +32,7 @@ def positionalInput? (args : List String) : Option String :=
     | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest | "--cpu" :: _ :: rest
     | "--opt-facts" :: _ :: rest | "--clang-remarks" :: _ :: rest =>
       go rest
-    | "--enable-dataflow" :: rest => go rest
+    | "--enable-dataflow" :: rest | "--simd" :: rest => go rest
     | tok :: rest =>
       if tok.startsWith "-" then go rest else some tok
   go args
@@ -375,6 +375,7 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let targetDigest ← computeTargetDigest srcPath fromOlean?
   let policy := ArtifactCache.computePolicyBlake3 mode arch (← policyLtoMode mode ltoMode arch) optFlag
     (rest.contains "--enable-dataflow") (cpu?.elim "" (·.key))
+  let policy := if rest.contains "--simd" then ArtifactCache.blake3Str (policy ++ "|simd") else policy
   let installed : List (String × Lean.Json) ← match kernel with
     | some (.ok fields) => pure (fields ++ [("executable_sha256", .str (← Par.sha256Of exe))])
     | _ => pure []
@@ -423,12 +424,12 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--dataflow-workers=W] [--no-kernel] [--cpu=x86-64|x86-64-v2|x86-64-v3|x86-64-v4|native] [--opt-facts <json>] [--clang-remarks <json>]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--simd] [--dataflow-workers=W] [--no-kernel] [--cpu=x86-64|x86-64-v2|x86-64-v3|x86-64-v4|native] [--opt-facts <json>] [--clang-remarks <json>]"
   IO.println "    --dataflow-workers=W (1 to 16, 1 builds sequentially): one loop on W threads; needs --backend=hybrid --enable-dataflow. --lto=thin is accepted, but a build with threads compiles lnir.o as machine code and does no ThinLTO link."
   IO.println "    --cpu (default: x86-64; on ARM64 only native, or no --cpu; needs --backend=hybrid; with --dataflow-workers only x86-64): machine code for this processor level and newer ones; native is the processor of this machine. Float results stay the same. The program does not choose at run time: on an older processor glibc 2.37 or newer refuses to start it (CPU ISA level is lower than required). glibc 2.33 to 2.36 does too, but may overlook missing BMI1 and BMI2. There, with older versions, on ARM64, on macOS, and for what native has beyond the greatest x86-64 level it includes, the program can end with an illegal instruction instead."
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
-  IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>] [--opt-facts <json>]"
+  IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>] [--enable-dataflow] [--simd] [--opt-facts <json>]"
   IO.println "  ingest-check [<file.lean>] [--from-olean <M>] [--module <M>]   (exit 1 if IngestValidate.validateDecl rejects a declaration)"
   IO.println "  census [<file.lean>] [--from-olean <M>] --module <Mod.Name> [--roundtrip]"
   IO.println "  lint [--fix] [--json]"
@@ -439,6 +440,8 @@ def runMain (args : List String) : IO UInt32 := do
   try
     if args.any CpuLevel.isFlag && args.head? != some "build-exe" then
       throw <| IO.userError s!"[lean-native] {CpuLevel.flagName} is an option of build-exe only"
+    if args.contains "--simd" && args.head? != some "build-exe" && args.head? != some "emit-llvm" then
+      throw <| IO.userError "[lean-native] --simd is an option of build-exe and emit-llvm only"
     match args with
     | "lint" :: rest =>
       LeanNative.Lint.Runner.runCLI rest
@@ -498,24 +501,34 @@ def runMain (args : List String) : IO UInt32 := do
       let arch := (TargetArch.parse? archStr).getD TargetArch.hostDefault
       let outPath := findFlagVal rest "-o" ""
       let fromOlean? := parseFromOleanArg? rest
+      let enableDataflow := rest.contains "--enable-dataflow"
+      let useSimd := rest.contains "--simd"
+      let emitMod (mod : LNIR0.Module) : Option String :=
+        if useSimd then
+          (LeanNative.Backend.SimdFnLower.emitModuleLLVMSimdExtAttr? mod arch).orElse
+            (fun _ => LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? mod arch)
+        else
+          LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? mod arch
       let facts ← OptFacts.Sink.ofArgs rest
       if let some facts := facts then OptFacts.refuseShared [("-o", outPath), (OptFacts.flag, facts.file)]
       let llText ← match positionalInput? rest, fromOlean? with
         | some srcPath, _ =>
           let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch (pure "off") fromOlean? (strict := true)
-            (mutate := ← ingestMutantFromEnv) (facts := facts)
-          let some txt := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? mod arch
+            (mutate := ← ingestMutantFromEnv) (enableDataflow := enableDataflow) (facts := facts)
+          let some txt := emitMod mod
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
         | none, some oleanMod =>
           let (mod, _, _) ← classifyAndEmitSource "" .hybrid arch (pure "off") (some oleanMod) (strict := true)
-            (mutate := ← ingestMutantFromEnv) (facts := facts)
-          let some txt := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? mod arch
+            (mutate := ← ingestMutantFromEnv) (enableDataflow := enableDataflow) (facts := facts)
+          let some txt := emitMod mod
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
         | none, none =>
           if facts.isSome then
             throw <| IO.userError "[lean-native] --opt-facts needs a program: give a <file.lean> or --from-olean <Mod>"
+          if useSimd then
+            throw <| IO.userError "[lean-native] --simd needs a program: give a <file.lean> or --from-olean <Mod>"
           let some txt := emitDeclLLVM? sampleScalarDecl arch
             | throw <| IO.userError "[lean-native] sample emitDeclLLVM? failed"
           pure txt
@@ -529,6 +542,11 @@ def runMain (args : List String) : IO UInt32 := do
         IO.eprintln "[lean-native] build-exe requires a <file.lean> input or --from-olean <Mod>"
         return 1
       let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
+      let useSimd := rest.contains "--simd"
+      if useSimd && mode != .hybrid then
+        throw <| IO.userError "[lean-native] --simd requires --backend=hybrid"
+      if useSimd && rest.any (·.startsWith Par.flagName) then
+        throw <| IO.userError s!"[lean-native] --simd and {Par.flagName} do not go together"
       let outBin := findFlagVal rest "-o" "a.out"
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
@@ -556,7 +574,7 @@ def runMain (args : List String) : IO UInt32 := do
       let mutate ← ingestMutantFromEnv
       -- on success the replacement has written everything, and this process is done
       let tryKernel := mode == .hybrid && fromOlean?.isNone && parRefused.isNone && !enableDataflow &&
-        !rest.contains KernelRoute.offFlag && ((← IO.getEnv "LEAN_NATIVE_INGEST_MUTANT").getD "").isEmpty
+        !useSimd && !rest.contains KernelRoute.offFlag && ((← IO.getEnv "LEAN_NATIVE_INGEST_MUTANT").getD "").isEmpty
       let why ← IO.mkRef (none : Option String)
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) => sequential
@@ -569,7 +587,11 @@ def runMain (args : List String) : IO UInt32 := do
                 match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC, staticRuntime } with
                 | .ok code => waitFatLto; IO.Process.exit code.toUInt8
                 | .error reason => set state; why.set (some reason))
-      finishBuild rest start nativeMod recp stockC none ((← why.get).map .error)
+      let simdText? :=
+        if useSimd && !nativeMod.decls.isEmpty then
+          LeanNative.Backend.SimdFnLower.emitModuleLLVMSimdExtAttr? nativeMod arch
+        else none
+      finishBuild rest start nativeMod recp stockC simdText? ((← why.get).map .error)
         (parRefused.map (·.1)) (facts := facts) (remarks := remarks)
       return 0
     | "optimize" :: rest =>

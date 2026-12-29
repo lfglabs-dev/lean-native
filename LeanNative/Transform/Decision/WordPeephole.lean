@@ -74,6 +74,18 @@ def trace (wenv : WordEnv) (nextVar : Nat) : Code → (Code × Nat) × Log Reaso
       let r := trace (wordOpFacts wenv1 dst newOp [src, tmp]) (tmp + 1) k
       ((.letLit tmp (.scalar s) (.word s (s.clamp bv))
         (.letOp dst ty newOp [src, tmp] r.1.1), r.1.2), log ++ r.2)
+    | .mulOddDivCmp s inv bnd isNe src =>
+      let tInv := max nextVar (src + 1)
+      let tProd := tInv + 1
+      let tBnd := tInv + 2
+      let w4 := eraseFact (eraseFact (eraseFact (eraseFact wenv tInv) tProd) tBnd) dst
+      let r := trace w4 (tInv + 3) k
+      let cmpCode :=
+        if isNe then .letOp dst ty (.ult s) [tBnd, tProd] r.1.1
+        else .letOp dst ty (.ule s) [tProd, tBnd] r.1.1
+      ((.letLit tInv (.scalar s) (.word s (s.clamp inv))
+        (.letOp tProd (.scalar s) (.mul s) [src, tInv]
+          (.letLit tBnd (.scalar s) (.word s (s.clamp bnd)) cmpCode)), r.1.2), log ++ r.2)
     | .op newOp newArgs =>
       let r := trace (wordOpFacts wenv dst newOp newArgs) nextVar k
       ((.letOp dst ty newOp newArgs r.1.1, r.1.2), log ++ r.2)
@@ -114,7 +126,7 @@ theorem trace_fst (w : WordEnv) (n : Nat) : ∀ c, (trace w n c).1 = peepholeCod
   | .letOp _ _ op args k => by
     simp only [trace, peepholeCode]
     generalize rewriteOp _ op args = step
-    rcases step with (_ | _) | _ | _ | ⟨_ | _, _, _⟩ <;> simp only [trace_fst _ _ k]
+    rcases step with (_ | _) | _ | _ | ⟨_ | _, _, _⟩ | _ <;> simp only [trace_fst _ _ k]
   | .letLit _ _ lit k => by simp only [trace, peepholeCode, trace_fst _ _ k]; cases lit <;> rfl
   | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k
   | .call _ _ _ _ k => by simp only [trace, peepholeCode, trace_fst _ _ k]

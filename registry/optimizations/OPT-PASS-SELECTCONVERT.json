@@ -1,0 +1,88 @@
+{
+  "schema": "lean-native.optimization.v1",
+  "id": "OPT-PASS-SELECTCONVERT",
+  "name": "SelectConvert pass (poison-safe, cost-gated branchless guard/cases -> select conversion)",
+  "category": "transform_pass",
+  "status": "landed",
+  "summary": "Tracks guaranteed scalar word types (`TyEnv`) from dominating `letLit`/`letOp`/`guard` instructions and converts bounded (`<= 4` total division-free scalar DAG instructions per arm: ALU/bitwise/shift, unary, comparison, width-cast, nested `select`) `Code.guard` diamonds and exhaustive `Code.cases` literal switches (`.ret` or multi-arg `.jmp` up to arity 16, passing identical `.obj`/`.unit`/scalar arguments straight through) into branchless `PrimOp.select`, certified end-to-end in `OmniEval` through `PipelineRefines` and through Track-B `LowerDiv.primSelect_step` (`LLVMInstr.select`) for `opOK`-covered arm operations (`.ashr` and `.neg` remain excluded from Track B per `LowerExclude.lean`), plus `VeIRValidator`.",
+  "source": {
+    "files": [
+      "LeanNative/Transform/SelectConvert.lean",
+      "LeanNative/Transform/Pipeline.lean",
+      "LeanNative/Backend/LLVMLower.lean"
+    ],
+    "entrypoints": [
+      {
+        "symbol": "SelectConvert.runModule",
+        "file": "LeanNative/Transform/SelectConvert.lean",
+        "line": 509
+      },
+      {
+        "symbol": "defaultPasses",
+        "file": "LeanNative/Transform/Pipeline.lean",
+        "line": 55
+      }
+    ]
+  },
+  "proofs": {
+    "files": [
+      "LeanNative/Proofs/Passes/SelectConvertProofs.lean",
+      "LeanNative/Proofs/Passes/Wave4UnboxSelectRules.lean",
+      "LeanNative/Proofs/Passes/PipelineRefines.lean",
+      "LeanNative/Proofs/Passes/InlComp.lean",
+      "LeanNative/Proofs/Lowering/LowerDiv.lean"
+    ],
+    "main_theorem": "LeanNative.Proofs.Passes.SelectConvertProofs.selectConvert_passSound",
+    "theorem_file": "LeanNative/Proofs/Passes/SelectConvertProofs.lean",
+    "theorem_line": 2734,
+    "axiom_basis": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "notes": "Zero-based stage 10 (11th pass of 15) in `defaultPasses` (composed with `WordPeephole` on identical `wpAdm`, zero added `ModRefines.mono_adm` calls); `LowerSim.primSelect_step` certifies `PrimOp.select -> LLVMInstr.select` lowering in Track B (`RV32EmitSailBridge`); `false_goal_cases_untyped_scrut_select_refuted`, `false_goal_select_differing_obj_jmp_rejected`, and `false_goal_veir_select_speculate_udiv_ub_refuted` witness non-vacuity and clause independence."
+  },
+  "verification_level": {
+    "pass_soundness": "pass_sound",
+    "continuity_level": "not_applicable",
+    "scope": "Whole-module `OmniEval` refinement (`selectConvert_passSound` on `wpAdm`) composed into `PipelineRefines.optimizeModule_refines`, `PipelineUp.optimizeModule_refinesUp`, and `InlOwn.optimizeModule_modRefinesOn_own`, plus Track-B `LLVMAst.execFn` lowering (`LowerSim.primSelect_step`) and `VeIRValidator` poison-aware leaf checks."
+  },
+  "trusted_base_delta": {
+    "kind": "zero",
+    "description": "Pure LNIR0-to-LNIR0 transform + pure-kernel Track-B lowering proof; zero new TCB entries (`4/6` unchanged)."
+  },
+  "expected_impact_hypothesis": {
+    "statement": "Eliminating unpredictable short scalar diamond branches (`if x < y then ... else ...` and 2-arm Boolean `cases`) converts control-flow mispredictions into single-cycle `cmov`/`csel` instructions and keeps straight-line blocks single-entry.",
+    "confidence_0_1": 0.75,
+    "basis": "Fires directly on standard LCNF-ingested `zext i1 i8; cases [0, 1]` scalar diamonds (such as `RV32Kernels.difference`, `minimum`, `maximum`, `cappedSum`, `mixedMax`) while excluding high-latency/UB divisions (`udiv`/`urem`/`sdiv`/`srem`)."
+  },
+  "measured_results": {
+    "measured": false,
+    "records": [],
+    "note": "Rebased onto `origin/main` `673e96b9` (measurements first recorded against `44bd434c` and unchanged on `673e96b9`): fires on all 5 LCNF-ingested RV32 scalar `if/else` kernels (`difference`, `minimum`, `maximum`, `cappedSum`, `mixedMax`), collapsing `LLVMLower` output from 25 basic blocks (`5` blocks `entry, b0..b3` with two `icmp eq i8` + `condBr` pairs per kernel, `0` `switch`) to 5 single-block straight-line functions (`-80%` basic blocks, `0` branches, `0 -> 5` `LLVMInstr.select` ops). On `AllocRcBench.lean` (`N = 11` matched-LTO runs), base vs head has `0` code-size or runtime delta (`3497 -> 2246` insns, `88 -> 48` RC/div ops on both base and head; no isolated wall-clock gain claimed on `AllocRcBench`)."
+  },
+  "workloads": [
+    "WL-NUM-HOTPOLY",
+    "WL-UI-SDF",
+    "WL-CODEC-JSONTAPE"
+  ],
+  "related_tasks": [
+    "TASK-G4-007"
+  ],
+  "owner_paths": {
+    "allowed": [
+      "registry/**"
+    ],
+    "prohibited": [
+      "LeanNative/Transform/SelectConvert.lean",
+      "LeanNative/Proofs/Passes/SelectConvertProofs.lean"
+    ]
+  },
+  "fallback": "Total function on `Module`; leaves any `guard` or `cases` diamond unchanged whenever operand word-typing (`TyEnv`), total-DAG cost bound (`<= 4` steps/arm), or `.ret` / matching-ID multi-arg `.jmp` merge checks do not match.",
+  "reproduction": {
+    "commands": [
+      "lake build LeanNative.Transform.SelectConvert",
+      "lake build LeanNative.Proofs.Passes.SelectConvertProofs"
+    ]
+  }
+}

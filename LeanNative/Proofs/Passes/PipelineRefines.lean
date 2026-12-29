@@ -1,7 +1,11 @@
 import LeanNative.Proofs.Par.ParCheck
+import LeanNative.Proofs.Passes.PassContract
 import LeanNative.Proofs.Passes.ScalarJoinArgsProofs
 import LeanNative.Proofs.Passes.UnboxPass
 import LeanNative.Proofs.Passes.CopyForwardProofs
+import LeanNative.Proofs.Passes.KWayLoopReassocProofs
+import LeanNative.Proofs.Passes.SimdLoopSpecializeProofs
+import LeanNative.Proofs.Passes.SelectConvertProofs
 import LeanNative.Proofs.Passes.WordPeepholePass
 import LeanNative.Proofs.Passes.PerceusUniqPass
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
@@ -11,34 +15,16 @@ import LeanNative.Proofs.Passes.ExtOn
 import LeanNative.Proofs.Passes.SignedDivBranchProofs
 
 /-!
-# End-to-end refinement of the twelve-stage default pipeline
+# End-to-end refinement of the fifteen-stage default pipeline (`LeanNative.Proofs.Passes.PipelineRefines`)
 
-`optimizeModule` runs `InlineCases`, two copy/unbox rounds with fresh initialization folding
-and scalar join factoring in the first, `PerceusReuse`, `WordPeephole`
-guarded countdown specialization, range specialization and the branches around signed divisions. The
-countdown and range stages require the runtime contracts, bound parameters, and objects in the parameters
-declared `.obj`, when they rewrite. The no-match corollary needs none of these.
-`ModRefines.optimizeModuleCore_refines_of_passes` needs all passes to be `PassSound` for one
-common `WF`. That is false for `PerceusReuse` with `WF := True` (`perceus_not_passSound_anyOracle`).
-So this file chains the stages directly, and every side condition is stated on the module that
-stage actually receives:
+`optimizeModule` runs `InlineCases` (`InlineGuard`), two copy/unbox rounds with fresh initialization
+folding and scalar join factoring in the first, `PerceusReuse`, `KWayLoopReassoc`,
+`SimdLoopSpecialize`, `SelectConvert`, `WordPeephole`, guarded countdown specialization, range
+specialization and the branches around signed divisions.
 
-* **`optimizeModule_refines`**: if
-  1. the module `InlineCases` returns calls only external functions named by `A` (`extCallsIn`, decided), those are
-     address-insensitive (`ExtRenameOn A`), and the oracle is normalizing (`ExtNorm`),
-  2. `InlineGuard.runModule m` refines `m` under some admission `AdmI` (the single admitted stage,
-     to be discharged by the InlineCases simulation), and
-  3. the module that is fused, `SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))`, is
-     `LocalUnique` (decidable, and implied by `FusionFree`), and
-  4. the external oracle satisfies `ScalarSetter.SetterSpec`, `NatShimSpec` and `RangeShimSpec`, and
-  5. the functions outside `m` keep to their C signatures (`ObjExt`): given objects they return an object
-     where the signature says so, and they leave only objects in the object fields of the heap,
-
-  then `(optimizeModule m).1` refines `m` under `pipelineAdm AdmI`, `admitted` and `entryAdm`.
-* **`optimizeModule_refines_of_inlineId`**: the no-countdown theorem when InlineCases is
-  the identity on `m`, requiring only the unboxing admission.
-* **`optimizeModule_refines_witness`**: non-vacuity on `pipeModule`, where the whole pipeline really fuses
-  `dec x; alloc` into `reuse` (`optimizeModule_pipe_fuses`).
+All fifteen stages are composed declaratively through `PassContract` (`seq`, `seqSame`,
+`seqGuardedSame`, `weaken`, `weakenAdm`, `onExtOn`) with zero manual admission-weakening plumbing,
+and compose directly with `DagLand.landDagModule` (`optimizeThenLandDag_refines`).
 -/
 
 namespace LeanNative.Proofs.Passes.PipelineRefines
@@ -47,6 +33,8 @@ open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform
+open LeanNative.Proofs.Passes (PassContract)
+open LeanNative.Proofs.Passes.PassContract
 open LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.HeapRename
@@ -58,13 +46,11 @@ open LeanNative.Proofs.Passes.ObjTypes (ObjExt)
 open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec entryAdm runModule_passSound idle runModule_idle)
 open LeanNative.Analysis (RangePlan.plan)
 
-/-- `ModRefines` is antitone in the admission: a smaller admission set gives a weaker claim. -/
+/-- `ModRefines` is antitone in the admission: re-exported from `PassContract.modRefines_mono_adm`. -/
 theorem ModRefines.mono_adm {ext : ExtOracle} {A A' : DeclAdmitted} {m m' : Module}
     (hA : ∀ fn ps roots env h, A' fn ps roots env h → A fn ps roots env h)
-    (hR : ModRefines ext A m m') : ModRefines ext A' m m' := by
-  intro fn d hd
-  obtain ⟨d', hd', hp, hr⟩ := hR fn d hd
-  exact ⟨d', hd', hp, fun roots env h Q hAd hQ hE => hr roots env h Q (hA _ _ _ _ _ hAd) hQ hE⟩
+    (hR : ModRefines ext A m m') : ModRefines ext A' m m' :=
+  PassContract.modRefines_mono_adm hA hR
 
 /-- The pipeline admission: the InlineCases admission plus `unboxAdm`. -/
 def pipelineAdm (AdmI : DeclAdmitted) : DeclAdmitted := fun fn ps roots env h =>
@@ -94,47 +80,113 @@ theorem initOK_extOn {ext : ExtOracle} (A : String → Bool) {m : Module} (hSet 
   hSet.imp (fun law s fn h tag os pre post old off v Q hf hb ha hx =>
     law s fn h tag os pre post old off v Q hf hb ha hx.2) id
 
-/-- `twoRounds` without its first stage, `CopyForward`. The renaming law is used only for
-    renamings that keep the addresses below `N`. -/
+/-- `PassContract` for a `CopyForward ∘ UnboxScalarTuple` round from address floor `N`. -/
+theorem copyUnbox_contractFrom {ext : ExtOracle} {N : Nat}
+    (hX : ∀ n₀, N ≤ n₀ → ∀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m)) :
+    PassContract ext (startsFrom N UnboxSim.unboxAdm) (fun _ => True) (fun _ => True) copyUnbox := by
+  unfold copyUnbox
+  exact seqSame
+    (ofPassSound (CopyForwardProofs.copyForward_passSound ext (startsFrom N UnboxSim.unboxAdm)))
+    (ofPassSound (UnboxSim.unbox_passSoundFrom hX hN))
+
+/-- `PassContract` for `CopyForward ∘ UnboxScalarTuple` (`N = 0`). -/
+theorem copyUnbox_contract {ext : ExtOracle}
+    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m)) :
+    PassContract ext UnboxSim.unboxAdm (fun _ => True) (fun _ => True) copyUnbox :=
+  weakenAdm (fun _ _ _ _ _ hA => ⟨hA, Nat.zero_le _⟩)
+    (copyUnbox_contractFrom (N := 0) (fun n₀ _ => hX n₀) hN)
+
+/-- `PassContract` for `FoldScalarInit ∘ ScalarJoinArgs` on modules where `SetterSpec` holds or
+    `initializers` is idle. -/
+theorem initializers_contractFrom {ext : ExtOracle} (N : Nat) :
+    PassContract ext (startsFrom N UnboxSim.unboxAdm)
+      (fun m => ScalarSetter.SetterSpec ext ∨ initializers m = m)
+      (fun _ => True) initializers := by
+  intro m hInit
+  rcases hInit with law | off
+  · unfold initializers
+    exact seqSame
+      (ofPassSound (FoldScalarInitProofs.foldScalarInit_passSound law (startsFrom N UnboxSim.unboxAdm)))
+      (ofPassSound (ScalarJoinArgsProofs.factor_passSound law (startsFrom N UnboxSim.unboxAdm))) m trivial
+  · refine ⟨trivial, ?_⟩
+    rw [off]
+    exact ModRefines.refl _ _ _
+
+/-- `PassContract` for `initializers` (`N = 0`). -/
+theorem initializers_contract (ext : ExtOracle) :
+    PassContract ext UnboxSim.unboxAdm
+      (fun m => ScalarSetter.SetterSpec ext ∨ initializers m = m)
+      (fun _ => True) initializers :=
+  weakenAdm (fun _ _ _ _ _ hA => ⟨hA, Nat.zero_le _⟩) (initializers_contractFrom 0)
+
+/-- `PassContract` for `twoRounds` without its leading `CopyForward` (`CopyForward m ↦ twoRounds m`). -/
+theorem forwarded_contractFrom {ext : ExtOracle} {N : Nat}
+    (hX : ∀ n₀, N ≤ n₀ → ∀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m)) :
+    PassContract ext (startsFrom N UnboxSim.unboxAdm)
+      (fun m => ScalarSetter.SetterSpec ext ∨ initializers m = m)
+      (fun _ => True)
+      (fun m => copyUnbox (UnboxScalarTuple.runModule (initializers m))) :=
+  seqSame
+    (seqSame (initializers_contractFrom N) (ofPassSound (UnboxSim.unbox_passSoundFrom hX hN)))
+    (copyUnbox_contractFrom hX hN)
+
+/-- `twoRounds` without its first stage, `CopyForward`, from address floor `N`. -/
 theorem forwarded_refinesFrom {ext : ExtOracle} {N : Nat}
     (hX : ∀ n₀, N ≤ n₀ → ∀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (m : Module) (hSet : InitOK ext m) :
-    ModRefines ext (startsFrom N UnboxSim.unboxAdm) (CopyForward.runModule m) (twoRounds m) := by
-  have fold : ModRefines ext (startsFrom N UnboxSim.unboxAdm) (CopyForward.runModule m)
-      (initializers (CopyForward.runModule m)) := by
-    rcases hSet with law | off
-    · exact (FoldScalarInitProofs.foldScalarInit_passSound law _ _ trivial).2.trans
-        (ScalarJoinArgsProofs.factor_passSound law _ _ trivial).2
-    · rw [off]; exact ModRefines.refl _ _ _
-  exact fold.trans ((UnboxSim.unbox_passSoundFrom hX hN _ trivial).2.trans
-    ((CopyForwardProofs.copyForward_passSound ext _ (firstRound m) trivial).2.trans
-      (UnboxSim.unbox_passSoundFrom hX hN _ trivial).2))
+    ModRefines ext (startsFrom N UnboxSim.unboxAdm) (CopyForward.runModule m) (twoRounds m) :=
+  (forwarded_contractFrom hX hN (CopyForward.runModule m) hSet).2
 
 /-- `twoRounds` without its first stage, `CopyForward`. -/
 theorem forwarded_refines {ext : ExtOracle}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (m : Module) (hSet : InitOK ext m) :
     ModRefines ext UnboxSim.unboxAdm (CopyForward.runModule m) (twoRounds m) :=
-  ModRefines.mono_adm (fun _ _ _ _ _ hA => ⟨hA, Nat.zero_le _⟩)
-    (forwarded_refinesFrom (N := 0) (fun n₀ _ => hX n₀) hN m hSet)
+  (weakenAdm (fun _ _ _ _ _ hA => ⟨hA, Nat.zero_le _⟩)
+    (forwarded_contractFrom (N := 0) (fun n₀ _ => hX n₀) hN) (CopyForward.runModule m) hSet).2
+
+/-- `PassContract` for the full two-round scalar/tuple unboxing block (`InitOK ext → True`). -/
+theorem twoRounds_contract {ext : ExtOracle}
+    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m)) :
+    PassContract ext UnboxSim.unboxAdm (InitOK ext) (fun _ => True) twoRounds := by
+  have h1 : PassContract ext (startsFrom 0 UnboxSim.unboxAdm) (fun _ => True) (fun _ => True)
+      CopyForward.runModule :=
+    ofPassSound (CopyForwardProofs.copyForward_passSound ext (startsFrom 0 UnboxSim.unboxAdm))
+  have h2 := seqGuardedSame h1 (forwarded_contractFrom (N := 0) (fun n₀ _ => hX n₀) hN)
+  unfold twoRounds firstRound
+  exact weaken (fun _ _ _ _ _ hA => ⟨hA, Nat.zero_le _⟩)
+    (fun _ h => ⟨trivial, h⟩) (fun _ _ => trivial) h2
 
 theorem twoRounds_refines {ext : ExtOracle}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (m : Module) (hSet : InitOK ext m) :
     ModRefines ext UnboxSim.unboxAdm m (twoRounds m) :=
-  (CopyForwardProofs.copyForward_passSound ext _ m trivial).2.trans (forwarded_refines hX hN m hSet)
+  (twoRounds_contract hX hN m hSet).2
 
-def beforeCountdown (m : Module) := WordPeephole.runModule (PerceusReuse.runModule
-  (twoRounds (InlineGuard.runModule m)))
+/-- Post-`PerceusReuse` algebraic, loop, SIMD, `select`, and word-peephole block (stages 9–12). -/
+def postPerceus (m : Module) : Module :=
+  WordPeephole.runModule
+    (SelectConvert.runModule
+      (SimdLoopSpecialize.runModule
+        (KWayLoopReassoc.runModule m)))
+
+def beforeCountdown (m : Module) :=
+  postPerceus (PerceusReuse.runModule (twoRounds (InlineGuard.runModule m)))
 
 /-- Identify the actual input of each stage, ignoring receipts. -/
 theorem optimizeModule_fst (m : Module) :
     (optimizeModule m).1 =
-      SignedDivBranch.runModule (RangeSpec.runModule RangePlan.plan (NatCountdownSpec.runModule (beforeCountdown m))) := by
-  rw [← optimizeModuleCore_eq]; rfl
+      SignedDivBranch.runModule
+        (RangeSpec.runModule RangePlan.plan
+          (NatCountdownSpec.runModule (beforeCountdown m))) := by
+  rw [← optimizeModuleCore_eq]
+  simp only [optimizeModuleCore, defaultPasses, List.foldl,
+    beforeCountdown, postPerceus, twoRounds, firstRound, initializers, copyUnbox]
 
 /-- No stage changes the signatures of the functions outside the module. -/
-theorem beforeCountdown_externSigs (m : Module) : (beforeCountdown m).externSigs = m.externSigs := rfl
+theorem beforeCountdown_externSigs (m : Module) : (beforeCountdown m).externSigs = m.externSigs := by
+  cases m
+  rfl
 
 /-- The two rounds, for an oracle restricted to the functions named by `A`. -/
 theorem twoRounds_refinesOn {ext : ExtOracle} {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
@@ -142,11 +194,50 @@ theorem twoRounds_refinesOn {ext : ExtOracle} {A : String → Bool} (hX : ∀ n�
     ModRefines (extOn A ext) UnboxSim.unboxAdm m (twoRounds m) :=
   twoRounds_refines (fun n₀ => extRename_extOn (hX n₀)) (extNorm_extOn A hN) m (initOK_extOn A (.inl hSet))
 
+/-- `PassContract` for `postPerceus` (`KWayLoopReassoc ∘ SimdLoopSpecialize ∘ SelectConvert ∘ WordPeephole`). -/
+theorem postPerceus_contract {ext : ExtOracle} (hN : ∀ m, ExtNorm (progOf ext m))
+    (WF : Module → Prop := fun _ => True) :
+    PassContract ext UnboxSim.unboxAdm WF (fun _ => True) postPerceus := by
+  have hk : PassContract ext UnboxSim.unboxAdm WF (fun _ => True) KWayLoopReassoc.runModule :=
+    weaken (fun _ _ _ _ _ h => h) (fun _ _ => trivial) (fun _ h => h)
+      (ofPassSound (KWayLoopReassocProofs.kwayLoopReassoc_passSound ext UnboxSim.unboxAdm))
+  have hs : PassContract ext UnboxSim.unboxAdm (fun _ => True) (fun _ => True) SimdLoopSpecialize.runModule :=
+    ofPassSound (SimdLoopSpecializeProofs.simdLoopSpecialize_passSound ext UnboxSim.unboxAdm)
+  have hsc : PassContract ext UnboxSim.unboxAdm (fun _ => True) (fun _ => True) SelectConvert.runModule :=
+    weakenAdm (fun _ _ _ _ _ => unboxAdm_wpAdm)
+      (ofPassSound (SelectConvertProofs.selectConvert_passSound hN))
+  have hwp : PassContract ext UnboxSim.unboxAdm (fun _ => True) (fun _ => True) WordPeephole.runModule :=
+    weakenAdm (fun _ _ _ _ _ => unboxAdm_wpAdm)
+      (ofPassSound (WordPeepholePass.wordPeephole_passSound hN))
+  unfold postPerceus
+  exact seqSame (seqSame (seqSame hk hs) hsc) hwp
+
 theorem wordPeephole_refinesOn {ext : ExtOracle} (A : String → Bool)
     (hN : ∀ m, ExtNorm (progOf ext m)) (m : Module) :
     ModRefines (extOn A ext) UnboxSim.unboxAdm m (WordPeephole.runModule m) :=
-  ModRefines.mono_adm (fun _ _ _ _ _ => unboxAdm_wpAdm)
-    (WordPeepholePass.wordPeephole_passSound (extNorm_extOn A hN) m trivial).2
+  (weakenAdm (fun _ _ _ _ _ => unboxAdm_wpAdm)
+    (ofPassSound (WordPeepholePass.wordPeephole_passSound (extNorm_extOn A hN))) m trivial).2
+
+/-- `PassContract` for stages 2–12 (`InlineGuard m ↦ beforeCountdown m`), lifting the restricted
+    oracle `extOn A ext` back to `ext` via `PassContract.onExtOn`. -/
+theorem postInline_contract {ext : ExtOracle} {A : String → Bool}
+    (hX : ∀ n₀, ExtRenameOn A ext n₀)
+    (hN : ∀ m, ExtNorm (progOf ext m))
+    (hSet : ScalarSetter.SetterSpec ext) :
+    PassContract ext UnboxSim.unboxAdm
+      (fun m => extCallsIn A m = true ∧ LocalUnique (SinkBoxDrop.runModule (twoRounds m)))
+      (fun _ => True)
+      (fun m => postPerceus (PerceusReuse.runModule (twoRounds m))) := by
+  have hc := onExtOn
+    (seqSame
+      (seqGuardedSame
+        (twoRounds_contract (fun n₀ => extRename_extOn (hX n₀)) (extNorm_extOn A hN))
+        (weakenAdm (fun _ _ _ _ _ => unboxAdm_perceusAdm)
+          (perceus_localUnique_contract (fun n₀ => extRename_extOn (hX n₀)))))
+      (postPerceus_contract (extNorm_extOn A hN)))
+  exact weaken (fun _ _ _ _ _ h => h)
+    (fun _ ⟨hcall, hlu⟩ => ⟨hcall, initOK_extOn A (.inl hSet), hlu⟩)
+    (fun _ h => h) hc
 
 private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
@@ -154,27 +245,40 @@ private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineGuard.runModule m))
     (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m)))) :
-    ModRefines ext (pipelineAdm AdmI) m (beforeCountdown m) :=
-  (ModRefines.mono_adm (fun _ _ _ _ _ hA => hA.1) hInline).trans
-    (ModRefines.mono_adm (fun _ _ _ _ _ hA => hA.2) (modRefines_of_extOn hCalls
-      ((twoRounds_refinesOn hX hN hSet _).trans
-        ((ModRefines.mono_adm (fun _ _ _ _ _ => unboxAdm_perceusAdm)
-          (perceusReuse_modRefines_of_localUnique (fun n₀ => extRename_extOn (hX n₀)) _ hLU)).trans
-          (wordPeephole_refinesOn A hN _)))))
+    ModRefines ext (pipelineAdm AdmI) m (beforeCountdown m) := by
+  unfold beforeCountdown pipelineAdm
+  exact (seqGuarded (ofPointwise (pass := InlineGuard.runModule) hInline)
+    (postInline_contract hX hN hSet) m ⟨rfl, hCalls, hLU⟩).2
 
-/-- The last three stages refine what the first nine return. -/
+/-- `PassContract` for the final three stages (`NatCountdownSpec ∘ RangeSpec ∘ SignedDivBranch`),
+    threading `ObjExt m.externSigs ext` across `NatCountdownSpec → RangeSpec` via `seq`. -/
+theorem afterCountdown_contract {ext : ExtOracle} (spec : NatShimSpec ext) (range : RangeShimSpec ext) :
+    PassContract ext (fun f ps r e h => admitted f ps r e h ∧ entryAdm f ps r e h)
+      (fun m => ObjExt m.externSigs ext)
+      (fun _ => True)
+      (fun m => SignedDivBranch.runModule (RangeSpec.runModule RangePlan.plan (NatCountdownSpec.runModule m))) := by
+  have h1 : PassContract ext admitted (fun m => ObjExt m.externSigs ext) (fun m => ObjExt m.externSigs ext)
+      NatCountdownSpec.runModule := fun m hObj => natCountdownSpec_passSound spec m hObj
+  have h2 : PassContract ext entryAdm (fun m => ObjExt m.externSigs ext) (fun _ => True)
+      (RangeSpec.runModule RangePlan.plan) :=
+    fun m hObj => ⟨trivial, (runModule_passSound range _ m hObj).2⟩
+  have h3 : PassContract ext (fun _ _ _ _ _ => True) (fun _ => True) (fun _ => True)
+      SignedDivBranch.runModule :=
+    ofPassSound (SignedDivBranchProofs.signedDivBranch_passSound ext (fun _ _ _ _ _ => True))
+  exact weaken (fun _ _ _ _ _ h => ⟨h, trivial⟩) (fun _ h => h) (fun _ _ => trivial)
+    (seq (seq h1 h2) h3)
+
+/-- The last three stages refine what the first twelve return. -/
 theorem afterCountdown_refines {ext : ExtOracle} (spec : NatShimSpec ext) (range : RangeShimSpec ext)
     {m : Module} (objects : ObjExt m.externSigs ext) :
     ModRefines ext (fun f ps r e h => admitted f ps r e h ∧ entryAdm f ps r e h)
       (beforeCountdown m) (optimizeModule m).1 := by
   rw [optimizeModule_fst]
-  have count := natCountdownSpec_passSound spec (beforeCountdown m) objects
-  exact ((ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.1) count.2).trans
-    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2) (runModule_passSound range _ _ count.1).2)).trans
-    (ModRefines.mono_adm (fun _ _ _ _ _ _ => trivial)
-      (SignedDivBranchProofs.signedDivBranch_passSound ext (fun _ _ _ _ _ => True) _ trivial).2)
+  have hObj : ObjExt (beforeCountdown m).externSigs ext := by
+    rw [beforeCountdown_externSigs]; exact objects
+  exact (afterCountdown_contract spec range (beforeCountdown m) hObj).2
 
-/-- All twelve stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
+/-- All fifteen stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
 theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
     (hCalls : extCallsIn A (InlineGuard.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
@@ -183,9 +287,32 @@ theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
     (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m)))) (spec : NatShimSpec ext)
     (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefines ext (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
-      m (optimizeModule m).1 :=
-  (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.1) (before_refines hX hCalls hN hSet hInline hLU)).trans
-    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2) (afterCountdown_refines spec range objects))
+      m (optimizeModule m).1 := by
+  rw [optimizeModule_fst]
+  have hObj : ObjExt (beforeCountdown m).externSigs ext := by
+    rw [beforeCountdown_externSigs]; exact objects
+  have h1 := ofPointwise (pass := beforeCountdown) (before_refines hX hCalls hN hSet hInline hLU)
+  exact (seqGuarded h1 (afterCountdown_contract spec range) m ⟨rfl, hObj⟩).2
+
+/-- **Cross-subsystem composition (`PassContract` Application 3)**:
+    composes the fifteen-stage `LNIR0` pipeline with `DagLand.landDagModule` certified e-graph landing. -/
+theorem optimizeThenLandDag_refines (producer : DagEmbed.Embedded → DagLand.Candidate)
+    (skip : List String) (allowed : Bool)
+    {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
+    (hCalls : extCallsIn A (InlineGuard.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
+    (hSet : ScalarSetter.SetterSpec ext)
+    (hInline : ModRefines ext AdmI m (InlineGuard.runModule m))
+    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))))
+    (spec : NatShimSpec ext) (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
+    ModRefines ext
+      (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
+      m (DagLand.landDagModule producer skip allowed (optimizeModule m).1) :=
+  (seqSame
+    (ofPointwise (pass := fun x => (optimizeModule x).1)
+      (optimizeModule_refines hX hCalls hN hSet hInline hLU spec range objects))
+    (landDagModule_contract producer skip allowed ext _ _)
+    m rfl).2
 
 theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
@@ -209,10 +336,12 @@ theorem optimizeModule_refines_of_inlineId {ext : ExtOracle} {m : Module}
     (hId : InlineGuard.runModule m = m) (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds m)))
     (off : NatCountdownSpec.enabled (beforeCountdown m) = false)
     (keep : idle RangePlan.plan (beforeCountdown m) = true) :
-    ModRefines ext UnboxSim.unboxAdm m (optimizeModule m).1 := by
-  have hR := optimizeModule_refines_noCountdown (AdmI := fun _ _ _ _ _ => True) hX hCalls hN hSet
-    (by rw [hId]; exact ModRefines.refl _ _ _) (by rw [hId]; exact hLU) off keep
-  exact ModRefines.mono_adm (fun _ _ _ _ _ hA => ⟨trivial, hA⟩) hR
+    ModRefines ext UnboxSim.unboxAdm m (optimizeModule m).1 :=
+  (weakenAdm (fun _ _ _ _ _ hA => ⟨trivial, hA⟩)
+    (ofPointwise (pass := fun x => (optimizeModule x).1)
+      (optimizeModule_refines_noCountdown (AdmI := fun _ _ _ _ _ => True) hX hCalls hN hSet
+        (by rw [hId]; exact ModRefines.refl _ _ _) (by rw [hId]; exact hLU) off keep))
+    m rfl).2
 
 /-- Witness module `f () := let x1 := 7; x0 := ctor0 [] [x1]; x3 := x0.scalar[8]; dec x0;
     x2 := ctor0 [] [x3]; ret x2`. The slot is read before the `dec`, so `UnboxScalarTuple` keeps it. -/

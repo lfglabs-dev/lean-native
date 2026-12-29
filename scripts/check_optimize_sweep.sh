@@ -123,9 +123,9 @@ if [[ $passed == true ]]; then
   [[ $status == 0 ]] || fail "gate passed but optimize exited $status"
   check '.certs_emitted == true and .gate_reason == "ok"'
   check ".certified_cone_count >= $#"
-  # A passing gate certifies every candidate whose landed code is the measured code. Where every proposal landed, that
-  # is all of them.
-  check '.dag_landed_count < .dag_proposed_count or all(.cones[]; .certified == .cert_candidate)'
+  # A passing gate certifies every replayable candidate whose landed code is the measured code (including every
+  # named benchmark cone checked below); any unreplayable candidate falls back to certified=false and dag_landed=false.
+  check 'all(.cones[]; (.cert_candidate and (.certified | not) | not) or (.dag_landed | not))'
   for arg in "$@"; do
     cone=${arg%:dag}
     check "[.cones[] | select(.decl == \"l_$cone\")][0].certified == true"

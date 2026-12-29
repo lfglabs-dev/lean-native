@@ -14,12 +14,12 @@
       {
         "symbol": "postFixB",
         "file": "LeanNative/Analysis/AiPcc.lean",
-        "line": 590
+        "line": 679
       },
       {
         "symbol": "checkAll",
         "file": "LeanNative/Analysis/AiPcc.lean",
-        "line": 628
+        "line": 717
       },
       {
         "symbol": "certify",
@@ -35,7 +35,7 @@
     ],
     "main_theorem": "LeanNative.Proofs.Passes.checkAll_sound",
     "theorem_file": "LeanNative/Proofs/Passes/AiPccProofs.lean",
-    "theorem_line": 958,
+    "theorem_line": 978,
     "axiom_basis": [
       "propext",
       "Classical.choice",

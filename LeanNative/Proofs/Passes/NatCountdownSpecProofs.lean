@@ -1,4 +1,5 @@
 import LeanNative.Proofs.Passes.ObjTypesProofs
+import LeanNative.Proofs.Passes.OmniEvalUnused
 
 namespace LeanNative.Proofs.Passes.NatCountdownSpecProofs
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics
@@ -29,19 +30,99 @@ structure NatShimSpec (ext : ExtOracle) : Prop where
 
 /-- On entry the accumulator has a value, and what is declared `.obj` holds an object. -/
 def admitted : DeclAdmitted := fun fn ps roots e h =>
-  (∀ n a, ps = params n a → e.lookup? 1 ≠ none) ∧ objAdm fn ps roots e h
+  (∀ nId accId n a, ps = paramsAt nId accId n a → e.lookup? accId ≠ none) ∧ objAdm fn ps roots e h
 
 variable {p t : ProgEnv} {e o cap : VarEnv} {h : Heap} {Q R : Post} {k j : Code}
   {fn : String} {m : Module} {ext : ExtOracle} {n : Nat}
 
-private theorem extracted {c : Code} (h : extract c = some k) : c = source k := by
-  unfold extract at h
+private theorem extractBase_ok {nId accId : VarId} {c : Code}
+    (h : extractBase? nId accId c = true) : c = .rcDec nId 1 (.ret accId) := by
+  unfold extractBase? at h
   split at h <;> try contradiction
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  rw [h.1, h.2]
+
+private theorem extractStep_ok {nId accId z0 eq : VarId} {ord : ArmOrder} {c : Code} {sh : Shape}
+    (h : extractStep? nId accId z0 eq ord c = some (sh, k)) :
+    sh.nId = nId ∧ sh.accId = accId ∧ sh.z0 = z0 ∧ sh.eq = eq ∧ sh.order = ord ∧ sh.ok = true ∧
+      c = .letLit sh.one .obj (.imm 1) (.call sh.pred .obj subSym [nId, sh.one]
+            (.rcDec nId 1 (match sh.predW with
+              | some pw => .call pw (.scalar .i64) castSym [sh.pred] k
+              | none => k))) := by
+  unfold extractStep? at h
   split at h <;> try contradiction
-  rename_i ok
-  simp only [Bool.and_eq_true, beq_iff_eq] at ok
-  obtain ⟨⟨⟨⟨rfl,rfl⟩,rfl⟩,rfl⟩,rfl⟩ := ok
-  cases h; rfl
+  rename_i one pred g n2 one' n3 tailArm
+  split at h <;> try contradiction
+  rename_i hg
+  simp only [Bool.and_eq_true, beq_iff_eq] at hg
+  obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩ := hg
+  split at h
+  · rename_i pw u pred' k'
+    split at h
+    · rename_i hu
+      simp only [Bool.and_eq_true, beq_iff_eq] at hu
+      obtain ⟨rfl, rfl⟩ := hu
+      dsimp only at h
+      split at h <;> try contradiction
+      rename_i hok
+      cases h
+      exact ⟨rfl, rfl, rfl, rfl, rfl, hok, rfl⟩
+    · dsimp only at h
+      split at h <;> try contradiction
+      rename_i hok
+      cases h
+      exact ⟨rfl, rfl, rfl, rfl, rfl, hok, rfl⟩
+  · dsimp only at h
+    split at h <;> try contradiction
+    rename_i hok
+    cases h
+    exact ⟨rfl, rfl, rfl, rfl, rfl, hok, rfl⟩
+
+private theorem extractedAt {nId accId : VarId} {c : Code} {sh : Shape}
+    (h : extractAt nId accId c = some (sh, k)) :
+    sh.nId = nId ∧ sh.accId = accId ∧ sh.ok = true ∧ c = sourceAt sh k := by
+  unfold extractAt at h
+  split at h <;> try contradiction
+  rename_i z0 eq f n0 z0' eq' alts df
+  split at h <;> try contradiction
+  rename_i hf
+  simp only [Bool.and_eq_true, beq_iff_eq] at hf
+  obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩ := hf
+  split at h <;> try contradiction
+  · rename_i b armA c' armB
+    split at h
+    · rename_i hb1
+      simp only [Bool.and_eq_true, beq_iff_eq] at hb1
+      obtain ⟨⟨rfl, rfl⟩, hbase⟩ := hb1
+      have hA := extractBase_ok hbase
+      obtain ⟨hn, ha, hz, heq, hord, hok, hB⟩ := extractStep_ok h
+      refine ⟨hn, ha, hok, ?_⟩
+      simp only [sourceAt, mkCases, hn, ha, hz, heq, hord, hA, hB]; rfl
+    · split at h <;> try contradiction
+      rename_i hb0
+      simp only [Bool.and_eq_true, beq_iff_eq] at hb0
+      obtain ⟨⟨rfl, rfl⟩, hbase⟩ := hb0
+      have hB := extractBase_ok hbase
+      obtain ⟨hn, ha, hz, heq, hord, hok, hA⟩ := extractStep_ok h
+      refine ⟨hn, ha, hok, ?_⟩
+      simp only [sourceAt, mkCases, hn, ha, hz, heq, hord, hA, hB]; rfl
+  · rename_i b armA armB
+    split at h
+    · rename_i hb0
+      simp only [Bool.and_eq_true, beq_iff_eq] at hb0
+      obtain ⟨rfl, hbase⟩ := hb0
+      have hB := extractBase_ok hbase
+      obtain ⟨hn, ha, hz, heq, hord, hok, hA⟩ := extractStep_ok h
+      refine ⟨hn, ha, hok, ?_⟩
+      simp only [sourceAt, mkCases, hn, ha, hz, heq, hord, hA, hB]; rfl
+    · split at h <;> try contradiction
+      rename_i hb1
+      simp only [Bool.and_eq_true, beq_iff_eq] at hb1
+      obtain ⟨rfl, hbase⟩ := hb1
+      have hA := extractBase_ok hbase
+      obtain ⟨hn, ha, hz, heq, hord, hok, hB⟩ := extractStep_ok h
+      refine ⟨hn, ha, hok, ?_⟩
+      simp only [sourceAt, mkCases, hn, ha, hz, heq, hord, hA, hB]; rfl
 
 private theorem external {f : String} {x : VarId} {ty : LNIRType} {xs : List VarId}
     {vs : List Val} {v : Val} (he : OmniEval p e [] h (.call x ty f xs k) Q)
@@ -51,89 +132,178 @@ private theorem external {f : String} {x : VarId} {ty : LNIRType} {xs : List Var
   | callInternal _ hd => rw [hf] at hd; contradiction
   | callExtern hm _ ho hk => rw [ha] at hm; cases hm; exact hk _ _ ((hx _).mp ho)
 
+private theorem eval_mkCases_one {eq : VarId} {ord : ArmOrder} {baseArm stepArm : Code}
+    (he : OmniEval p e [] h (mkCases eq ord baseArm stepArm) Q)
+    (heq : e.lookup? eq = some (.word .i8 1)) :
+    OmniEval p e [] h baseArm Q := by
+  cases ord <;> simp only [mkCases] at he <;> cases he with
+  | cases hx hm hb =>
+    rw [heq] at hx; cases hx
+    change some (e, baseArm) = some (_, _) at hm
+    cases hm; exact hb
+
+private theorem eval_mkCases_zero {eq : VarId} {ord : ArmOrder} {baseArm stepArm : Code}
+    (he : OmniEval p e [] h (mkCases eq ord baseArm stepArm) Q)
+    (heq : e.lookup? eq = some (.word .i8 0)) :
+    OmniEval p e [] h stepArm Q := by
+  cases ord <;> simp only [mkCases] at he <;> cases he with
+  | cases hx hm hb =>
+    rw [heq] at hx; cases hx
+    change some (e, stepArm) = some (_, _) at hm
+    cases hm; exact hb
+
 def frame (cap : VarEnv) (n : Nat) (v : Val) := (cap.bind 0 (word n)).bind 1 v
 def stack (cap : VarEnv) (j : Code) : JPEnv := [.mk 0 words cap [] (loop j)]
-def agrees (e o : VarEnv) := ∀ x, scalarVar x = true → ∀ v, e.lookup? x = some v → o.lookup? x = some v
 
-private theorem agrees.bind (a : agrees e o) (x : VarId) (v : Val) :
-    agrees (e.bind x v) (o.bind x v) := by
-  intro y hy w hw
-  rw [lookup_bind] at hw ⊢
-  split at hw <;> simp_all only [↓reduceIte]
-  exact a y hy w hw
+/-- Environment correspondence between source step variables and canonical `loop` slots (`1`, `6`, `> 6`). -/
+structure RhoInv (ρ : List (VarId × VarId)) (next : Nat) (e o : VarEnv) : Prop where
+  gt6    : 6 < next
+  ltNext : ∀ p ∈ ρ, p.2 < next
+  agree  : ∀ u u', ρ.lookup u = some u' → ∀ v, e.lookup? u = some v → o.lookup? u' = some v
 
-private theorem args {xs : List VarId} {vs : List Val} (a : agrees e o)
-    (ok : xs.all scalarVar = true) (ha : xs.mapM e.lookup? = some vs) : xs.mapM o.lookup? = some vs := by
-  induction xs generalizing vs with
-  | nil => exact ha
-  | cons x xs ih =>
-    obtain ⟨v,ws,hx,hs,rfl⟩ := mapM_cons_some ha
-    simp only [List.all_cons, Bool.and_eq_true] at ok
-    simp [List.mapM_cons, a x ok.1 _ hx, ih ok.2 hs]
+private theorem mem_of_lookup {α β : Type} [BEq α] [LawfulBEq α] :
+    ∀ {l : List (α × β)} {k : α} {v : β}, l.lookup k = some v → (k, v) ∈ l
+  | [], _, _, h => by simp [List.lookup] at h
+  | (a, b) :: l, k, v, h => by
+    simp only [List.lookup] at h
+    split at h
+    · rename_i heq
+      cases h
+      rw [beq_iff_eq.mp heq]
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (mem_of_lookup h)
 
-private theorem tailSim {body : Code} {d : Decl} {a b : String}
-    (hd : p.decls.find? (·.name == fn) = some d) (hp : d.params = params a b)
-    (ih : ∀ v q, OmniEval p [(1,v),(0,.imm n)] [] h d.body q →
+private theorem freshSlot_props {ρ : List (VarId × VarId)} {next : Nat}
+    (hgt : 6 < next) (hlt : ∀ p ∈ ρ, p.2 < next) (x : VarId) :
+    6 < (freshSlot ρ next x).1 ∧ 6 < (freshSlot ρ next x).2 ∧
+      (∀ p ∈ (x, (freshSlot ρ next x).1) :: ρ, p.2 < (freshSlot ρ next x).2) ∧
+      (∀ u u', (u, u') ∈ ρ → u ≠ x → u' ≠ (freshSlot ρ next x).1) := by
+  unfold freshSlot
+  by_cases hc : (decide (6 < x) && !(ρ.any fun (u, u') => u != x && u' == x)) = true
+  · simp only [hc, ↓reduceIte]
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', List.any_eq_false] at hc
+    refine ⟨hc.1, Nat.lt_of_lt_of_le hc.1 (Nat.le_trans (Nat.le_succ _) (Nat.le_max_right _ _)),
+      fun p hp => ?_, fun u u' hmem hne heq => ?_⟩
+    · rcases List.mem_cons.mp hp with rfl | hp
+      · exact Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _)
+      · exact Nat.lt_of_lt_of_le (hlt p hp) (Nat.le_max_left _ _)
+    · have := hc.2 (u, u') hmem
+      simp [hne, heq] at this
+  · simp only [hc, Bool.false_eq_true, ↓reduceIte]
+    refine ⟨hgt, Nat.lt_of_lt_of_le hgt (Nat.le_max_left _ _),
+      fun p hp => ?_, fun u u' hmem _ heq => ?_⟩
+    · rcases List.mem_cons.mp hp with rfl | hp
+      · exact Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _)
+      · exact Nat.lt_of_lt_of_le (hlt p hp) (Nat.le_max_left _ _)
+    · exact Nat.ne_of_lt (hlt (u, u') hmem) heq
+
+private theorem RhoInv.bind {ρ : List (VarId × VarId)} {next : Nat}
+    (inv : RhoInv ρ next e o) (x : VarId) (v : Val) :
+    6 < (freshSlot ρ next x).1 ∧
+      RhoInv ((x, (freshSlot ρ next x).1) :: ρ) (freshSlot ρ next x).2
+        (e.bind x v) (o.bind (freshSlot ρ next x).1 v) := by
+  have ⟨hx6, hn6, hlt', hsep⟩ := freshSlot_props inv.gt6 inv.ltNext x
+  refine ⟨hx6, ⟨hn6, hlt', fun u u' hlk w hw => ?_⟩⟩
+  simp only [List.lookup] at hlk
+  by_cases hux : (u == x) = true
+  · rw [hux] at hlk; cases hlk
+    rw [beq_iff_eq.mp hux] at hw
+    rw [lookup_bind, ite_eq_left rfl] at hw ⊢
+    exact hw
+  · have hne : u ≠ x := fun eq => hux (beq_iff_eq.mpr eq)
+    have hux_f : (u == x) = false := Bool.eq_false_iff.mpr hux
+    rw [hux_f] at hlk
+    have hne' : u' ≠ (freshSlot ρ next x).1 := hsep u u' (mem_of_lookup hlk) hne
+    rw [lookup_bind, ite_eq_right hne] at hw
+    rw [lookup_bind, ite_eq_right hne']
+    exact inv.agree u u' hlk w hw
+
+private theorem remapArgs_ok {ρ : List (VarId × VarId)} {next : Nat} (inv : RhoInv ρ next e o) :
+    ∀ {xs xs' : List VarId} {vs : List Val},
+      remapArgs ρ xs = some xs' → xs.mapM e.lookup? = some vs → xs'.mapM o.lookup? = some vs
+  | [], _, vs, hr, ha => by
+    simp [remapArgs] at hr; subst hr; exact ha
+  | x :: xs, xs'', vs, hr, ha => by
+    obtain ⟨v, ws, hx, hs, rfl⟩ := mapM_cons_some ha
+    simp only [remapArgs, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hr
+    obtain ⟨x', hlk, xs', hrs, rfl⟩ := hr
+    simp [List.mapM_cons, inv.agree x x' hlk v hx, remapArgs_ok inv hrs hs]
+
+private theorem tailSim {body : Code} {d : Decl} {nId accId : VarId} {a b : String}
+    {pred : VarId} {ρ : List (VarId × VarId)} {next : Nat}
+    (hd : p.decls.find? (·.name == fn) = some d) (hp : d.params = paramsAt nId accId a b)
+    (hne_na : nId ≠ accId)
+    (ih : ∀ v q, OmniEval p [(accId, v), (nId, .imm n)] [] h d.body q →
       (∀ w h', q w h' → R w h') → OmniEval t (frame cap n v) (stack cap body) h (loop body) R)
-    (ok : jump? fn k = some j) (he : OmniEval p e [] h k Q) (ag : agrees e o)
-    (hn : e.lookup? 5 = some (.imm n)) (hw : o.lookup? 6 = some (word n))
+    (ok : jumpAt? fn pred ρ next k = some j) (he : OmniEval p e [] h k Q)
+    (inv : RhoInv ρ next e o)
+    (hn : e.lookup? pred = some (.imm n)) (hw : o.lookup? 6 = some (word n))
     (post : ∀ w h', Q w h' → R w h') : OmniEval t o (stack cap body) h j R := by
   generalize ([] : JPEnv) = js at he
-  induction he generalizing o j with
+  induction he generalizing ρ next o j with
   | letLit he rec =>
-    rw [jump_eq] at ok
+    rw [jumpAt_eq] at ok
     split at ok <;> try contradiction
-    rename_i shape; cases shape
+    rename_i x s t' w k1 hshape
+    cases hshape
     split at ok <;> try contradiction
     rename_i good
-    obtain ⟨j,hj,rfl⟩ := Option.map_eq_some_iff.mp ok
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at good
-    refine .letLit (rec ih hj (ag.bind _ _) ?_ ?_ post)
-    · rw [lookup_bind]
-      split <;> first | exact hn | subst_vars; exact absurd good.1 (by decide)
-    · rw [lookup_bind]
-      split <;> first | exact hw | subst_vars; exact absurd good.1 (by decide)
+    dsimp only at ok
+    obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp ok
+    simp only [Bool.and_eq_true, bne_iff_ne] at good
+    refine .letLit (rec ih hj1 (inv.bind _ _).2 ?_ ?_ post)
+    · rw [lookup_bind, ite_eq_right (Ne.symm good.1), hn]
+    · rw [lookup_bind, ite_eq_right (Nat.ne_of_lt (freshSlot_props inv.gt6 inv.ltNext _).1), hw]
   | letOp ha hv _ rec =>
-    rw [jump_eq] at ok
+    rw [jumpAt_eq] at ok
     split at ok <;> try contradiction
-    rename_i shape; cases shape
+    rename_i x s op xs k1 hshape
+    cases hshape
     split at ok <;> try contradiction
     rename_i good
-    obtain ⟨j,hj,rfl⟩ := Option.map_eq_some_iff.mp ok
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at good
-    refine .letOp (args ag good.2 ha) hv (rec ih hj (ag.bind _ _) ?_ ?_ post)
-    · rw [lookup_bind]
-      split <;> first | exact hn | subst_vars; exact absurd good.1.1 (by decide)
-    · rw [lookup_bind]
-      split <;> first | exact hw | subst_vars; exact absurd good.1.1 (by decide)
+    split at ok <;> try contradiction
+    rename_i xs' hrem
+    dsimp only at ok
+    obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp ok
+    simp only [Bool.and_eq_true, bne_iff_ne] at good
+    refine .letOp (remapArgs_ok inv hrem ha) hv (rec ih hj1 (inv.bind _ _).2 ?_ ?_ post)
+    · rw [lookup_bind, ite_eq_right (Ne.symm good.1), hn]
+    · rw [lookup_bind, ite_eq_right (Nat.ne_of_lt (freshSlot_props inv.gt6 inv.ltNext _).1), hw]
   | callInternal ha hf hb hc hk =>
-    rw [jump_eq] at ok
+    rw [jumpAt_eq] at ok
     split at ok <;> try contradiction
-    rename_i shape; cases shape
+    rename_i x f p1 y z hshape
+    cases hshape
     split at ok <;> try contradiction
     rename_i good
-    simp only [Bool.and_eq_true, beq_iff_eq] at good
-    obtain ⟨⟨rfl,rfl⟩,hy⟩ := good
+    split at ok <;> try contradiction
+    rename_i y' hly
     cases ok
+    simp only [Bool.and_eq_true, beq_iff_eq] at good
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := good
     rw [hd] at hf; cases hf
-    obtain ⟨_,_,h5,hs,rfl⟩ := mapM_cons_some ha
-    obtain ⟨v,_,hv,ht,rfl⟩ := mapM_cons_some hs
-    rw [hn] at h5; cases h5; cases ht
-    rw [hp] at hb; cases hb
-    refine .jmp (argVals := [word n,v]) (params := words) (capEnv := cap) (capJps := [])
-      (body := loop body) (by simp [List.mapM_cons, hw, ag _ hy _ hv]) rfl rfl (ih v _ hc ?_)
+    obtain ⟨_, _, hp1, hs, rfl⟩ := mapM_cons_some ha
+    obtain ⟨v, _, hv, ht, rfl⟩ := mapM_cons_some hs
+    rw [hn] at hp1; cases hp1; cases ht
+    rw [hp] at hb
+    have hne_b : (nId != accId) = true := bne_iff_ne.mpr hne_na
+    simp only [paramsAt, bindParamList, VarEnv.bind, List.filter, List.reverse_nil, hne_b, Option.some.injEq] at hb
+    subst hb
+    refine .jmp (argVals := [word n, v]) (params := words) (capEnv := cap) (capJps := [])
+      (body := loop body) (by simp [List.mapM_cons, hw, inv.agree y y' hly v hv]) rfl rfl (ih v _ hc ?_)
     intro w h' q
     cases hk w h' q with
     | ret hx _ hr => simp [lookup_bind] at hx; subst_vars; exact post _ _ hr
   | callExtern _ hf =>
-    rw [jump_eq] at ok
+    rw [jumpAt_eq] at ok
     split at ok <;> try contradiction
-    rename_i shape; cases shape
+    rename_i x f p1 y z hshape
+    cases hshape
     split at ok <;> try contradiction
     rename_i good
     simp only [Bool.and_eq_true, beq_iff_eq] at good
     rw [good.1.1, hd] at hf; contradiction
-  | _ => simp [jump?, step] at ok
+  | _ => simp [jumpAt?, stepAt] at ok
 
 private theorem predWord (n : Nat) (h : Heap) :
     evalPrimOp (.sub .i64) [word (n+1), evalLit (.word .i64 1)] h = some (word n) := by
@@ -150,144 +320,313 @@ private theorem nonzero (bound : n + 1 < 2^63) :
   rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : n+1 < 2^64)] at this
   simp at this
 
-private theorem fast {d : Decl} {a b : String} {v : Val}
+private theorem fast {d : Decl} {a b : String} {v : Val} {sh : Shape}
     (spec : NatShimSpec ext) (cl : clear m)
-    (hd : m.decls.find? (·.name == fn) = some d) (hp : d.params = params a b)
-    (src : d.body = source k) (ok : jump? fn k = some j)
-    (bound : n < 2^63) (hn : e.lookup? 0 = some (.imm n)) (hv : e.lookup? 1 = some v)
-    (keep : ∀ x, 6 < x → ∀ w, e.lookup? x = some w → cap.lookup? x = some w)
-    (he : OmniEval (progOf ext m) e [] h (source k) Q) (post : ∀ w h', Q w h' → R w h') :
+    (hd : m.decls.find? (·.name == fn) = some d) (hp : d.params = paramsAt sh.nId sh.accId a b)
+    (hok : sh.ok = true)
+    (src : d.body = sourceAt sh k) (ok : jumpAt? fn sh.pred (initMap sh) 7 k = some j)
+    (bound : n < 2^63) (hn : e.lookup? sh.nId = some (.imm n)) (hv : e.lookup? sh.accId = some v)
+    (he : OmniEval (progOf ext m) e [] h (sourceAt sh k) Q) (post : ∀ w h', Q w h' → R w h') :
     OmniEval t (frame cap n v) (stack cap j) h (loop j) R := by
+  simp only [Shape.ok, Bool.and_eq_true, bne_iff_ne] at hok
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hne_na, hne_z0n⟩, hne_z0a⟩, hne_eqn⟩, hne_eqa⟩, hne_onen⟩, hne_onea⟩, hne_pn⟩, hne_pa⟩, hpw_ok⟩ := hok
   induction n generalizing e v Q with
   | zero =>
+    simp only [sourceAt] at he
     cases he with
     | letLit hc =>
-      have hb := external hc (cl _ (by simp))
-        (by simp [List.mapM_cons, lookup_bind, hn, evalLit]) (spec.eq 0 0 bound bound h)
-      cases hb with
-      | cases hx hm hb =>
-        simp [lookup_bind] at hx
-        subst_vars
-        change some (_, Code.rcDec 0 1 (.ret 1)) = _ at hm
-        cases hm
-        cases hb with
-        | rcDec hx hh hr =>
-          simp [lookup_bind, hn] at hx; subst_vars
-          simp only [heapRcDec, heapRcDecAux, Option.some.injEq] at hh; subst_vars
-          cases hr with
-          | ret hx hw hq =>
-            simp [lookup_bind, hv] at hx; subst_vars
-            exact .cases (scrutVal := word 0) (by simp [frame,lookup_bind]) rfl
-              (.ret (by simp [frame,lookup_bind]) hw (post _ _ hq))
+      have hn1 : (e.bind sh.z0 (evalLit (.imm 0))).lookup? sh.nId = some (.imm 0) := by
+        rw [lookup_bind, ite_eq_right (Ne.symm hne_z0n), hn]
+      have hz1 : (e.bind sh.z0 (evalLit (.imm 0))).lookup? sh.z0 = some (.imm 0) := by
+        rw [lookup_bind, ite_eq_left rfl]; rfl
+      have hb := external hc (cl _ (by simp [eqSym]))
+        (by simp [List.mapM_cons, hn1, hz1]) (spec.eq 0 0 bound bound h)
+      simp only [↓reduceIte] at hb
+      have hbase := eval_mkCases_one hb (by rw [lookup_bind, ite_eq_left rfl])
+      cases hbase with
+      | rcDec hx hh hr =>
+        rw [lookup_bind, ite_eq_right (Ne.symm hne_eqn), hn1] at hx
+        cases hx
+        simp only [heapRcDec, heapRcDecAux, Option.some.injEq] at hh; subst hh
+        cases hr with
+        | ret hx hw hq =>
+          rw [lookup_bind, ite_eq_right (Ne.symm hne_eqa), lookup_bind, ite_eq_right (Ne.symm hne_z0a), hv] at hx
+          cases hx
+          exact .cases (scrutVal := word 0) (by simp [frame, lookup_bind]) rfl
+            (.ret (by simp [frame, lookup_bind]) hw (post _ _ hq))
   | succ n ih =>
+    simp only [sourceAt] at he
     cases he with
     | letLit hc =>
-      have hb := external hc (cl _ (by simp))
-        (by simp [List.mapM_cons, lookup_bind, hn, evalLit]) (spec.eq (n+1) 0 bound (by decide) h)
-      cases hb with
-      | cases hx hm hb =>
-        simp [lookup_bind] at hx; subst_vars
-        change some (_, Code.letLit 4 .obj (.imm 1) (.call 5 .obj "lean_native_rt_nat_sub" [0,4]
-          (.rcDec 0 1 (.call 6 (.scalar .i64) "lean_native_rt_uint64_of_nat" [5] k)))) = _ at hm
-        cases hm
-        cases hb with
-        | letLit hs =>
-          have hr := external hs (cl _ (by simp))
-            (by simp [List.mapM_cons, lookup_bind, hn, evalLit]) (spec.sub (n+1) 1 bound (by decide) h)
-          cases hr with
-          | rcDec hx hh hu =>
-            simp [lookup_bind, hn] at hx; subst_vars
-            simp only [heapRcDec, heapRcDecAux, Option.some.injEq] at hh; cases hh
-            have hk := external hu (cl _ (by simp))
-              (by simp [List.mapM_cons,lookup_bind]) (spec.cast n (by omega) h)
-            refine .cases (scrutVal := word (n+1)) (by simp [frame,lookup_bind])
-              (by rw [matchCases, nonzero bound]; rfl) (.letLit (.letOp
-                (by simp [List.mapM_cons,frame,lookup_bind]) (predWord n h) ?_))
-            refine tailSim (n := n) (d := d) (p := progOf ext m) (fn := fn) hd hp ?_ ok hk ?_
-              (by simp [lookup_bind]) (by simp [lookup_bind]) post
-            · intro w q ref imp
-              rw [src] at ref
-              refine ih (by omega) rfl rfl ?_ ref imp
-              intro x gt z hz
-              change 6 < (x : Nat) at gt
-              have e1 : (1 == x) = false := beq_eq_false_iff_ne.mpr (fun eq => by subst x; exact absurd gt (by decide))
-              have e0 : (0 == x) = false := beq_eq_false_iff_ne.mpr (fun eq => by subst x; exact absurd gt (by decide))
-              simp [VarEnv.lookup?,e1,e0] at hz
-            · intro x good w hw
-              simp [scalarVar] at good
-              rcases good with rfl | ge
-              · simpa [lookup_bind,frame,hv] using hw
-              · by_cases eq : x = 6
-                · simpa [lookup_bind,eq] using hw
-                · change 6 ≤ (x : Nat) at ge
-                  change (x : Nat) ≠ 6 at eq
-                  have h0 : x ≠ 0 := fun h => by subst x; exact absurd ge (by decide)
-                  have h1 : x ≠ 1 := fun h => by subst x; exact absurd ge (by decide)
-                  have h2 : x ≠ 2 := fun h => by subst x; exact absurd ge (by decide)
-                  have h3 : x ≠ 3 := fun h => by subst x; exact absurd ge (by decide)
-                  have h4 : x ≠ 4 := fun h => by subst x; exact absurd ge (by decide)
-                  have h5 : x ≠ 5 := fun h => by subst x; exact absurd ge (by decide)
-                  simp [lookup_bind,eq,h2,h3,h4,h5] at hw
-                  simp [frame,lookup_bind,eq,h0,h1,h4]
-                  exact keep x (Nat.lt_of_le_of_ne ge (Ne.symm eq)) w hw
+      have hn1 : (e.bind sh.z0 (evalLit (.imm 0))).lookup? sh.nId = some (.imm (n + 1)) := by
+        rw [lookup_bind, ite_eq_right (Ne.symm hne_z0n), hn]
+      have hz1 : (e.bind sh.z0 (evalLit (.imm 0))).lookup? sh.z0 = some (.imm 0) := by
+        rw [lookup_bind, ite_eq_left rfl]; rfl
+      have hb := external hc (cl _ (by simp [eqSym]))
+        (by simp [List.mapM_cons, hn1, hz1]) (spec.eq (n + 1) 0 bound (by decide) h)
+      simp only [Nat.add_one_ne_zero, ↓reduceIte] at hb
+      have hstep := eval_mkCases_zero hb (by rw [lookup_bind, ite_eq_left rfl])
+      cases hstep with
+      | letLit hs =>
+        let e2 := ((e.bind sh.z0 (evalLit (.imm 0))).bind sh.eq (.word .i8 0)).bind sh.one (evalLit (.imm 1))
+        have hn2 : e2.lookup? sh.nId = some (.imm (n + 1)) := by
+          simp only [e2, lookup_bind, ite_eq_right (Ne.symm hne_onen), ite_eq_right (Ne.symm hne_eqn), hn1]
+        have hone2 : e2.lookup? sh.one = some (.imm 1) := by
+          rw [show e2 = _ from rfl, lookup_bind, ite_eq_left rfl]; rfl
+        have hargs2 : [sh.nId, sh.one].mapM e2.lookup? = some [.imm (n + 1), .imm 1] := by
+          simp [List.mapM_cons, hn2, hone2]
+        have hr := external hs (cl _ (by simp [subSym])) hargs2
+          (spec.sub (n + 1) 1 bound (by decide) h)
+        cases hr with
+        | rcDec hx hh hu =>
+          have hn3 : (e2.bind sh.pred (.imm (n + 1 - 1))).lookup? sh.nId = some (.imm (n + 1)) := by
+            rw [lookup_bind, ite_eq_right (Ne.symm hne_pn), hn2]
+          rw [hn3] at hx; cases hx
+          simp only [heapRcDec, heapRcDecAux, Option.some.injEq] at hh; subst hh
+          simp only [Nat.add_sub_cancel] at hu
+          let e3 := e2.bind sh.pred (.imm n)
+          have ha3 : e3.lookup? sh.accId = some v := by
+            simp only [e3, e2, lookup_bind, ite_eq_right (Ne.symm hne_pa), ite_eq_right (Ne.symm hne_onea),
+              ite_eq_right (Ne.symm hne_eqa), ite_eq_right (Ne.symm hne_z0a), hv]
+          have hp3 : e3.lookup? sh.pred = some (.imm n) := by
+            rw [show e3 = _ from rfl, lookup_bind, ite_eq_left rfl]
+          let o_step := ((frame cap (n + 1) v).bind 4 (evalLit (.word .i64 1))).bind 6 (word n)
+          have ho6 : o_step.lookup? 6 = some (word n) := by
+            simp [o_step, lookup_bind]
+          have ho1 : o_step.lookup? 1 = some v := by
+            simp [o_step, frame, lookup_bind]
+          have hih : ∀ w q, OmniEval (progOf ext m) [(sh.accId, w), (sh.nId, .imm n)] [] h d.body q →
+              (∀ w' h', q w' h' → R w' h') → OmniEval t (frame cap n w) (stack cap j) h (loop j) R := by
+            intro w q ref imp
+            rw [src] at ref
+            refine ih (by omega) ?_ (by simp [VarEnv.lookup?]) ref imp
+            simp [VarEnv.lookup?, beq_eq_false_iff_ne.mpr (Ne.symm hne_na)]
+          refine .cases (scrutVal := word (n + 1)) (by simp [frame, lookup_bind])
+            (by rw [matchCases, nonzero bound]; rfl) (.letLit (.letOp
+              (by simp [List.mapM_cons, frame, lookup_bind]) (predWord n h) ?_))
+          cases hpw : sh.predW with
+          | none =>
+            simp only [hpw] at hu ok
+            refine tailSim (n := n) (d := d) (p := progOf ext m) (fn := fn) hd hp hne_na hih ok hu
+              ⟨by decide, fun p hp => by simp only [initMap, hpw, List.mem_singleton] at hp; subst hp; exact Nat.lt_of_sub_eq_succ rfl,
+                fun u u' hlk w hw => ?_⟩
+              hp3 ho6 post
+            simp only [initMap, hpw, List.lookup] at hlk
+            by_cases hua : (u == sh.accId) = true
+            · rw [hua] at hlk; injection hlk with hlk; subst hlk
+              rw [beq_iff_eq.mp hua, ha3] at hw; cases hw
+              exact ho1
+            · rw [Bool.eq_false_iff.mpr hua] at hlk; contradiction
+          | some pw =>
+            simp only [hpw] at hu ok hpw_ok
+            simp only [Bool.and_eq_true, bne_iff_ne] at hpw_ok
+            have hargs_pw : [sh.pred].mapM e3.lookup? = some [.imm n] := by
+              rw [List.mapM_cons, Option.bind_eq_bind, hp3, Option.bind_some, List.mapM_nil]; rfl
+            have hk := external hu (cl _ (by simp [castSym])) hargs_pw (spec.cast n (by omega) h)
+            refine tailSim (n := n) (d := d) (p := progOf ext m) (fn := fn) hd hp hne_na hih ok hk
+              ⟨by decide, fun p hp => by
+                  simp only [initMap, hpw, List.mem_cons, List.not_mem_nil, or_false] at hp
+                  rcases hp with rfl | rfl
+                  · exact Nat.lt_succ_self 6
+                  · exact Nat.lt_of_sub_eq_succ rfl,
+                fun u u' hlk w hw => ?_⟩
+              (by rw [lookup_bind, ite_eq_right (Ne.symm hpw_ok.1), hp3]) ho6 post
+            simp only [initMap, hpw, List.lookup] at hlk
+            by_cases hupw : (u == pw) = true
+            · rw [hupw] at hlk; injection hlk with hlk; subst hlk
+              rw [beq_iff_eq.mp hupw, lookup_bind, ite_eq_left rfl] at hw; cases hw
+              exact ho6
+            · have hupw_f : (u == pw) = false := Bool.eq_false_iff.mpr hupw
+              rw [hupw_f] at hlk
+              by_cases hua : (u == sh.accId) = true
+              · rw [hua] at hlk; injection hlk with hlk; subst hlk
+                have hne_upw : u ≠ pw := fun eq => hupw (beq_iff_eq.mpr eq)
+                rw [lookup_bind, ite_eq_right hne_upw, beq_iff_eq.mp hua, ha3] at hw; cases hw
+                exact ho1
+              · rw [Bool.eq_false_iff.mpr hua] at hlk; contradiction
 
 private theorem findDecl (m : Module) (f : String) :
     (mapped m).decls.find? (·.name == f) = (m.decls.find? (·.name == f)).map runDecl := by
   unfold mapped
   rw [List.find?_map]; rfl
 
-private theorem invoke {x : VarId} {s : ScalarTy} {f : String} {v r : Val}
-    (hf : m.decls.find? (·.name == f) = none) (hv : e.lookup? 0 = some v)
+private theorem invokeAt {nId x : VarId} {s : ScalarTy} {f : String} {v r : Val}
+    (hf : m.decls.find? (·.name == f) = none) (hv : e.lookup? nId = some v)
     (spec : ∀ q, ext f [v] h q ↔ q r h)
     (hk : OmniEval (progOf ext (mapped m)) (e.bind x r) [] h k Q) :
-    OmniEval (progOf ext (mapped m)) e [] h (.call x (.scalar s) f [0] k) Q := by
+    OmniEval (progOf ext (mapped m)) e [] h (.call x (.scalar s) f [nId] k) Q := by
   refine .callExtern (argVals := [v]) (Qmid := fun w h' => w = r ∧ h' = h)
-    (by simp [List.mapM_cons,hv]) ((findDecl m f).trans (by rw [hf]; rfl))
-    ((spec _).mpr ⟨rfl,rfl⟩) ?_
-  rintro _ _ ⟨rfl,rfl⟩; exact hk
+    (by simp [List.mapM_cons, hv]) ((findDecl m f).trans (by rw [hf]; rfl))
+    ((spec _).mpr ⟨rfl, rfl⟩) ?_
+  rintro _ _ ⟨rfl, rfl⟩; exact hk
+
+private theorem foldl_max_lt_contains_false {x : VarId} :
+    ∀ (l : List VarId) (init : Nat), l.foldl max init < x → init < x ∧ l.contains x = false
+  | [], _, h => ⟨h, rfl⟩
+  | z :: zs, init, h => by
+    obtain ⟨h1, h2⟩ := foldl_max_lt_contains_false zs (max init z) h
+    rw [Nat.max_lt] at h1
+    have hzx : (z == x) = false := beq_eq_false_iff_ne.mpr (Nat.ne_of_lt h1.2)
+    have hcz : (z :: zs).contains x = (x == z || zs.contains x) := List.contains_cons
+    have hxz : (x == z) = false := beq_eq_false_iff_ne.mpr (Nat.ne_of_gt h1.2)
+    exact ⟨h1.1, by rw [hcz, hxz, h2]; rfl⟩
+
+private theorem foldl_max_fst_lt_any_false {x : VarId} :
+    ∀ (l : List (VarId × ScalarTy)) (init : Nat),
+      l.foldl (fun acc (v, _) => max acc v) init < x → init < x ∧ (l.any (·.1 == x)) = false
+  | [], _, h => ⟨h, rfl⟩
+  | (z, _) :: zs, init, h => by
+    obtain ⟨h1, h2⟩ := foldl_max_fst_lt_any_false zs (max init z) h
+    rw [Nat.max_lt] at h1
+    have hzx : (z == x) = false := beq_eq_false_iff_ne.mpr (Nat.ne_of_lt h1.2)
+    exact ⟨h1.1, by simp [List.any_cons, hzx, h2]⟩
+
+mutual
+private theorem maxVarAlt_lt_usesVarAlt {x : VarId} :
+    ∀ (a : Alt Code), Code.maxVarAlt a < x → Code.usesVarAlt x a = false
+  | .ctorAlt _ _ _ body, hlt => by
+    simp only [Code.maxVarAlt, Nat.max_lt] at hlt
+    simp only [Code.usesVarAlt, maxVar_lt_usesVar body hlt.2, ite_self]
+  | .litAlt _ body, hlt => by
+    simp only [Code.maxVarAlt] at hlt
+    exact maxVar_lt_usesVar body hlt
+
+private theorem maxVarAltList_lt_usesVarAltList {x : VarId} :
+    ∀ (as : List (Alt Code)), Code.maxVarAltList as < x → Code.usesVarAltList x as = false
+  | [], _ => rfl
+  | a :: as, hlt => by
+    simp only [Code.maxVarAltList, Nat.max_lt] at hlt
+    simp only [Code.usesVarAltList, maxVarAlt_lt_usesVarAlt a hlt.1, maxVarAltList_lt_usesVarAltList as hlt.2, Bool.false_or]
+
+private theorem maxVar_lt_usesVar : ∀ (c : Code) {x : VarId}, c.maxVar < x → c.usesVar x = false
+  | .letLit _ _ _ k, _, hlt => by
+    simp only [Code.maxVar, Nat.max_lt] at hlt
+    simp only [Code.usesVar, maxVar_lt_usesVar k hlt.2, ite_self]
+  | .letOp _ _ _ args k, _, hlt => by
+    simp only [Code.maxVar, Nat.max_lt] at hlt
+    simp only [Code.usesVar, (foldl_max_lt_contains_false args 0 hlt.2.1).2, maxVar_lt_usesVar k hlt.2.2, ite_self, Bool.false_or]
+  | .alloc _ _ objs scalars k, _, hlt => by
+    simp only [Code.maxVar, Nat.max_lt] at hlt
+    obtain ⟨hm1, hsc⟩ := foldl_max_fst_lt_any_false scalars _ hlt.1
+    rw [Nat.max_lt] at hm1
+    simp only [Code.usesVar, (foldl_max_lt_contains_false objs 0 hm1.2).2, hsc, maxVar_lt_usesVar k hlt.2, ite_self, Bool.false_or]
+  | .reuse _ _ _ objs scalars k, _, hlt => by
+    simp only [Code.maxVar, Nat.max_lt] at hlt
+    obtain ⟨hm1, hsc⟩ := foldl_max_fst_lt_any_false scalars _ hlt.1
+    simp only [Nat.max_lt] at hm1
+    simp only [Code.usesVar, beq_eq_false_iff_ne.mpr (Nat.ne_of_lt hm1.1.2), (foldl_max_lt_contains_false objs 0 hm1.2).2, hsc, maxVar_lt_usesVar k hlt.2, ite_self, Bool.false_or]
+  | .rcInc _ _ k, _, hlt => by
+    simp only [Code.maxVar, Nat.max_lt] at hlt
+    simp only [Code.usesVar, beq_eq_false_iff_ne.mpr (Nat.ne_of_lt hlt.1), maxVar_lt_usesVar k hlt.2, Bool.false_or]
+  | .rcDec _ _ k, _, hlt => by
+    simp only [Code.maxVar, Nat.max_lt] at hlt
+    simp only [Code.usesVar, beq_eq_false_iff_ne.mpr (Nat.ne_of_lt hlt.1), maxVar_lt_usesVar k hlt.2, Bool.false_or]
+  | .call _ _ _ args k, _, hlt => by
+    simp only [Code.maxVar, Nat.max_lt] at hlt
+    simp only [Code.usesVar, (foldl_max_lt_contains_false args 0 hlt.2.1).2, maxVar_lt_usesVar k hlt.2.2, ite_self, Bool.false_or]
+  | .cases _ alts df, _, hlt => by
+    cases df with
+    | none =>
+      simp only [Code.maxVar, Nat.max_lt] at hlt
+      simp only [Code.usesVar, beq_eq_false_iff_ne.mpr (Nat.ne_of_lt hlt.1), maxVarAltList_lt_usesVarAltList alts hlt.2.1, Bool.false_or]
+    | some d =>
+      simp only [Code.maxVar, Nat.max_lt] at hlt
+      simp only [Code.usesVar, beq_eq_false_iff_ne.mpr (Nat.ne_of_lt hlt.1), maxVarAltList_lt_usesVarAltList alts hlt.2.1, maxVar_lt_usesVar d hlt.2.2, Bool.false_or]
+  | .jp _ ps body k, x, hlt => by
+    simp only [Code.maxVar, Nat.max_lt] at hlt
+    dsimp only [Code.usesVar]
+    rw [maxVar_lt_usesVar body hlt.2.1, maxVar_lt_usesVar k hlt.2.2]
+    cases (ps.any (·.id == x)) <;> rfl
+  | .jmp _ args, _, hlt => by
+    simp only [Code.maxVar] at hlt
+    exact (foldl_max_lt_contains_false args 0 hlt).2
+  | .guard cond fast slow, _, hlt => by
+    simp only [Code.maxVar, Nat.max_lt] at hlt
+    simp only [Code.usesVar, (foldl_max_lt_contains_false cond.readVars 0 hlt.1).2, maxVar_lt_usesVar fast hlt.2.1, maxVar_lt_usesVar slow hlt.2.2, Bool.false_or]
+  | .ret _, _, hlt => by
+    simp only [Code.maxVar] at hlt
+    exact beq_eq_false_iff_ne.mpr (Nat.ne_of_lt hlt)
+  | .unreachable, _, _ => rfl
+end
+
+private theorem guardSlots_props (nId accId : VarId) (orig : Code) :
+    orig.usesVar (guardSlots nId accId orig).1 = false ∧
+    (guardSlots nId accId orig).1 ≠ nId ∧
+    (guardSlots nId accId orig).1 ≠ accId ∧
+    (guardSlots nId accId orig).2 ≠ accId := by
+  unfold guardSlots
+  split
+  · rename_i hc
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hc
+    obtain ⟨⟨rfl, rfl⟩, hu⟩ := hc
+    exact ⟨hu, by decide, by decide, by decide⟩
+  · refine ⟨maxVar_lt_usesVar orig (Nat.lt_succ_of_le (Nat.le_max_right _ _)),
+      Nat.ne_of_gt (Nat.lt_succ_of_le (Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_left _ _))),
+      Nat.ne_of_gt (Nat.lt_succ_of_le (Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_left _ _))),
+      Nat.ne_of_gt (Nat.lt_succ_of_le (Nat.le_succ_of_le
+        (Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_left _ _))))⟩
 
 private theorem entry {d : Decl} (spec : NatShimSpec ext) (cl : clear m)
-    (hd : m.decls.find? (·.name == fn) = some d) (ad : ∀ a b, d.params = params a b → e.lookup? 1 ≠ none)
+    (hd : m.decls.find? (·.name == fn) = some d)
+    (ad : ∀ nId accId a b, d.params = paramsAt nId accId a b → e.lookup? accId ≠ none)
     (ho : Objs (objParams d.params) e)
     (he : OmniEval (progOf ext m) e [] h d.body Q)
     (same : OmniEval (progOf ext (mapped m)) e [] h d.body Q) :
     OmniEval (progOf ext (mapped m)) e [] h (runDecl d).body Q := by
-  simp only [runDecl,candidate_eq]
+  simp only [runDecl, candidate_eq]
   split <;> try exact same
   rename_i j ok
   split at ok <;> try contradiction
-  rename_i a b body hp _ _ hx
-  have src := extracted hx
-  have name := (List.find?_some hd)
+  rename_i nId a accId b hp _ _
+  split at ok <;> try contradiction
+  rename_i sh k0 hx
+  obtain ⟨hn_eq, ha_eq, hok, src⟩ := extractedAt hx
+  subst hn_eq ha_eq
+  have name := List.find?_some hd
   simp only [beq_iff_eq] at name
   subst fn
-  obtain ⟨v,hv⟩ := Option.ne_none_iff_exists'.mp (ad a b hp)
-  rw [src] at same he ⊢
-  obtain ⟨u,hu,hob⟩ := ho 0 (by rw [hp]; exact List.mem_cons_self ..)
-  refine invoke (cl _ (by simp)) hu (spec.test u hob h) ?_
+  obtain ⟨v, hv⟩ := Option.ne_none_iff_exists'.mp (ad sh.nId sh.accId a b hp)
+  have hne_an : sh.accId ≠ sh.nId := Ne.symm (by
+    simp only [Shape.ok, Bool.and_eq_true, bne_iff_ne] at hok
+    exact hok.1.1.1.1.1.1.1.1.1)
+  obtain ⟨u, hu, hob⟩ := ho sh.nId (by
+    simp [hp, objParams, Analysis.ObjTypes.bindParams, Analysis.ObjTypes.bindTy, hne_an])
+  simp only [hp, wrapGuarded, guardedAt]
+  have ⟨hutag, htag_n, htag_a, htmp_a⟩ := guardSlots_props sh.nId sh.accId d.body
+  refine invokeAt (cl _ (by simp [isScalarSym])) hu (spec.test u hob h) ?_
   cases hs : small u with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
     refine .cases (scrutVal := .word .i8 0) (by simp [lookup_bind]) rfl ?_
-    cases same with
-    | letLit hk =>
-      apply OmniEval.letLit
-      simpa only [VarEnv.bind, List.filter_cons, show (2 != (2 : VarId)) = false from rfl,
-        Bool.false_eq_true, ↓reduceIte,List.filter_filter, Bool.and_self] using hk
+    exact OmniEvalUnused.omniEval_drop_list_unused (D := [(guardSlots sh.nId sh.accId d.body).1])
+      (fun y hy => (OmniEvalUnused.envEqExcept_bind_left _ _ e y hy).symm)
+      (fun x hx => by rw [List.mem_singleton.mp hx]; exact hutag) same
   | true =>
     cases u <;> simp only [small, decide_eq_true_eq] at hs <;> try contradiction
     rename_i n
     simp only [↓reduceIte]
     refine .cases (scrutVal := .word .i8 1) (by simp [lookup_bind]) rfl ?_
-    refine invoke (cl _ (by simp)) (by simp [lookup_bind,hu]) (spec.unbox n hs h) ?_
-    refine .jp (.jmp (params := words) (capJps := []) (body := loop j) (argVals := [word n,v])
-      (by simp [List.mapM_cons,lookup_bind,hv]) rfl rfl ?_)
-    refine fast (d := d) (fn := d.name) (cap := (e.bind 2 (.word .i8 1)).bind 3 (word n))
-      spec cl hd hp src ok hs hu hv ?_ he (fun _ _ q => q)
-    intro x gt w hw
-    have h2 : x ≠ 2 := fun h => by subst x; exact absurd gt (by decide)
-    have h3 : x ≠ 3 := fun h => by subst x; exact absurd gt (by decide)
-    simp [lookup_bind,h2,h3,hw]
+    refine invokeAt (cl _ (by simp [unboxSym]))
+      (by rw [lookup_bind, ite_eq_right (Ne.symm htag_n), hu])
+      (spec.unbox n hs h) ?_
+    have hv' : ((e.bind (guardSlots sh.nId sh.accId d.body).1 (.word .i8 1#64)).bind
+        (guardSlots sh.nId sh.accId d.body).2 (word n)).lookup? sh.accId = some v := by
+      rw [lookup_bind, ite_eq_right (Ne.symm htmp_a), lookup_bind, ite_eq_right (Ne.symm htag_a), hv]
+    have htmp' : ((e.bind (guardSlots sh.nId sh.accId d.body).1 (.word .i8 1#64)).bind
+        (guardSlots sh.nId sh.accId d.body).2 (word n)).lookup?
+        (guardSlots sh.nId sh.accId d.body).2 = some (word n) := by
+      rw [lookup_bind, ite_eq_left rfl]
+    have hargs_jmp : [(guardSlots sh.nId sh.accId d.body).2, sh.accId].mapM
+        ((e.bind (guardSlots sh.nId sh.accId d.body).1 (.word .i8 1#64)).bind
+          (guardSlots sh.nId sh.accId d.body).2 (word n)).lookup? = some [word n, v] := by
+      simp [List.mapM_cons, htmp', hv']
+    refine .jp (.jmp (params := words) (capJps := []) (body := loop j) (argVals := [word n, v])
+      hargs_jmp rfl rfl ?_)
+    rw [src] at he
+    exact fast (d := d) (fn := d.name)
+      (cap := (e.bind (guardSlots sh.nId sh.accId d.body).1 (.word .i8 1)).bind
+        (guardSlots sh.nId sh.accId d.body).2 (word n))
+      spec cl hd hp hok src ok hs hu hv he (fun _ _ q => q)
 
 private theorem sim (spec : NatShimSpec ext) (cl : clear m) : Rules (progOf ext m) fun e js h k Q =>
     OmniEval (progOf ext m) e js h k Q ∧ OmniEval (progOf ext (mapped m)) e js h k Q where
@@ -301,7 +640,7 @@ private theorem sim (spec : NatShimSpec ext) (cl : clear m) : Rules (progOf ext 
   callInternal {env js heap dst ty fn xs vs d ce k q r} ha hd hp ho ib _ ik := by
     refine ⟨.callInternal ha hd hp ib.1 fun v t q => (ik v t q).1, .callInternal (d := runDecl _) ha ((findDecl m _).trans
       (congrArg (Option.map runDecl) hd)) hp (entry spec cl hd ?_ ho ib.1 ib.2) fun v t q => (ik v t q).2⟩
-    intro a b eq
+    intro nId accId a b eq
     rw [eq] at hp
     cases vs with
     | nil => cases hp
@@ -325,10 +664,10 @@ theorem natCountdownSpec_passSound (spec : NatShimSpec ext) :
   split
   case isFalse => exact ModRefines.refl _ _ _
   rename_i on
-  obtain ⟨on,ty⟩ := Bool.and_eq_true_iff.mp on
+  obtain ⟨on, ty⟩ := Bool.and_eq_true_iff.mp on
   have cl := of_decide_eq_true (Bool.and_eq_true_iff.mp on).2
   intro fn d hd
-  refine ⟨runDecl d, by rw [findDecl,hd]; rfl, rfl, ?_⟩
+  refine ⟨runDecl d, by rw [findDecl, hd]; rfl, rfl, ?_⟩
   intro roots e h Q ad _ he
   have run := typed_run (sim spec cl) ty X (List.mem_of_find?_eq_some hd) ad.2 he
   exact (entry spec cl hd ad.1 ad.2.1 run.1 run.2).mono fun _ _ q => q.1
@@ -414,7 +753,10 @@ theorem countdown_positive :
   rw [countdown_fires] at hd
   change some (sample (guarded (source exampleTail) inner)) = some d at hd
   cases hd
-  exact hr [] _ _ _ ⟨fun _ _ _ => Option.some_ne_none (word 9), objs_entry rfl, fun _ hp => nomatch hp⟩
+  exact hr [] _ _ _ ⟨fun _ _ _ _ hpeq => by
+      simp only [sample, params, paramsAt, List.cons.injEq, Param.mk.injEq] at hpeq
+      rw [← hpeq.2.1.1]; exact Option.some_ne_none (word 9), objs_entry rfl,
+      fun _ hp => nomatch hp⟩
     (obsClosed_word 0) he
 
 theorem unguarded_not_modRefines : ¬ ModRefines model admitted ref (singleton unguarded) := by
@@ -431,11 +773,43 @@ theorem unguarded_not_modRefines : ¬ ModRefines model admitted ref (singleton u
       (source exampleTail) (fun v _ => v = word 9) :=
     base (u := .ptr 0) (v := word 9) (fun _ => Iff.rfl) (by rw [heapRcDec,heapRcDecAux] <;> first | rfl | decide) rfl rfl
   have bad := hr [] [(1,word 9),(0,.ptr 0)] heap _
-    ⟨fun _ _ _ => Option.some_ne_none (word 9), objs_entry rfl, heapConf⟩ (obsClosed_word 9) he
+    ⟨fun _ _ _ _ hpeq => by
+      simp only [sample, params, paramsAt, List.cons.injEq, Param.mk.injEq] at hpeq
+      rw [← hpeq.2.1.1]; exact Option.some_ne_none (word 9), objs_entry rfl, heapConf⟩
+    (obsClosed_word 9) he
   cases bad with
   | callInternal _ hf => cases hf
   | callExtern ha _ hx =>
     change some [Val.ptr 0] = _ at ha
     cases ha; exact hx
+
+/-- Non-canonical `VarId`s (`[10, 20]`, LCNF `.zeroDefault` `cases` layout, no `uint64_of_nat` cast)
+    are now matched and rewritten into canonical guarded countdown loops. -/
+def noncanonShape : Shape :=
+  { nId := 10, accId := 20, z0 := 11, eq := 12, one := 13, pred := 14, predW := none, order := .zeroDefault }
+
+def noncanonDecl : Decl :=
+  { name := "shiftDown"
+    params := paramsAt 10 20 "n" "acc"
+    retTy := .scalar .i64
+    recursive := true
+    body := sourceAt noncanonShape
+      (.letLit 15 (.scalar .i64) (.word .i64 1) <|
+        .letOp 16 (.scalar .i64) (.lshr .i64) [20, 15] <|
+        .call 17 (.scalar .i64) "shiftDown" [14, 16] (.ret 17)) }
+
+theorem noncanon_countdown_fires :
+    (candidate noncanonDecl) =
+      some (.letLit 15 (.scalar .i64) (.word .i64 1) <|
+        .letOp 16 (.scalar .i64) (.lshr .i64) [1, 15] (.jmp 0 [6, 16])) := rfl
+
+/-- Aliased parameter IDs (`nId = accId`) are rejected by `Shape.ok`. -/
+def aliasedParamDecl : Decl :=
+  { noncanonDecl with
+    params := paramsAt 10 10 "n" "acc"
+    body := sourceAt { noncanonShape with accId := 10 }
+      (.call 17 (.scalar .i64) "shiftDown" [14, 10] (.ret 17)) }
+
+theorem aliased_params_rejected : candidate aliasedParamDecl = none := rfl
 
 end LeanNative.Proofs.Passes.NatCountdownSpecProofs

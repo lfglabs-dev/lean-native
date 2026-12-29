@@ -53,7 +53,7 @@
     {
       "kind": "observatory",
       "path": "observatory/evidence/verification_observatory.json",
-      "sha256": "f36851da7cb9eead973d4622b183b2f6ce86b17cd2118c7888a50e73b412d2ea"
+      "sha256": "0aefee66736a19e792f62a19a804cefe1cf9689b5a9d1f3793af33c8694d0640"
     },
     {
       "kind": "registry",
@@ -123,7 +123,7 @@
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-AIPCC-GUARD.json",
-      "sha256": "a804f1ce03154d1c48314a261f908e830b5191e0d2db295e61b39e0c6a0f47d3"
+      "sha256": "e8ef22dde1d79104a518f9a6497bf7b080e2ae6ed4baa2b7c1cc88ca1e4f5ffe"
     },
     {
       "kind": "registry",
@@ -138,12 +138,17 @@
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-DATAFLOW-PAR-REDUCE.json",
-      "sha256": "2d4b0c37fe4dc16115a98372937deed4219834c40cf78d6776246619348447de"
+      "sha256": "8e6b9b72256e1e73a646ee9ab0ec3fb58f3fb79bfadaf12d322296fc8d78f0b1"
     },
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-LLVM-PP-FUSION.json",
       "sha256": "d964196f5ba2974777ad7ce909d9541655459b373e265088667ad6576c906c0e"
+    },
+    {
+      "kind": "registry",
+      "path": "registry/optimizations/OPT-LOWER-SIMDFNLOWER.json",
+      "sha256": "8a78c2954883ff391865cded18598d23b8a408c00b56fc60f8b8a9a2324fd361"
     },
     {
       "kind": "registry",
@@ -154,6 +159,11 @@
       "kind": "registry",
       "path": "registry/optimizations/OPT-PASS-PERCEUSREUSE.json",
       "sha256": "7a903644baef4d2ad9a2d5029337d8b21b42d3d0234c8243fb19a89e709c8d27"
+    },
+    {
+      "kind": "registry",
+      "path": "registry/optimizations/OPT-PASS-SELECTCONVERT.json",
+      "sha256": "674d1fc613f5d69633ce5f90c2e33383bef269d0e4185916e0a6999aded3d216"
     },
     {
       "kind": "registry",
@@ -299,9 +309,9 @@
     "benchmark_git_head": "15c3f5c5776bd371ad75efde5f1b5142aeaa504d",
     "benchmark_harness_sha256": "6a3e05c1df7f8ba442bcff0760678ee35ac5f6cb2d20f563d3402c22bc479c4b",
     "benchmark_workloads_file": "benchmarks/lab/workloads.json",
-    "continuity_tree_sha256": "d0cf15e54e5a397d6852c8096459818539d3da115209beeab5094a1ebe92b332",
-    "measured_revision": "64ec0170ddcb236c9b9f9754c1f409adc1cca745",
-    "observatory_git_revision": "64ec0170ddcb236c9b9f9754c1f409adc1cca745",
+    "continuity_tree_sha256": "7c22ccb2e4f68ebfadbac21b872c4a8bc99d0df226a745f7789627b092af7828",
+    "measured_revision": "23b65efd250fff7b4882de5ca7f0bf3e09fccefb",
+    "observatory_git_revision": "23b65efd250fff7b4882de5ca7f0bf3e09fccefb",
     "observatory_schema_version": "lean-native.verification_coverage.v1"
   },
   "schema": "lean-native.site_bundle.v1",

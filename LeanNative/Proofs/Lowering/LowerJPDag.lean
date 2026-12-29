@@ -289,7 +289,7 @@ theorem execInstrsBy_preserves_frame {R : RunCall} {nt nj : Nat} {Pσ : ExecStat
 theorem lowerPrimOp_freshAbove {st : LowerState} {d ty op args ins st1}
     (hok : opOK op args = true) (hl : lowerPrimOp st d ty op args = some (ins, st1)) :
     ∀ i ∈ ins, InstrFreshAbove st.nextTmp i := by
-  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨_, _⟩⟩⟩⟩
   · cases op <;> simp [opOK] at hok
   · cases op <;> simp [opOK] at hok
     case not =>
@@ -341,6 +341,35 @@ theorem lowerPrimOp_freshAbove {st : LowerState} {d ty op args ins st1}
       obtain ⟨rfl, -⟩ := hl
       intro i hi; simp at hi; subst hi
       exact Or.inr ⟨st.nextTmp, Nat.le_refl _, rfl⟩
+  · cases op <;> simp [opOK] at hok
+    case select =>
+      cases ha : st.lookupVar? a with
+      | none => simp [lowerPrimOp, ha] at hl
+      | some pa =>
+        cases hb : st.lookupVar? b with
+        | none => simp [lowerPrimOp, ha, hb] at hl
+        | some pb =>
+          cases hc : st.lookupVar? c with
+          | none => simp [lowerPrimOp, ha, hb, hc] at hl
+          | some pc =>
+            obtain ⟨cTy, oc⟩ := pa
+            simp [lowerPrimOp, ha, hb, hc] at hl
+            obtain ⟨-, hl⟩ := hl
+            cases cTy with
+            | obj | unit => simp at hl
+            | scalar cs =>
+              cases cs
+              · simp [LowerState.freshVarReg] at hl
+                obtain ⟨rfl, -⟩ := hl
+                intro i hi; simp at hi; subst hi
+                exact Or.inl ⟨d, st.nextTmp, Nat.le_refl _, rfl⟩
+              all_goals
+                simp [LowerState.freshTmp, LowerState.freshVarReg] at hl
+                obtain ⟨rfl, -⟩ := hl
+                intro i hi; simp at hi
+                rcases hi with rfl | rfl
+                · exact Or.inr ⟨st.nextTmp, Nat.le_refl _, rfl⟩
+                · exact Or.inl ⟨d, st.nextTmp + 1, Nat.le_succ _, rfl⟩
   · cases op <;> simp [opOK] at hok
 
 theorem lowerGuardCond_freshAbove {st : LowerState} {g cop ins st1}
