@@ -31,8 +31,9 @@ module, the runtime among them, returns a word of its type in `externSigs` or `G
 type, when it is called with words of its scalar argument types there (`OutsideOK`), and that the function that is run gets
 words of its scalar parameter types. About objects they assume and show nothing: `HasTy` holds for every value of type `.obj`.
 A scalar read from an object counts with the type that the read names. The check does not compare it with the type that was
-stored. In the semantics a read that takes a stored `usize` or `i1` for another type, or the reverse, has no result, so the
-theorems say nothing about a run with such a read. Other reads give a word of the named type, made of the stored bytes.
+stored. In the semantics a stored `usize` or `i1` can be read only at its own type, and an `i1` only where an `i1` is stored; the
+theorems say nothing about a run with another read of these, since it has no result. Other reads, also of a `usize`, give a
+word of the named type, made of the stored bytes, if enough of them follow.
 
 These are about `LNIR0`. For each program, Lean's kernel checks `f = K.denote k` twice: when it is offered and in the gate.
 

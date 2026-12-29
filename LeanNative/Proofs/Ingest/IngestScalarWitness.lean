@@ -4,15 +4,15 @@ import LeanNative.Proofs.Ingest.IngestUnfoldCexWorld
 /-!
 # Constructors with scalar fields of any width: witnesses
 
-`LCNFEval` and `LNIR0` keep the scalar area of a cell as bytes, so `simFragW` has no clause on `c.ssize` or on the width of an
-`sproj`. `ingest_sound_final_world` is applied here to concrete programs, with the setters of `strictShim` as the runtime:
+`LCNFEval` and `LNIR0` keep the scalar area of a cell as bytes, so `simFragW` has no clause on `c.ssize` and
+allows every width of an `sproj`, at an aligned offset. `ingest_sound_final_world` is applied here to concrete programs, with the setters of `strictShim` as the runtime:
 
 1. `twoBytes_read`, `twoBytes_cell`, `wide_read`: a cell with two scalar bytes, read, returned, and a `UInt16` read from an argument.
 2. `packed_sum`, `packed_cell`: a structure with an object, a `UInt64`, a `UInt16` and a `UInt8`, made, set, read, and
    returned with its exact bytes.
 3. `reuse_source`, `reuse_sameLayout`, `reuse_regrouped`, `reuse_otherLayout`: such a cell reused. The fragment has no `reuse`, so
    these are runs of the two semantics and not instances of the theorem.
-4. `read_*_stuck`: reads past the end, at the offset of an object, and of a wrong width have no run. `read_inBytes`
+4. `read_*_stuck`: reads past the end, at the offset of an object, and the reads of `read_width_stuck` have no run. `read_inBytes`
    states what the semantics defines: any aligned or unaligned word that lies in the bytes. For C, the law
    `RtLawsOn.getScalar` speaks only about the aligned ones.
 -/
@@ -365,7 +365,7 @@ theorem read_object_stuck : Undefined (heapU recBytes) [(0, .i64), (0, .i8), (4,
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
   rcases hr with rfl | rfl | rfl | rfl <;> exact ⟨by decide, _, rfl, by decide⟩
 
-/-- Of a wrong width: `.i1` or `.usize` over fewer bytes, and any fixed width at or inside a `USize` field, which comes before the bytes. -/
+/-- Of a width that the slots do not give: `.i1` over bytes, `.usize` over fewer than eight, and any fixed width at or inside a `USize` field, which comes before the bytes. -/
 theorem read_width_stuck :
     Undefined (heapU recBytes) [(8, .i1), (12, .usize)] ∧
     Undefined (heapU [(.usize, 5), (.i8, 1)]) [(8, .i8), (8, .i16), (8, .i64), (10, .i8), (16, .usize), (16, .i16)] := by
@@ -374,12 +374,14 @@ theorem read_width_stuck :
   · rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨by decide, _, rfl, by decide⟩
 
 /-- The semantics defines a word that lies in the bytes even where it crosses fields: here the high half of the
-    `UInt64`, and the `UInt16` above the two high bytes of the `UInt64`. The second is at offset 14, where C leaves
+    `UInt64`, and the `UInt16` above the two high bytes of the `UInt64`. A `.usize` is read from the eight bytes of the
+    `UInt64` too; the reverse is stuck (`read_width_stuck`). The second is at offset 14, where C leaves
     `lean_ctor_get_uint32` undefined; `rtCode` refuses such a read (`RtWitness.rejects_unaligned`), and so do `simFrag` and `simFragW` (`frag_unaligned`). -/
 theorem read_inBytes :
     evalPrimOp (.projScalar 12 .i32) [.ptr 0] (heapU recBytes) = some (.word .i32 0x11223344) ∧
-    evalPrimOp (.projScalar 14 .i32) [.ptr 0] (heapU recBytes) = some (.word .i32 0x99aa1122) := by
-  constructor <;> decide
+    evalPrimOp (.projScalar 14 .i32) [.ptr 0] (heapU recBytes) = some (.word .i32 0x99aa1122) ∧
+    evalPrimOp (.projScalar 8 .usize) [.ptr 0] (heapU recBytes) = some (.word .usize 0x1122334455667788) := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide
 
 /-- The two reads of `read_inBytes` in the source, before the checks: they differ in the offset alone. -/
 theorem frag_unaligned :

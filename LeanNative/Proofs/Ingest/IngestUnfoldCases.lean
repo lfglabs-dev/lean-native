@@ -314,7 +314,7 @@ theorem simC_boxSmall {P : IngestCtx → Prop} (hP : PClosed P) {progN : ProgEnv
     · simp [hA.lookup hyS hy hlk]
     · simp [evalPrimOp, hbits]
 
-/-- **`box`, wide** (`32 < s.bits`): a `tag = 0` cell with one scalar slot, allocated identically. -/
+/-- **`box`, wide** (`32 < s.bits`): a `tag = 0` cell with the bytes of one scalar field (one slot for `USize`), allocated identically. -/
 theorem simC_boxWide {P : IngestCtx → Prop} (hP : PClosed P) {progN : ProgEnv} {jpsN : JPEnv}
     {S : List FVarId} {ρ : LEnv} {h h' : Heap}
     {d : Lean.Compiler.LCNF.LetDecl .impure} {ty : Lean.Expr} {y : FVarId} {s : ScalarTy} {b : BitVec 64}

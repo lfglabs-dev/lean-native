@@ -539,7 +539,7 @@ private def setters (reordered : Bool) (off : BitVec 64 := 16) : Code :=
 #guard [false, true].all fun r =>
   faults (fixture (reads answer) (arms left (setters r))) (fixture (reads answer) (arms left (.alloc 7 0 [3] slots (.jmp 9 [7])))) 0 0 == []
 #guard [false, true].all fun r => saves (fixture (reads answer) (arms left (setters r))) 1 1
--- In the object field, unaligned, and past the end: the law allows no such run, and the object stays.
+-- In the object field, unaligned, and past the end: this interpreter has no such run, and the object stays.
 private def allocs : Code → Nat
   | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => allocs k
   | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => allocs k + 1
@@ -600,7 +600,7 @@ private def oneWord (off : BitVec 64) : Code :=
 /-- The transformed `m` still reads the object. -/
 private def keepsRead (off : Nat) (s : ScalarTy) (m : Module) : Bool :=
   (reprStr (ScalarJoinArgs.runModule m).decls.head!.body).contains (reprStr (PrimOp.projScalar off s))
--- A field wider than its slot, one that starts inside a slot, and one of another width.
+-- A read wider than the operand of the `alloc` there, one that starts inside an operand, and one of another width.
 #guard [(16, ScalarTy.i64), (12, .i32), (8, .i32)].all fun (off, s) => keepsRead off s <|
   fixture (.letOp 12 (.scalar s) (.projScalar off s) [10] <| .rcDec 10 1 (.ret 12)) (arms left right)
 
