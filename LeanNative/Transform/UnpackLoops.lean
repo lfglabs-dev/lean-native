@@ -624,18 +624,19 @@ def leadsTo (calls : List (String × String)) : Nat → List String → List Str
 def onlySelfCycle (calls : List (String × String)) (f : String) : Bool :=
   !(leadsTo calls calls.length ((calls.filter fun (a, b) => a == f && b != f).map (·.2))).contains f
 
-/-- **A loop keeps its constant stack.** The lowering writes `musttail` before a self call only (`LLVMLower.markFn`).
-    Workers that lead to each other, also through other functions, would need stack for every round where the old loop
-    needed none. Inlining adds no path between two functions, so this holds after the later stages too. The inliner
-    works on a whole module or not at all, and it can turn two functions that call each other into one self call: if
-    it takes the old module, it must take the new one. -/
+/-- **No worker is on a cycle through another function.** The lowering writes `musttail` before a self call only
+    (`LLVMLower.markFn`). Workers that lead to each other, also through other functions, would need stack for every round
+    where the old loop needed none. The inliner works on a whole module or not at all, and it can turn two functions that
+    call each other into one self call: if it takes the old module, it must take the new one.
+    This is necessary for constant stack and not enough: code may stay after a self call of a worker that the later stages
+    remove in the old loop. `UnpackPlan.losesStack` looks for that in what the later stages leave. -/
 def stackKept (P : Plan) (m m' : Module) : Bool :=
   let calls := callsOf m'
   P.workers.all (fun w => onlySelfCycle calls w.name) && (!InlineGuard.inlineForwardOK m || InlineGuard.inlineForwardOK m')
 
 /-- The pass. `plan` is untrusted. The code before and after must pass `ObjTypes.typed`, or the module stays as it is:
     the check shows that the runtime's setter is handed nothing but objects. `stackKept` is about the stack, of which
-    the theorems do not speak. -/
+    the theorems do not speak; the other half of that check is in `UnpackPlan.settle`. -/
 def runModule (plan : Module → Plan) (m : Module) : Module :=
   match build (plan m) m with
   | some m' => if Analysis.ObjTypes.typed m && Analysis.ObjTypes.typed m' && stackKept (plan m) m m' then m' else m

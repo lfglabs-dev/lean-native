@@ -158,6 +158,55 @@ def through (n : Nat) (deep : Bool := false) : LeanNative.IR.LNIR0.Module :=
 -- The inliner refuses a module with two functions of one name; `stackKept` must then refuse too, since it took the old one.
 #guard let P := { search loopModule 200 [] ["go"] with wanted := [] }
   (build P loopModule).any fun m' => stackKept P loopModule m' && !stackKept P loopModule { m' with decls := m'.decls ++ m'.decls }
+
+/-! The later stages can remove all code after a self call. A worker for which some of that code stays would need stack in every
+round, and the graph of the calls does not show it. -/
+
+/-- `loopModule` with another result type and other code at the end of the loop, before the self call and after it. -/
+def after (retTy : LeanNative.IR.LNIRType) (last : Code) (before k : Code → Code) : LeanNative.IR.LNIR0.Module :=
+  let go : Code := .letOp 1 (.scalar .i64) (.projScalar 0 .i64) [0] <| .rcDec 0 1 <| .cases 1 [.litAlt (.word .i64 0) last] <| some <|
+    .letLit 2 (.scalar .i64) (.word .i64 1) <| .letOp 3 (.scalar .i64) (.sub .i64) [1, 2] <| before <|
+    .alloc 4 0 [] [(3, .i64)] <| .call 5 retTy "go" [4] <| k <| .ret 5
+  let run : Code := .alloc 1 0 [] [(0, .i64)] <| .call 2 retTy "go" [1] <| .ret 2
+  { loopModule with decls := loopModule.decls.map fun d => { d with retTy := retTy, body := if d.name == "go" then go else run } }
+
+/-- Two temporary objects around a 32-bit field, which the search does not take apart. -/
+def temporaries : LeanNative.IR.LNIR0.Module := after (.scalar .i64) (.ret 1) id fun k =>
+  .alloc 6 0 [] [(5, .i64)] <| .letLit 7 (.scalar .i32) (.word .i32 42) <| .alloc 8 0 [6] [(7, .i32)] <|
+  .letOp 9 (.scalar .i32) (.projScalar 8 .i32) [8] <| .rcDec 8 1 k
+
+/-- A branch on a constant. The worker would get the constant as an argument. -/
+def branch : LeanNative.IR.LNIR0.Module := after .obj (.alloc 6 0 [] [(1, .i64)] (.ret 6)) (.letLit 80 (.scalar .i64) (.word .i64 0) ·) fun k =>
+  .cases 80 [.litAlt (.word .i64 0) k, .litAlt (.word .i64 1) <| .letOp 91 (.scalar .i64) (.projScalar 0 .i64) [5] <| .rcDec 5 1 <|
+    .letLit 92 .obj (.imm 0) (.ret 92)] none
+
+#guard [temporaries, branch].all fun m =>
+  let P := search m 200 [] ["go"]
+  let later := LeanNative.Transform.optimizeModuleCore
+  LeanNative.Analysis.ObjTypes.typed m && constantStack m later &&
+    -- the search finds workers, and the graph of the calls is fine
+    (build P m).any (fun m' => !P.workers.isEmpty && stackKept P m m' && !(losesStack (later m) (later m')).isEmpty &&
+      !constantStack m' later) &&
+    (LeanNative.Transform.unpackLoops m).decls.map (·.name) == ["go", "run"] && constantStack m
+
+/-- Pieces of code that read the word `o`; new variables start at `n`. -/
+def pieces (o n : LeanNative.IR.VarId) : List (Code → Code) :=
+  let i64 := LeanNative.IR.LNIRType.scalar .i64
+  let i32 := LeanNative.IR.LNIRType.scalar .i32
+  [id, fun k => .alloc n 0 [] [(o, .i64)] <| .rcDec n 1 k,
+    fun k => .letLit n i32 (.word .i32 7) <| .alloc (n + 1) 0 [] [(n, .i32)] <| .letOp (n + 2) i32 (.projScalar 0 .i32) [n + 1] <| .rcDec (n + 1) 1 k,
+    fun k => .alloc n 0 [] [(o, .i64)] <| .letOp (n + 1) i64 (.projScalar 0 .i64) [n] <| .rcDec n 1 <| .cases (n + 1) [.litAlt (.word .i64 3) k] (some k),
+    fun k => .letLit n i64 (.word .i64 0) <| .cases n [.litAlt (.word .i64 0) k, .litAlt (.word .i64 1) (.ret o)] none,
+    fun k => .cases o [.litAlt (.word .i64 0) k] (some k),
+    fun k => .jp n [{ id := n + 1, ty := i64 }] k (.jmp n [o]),
+    fun k => .letLit n i64 (.word .i64 1) <| .letOp (n + 1) i64 (.add .i64) [o, n] k,
+    fun k => .alloc n 0 [] [(o, .i64)] <| .call (n + 1) i64 "go" [n] k]
+
+-- One piece before the self call and one after it, 81 loops: none loses its constant stack, and some are unpacked.
+#guard
+  let ms := (pieces 3 200).flatMap fun p => (pieces 5 210).map fun q => after (.scalar .i64) (.ret 1) p q
+  let kept := ms.filter (constantStack · LeanNative.Transform.optimizeModuleCore)
+  kept.all constantStack && kept.any fun m => (LeanNative.Transform.unpackLoops m).decls.length > 2
 end
 
 /-! A worker's name must be new. If something outside the module or the runtime has it, or code takes its address, the stage makes no worker:
