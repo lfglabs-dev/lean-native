@@ -118,7 +118,8 @@ def onlyPlainAttributes (src : String) : Bool :=
   let lists := (src.splitOn "@[").drop 1 ++ later.map (·.drop 1 |>.toString)
   later.all (·.startsWith "[") && lists.all fun text =>
     let list := (text.splitOn "]").head!
-    list != text && (list.splitOn ",").all fun item =>
+    -- a comment or a string could hold the `]`
+    list != text && !["/-", "--", "\""].any (mentions list) && (list.splitOn ",").all fun item =>
       let words := (item.split Char.isWhitespace).toList.map (·.toString) |>.filter fun w => !["", "local", "scoped"].contains w
       words.head?.any fun w => plainAttributes.contains ((w.dropPrefix "-").toString)
 
@@ -152,8 +153,10 @@ def afterCommand : StateT State Command.CommandElabM Unit := do
 def report (messages : MessageLog) : IO Unit := do
   for m in messages.toList do unless m.isSilent do IO.print (← m.toString)
 
-/-- `Lean.Elab.runFrontend` with rewrites, and the entries of the receipt; no environment if the source has errors. -/
-def elaborate (src filePath : String) (modName : Name) (options : Options) : IO (Option Environment × Array Entry) := do
+/-- `Lean.Elab.runFrontend` with rewrites, and the entries of the receipt; no environment if the source has errors.
+`none`, before any message, if an imported file is not the library's. -/
+def elaborate (src filePath : String) (modName : Name) (options : Options) :
+    IO (Option (Option Environment × Array Entry)) := do
   let input := Parser.mkInputContext src filePath
   let (header, parser, messages) ← Parser.parseHeader input
   -- as `runFrontend` does. The second changes the variables that the compiler makes, and with them the order in which it
@@ -162,7 +165,7 @@ def elaborate (src filePath : String) (modName : Name) (options : Options) : IO 
   let (env, messages) ← processHeader header opts messages input (mainModule := modName)
   -- the library itself, in which no module defines commands, and not a project with the same names
   unless (← Silent.onlyToolchain env) && env.header.moduleNames.all wanted.ofLibrary do
-    return (← Lean.Elab.runFrontend src options filePath modName, #[])
+    return none
   let mut front : Frontend.State := { commandState := Command.mkState env {} opts, parserState := parser, cmdPos := parser.pos }
   let mut state : State := {}
   -- the commands whose messages are not printed yet; other threads can still be at work on them
@@ -196,6 +199,6 @@ def elaborate (src filePath : String) (modName : Name) (options : Options) : IO 
       front := { next with commandState := { next.commandState with messages := {}, snapshotTasks := #[] } }
   if failed && state.entries.any (·.refused.isNone) then
     IO.eprintln "[lean-native] the file was elaborated with proved rewrites of its definitions; --no-rewrites turns them off"
-  return (if failed then none else some front.commandState.env, state.entries)
+  return some (if failed then none else some front.commandState.env, state.entries)
 
 end LeanNative.Driver.SourceRewrite

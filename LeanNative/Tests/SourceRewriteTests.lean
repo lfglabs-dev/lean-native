@@ -158,8 +158,8 @@ run_cmd Elab.Command.liftCoreM do
     (.installs, "abbrev Arr := Array Nat\n@[noinline] def f (a : Arr) : Nat := (a.map (· + 1)).foldl (· + ·) 0\n" ++ run, ""),
     (.installs, "def add (k : Nat) (a : Array Nat) := a.map (· + k)\n" ++
       "@[noinline] def f (a : Array Nat) : Nat := (add 3 (a.filter (· > 1))).foldl (· + ·) 0\n" ++ run, ""),
-    -- an argument that takes work is not moved into the loop, and an array that others read is made once
-    (.nothing, body "(add (heavy a.size) a).foldl (· + ·) 0", ""),
+    -- an argument that takes work stays before the loop, and an array that others read is made once
+    (.installs, body "(add (heavy a.size) a).foldl (· + ·) 0", ""),
     (.nothing, body "let b := a.map (· + 1); b.foldl (· + ·) 0 + size b 0 b.size", ""),
     (.nothing, body "let b := a.map (· + 1); let c := dbgTrace \"c\" fun _ => a.size; b.foldl (· + ·) 0 + size b 0 c", ""),
     -- a `let` is joined, but not if the types after it need its value; the receipt says so
@@ -167,7 +167,7 @@ run_cmd Elab.Command.liftCoreM do
       "  let x := (a.map (· + 1)).foldl (· + ·) 0\n  ⟨x, .up rfl⟩\n@[noinline] def run (a : Array Nat) := (f a).1\n", ""),
     (.keeps "(kernel)", "@[noinline] def f (a : Array Nat) : { n : Nat // n = (a.map (· + 1)).foldl (· + ·) 0 } :=\n" ++
       "  let x := (a.map (· + 1)).foldl (· + ·) 0\n  ⟨x, rfl⟩\n@[noinline] def run (a : Array Nat) := (f a).1\n", ""),
-    (.says "the same command", "def run (a : Array Nat) : Nat := g a + 1\n" ++
+    (.says "compiled before", "def run (a : Array Nat) : Nat := g a + 1\n" ++
       "where @[noinline] g (a : Array Nat) : Nat := (a.map (· + 1)).foldl (· + ·) 0\n", "")]
 
 run_cmd Elab.Command.liftCoreM do
@@ -176,9 +176,15 @@ run_cmd Elab.Command.liftCoreM do
       "local attribute [inline]\n" ++ fold ++ run, fold ++ run ++ "def bad : Nat := )\n"] do
     let accepted ← try discard (build src); pure true catch _ => pure false
     if accepted then throwError "accepted: {src}"
-  -- also in the header, and the message is printed
-  let (text, accepted) ← IO.FS.withIsolatedStreams do try discard (SourceRewrite.elaborate ("import Std.Missing\n" ++ fold) "P" `Main {}) catch _ => pure ()
-  unless contains text "Missing" do throwError "no message: {text} {accepted}"
+  -- also in the header, with the messages of stock Lean
+  let printed (rewrites : Option (IO.Ref (List String))) : IO String := IO.FS.withTempDir fun dir => do
+    IO.FS.writeFile (dir / "P.lean") ("import Std.Missing\n" ++ fold)
+    let (text, accepted) ← IO.FS.withIsolatedStreams do
+      try BuildExe.withElaboratedFile (dir / "P.lean").toString `Main (rewrites := rewrites) (pure true) catch _ => pure false
+    if accepted then throw <| IO.userError "accepted"
+    return text.replace dir.toString ""
+  let text ← printed (some (← IO.mkRef []))
+  unless contains text "Missing" && text == (← printed none) do throwError "other messages: {text}"
   -- without the toolchain's `Init` nothing is rewritten
   let (entries, _) ← build ("prelude\nimport Init.Data.Array.Lemmas\n" ++ fold ++ run)
   unless entries.isEmpty do throwError "{entries}"
