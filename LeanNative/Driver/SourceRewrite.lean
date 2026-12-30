@@ -1,4 +1,5 @@
 import LeanNative.Driver.BucketTable
+import LeanNative.Driver.TreeWalk
 import LeanNative.Driver.Silent
 
 /-! # Proved rewrites of a program's definitions, while the program is elaborated
@@ -46,11 +47,11 @@ def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 def checked {α : Type} (act : CoreM α) : CoreM α := withOptions (fun _ => {}) act
 
 /-- The constants that a new loop drops or adds, besides the functions of the program. -/
-def moved : List Name := BucketTable.added ++ [``Array.map, ``Array.filter, ``Array.filterMap, ``List.map, ``List.filter, ``List.filterMap,
+def moved : List Name := BucketTable.added ++ TreeWalk.added ++ [``Array.map, ``Array.filter, ``Array.filterMap, ``List.map, ``List.filter, ``List.filterMap,
   ``ite, ``instDecidableEqBool, ``Option.elim]
 
 /-- The loops at which the rules start. -/
-def starts : List Name := [``Array.foldl, ``List.foldl, ``Array.range, ``List.range, ``Array.ofFn]
+def starts : List Name := [``Array.foldl, ``List.foldl, ``Array.range, ``List.range, ``Array.ofFn, ``Nat.fold, ``Nat.repeat]
 
 /-- Define `f._fused`, prove `f = f._fused` and register the equation; `none` if there is no producer to join in `f`. Throws if it
 cannot be done. -/
@@ -68,21 +69,22 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
     -- first the tables: a fold over a table would take its outer loop away
     let t ← BucketTable.rewrite rules body
     let r ← FoldFusion.rewrite rules t.new
-    let found := t.found ++ r.found
-    let left := t.left ++ r.left
+    let w ← TreeWalk.rewrite rules r.new
+    let found := t.found ++ r.found ++ w.found
+    let left := t.left ++ r.left ++ w.left
     if found.isEmpty then
       return if left.isEmpty then none else some { fn := f, refused := some ("; ".intercalate left) }
     let fused := fusedName f
     let us := info.levelParams.map mkLevelParam
     addDecl <| .defnDecl { info with
-      name := fused, value := ← instantiateMVars (← mkLambdaFVars xs r.new), hints := .abbrev, all := [fused] }
+      name := fused, value := ← instantiateMVars (← mkLambdaFVars xs w.new), hints := .abbrev, all := [fused] }
     -- what the program asked for `f` holds for its replacement
     if let some kind := Compiler.getInlineAttribute? env f then
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) fused kind))
     if let some which := Compiler.specializeAttr.getParam? env f then
       setEnv (← ofExcept (Compiler.specializeAttr.setParam (← getEnv) fused which))
     compileDecls #[fused]
-    let mut pf ← mkEqTrans t.proof r.proof
+    let mut pf ← mkEqTrans (← mkEqTrans t.proof r.proof) w.proof
     for x in xs.reverse do pf ← mkAppM ``funext #[← mkLambdaFVars #[x] pf]
     let thm := theoremName f
     addDecl <| .thmDecl {
@@ -110,8 +112,8 @@ def attempt (f : Name) : CoreM (Option Entry) := do
 /-- Words with which a source can give a function other code than its definition, or hide that it does. -/
 def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro"]
 
-/-- A command without any of these words defines no function for a rule: `foldl`, and the outer loops of a table. -/
-def loopWords : List String := ["foldl", "range", "ofFn"]
+/-- A command without any of these words defines no function for a rule: the folds, `Nat.repeat`, and the outer loops of a table. -/
+def loopWords : List String := ["fold", "repeat", "range", "ofFn"]
 
 /-- The attributes that leave a function the code of its definition. Others do not, such as `init`, which computes a constant when the
 program starts, or are not known here. -/

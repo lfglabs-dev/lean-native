@@ -1,0 +1,275 @@
+import LeanNative.Driver.FoldFusion
+import LeanNative.Driver.WalkLaws
+import LeanNative.Driver.Carried
+import LeanNative.Driver.Silent
+
+/-! # One walk over a tree instead of one per round
+
+`n.fold (fun _ _ t => pass t) t`, where `pass` goes through all of the tree `t` and gives back a tree of the same form, builds `n`
+trees. The same result comes from one walk that does the work of all `n` rounds at each node. `pass` may change the data of a node, and
+move its subterms to other places, as a mirror does.
+
+This module reads what `pass` does from its definition, defines the new walk, and proves by induction over the tree that both are
+equal; `WalkLaws` has the part of the proof that is the same for all types. It works for any inductive type of the program that is not
+nested or mutual, and asks nothing of the work on the data. As in `FoldFusion` nothing here is trusted for the equation. -/
+
+namespace LeanNative.Driver.TreeWalk
+open Lean Meta FoldFusion
+
+def laws : String := carried% [WalkLaws.walk, WalkLaws.stay, WalkLaws.guarded, WalkLaws.repeated, WalkLaws.list, WalkLaws.array]
+
+/-- The functions that a walk adds to those of the program. -/
+def added : List Name := [``Nat.fold, ``ite, ``instDecidableEqNat]
+
+/-- Up to this number of rounds the places of the subterms after all rounds are computed here. -/
+def most : Nat := 256
+
+/-- `F` repeated: the function, the number of rounds, the start, and the law that makes a `Nat.fold` of it. -/
+def rounds? (e : Expr) : MetaM (Option (Expr × Expr × Expr × Option Name)) := do
+  let element (step : Expr) (n t : Expr) (law : Name) := do
+    let .lam a α (.lam _ _ body _) j := step | return none
+    if body.hasLooseBVar 0 then return none
+    return some (Expr.lam a α (body.lowerLooseBVars 1 1) j, n, t, some law)
+  match e.getAppFnArgs, (whole? e).map (·.getAppArgs) with
+  | (``Nat.fold, #[_, n, step, t]), _ => withLocalDeclD `i (mkConst ``Nat) fun i => do
+    let f := (mkApp step i).headBeta
+    let .lam _ _ (.lam x α body b) _ := f | return none
+    if body.hasLooseBVar 1 || f.containsFVar i.fvarId! then return none
+    return some (.lam x α (body.lowerLooseBVars 2 1) b, n, t, none)
+  | (``Nat.repeat, #[_, f, n, t]), _ => return some (f, n, t, some ``WalkLaws.repeated)
+  | (``List.foldl, #[_, _, step, t, r]), _ => if r.isAppOfArity ``List.range 1 then element step r.appArg! t ``WalkLaws.list else return none
+  | (``Array.foldl, _), some #[_, _, step, t, r] => if r.isAppOfArity ``Array.range 1 then element step r.appArg! t ``WalkLaws.array else return none
+  | _, _ => return none
+
+/-- `n.fold (fun _ _ x => f x) x`, with `f` a function of one argument. -/
+def repeated (f n x : Expr) : MetaM Expr := do
+  let α ← inferType x
+  let step ← withLocalDeclD `i (mkConst ``Nat) fun i => do
+    withLocalDeclD `h (← mkAppM ``LT.lt #[i, n]) fun h => withLocalDeclD `x α fun x => do mkLambdaFVars #[i, h, x] (mkApp f x).headBeta
+  return mkAppN (.const ``Nat.fold [← getDecLevel α]) #[α, n, step, x]
+
+/-- The type of the tree. -/
+structure Shape where
+  type : Expr
+  info : InductiveVal
+  levels : List Level
+  params : Array Expr
+
+def shape? (type : Expr) : MetaM (Option Shape) := do
+  let type ← whnf type
+  let .const n levels := type.getAppFn | return none
+  let some (.inductInfo info) := (← getEnv).find? n | return none
+  if info.isUnsafe || !info.isRec || info.numIndices != 0 || info.numNested != 0 || info.all.length != 1 then return none
+  return some { type, info, levels, params := type.getAppArgs }
+
+def Shape.ctor (s : Shape) (c : Name) : Expr := mkAppN (.const c s.levels) s.params
+
+/-- For `act`: the fields of the constructor `c`, and which of them are subterms. -/
+def Shape.withFields {α : Type} [Inhabited α] (s : Shape) (c : Name) (act : Array Expr → Array Bool → MetaM α) : MetaM α := do
+  forallTelescope (← inferType (s.ctor c)) fun ys _ => do act ys (← ys.mapM fun y => return (← whnf (← inferType y)) == s.type)
+
+/-- What `pass` does with the fields of a constructor. -/
+inductive Slot where
+  /-- the subterm from this place, changed by `pass` -/
+  | sub (place : Nat)
+  /-- data, changed by this function -/
+  | data (change : Expr)
+  | same
+  deriving Inhabited
+
+/-- What `fn` does with the constructor `c`. `none`: not known, but `c` has no subterms, so all rounds can be done there. -/
+def slots? (s : Shape) (fn : Expr) (c : Name) : MetaM (Except String (Option (Array Slot))) := do
+  s.withFields c fun ys isSub => do
+    let unknown (why : String) : Except String (Option (Array Slot)) := if isSub.any id then .error why else .ok none
+    let some rhs ← unfoldDefinition? (mkApp fn (mkAppN (s.ctor c) ys)) | return .error "its definition is not by the structure of its argument"
+    let rhs ← whnfCore rhs
+    unless rhs.getAppFn.isConstOf c && rhs.getAppNumArgs == s.params.size + ys.size do
+      return unknown s!"it does not keep the constructor {c}"
+    let mut slots := #[]
+    for z in rhs.getAppArgs.extract s.params.size rhs.getAppNumArgs, y in ys, sub in isSub do
+      let z := z.consumeMData
+      if sub then
+        let some place := (if z.isApp && z.appFn! == fn then ys.idxOf? z.appArg! else none)
+          | return unknown s!"it does not call itself on each subterm of {c}"
+        slots := slots.push (.sub place)
+      else if z == y then slots := slots.push .same
+      else
+        let change ← mkLambdaFVars #[y] z
+        if ys.any (change.containsFVar ·.fvarId!) then return unknown s!"the data of {c} depend on each other"
+        slots := slots.push (.data change)
+    return .ok (some slots)
+
+/-- `T.rec` with the value for each constructor given by `minor`, from the fields and the induction hypotheses. -/
+def byRec (s : Shape) (motive : Expr) (minor : Name → Array Expr → Array (Option Expr) → MetaM Expr) : MetaM Expr := do
+  let mut r := mkApp (mkAppN (.const (mkRecName s.info.name) (.zero :: s.levels)) s.params) motive
+  for c in s.info.ctors do
+    let .forallE _ type _ _ ← whnfCore (← inferType r) | throwError "unexpected recursor"
+    let count := (← getConstInfoCtor c).numFields
+    let m ← forallTelescope type fun xs _ => do
+      let ys := xs.extract 0 count
+      let mut hyps := #[]
+      let mut next := count
+      for y in ys do
+        if (← whnf (← inferType y)) == s.type then hyps := hyps.push (some xs[next]!); next := next + 1
+        else hyps := hyps.push none
+      mkLambdaFVars xs (← minor c ys hyps)
+    r := mkApp r m
+  return r
+
+/-- `fun i : Fin k => xs[i]`, for `k` values of type `α`. -/
+def choose (α : Expr) (xs : Array Expr) : MetaM Expr := withLocalDeclD `i (mkApp (mkConst ``Fin) (mkNatLit xs.size)) fun i => do
+  let some first := xs[0]? | mkLambdaFVars #[i] (mkApp2 (.const ``Fin.elim0 [← getLevel α]) α i)
+  mkLambdaFVars #[i] (← mkAppM ``List.getD #[← mkListLit α xs.toList, ← mkAppM ``Fin.val #[i], first])
+
+def place (k i : Nat) : MetaM Expr := do
+  mkAppM ``Fin.mk #[mkNatLit i, ← mkDecideProof (← mkAppM ``LT.lt #[mkNatLit i, mkNatLit k])]
+
+/-- The place that a subterm comes from after `n` rounds. -/
+def source (to : Array Nat) (n i : Nat) : Nat := n.fold (fun _ _ i => to[i]!) i
+
+/-- What `n` rounds make of the constructor `c` with the fields `ys`: for each field the subterm that all rounds change, or the new
+data. And the proof. -/
+def allRounds (s : Shape) (fn n : Expr) (c : Name) (slots : Array Slot) (ys : Array Expr) : MetaM (Array (Nat ⊕ Expr) × Expr) := do
+  let subs := (Array.range ys.size).filter fun i => slots[i]! matches .sub _
+  let datas := (Array.range ys.size).filter fun i => !(slots[i]! matches .sub _)
+  let to := subs.map fun i => match slots[i]! with | .sub j => subs.idxOf j | _ => 0
+  let fixed := to == Array.range to.size
+  let k := subs.size
+  let index := mkApp (mkConst ``Fin) (mkNatLit k)
+  -- the data as one value: a nested pair
+  let types ← datas.mapM fun i => inferType ys[i]!
+  let unit := mkConst ``Unit
+  let dataType ← types.foldrM (init := unit) fun a b => mkAppM ``Prod #[a, b]
+  let pack (xs : Array Expr) : MetaM Expr := xs.foldrM (init := mkConst ``Unit.unit) fun a b => mkAppM ``Prod.mk #[a, b]
+  let parts (x : Expr) : MetaM (Array Expr) := do
+    let mut x := x
+    let mut out := #[]
+    for _ in datas do
+      out := out.push (← mkAppM ``Prod.fst #[x])
+      x ← mkAppM ``Prod.snd #[x]
+    return out
+  let change (m : Option Expr) (i : Nat) (x : Expr) : MetaM Expr := match slots[i]!, m with
+    | .data f, none => return (mkApp f x).headBeta
+    | .data f, some m => repeated f m x
+    | _, _ => return x
+  let make ← withLocalDeclD `ts (← mkArrow index s.type) fun ts => withLocalDeclD `x dataType fun x => do
+    let ps ← parts x
+    let args ← (Array.range ys.size).mapM fun i => do
+      if let some j := subs.idxOf? i then return mkApp ts (← place k j) else return ps[datas.idxOf i]!
+    mkLambdaFVars #[ts, x] (mkAppN (s.ctor c) args)
+  let once ← withLocalDeclD `x dataType fun x => do
+    mkLambdaFVars #[x] (← pack (← (datas.zip (← parts x)).mapM fun (i, p) => change none i p))
+  let each ← withLocalDeclD `m (mkConst ``Nat) fun m => withLocalDeclD `x dataType fun x => do
+    mkLambdaFVars #[m, x] (← pack (← (datas.zip (← parts x)).mapM fun (i, p) => change (some m) i p))
+  let zero ← withLocalDeclD `x dataType fun x => do mkLambdaFVars #[x] (← mkEqRefl x)
+  let succ ← withLocalDeclD `m (mkConst ``Nat) fun m => withLocalDeclD `x dataType fun x => do
+    mkLambdaFVars #[m, x] (← mkEqRefl (mkApp once (mkApp2 each m x)).headBeta)
+  let step ← withLocalDeclD `ts (← mkArrow index s.type) fun ts => withLocalDeclD `x dataType fun x => do
+    mkLambdaFVars #[ts, x] (← mkEqRefl (mkApp fn (mkApp2 make ts x).headBeta))
+  let ts ← choose s.type (subs.map (ys[·]!))
+  let x ← pack (datas.map (ys[·]!))
+  let law (name : Name) (places : List Expr) : MetaM Expr := do
+    let us := [← getDecLevel s.type, ← getDecLevel dataType]
+    let args := [s.type, dataType, mkNatLit k, fn, make] ++ places ++ [once, each, zero, succ, step, n, ts, x]
+    return mkAppN (.const name us) args.toArray
+  let (proof, from_) ← if fixed then pure (← law ``WalkLaws.stay [], id) else do
+    let some count := (← whnf n).rawNatLit? | throwError "the places of the subterms depend on the number of rounds"
+    let places ← choose index (← to.mapM (place k))
+    pure (← law ``WalkLaws.walk [places], source to count)
+  let fields ← (Array.range ys.size).mapM fun i => do
+    if let some j := subs.idxOf? i then return .inl subs[from_ j]! else return .inr (← change (some n) i ys[i]!)
+  let args ← fields.mapM fun | .inl j => repeated fn n ys[j]! | .inr e => pure e
+  return (fields, ← mkExpectedTypeHint proof (← mkEq (← repeated fn n (mkAppN (s.ctor c) ys)) (mkAppN (s.ctor c) args)))
+
+/-- Define the walk and prove `∀ params t, n.fold (fun _ _ t => fn t) t = walk params t`, with the variables of `n` and `fn` as
+parameters. The walk and the theorem, applied to them. -/
+def define (s : Shape) (fn n : Expr) (slots : Name → Option (Array Slot)) : MetaM (Expr × Expr) := do
+  let vars ← (collectFVars (collectFVars {} fn) n).addDependencies
+  let params := ((← getLCtx).sortFVarsByContextOrder vars.fvarIds).map mkFVar
+  let base := fn.getAppFn.constName!
+  let mut k := 1
+  while (← getEnv).contains (.num (base ++ `_walk) k) do k := k + 1
+  let name := Name.num (base ++ `_walk) k
+  let walk := mkAppN (.const name []) params
+  let old (c : Name) (ys : Array Expr) : MetaM Expr := repeated fn n (mkAppN (s.ctor c) ys)
+  let arrow ← mkArrow s.type s.type
+  let value ← withLocalDeclD `t s.type fun x => do
+    let mut r := mkApp (mkAppN (.const (mkCasesOnName s.info.name) ((← getLevel s.type) :: s.levels)) s.params) (← mkLambdaFVars #[x] s.type)
+    r := mkApp r x
+    for c in s.info.ctors do
+      r := mkApp r (← s.withFields c fun ys _ => do
+        let some a := slots c | mkLambdaFVars ys (← old c ys)
+        let (fields, _) ← allRounds s fn n c a ys
+        mkLambdaFVars ys (mkAppN (s.ctor c) (fields.map fun | .inl j => mkApp walk ys[j]! | .inr e => e)))
+    mkLambdaFVars (params.push x) r
+  let d : Elab.PreDefinition := {
+    ref := .missing, kind := .def, levelParams := [], modifiers := {}, declName := name, binders := .missing
+    type := ← mkForallFVars params arrow, value, termination := .none }
+  -- as for a definition in the source: Lean finds the recursion, compiles it, and the kernel checks it
+  withLCtx {} {} <| Elab.Term.TermElabM.run' <| Elab.structuralRecursion ({}, {}) #[d] #[none]
+  let motive ← withLocalDeclD `t s.type fun t => do mkLambdaFVars #[t] (← mkEq (← repeated fn n t) (mkApp walk t))
+  let proof ← byRec s motive fun c ys hyps => do
+    let goal ← mkEq (← old c ys) (mkApp walk (mkAppN (s.ctor c) ys))
+    let some a := slots c | mkExpectedTypeHint (← mkEqRefl (← old c ys)) goal
+    let (fields, first) ← allRounds s fn n c a ys
+    let mut second ← mkEqRefl (s.ctor c)
+    for f in fields do
+      second ← mkCongr second (← match f with | .inl j => pure hyps[j]!.get! | .inr e => mkEqRefl e)
+    mkExpectedTypeHint (← mkEqTrans first second) goal
+  let thm := Name.num (base ++ `_walk_eq) k
+  let type ← withLocalDeclD `t s.type fun t => do mkForallFVars (params.push t) (← mkEq (← repeated fn n t) (mkApp walk t))
+  addDecl <| .thmDecl { name := thm, levelParams := [], type, value := ← instantiateMVars (← mkLambdaFVars params proof) }
+  return (walk, mkAppN (.const thm []) params)
+
+/-- All rounds of `e` in one walk, if `e` is such a loop. -/
+def walk? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := do
+  -- a term without a variable is computed only once anyway
+  unless e.hasFVar && !e.hasLevelParam do return none
+  let some (f, n, t, law) ← rounds? e | return none
+  let some s ← shape? (← inferType t) | return none
+  let fn? ← withLocalDeclD `t s.type fun x => do
+    opened rules (fun b => b.isApp && b.appArg! == x && b.getAppFn.isConst && !b.appFn!.containsFVar x.fvarId!) (lets := #[]) (e := (mkApp f x).headBeta) fun lets b => do
+      let c := b.getAppFn.constName!
+      return if lets.isEmpty && !Silent.toolchain (← getEnv) c && (← isRecursiveDefinition c) then some b.appFn! else none
+  let some fn := fn? | return none
+  let refuse (why : String) : MetaM (Option Hit) := do
+    log.modify fun l => { l with left := s!"{fn.getAppFn}: {why}" :: l.left }
+    return none
+  unless (← fn.getAppArgs.allM (isAtom ·)) do return ← refuse "an argument takes work that is done once per round"
+  let count := (← whnf n).rawNatLit?
+  if count.any (· < 2) then return none
+  let mut slots := #[]
+  for c in s.info.ctors do
+    match ← slots? s fn c with
+    | .error why => return ← refuse why
+    | .ok a =>
+      let moves := (a.getD #[]).zipIdx.any fun | (.sub j, i) => i != j | _ => false
+      if moves && !count.any (· ≤ most) then return ← refuse "it moves subterms, and the number of rounds is not a small constant"
+      slots := slots.push a
+  if let some why ← rules.still? e then return ← refuse why
+  unless (← getEnv).contains ``WalkLaws.array do Carried.add laws
+  let slotsOf (c : Name) := slots[s.info.ctors.idxOf c]!
+  let first ← match law with
+    | none => mkEqRefl e
+    | some l => pure (mkAppN (.const l [← getDecLevel s.type]) #[s.type, f, n, t])
+  let (new, proof) ← if count.isSome then do
+      let (walk, thm) ← define s fn n slotsOf
+      pure (mkApp walk t, mkApp thm t)
+    else withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
+      let (walk, thm) ← define s fn m slotsOf
+      let new ← mkAppM ``ite #[← mkEq m (mkNatLit 0), x, mkApp walk x]
+      let proof := mkAppN (.const ``WalkLaws.guarded [← getDecLevel s.type]) #[s.type, fn, m, x, mkApp walk x, mkApp thm x]
+      -- what is not a value yet is computed once
+      let mut (new, all) := (new, (← mkLambdaFVars #[m, x] proof).beta #[n, t])
+      for (v, a) in [(x, t), (m, n)] do
+        let body ← mkLambdaFVars #[v] new
+        new := if ← isAtom a then body.bindingBody!.instantiate1 a
+          else .letE body.bindingName! body.bindingDomain! a body.bindingBody! false
+      pure (new, all)
+  let proof ← mkEqTrans first (← mkExpectedTypeHint proof (← mkEq (← repeated f n t) new))
+  return some { rule := "tree-walk", parts := [toString fn.getAppFn, toString (count.elim "n" toString)], new, proof := ← mkExpectedTypeHint proof (← mkEq e new) }
+
+/-- Put one walk in the place of every such loop in `body`. -/
+def rewrite (rules : Rules) (body : Expr) : MetaM Result := do everywhere (walk? rules) (← IO.mkRef 0) body body
+
+end LeanNative.Driver.TreeWalk
