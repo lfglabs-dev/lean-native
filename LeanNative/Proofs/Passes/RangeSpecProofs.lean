@@ -514,11 +514,9 @@ theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.
     obtain ⟨fast, hf, hb⟩ := ok_bind hb
     obtain ⟨slow, hs, hb⟩ := ok_bind hb
     cases hb
-    have base : Stack { p.cfg with loop := none, boxRet := false } .unreachable [] [] [] := ⟨rfl, rfl⟩
-    have ok : LoopOk m { p.cfg with loop := none, boxRet := false } .unreachable := fun _ h => by cases h
     exact branch_ok S .empty hts.1 hvt
       (fun o' i => loopOf_ok hd hv ⟨A, C, B⟩ hfn hps hC hf (by simpa using i))
-      (fun o' i => B { p.cfg with loop := none, boxRet := false } _ _ _ _ _ _ _ ok hs i base)
+      (fun o' i => loopOf_ok (L := { L with cert := [], dropped := [] }) hd hv ⟨A, C, B⟩ hfn hps (certOk_nil hC) hs i)
 
 theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m && typed m) = true) :
     Rules (progOf ext m) (Sim ext m (runModule plan m)) := by
