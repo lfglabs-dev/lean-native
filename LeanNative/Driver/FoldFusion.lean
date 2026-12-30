@@ -11,7 +11,7 @@ producers may stand in helper functions or `let`s of the program.
 Nothing here is trusted for the equation: a wrong proposal is not a theorem, and the kernel refuses it. An equation says
 nothing about the order of work. The joined loop calls a function `g` of `map g` for one element at a time, between the calls
 of the operator, or not at all if the operator ignores the element. `Rules.quiet?` decides for which `g` nobody can see that. What
-was computed once stays one computation: `expand?` and `settled` keep work out of the loop. -/
+was computed once stays one computation: `applied` puts it before the loop, and `settled` refuses a function that still has to be made. -/
 
 namespace LeanNative.Driver.FoldFusion
 open Lean Meta
@@ -23,6 +23,7 @@ inductive Stage where
 
 /-- Producers and folds of one sequence type. `take` gives (stage, function, source) of a producer. -/
 structure Sequence where
+  type : Name
   fold : Name
   take : Expr → Option (Stage × Expr × Expr)
   law : Stage → Name
@@ -49,6 +50,7 @@ def whole? (e : Expr) : Option Expr := do
   return .app h a
 
 def array : Sequence where
+  type := ``Array
   fold := ``Array.foldl
   take e := match e.getAppFnArgs, (whole? e).map (·.getAppArgs) with
     | (``Array.map, #[_, _, f, a]), _ => some (.map, f, a)
@@ -61,6 +63,7 @@ def array : Sequence where
     | .filterMap => ``Array.foldl_filterMap
 
 def list : Sequence where
+  type := ``List
   fold := ``List.foldl
   take e := match e.getAppFnArgs with
     | (``List.map, #[_, _, f, a]) => some (.map, f, a)
@@ -96,19 +99,39 @@ where
     | .mdata _ b | .proj _ _ b => go b
     | _ => return 0
 
-/-- Computing it again, later or not at all costs nothing: a variable, function, type, proof or number, or an instance that the
-library makes of these. An instance that a function of the program makes can take any work. -/
-def isAtom (e : Expr) (fuel : Nat := 16) : MetaM Bool := do
+/-- Is an instance of the class `type` a record of functions, which takes no work to make? Not so `Decidable`, whose instance is the
+answer of a test, or `Inhabited`, which holds a value. -/
+def isRecord (type : Expr) : MetaM Bool := do
+  let type ← whnfR type
+  if type.isForall then return true
+  let some info := type.getAppFn.constName?.bind (getStructureInfo? (← getEnv)) | return false
+  info.fieldNames.allM fun f => do
+    let some proj := (← getEnv).find? (info.structName ++ f) | return false
+    -- the parameters, the instance, and then a function
+    forallBoundedTelescope proj.type (some (type.getAppNumArgs + 1)) fun _ t => return (← whnfR t).isForall || (← isProp t)
+
+/-- Is `e` a value already, so that it costs nothing to use it often, later or not at all: a variable, function, constant, type,
+proof or number, or an instance that the library makes of these? The state holds what is known to be one. -/
+def atom (e : Expr) (fuel : Nat := 16) : StateT (Std.HashSet Expr) MetaM Bool := do
   let fuel + 1 := fuel | return false
-  match e.consumeMData with
-  | .fvar _ | .lit _ | .sort _ | .lam .. | .forallE .. => return true
-  | .const c _ => return ((← getEnv).find? c).any (fun i => i.isCtor || i.type.isForall) || (← isType e) ||
-    (← isClass? (← inferType e)).isSome
-  | e =>
-    if (← isProof e) || (← isType e) then return true
-    let .const c _ := e.getAppFn | return false
-    unless c == ``OfNat.ofNat || ((← getEnv).getModuleIdxFor? c).isSome && (← isClass? (← inferType e)).isSome do return false
-    e.getAppArgs.allM (isAtom · fuel)
+  let e := e.consumeMData
+  if (← get).contains e then return true
+  let ok ← match e with
+    | .fvar _ | .lit _ | .sort _ | .lam .. | .forallE .. => pure true
+    | .const c _ => pure <| ((← getEnv).find? c).any (fun i => i.isCtor || i.type.isForall) || (← isType e) || (← isClass? (← inferType e)).isSome
+    | e => if (← isProof e) || (← isType e) then pure true else
+      match e.getAppFn with
+      | .const c _ => do
+        let env ← getEnv
+        let library (c : Name) := (env.getModuleIdxFor? c).isSome
+        if let (``OfNat.ofNat, #[_, n, i]) := e.getAppFnArgs then pure (n.isRawNatLit && i.getAppFn.constName?.any library)
+        else if library c && (← isClass? (← inferType e)).isSome && (← isRecord (← inferType e)) then e.getAppArgs.allM (atom · fuel)
+        else pure false
+      | _ => pure false
+  if ok then modify (·.insert e)
+  return ok
+
+def isAtom (e : Expr) : MetaM Bool := (atom e).run' {}
 
 /-- Can the function `f` stand in a loop that calls it, or does the program compute something once to get `f`? As in
 `foldl (combine (heavy a))`, where `heavy a` is computed once. -/
@@ -116,27 +139,44 @@ def settled (f : Expr) : MetaM Bool := do
   let f := f.consumeMData
   return (← isAtom f) || (f.getAppFn.isConst && (← f.getAppArgs.allM (isAtom ·)))
 
-/-- The body of a helper with its arguments. An argument that takes work has to stay one computation: it is read once and not in a
-function, and nobody can see when it is computed. -/
-def expand? (rules : Rules) (value : Expr) (args : Array Expr) : MetaM (Option Expr) :=
-  lambdaBoundedTelescope value args.size fun xs body => do
-    unless xs.size == args.size do return none
-    for x in xs, a in args do
-      unless (← isAtom a) || (reads x.fvarId! body == 1 && (← rules.still? a).isNone) do return none
-    return some (body.replaceFVars xs args).headBeta
+/-- The body of the function `f` with its arguments, for `act`. An argument that is not a value yet becomes a `let`, which `act` gets
+in `lets`: so it stays one computation, before the body. `none` if somebody can see when it is computed. -/
+def applied {α : Type} (rules : Rules) (act : Array Expr → Expr → MetaM (Option α)) (lets : Array Expr) (f : Expr) :
+    List Expr → MetaM (Option α)
+  | [] => act lets f
+  | a :: rest => do
+    let .lam n t b _ := f | act lets (mkAppN f (a :: rest).toArray)
+    if ← isAtom a then return ← applied rules act lets (b.instantiate1 a) rest
+    unless (← rules.still? a).isNone do return none
+    -- an array or list that is read once can be a producer of the chain
+    let once ← withLocalDeclD n t fun x => return reads x.fvarId! (b.instantiate1 x) == 1
+    if once && sequences.any (·.type == (← whnfR t).getAppFn.constName?) then
+      return ← applied rules act lets (b.instantiate1 a) rest
+    withLetDecl n t a fun x => applied rules act (lets.push x) (b.instantiate1 x) rest
 
-/-- The producer behind `e`: below `mdata`, and in the body of a helper function of the program that is not recursive. A
+/-- Open `let`s, applied functions, and helpers of the program that are not recursive, until `stop` accepts what is inside. A
 constant without parameters is no helper: it is computed once for the whole program. -/
-def producer? (rules : Rules) (s : Sequence) (e : Expr) (fuel : Nat := 8) : MetaM (Option (Stage × Expr × Expr)) := do
-  let e := e.consumeMData.headBeta
-  if let some r := s.take e then return some r
-  let .const c us := e.getAppFn | return none
+def opened {α : Type} (rules : Rules) (stop : Expr → Bool) (act : Array Expr → Expr → MetaM (Option α)) (lets : Array Expr) (e : Expr)
+    (fuel : Nat := 32) : MetaM (Option α) := do
   let fuel + 1 := fuel | return none
-  unless rules.helper c && e.isApp do return none
-  let some (.defnInfo d) := (← getEnv).find? c | return none
-  if d.safety != .safe || (← isRecursiveDefinition c) then return none
-  let some body ← expand? rules (d.value.instantiateLevelParams d.levelParams us) e.getAppArgs | return none
-  producer? rules s body fuel
+  let e := e.consumeMData
+  if stop e then return ← act lets e
+  let next lets e := opened rules stop act lets e fuel
+  if let .letE n t v b _ := e then return ← applied rules next lets (.lam n t b .default) [v]
+  unless e.isApp do return none
+  let args := e.getAppArgs.toList
+  match e.getAppFn with
+  | .lam n t b i => applied rules next lets (.lam n t b i) args
+  | .const c us =>
+    unless rules.helper c do return none
+    let some (.defnInfo d) := (← getEnv).find? c | return none
+    if d.safety != .safe || (← isRecursiveDefinition c) then return none
+    applied rules next lets (d.value.instantiateLevelParams d.levelParams us) args
+  | _ => return none
+
+/-- `e` with the values of `lets` in their place. -/
+def inlined (lets : Array Expr) (e : Expr) : MetaM Expr :=
+  lets.foldrM (init := e) fun x e => return e.replaceFVar x ((← x.fvarId!.getValue?).getD x)
 
 /-- The step of the joined loop. A mapped element gets a `let`, so it is computed once also if `op` reads it twice. -/
 def join (stage : Stage) (g op elem acc : Expr) : MetaM Expr :=
@@ -163,6 +203,14 @@ structure Log where
   found : List (List Stage) := []
   left : List String := []
 
+/-- A fold that is equal to the term of `fuse?`: its operator, source, the proof, and the `let`s before it. -/
+structure Chain where
+  op : Expr
+  src : Expr
+  proof : Expr
+  stages : List Stage := []
+  lets : Array Expr := #[]
+
 /-- Join the producers that the fold `e` reads, up to the first that has to stay. -/
 def fuse? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := do
   let .const c _ := e.getAppFn | return none
@@ -175,68 +223,76 @@ def fuse? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
     if s.fold == ``Array.foldl then
       mkAppOptM s.fold #[none, none, op, init, a, mkNatLit 0, ← mkAppM ``Array.size #[a]]
     else mkAppM s.fold #[op, init, a]
-  let mut op := op
-  let mut src := src
-  let mut proof ← mkEqRefl e
-  let mut stages := []
-  while true do
-    let some (stage, g, a) ← producer? rules s src | break
-    -- Lean computes a closed term once for all calls, the joined loop would do it each time
-    if e.hasFVar && !src.hasFVar then
-      log.modify fun l => { l with left := "a producer without a variable is computed only once" :: l.left }
-      break
-    unless (← settled g) && (← settled op) do
-      log.modify fun l => { l with left := "a function of the loop takes work that is done once" :: l.left }
-      break
-    if let some why ← rules.quiet? g then
-      log.modify fun l => { l with left := why :: l.left }
-      break
-    -- the type of `a` can have another name
-    let .forallE _ elem _ _ ← whnf (← inferType g) | break
-    let next ← join stage g op elem acc
-    let law ← mkConstWithFreshMVarLevels (s.law stage)
-    let new ← whole next a
-    let old ← whole op src
-    let (ms, _, type) ← forallMetaTelescope (← inferType law)
-    let some (_, lhs, _) := type.eq? | throwError "{s.law stage} is not an equation"
-    unless ← isDefEq lhs old do throwError "{s.law stage} does not fit"
-    -- the right side of the law is `new` by unfolding; the kernel checks that
-    proof ← mkEqTrans proof (← mkExpectedTypeHint (← instantiateMVars (mkAppN law ms)) (← mkEq old new))
-    op := next
-    src := a
-    stages := stages ++ [stage]
-  if stages.isEmpty then return none
-  return some { stages, new := ← whole op src, proof }
+  let finish (c : Chain) : MetaM (Option Hit) := do
+    if c.stages.isEmpty then return none
+    let new ← mkLetFVars c.lets (← whole c.op c.src)
+    return some { stages := c.stages, new, proof := ← mkExpectedTypeHint (← inlined c.lets c.proof) (← mkEq e new) }
+  let leave (c : Chain) (why : String) : MetaM (Option Hit) := do
+    log.modify fun l => { l with left := why :: l.left }
+    finish c
+  let rec go (c : Chain) (fuel : Nat) : MetaM (Option Hit) := do
+    let fuel + 1 := fuel | finish c
+    let hit ← opened rules (fun e => (s.take e).isSome) (lets := c.lets) (e := c.src) fun lets producer => do
+      let some (stage, g, a) := s.take producer | return none
+      -- Lean computes a closed term once for all calls, the joined loop would do it each time
+      if e.hasFVar && !c.src.hasFVar then return ← leave c "a producer without a variable is computed only once"
+      unless (← settled g) && (← settled c.op) do return ← leave c "a function of the loop takes work that is done once"
+      if let some why ← rules.quiet? g then return ← leave c why
+      -- the type of `a` can have another name
+      let .forallE _ elem _ _ ← whnf (← inferType g) | return none
+      let next ← join stage g c.op elem acc
+      let law ← mkConstWithFreshMVarLevels (s.law stage)
+      let new ← whole next a
+      let old ← whole c.op c.src
+      let (ms, _, type) ← forallMetaTelescope (← inferType law)
+      let some (_, lhs, _) := type.eq? | throwError "{s.law stage} is not an equation"
+      unless ← isDefEq lhs (← whole c.op producer) do throwError "{s.law stage} does not fit"
+      -- the right side of the law is `new` by unfolding, and `c.src` is `producer`; the kernel checks that
+      let proof ← mkEqTrans c.proof (← mkExpectedTypeHint (← instantiateMVars (mkAppN law ms)) (← mkEq old new))
+      go { op := next, src := a, proof, stages := c.stages ++ [stage], lets } fuel
+    match hit with
+    | some h => return some h
+    | none => finish c
+  go { op, src, proof := ← mkEqRefl e } 64
+
+/-- What a rewrite may cost: a function with more parts than this is left alone, also if its term shares most of them. -/
+def budget : Nat := 20000
+
+def tick (steps : IO.Ref Nat) : MetaM Unit := do
+  steps.modify (· + 1)
+  if (← steps.get) > budget then throwError "the function is too large"
 
 /-- How deep `let`s are followed. -/
 def depth : Nat := 200
 
 /-- Put the value of a `let` in its place if it is a producer that is read once. What stands between is then computed before it. -/
-def inlineProducers (rules : Rules) (e : Expr) (fuel : Nat := depth) : MetaM Expr := do
+def inlineProducers (rules : Rules) (steps : IO.Ref Nat) (e : Expr) (fuel : Nat := depth) : MetaM Expr := do
   let fuel + 1 := fuel | return e
+  tick steps
   match e with
-  | .mdata _ b => inlineProducers rules b fuel
+  | .mdata _ b => inlineProducers rules steps b fuel
   | .letE n t v b nondep =>
-    let v ← inlineProducers rules v fuel
-    let made ← sequences.anyM fun s => return (← producer? rules s v).isSome
+    let v ← inlineProducers rules steps v fuel
+    let made ← sequences.anyM fun s =>
+      return (← opened rules (fun e => (s.take e).isSome) (fun _ _ => return some ()) #[] v).isSome
     withLetDecl n t v (nondep := nondep) fun x => do
       let b' := b.instantiate1 x
-      if made && reads x.fvarId! b' == 1 && (← rules.still? v).isNone then inlineProducers rules (b.instantiate1 v) fuel
-      else mkLetFVars #[x] (← inlineProducers rules b' fuel) (usedLetOnly := false) (generalizeNondepLet := false)
-  | .lam .. => lambdaTelescope e fun xs b => do mkLambdaFVars xs (← inlineProducers rules b fuel)
+      if made && reads x.fvarId! b' == 1 && (← rules.still? v).isNone then inlineProducers rules steps (b.instantiate1 v) fuel
+      else mkLetFVars #[x] (← inlineProducers rules steps b' fuel) (usedLetOnly := false) (generalizeNondepLet := false)
+  | .lam .. => lambdaTelescope e fun xs b => do mkLambdaFVars xs (← inlineProducers rules steps b fuel)
   | _ => return e
 
 mutual
 
 /-- Join the folds in `e`, which are added to `log`, and prove `e = new`. -/
-def joinIn (rules : Rules) (log : IO.Ref Log) (e : Expr) (fuel : Nat := depth) : MetaM (Expr × Expr) := do
+def joinIn (rules : Rules) (steps : IO.Ref Nat) (log : IO.Ref Log) (e : Expr) (fuel : Nat := depth) : MetaM (Expr × Expr) := do
   let fuel + 1 := fuel | return (e, ← mkEqRefl e)
   let pre (e : Expr) : SimpM Simp.Step := do
     if e.hasLooseBVars then return .continue
     if e.isLet then
       let before ← log.get
       try
-        let (new, proof) ← (withNewMCtxDepth (withConfig (fun _ => {}) (joinLet rules log e fuel)) : MetaM _)
+        let (new, proof) ← (withNewMCtxDepth (withConfig (fun _ => {}) (joinLet rules steps log e fuel)) : MetaM _)
         return .done { expr := new, proof? := some proof }
       catch err =>
         log.set { before with left := s!"a let: {← err.toMessageData.toString}" :: before.left }
@@ -255,13 +311,14 @@ def joinIn (rules : Rules) (log : IO.Ref Log) (e : Expr) (fuel : Nat := depth) :
   return (r.expr, ← r.getProof)
 
 /-- The same in both parts of a `let`, which the simplifier leaves alone. -/
-def joinLet (rules : Rules) (log : IO.Ref Log) (e : Expr) (fuel : Nat) : MetaM (Expr × Expr) := do
+def joinLet (rules : Rules) (steps : IO.Ref Nat) (log : IO.Ref Log) (e : Expr) (fuel : Nat) : MetaM (Expr × Expr) := do
   let fuel + 1 := fuel | return (e, ← mkEqRefl e)
-  let .letE n t v b nondep := e | joinIn rules log e fuel
-  let (v', pv) ← joinIn rules log v fuel
+  tick steps
+  let .letE n t v b nondep := e | joinIn rules steps log e fuel
+  let (v', pv) ← joinIn rules steps log v fuel
   -- the rest does not see the value, or the joined value would have to be put into its types
   let (b', pb) ← withLocalDeclD n t fun x => do
-    let (b', pb) ← joinIn rules log (b.instantiate1 x) fuel
+    let (b', pb) ← joinIn rules steps log (b.instantiate1 x) fuel
     return (← mkLambdaFVars #[x] b', ← mkLambdaFVars #[x] pb)
   let new := .letE n t v' b'.bindingBody! nondep
   let first ← mkCongrArg (.lam n t b .default) pv
@@ -277,7 +334,8 @@ structure Result extends Log where
 /-- Join every fold in `body`. Nothing was joined if `found` is empty. -/
 def rewrite (rules : Rules) (body : Expr) : MetaM Result := do
   let log ← IO.mkRef {}
-  let (new, proof) ← joinIn rules log (← inlineProducers rules body)
+  let steps ← IO.mkRef 0
+  let (new, proof) ← joinIn rules steps log (← inlineProducers rules steps body)
   let { found, left } ← log.get
   return { found := found.reverse, left := left.reverse.eraseDups, new, proof := ← mkExpectedTypeHint proof (← mkEq body new) }
 

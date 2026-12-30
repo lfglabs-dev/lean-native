@@ -46,6 +46,11 @@ class Offset where
 def move (c : Offset) (a : Array Nat) : Array Nat := a.map (· + c.offset)
 def context (n : Nat) (a : Array Nat) : Nat := (move (offsetOf n) a).foldl (· + ·) 0
 def constant (k : Nat) (a : Array Nat) : Nat := (a.map (Nat.add 2)).foldl (combine k) 0
+/-- An applied function and a test that takes work: both are computed once, before the loop. -/
+def applied (k : Nat) (a : Array Nat) := (fun n => a.map (fun x => n + x)) k
+def redex (a : Array Nat) : Nat := (applied (a.foldl max 0) a).foldl (· + ·) 0
+def when {p : Prop} (d : Decidable p) (a : Array Nat) : Array Nat := a.map fun x => @ite _ p d (x + 1) x
+def test (b c a : Array Nat) : Nat := (when (inferInstance : Decidable (b = c)) a).foldl (· + ·) 0
 def bare (a : Array Nat) : Nat := a.foldl (· + ·) 0
 
 /-- Under `Elab.async` a refusal of the kernel would only be logged. -/
@@ -76,10 +81,24 @@ run_meta
   for (f, want) in [(``four, [[.map, .filter, .map]]), (``helper, [[.filterMap, .map]]), (``steps, [[.map, .filter]]),
       (``lists, [[.filter, .map]]), (``anyType, [[.filter, .map]]), (``rows, [[.map], [.map]]),
       (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [[.map]]), (``named, [[.map]]),
-      (``plain, [[.map, .filter]]), (``work, []),
-      (``partly, []), (``operator, []), (``context, []), (``constant, [[.map]]), (``bare, [])] do
+      (``plain, [[.map, .filter]]), (``work, [[.map]]), (``redex, [[.map]]), (``test, [[.map]]),
+      (``partly, [[.map]]), (``operator, []), (``context, [[.map]]), (``constant, [[.map]]), (``bare, [])] do
     let got ← joined f
     unless got == want do throwError "{f}: {repr got}"
+
+/-- What takes work and does not depend on the element stays before the loop: no function of the new body contains it. -/
+def outside (f heavy : Name) : MetaM Unit := do
+  let d ← getConstInfoDefn f
+  lambdaTelescope d.value fun _ body => do
+    let { new, .. } ← rewrite rules body
+    let inside ← IO.mkRef false
+    new.forEach' fun e => do
+      if e.isLambda && e.getUsedConstants.contains heavy then inside.set true
+      return true
+    if (← inside.get) || !new.getUsedConstants.contains heavy then throwError "{f}: {heavy} is not before the loop in {new}"
+run_meta
+  for (f, heavy) in [(``work, ``Array.foldl), (``partly, ``Array.foldl), (``redex, ``Array.foldl), (``test, ``Array.instDecidableEq),
+      (``context, ``offsetOf)] do outside f heavy
 
 /-- A mapped element is computed once, also where the operator reads it twice. -/
 def square (f : Nat → Nat) (a : Array Nat) : Nat := (a.map f).foldl (fun s x => s + x * x) 0
@@ -109,6 +128,12 @@ run_meta withLocalDeclD `x (mkConst ``Nat) fun x => do
     throwError "wrong count"
   withLocalDeclD `y (mkConst ``Nat) fun y => do
     unless reads x.fvarId! (mkApp2 (mkConst ``Nat.add) x (double y)) == 1 do throwError "wrong count"
+
+-- `let`s that share their parts: 2^40 as a tree
+run_meta do
+  let t := (List.range 40).foldl (fun t _ => .letE `u (mkConst ``Nat) t t false) (mkNatLit 0)
+  try discard <| rewrite rules t; throwError "rewritten"
+  catch e => unless (← e.toMessageData.toString) == "the function is too large" do throw e
 
 /-- The refuted mutant: stages in the wrong order. Both sides have the type of an equation; only the proof fails. -/
 def mutant (f : Nat → Nat) (p : Nat → Bool) (a : Array Nat) : Nat := a.foldl (fun s x => if p x then s + f x else s) 0
