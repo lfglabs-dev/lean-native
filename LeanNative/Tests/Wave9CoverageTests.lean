@@ -73,7 +73,7 @@ private def backToTests (d : LNIR0.Decl) : Option Bool :=
     | .ok _ => some p.again
     | .error _ => none
 #guard backToTests allocLoopDecl == some false
--- A countdown without other work does: from `2 ^ 63 + 1` LLVM finds a closed form for the rest.
+-- A countdown without other work does. That LLVM finds a closed form for such a loop is tested by a program in the self-test of the driver.
 #guard backToTests (RangeSpecWitness.countdown id) == some true
 -- What it does after the last round changes nothing: a call or an allocation.
 private def leaving (exit : Code) : LNIR0.Decl :=
@@ -118,11 +118,12 @@ private def next : Code := .call 9 (.scalar .i64) "f" [0, 10] (.ret 9)
 #guard idle (leaving (inner (.ret 10))).body
 #guard idle (inner next)
 #guard !idle (inner (.alloc 12 1 [0] [] next))
--- Work on one way is enough. Conversions and sizes are none; another function or an element is.
+-- Work on one way is enough. Conversions, sizes and constants are none; another function or an element is.
 #guard !idle (.cases 1 [.litAlt (.word .i8 0) (.alloc 12 1 [0] [] next)] (some next))
 #guard ["array_size", "sarray_size", "uint32_to_usize", "nat_to_int", "nat_shiftl", "uint32_complement"].all fun f =>
   idle (.call 12 (.scalar .i64) ("lean_native_rt_" ++ f) [0] next)
-#guard ["lean_native_rt_array_get", "lean_native_rt_array_push", "g"].all fun f => !idle (.call 12 .obj f [0] next)
+#guard ["lean_native_rt_string_length", "__lnir_const_l_step"].all fun f => idle (.call 12 (.scalar .i64) f [] next)
+#guard ["lean_native_rt_array_get", "lean_native_rt_array_push", "lean_native_rt_string_append", "g"].all fun f => !idle (.call 12 .obj f [0] next)
 -- The time to look at nested inner loops does not double with each level.
 private def nested : Nat → Code
   | 0 => .call 9 (.scalar .i64) "f" [0, 1] (.ret 9)

@@ -70,7 +70,7 @@ def scanOpt (fn : String) (s : Scan) : Option Code → Scan
   | some c => scan fn s c
 end
 
-/-- Values that flow into a wanted parameter are wanted too. This follows three steps from one parameter to the next. -/
+/-- Values that flow into a wanted parameter are wanted too. This goes over all jumps and returned calls three times. -/
 def flow (s : Scan) (ps : List Param) (want : List VarId) : List VarId :=
   let add (ps : List Param) (args : List VarId) (w : List VarId) :=
     (ps.zip args).foldl (fun w (p, a) => if w.contains p.id && !w.contains a then a :: w else w) w
@@ -221,11 +221,12 @@ structure Round where
   work    : Bool := false
   deriving Repr, Inhabited
 
-/-- Arithmetic or a comparison on numbers that are not `Float`, a conversion between them, or a size. -/
+/-- Arithmetic or a comparison on numbers that are not `Float`, a conversion between them, a size, or the read of a constant. -/
 def cheap (f : String) : Bool :=
   (["nat_", "int_", "int32_", "int64_", "uint8_", "uint16_", "uint32_", "uint64_", "usize_"].any fun s =>
     f.startsWith ("lean_native_rt_" ++ s)) ||
-  (sizes.lookup f).isSome || f == "lean_native_rt_array_size" || f == "lean_native_rt_sarray_size"
+  (sizes.lookup f).isSome || f == "lean_native_rt_array_size" || f == "lean_native_rt_sarray_size" ||
+  f == "lean_native_rt_string_length" || f.startsWith "__lnir_const_"
 
 def Round.or (a b : Round) : Round :=
   ⟨a.back || b.back, a.applies || b.applies, a.allocs || b.allocs, max a.calls b.calls, a.store || b.store,
@@ -265,15 +266,16 @@ def roundOpt (fn : String) (js : List (JoinPointId × Round)) : Option Code → 
   | some c => round fn js c
 end
 
-/-- Is it of use to test again after a round `r` of the slow arm? Yes if no round does other work than arithmetic: LLVM
-    can find a closed form for the fast loop, so even a countdown from above `2 ^ 63` ends once it gets there. With other
+/-- Is it of use to test again after a round `r` of the slow arm? Yes if there is a path to a self-tail-call past
+    all inner loops and no such path does other work than `cheap` calls: often LLVM then finds a closed form for the fast loop,
+    so that even a countdown from above `2 ^ 63` ends once it gets there. With other
     work `2 ^ 63` rounds mostly do not end in either form, and it is of use only if a parameter gets a value that can have
     become small at once, by `/`, `%` or one of `shrinks`. Other ways to a small value are not looked at: more arithmetic
     after these, a constant, another parameter, results of other functions and values read from memory. The way back to the
     tests is not free: it puts the fast loop into an outer loop, and on x86-64 `lower_bound`, `matmul` and `max_subarray`
     were slower with it. -/
 def Scan.again (s : Scan) (r : Round) (ps : List Param) : Bool :=
-  -- Each turn but the last finds a new value, so this many follow a value through any chain.
+  -- Until nothing new is found, each turn finds the argument for one more parameter, so this many follow a value through any chain.
   let turns := s.joins.foldl (fun n (_, ps) => n + ps.length) (ps.length + 1)
   let next := Nat.repeat (flow s ps) turns (ps.filterMap fun p => if p.ty == .obj then some p.id else none)
   (r.self && !r.work) || s.drops.any next.contains
