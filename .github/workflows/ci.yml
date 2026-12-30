@@ -72,7 +72,10 @@ jobs:
           python3 scripts/ci_classify.py
 
   tier0:
-    name: Tier-0 Blocking PR Gate (x86_64, <3 min)
+    # Two runners, because one no longer builds everything within the time limit. Each test module
+    # is assigned to exactly one part (`scripts/ci_classify.py --tests`, checked by its self-test).
+    # `tier0-together` then compiles `LeanNativeTests.lean`, which imports tests of both parts.
+    name: Tier-0 Blocking PR Gate (x86_64, <3 min)${{ matrix.part == 'programs' && ', tests without proofs' || '' }}
     needs: changes
     if: always() && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true')
     # Cold core-AST/bridge changes (needs.changes.outputs.bridges == 'true') invalidate cas.lean.ci
@@ -80,6 +83,10 @@ jobs:
     # 4 GiB lean-auto microVMs; route those cold builds to 16 GiB ubuntu-24.04 and keep lean-auto for warm PRs.
     runs-on: ${{ vars.LEAN_NATIVE_LEAN_RUNNERS == 'true' && github.repository == 'lfglabs-dev/lean-native' && needs.changes.outputs.bridges != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'lfglabs-dev/lean-native')) && 'lean-auto-max8c-max16g-ubuntu-2604' || 'ubuntu-24.04' }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [proofs, programs]
     steps:
       - name: Fail closed unless classify succeeded
         run: |
@@ -182,6 +189,7 @@ jobs:
       - name: Build LeanNative, Proofs (#verify_lean_native_axioms), Tests, and impacted opt-in targets
         env:
           CAS_CLIENT: ${{ steps.cas-client.outputs.binary }}
+          PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
           t0=$(date +%s)
@@ -189,18 +197,23 @@ jobs:
           # proof jobs (each ~1.6 GiB, plus bv_decide/CaDiCaL forks) on an 8 GiB
           # lean-4vcpu microVM. 4 still hit fork() ENOMEM on cold caches; keep 2.
           export LEAN_NUM_THREADS=2
-          targets=()
-          [ "${{ needs.changes.outputs.optin_cuda }}" = "true" ] && targets+=(LeanNativeCUDA)
-          [ "${{ needs.changes.outputs.optin_amdgpu }}" = "true" ] && targets+=(LeanNativeAMDGPU)
-          [ "${{ needs.changes.outputs.optin_metal }}" = "true" ] && targets+=(LeanNativeMetal)
-          [ "${{ needs.changes.outputs.optin_tpu }}" = "true" ] && targets+=(LeanNativeTPU)
-          [ "${{ needs.changes.outputs.optin_embedded }}" = "true" ] && targets+=(LeanNativeEmbedded)
-          [ "${{ needs.changes.outputs.optin_spirv }}" = "true" ] && targets+=(LeanNativeSPIRV)
-          [ "${{ needs.changes.outputs.optin_gpu }}" = "true" ] && targets+=(LeanNativeGPU)
-          if [ "${#targets[@]}" -gt 0 ]; then
-            echo "Impacted opt-in targets: ${targets[*]}"
-          else
-            echo "No opt-in target paths changed; deferring LeanNative{CUDA,Metal,TPU,Embedded,SPIRV,GPU} to Tier-1"
+          tests="$(python3 scripts/ci_classify.py --tests "$PART")"
+          mapfile -t targets <<< "$tests"
+          optin=()
+          if [ "$PART" = proofs ]; then
+            if [ "${{ needs.changes.outputs.optin_cuda }}" = "true" ]; then optin+=(LeanNativeCUDA); fi
+            if [ "${{ needs.changes.outputs.optin_amdgpu }}" = "true" ]; then optin+=(LeanNativeAMDGPU); fi
+            if [ "${{ needs.changes.outputs.optin_metal }}" = "true" ]; then optin+=(LeanNativeMetal); fi
+            if [ "${{ needs.changes.outputs.optin_tpu }}" = "true" ]; then optin+=(LeanNativeTPU); fi
+            if [ "${{ needs.changes.outputs.optin_embedded }}" = "true" ]; then optin+=(LeanNativeEmbedded); fi
+            if [ "${{ needs.changes.outputs.optin_spirv }}" = "true" ]; then optin+=(LeanNativeSPIRV); fi
+            if [ "${{ needs.changes.outputs.optin_gpu }}" = "true" ]; then optin+=(LeanNativeGPU); fi
+            targets+=(LeanNativeProofs LeanNativeRoadmap LeanNative.Admission.Tests "${optin[@]}")
+            if [ "${#optin[@]}" -gt 0 ]; then
+              echo "Impacted opt-in targets: ${optin[*]}"
+            else
+              echo "No opt-in target paths changed; deferring LeanNative{CUDA,Metal,TPU,Embedded,SPIRV,GPU} to Tier-1"
+            fi
           fi
           # Clone missing manifest git deps at their pinned rev into .lake/packages for turbo-lean.
           python3 - <<'PY'
@@ -216,6 +229,10 @@ jobs:
               g('fetch', '-q', '--depth', '1', 'origin', p['rev']); g('checkout', '-q', '--detach', 'FETCH_HEAD')
           PY
           grep -E '^(MemTotal|MemAvailable|SwapTotal|CommitLimit|Committed_AS):' /proc/meminfo | tr -s ' ' | paste -sd ' '; echo "vm.overcommit_memory=$(cat /proc/sys/vm/overcommit_memory)"
+          # `cache pull` also writes compiled modules into the tree. Remove them (the store keeps them): then each
+          # module there after the build comes from this build, and `tier0-together` cannot get an old one.
+          mkdir -p .lake
+          find .lake -type d -path '*/build/lib/lean' -prune -exec rm -rf {} +
           # turbo-lean is the only build path: modules main published to cas.lean.ci (same
           # turbo-lean revision as the publish job's producer) are reused, the rest compiled,
           # and the `lean-native` executable linked into .lake/build/bin.
@@ -287,13 +304,33 @@ jobs:
           echo "turbo-lean memory governor: ENV_MB=${ENV_MB} BUDGET_MB=${BUDGET_MB} LEAN_NUM_THREADS=${THREADS} EXTRA_ENV=${EXTRA_ENV[*]:-none}"
           env "${EXTRA_ENV[@]}" LEAN_NUM_THREADS="$THREADS" \
             "$CAS_CLIENT" --no-daemon --no-telemetry --json \
-            build --max-memory-mb "$BUDGET_MB" LeanNative lean-native LeanNativeProofs LeanNativeTests LeanNativeRoadmap LeanNative.Admission.Tests "${targets[@]}" --project-dir . \
+            build --max-memory-mb "$BUDGET_MB" LeanNative lean-native "${targets[@]}" --project-dir . \
             --trust-domain "${TL_TRUST_DOMAIN:-untrusted}" > "$RUNNER_TEMP/turbo-lean-build.json"
           ccache -s || true
           grep -E '"modules_(cached|compiled|up_to_date_reused)"' "$RUNNER_TEMP/turbo-lean-build.json" || true
           echo "[timing] turbo-lean build: $(($(date +%s) - t0))s"
 
+      - name: Pack the compiled modules for tier0-together
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          find .lake -type d -path '*/build/lib/lean' -prune -print > "$RUNNER_TEMP/pack"
+          test -s "$RUNNER_TEMP/pack"
+          tar -chf - -T "$RUNNER_TEMP/pack" | gzip -1 > "$RUNNER_TEMP/modules-$PART.tar.gz"
+          ls -l "$RUNNER_TEMP/modules-$PART.tar.gz"
+
+      - name: Upload the compiled modules for tier0-together
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: modules-${{ matrix.part }}
+          path: ${{ runner.temp }}/modules-${{ matrix.part }}.tar.gz
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
       - name: Verify executable proof-continuity map & SipRound L4 ELF artifact
+        if: matrix.part == 'proofs'
         run: |
           set -euo pipefail
           python3 -B verification/continuity/test_report.py
@@ -302,6 +339,7 @@ jobs:
           python3 -B verification/continuity/report.py --artifact-receipt "$RUNNER_TEMP/sip_l4_receipt.json" --require-l3 --require-certified > "$RUNNER_TEMP/continuity_report.json"
 
       - name: Relink RV32 scalar entries and reject linked mutations
+        if: matrix.part == 'proofs'
         run: |
           work=$(mktemp -d)
           python3 -B scripts/check_rv32_scalar.py --elf-out "$work/kernels.elf"
@@ -310,6 +348,7 @@ jobs:
           python3 -B scripts/test_rv32_conditional.py
 
       - name: Relink RV32 buffer entries and check positive and mutated images
+        if: matrix.part == 'proofs'
         run: |
           python3 -B scripts/test_rv32_source.py
           python3 -B scripts/check_rv32_buffers.py --no-build --mutations
@@ -321,6 +360,7 @@ jobs:
           python3 -B scripts/check_rv32_calls.py --no-build --nested --mutations
 
       - name: Run TCB/twins/TRUSTED.md lint, self-tests, FastCheck, and BackendMode checks
+        if: matrix.part == 'proofs'
         run: |
           set -euo pipefail
           ./.lake/build/bin/lean-native lint
@@ -333,6 +373,7 @@ jobs:
           llvm-as-18 /tmp/sample_lnir0.ll -o /tmp/sample_lnir0.bc
 
       - name: Wave 1 row 4 gate (real row programs + falsifying witness)
+        if: matrix.part == 'proofs'
         run: |
           set -euo pipefail
           # Amended row 4: plan each real Wave 1 row program (not the synthetic LNIR0.Sample) and
@@ -354,12 +395,14 @@ jobs:
           echo "$witness" | jq -e '.proved_count >= 1 and .unexplained_fallback_count >= 1 and .row4_gate_holds == false'
 
       - name: Verify C runtime ABI synchronization
+        if: matrix.part == 'proofs'
         run: |
           set -euo pipefail
           python3 scripts/check_runtime_abi_sync.py --self-test
           python3 scripts/check_runtime_abi_sync.py
 
       - name: Run IR-01, IR-06 and IR-11 build-exe demonstrations
+        if: matrix.part == 'proofs'
         run: |
           set -euo pipefail
           for demo in demo_ir01_sum_squares demo_ir06_adler32 demo_ir11_max_segment_sum; do
@@ -369,9 +412,11 @@ jobs:
           done
 
       - name: Run the first-kernel end-to-end check
+        if: matrix.part == 'proofs'
         run: python3 -B verification/first-kernel/check.py
 
       - name: Check the gate's second form of statement
+        if: matrix.part == 'proofs'
         working-directory: verification/gate-equation
         run: |
           set -euo pipefail
@@ -379,18 +424,72 @@ jobs:
           python3 -B check.py
 
       - name: Save native C object cache (main push)
-        if: success() && !github.event.repository.fork && github.repository == 'lfglabs-dev/lean-native' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.restore-ccache.outputs.cache-hit != 'true'
+        if: success() && matrix.part == 'proofs' && !github.event.repository.fork && github.repository == 'lfglabs-dev/lean-native' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.restore-ccache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/lean-native-ccache
           key: ${{ runner.os }}-${{ runner.arch }}-lean-native-ccache-v1-${{ hashFiles('lean-toolchain') }}-${{ github.sha }}
 
       - name: Save Lean toolchain (cache miss)
-        if: success() && !github.event.repository.fork && github.repository == 'lfglabs-dev/lean-native' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.restore-lean-cache.outputs.cache-hit != 'true'
+        if: success() && matrix.part == 'proofs' && !github.event.repository.fork && github.repository == 'lfglabs-dev/lean-native' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.restore-lean-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.elan
           key: ${{ runner.os }}-${{ runner.arch }}-lean-native-elan-v1-${{ hashFiles('lean-toolchain') }}
+
+  tier0-together:
+    # Fails if two of the modules that `LeanNativeTests.lean` imports clash. It uses the modules that the builds of the two parts wrote in this run.
+    # `scripts/ci_classify.py --self-test` checks that the file holds only plain imports of tests. So no option of the package matters here.
+    name: Tier-0 LeanNativeTests.lean (imports tests of both parts)
+    needs: tier0
+    if: always() && !cancelled() && needs.tier0.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fail closed unless both parts succeeded
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.tier0.result }}" != "success" ]; then exit 1; fi
+
+      - name: Checkout lean-native
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Restore Lean toolchain
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.elan
+          key: ${{ runner.os }}-${{ runner.arch }}-lean-native-elan-v1-${{ hashFiles('lean-toolchain') }}
+
+      - name: Setup Lean 4 toolchain
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$(tr -d '[:space:]' < lean-toolchain)"
+          ELAN_DIR="${ELAN_HOME:-$HOME/.elan}"
+          export ELAN_HOME="$ELAN_DIR"
+          if [ ! -x "$ELAN_DIR/bin/elan" ]; then
+            curl --retry 5 --retry-all-errors -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          "$ELAN_DIR/bin/elan" toolchain list | grep -Fq "$TOOLCHAIN" || "$ELAN_DIR/bin/elan" toolchain install "$TOOLCHAIN"
+          "$ELAN_DIR/bin/elan" default "$TOOLCHAIN"
+          echo "$ELAN_DIR/bin" >> "$GITHUB_PATH"
+          "$ELAN_DIR/bin/lean" --version
+
+      - name: Download the compiled modules
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: modules-*
+          path: ${{ runner.temp }}/modules
+          merge-multiple: true
+
+      - name: Compile LeanNativeTests.lean
+        run: |
+          set -euo pipefail
+          for part in proofs programs; do tar -xzf "$RUNNER_TEMP/modules/modules-$part.tar.gz"; done
+          LEAN_PATH="$(find "$PWD/.lake" -type d -path '*/build/lib/lean' -prune -print | paste -sd :)"
+          export LEAN_PATH
+          lean LeanNativeTests.lean
 
   turbo-lean-audit:
     name: Tier-0 turbo-lean audit-spec (cached)
@@ -790,7 +889,7 @@ jobs:
 
   publish-cache:
     name: Push Rolling turbo-lean-cache Pre-Release (main push only)
-    needs: [changes, tier0, turbo-lean-audit]
+    needs: [changes, tier0, tier0-together, turbo-lean-audit]
     if: >-
       !github.event.repository.fork &&
       github.repository == 'lfglabs-dev/lean-native' &&
