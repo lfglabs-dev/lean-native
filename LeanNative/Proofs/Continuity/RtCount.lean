@@ -9,8 +9,8 @@ much a declared function raises any one count; that they respect it is the assum
 is refused. `readsOK m grow W` decides that the same functions read fields only of variables that stand for a constructor
 object, and reuse no others. That the functions in `grow` keep constructor objects is the assumption `ExtTags`.
 `pipeline_emit_llvm_rt_counts` is `pipeline_emit_llvm_rt_from` for `Safe := CountsAgree Pers`, the condition for `lean.h`.
-Its premises are about the start only: there is room for the counts, and the arguments do not reach a persistent
-object. The check conservatively rejects positive-cost cycles, and `loop_leaves` exhibits a loop for which no initial headroom
+Its premises are about the start only: there is room for the counts, and the arguments do not reach a cell in `Pers`. An
+object with the persistent mark needs neither: with `Pers` and `P` empty the theorem covers functions that reach such objects. The check conservatively rejects positive-cost cycles, and `loop_leaves` exhibits a loop for which no initial headroom
 suffices. A read of a parameter
 without a `cases` before is refused too, and `param_read` says why. For such a function the premise `ReadsCtors` of
 `pipeline_emit_llvm_rt_from` is left, and `keeps_of_countsOK` still gives `Keeps`.
@@ -62,7 +62,7 @@ theorem lookup_mem {W : Bounds} {f : String} {w : Nat} (h : W.lookup f = some w)
     · exact List.mem_cons_of_mem _ (ih h)
 
 /-- **The check gives `Keeps`** for a function `fn` of the module, from a start heap with room for `w` more references to
-each object outside `P`, with arguments outside `P`. The persistent objects are in `P`, and so is what reaches one. -/
+each object outside `P` that has no persistent mark, with arguments outside `P`. The cells in `Pers` are in `P`, and so is what reaches one. -/
 theorem keeps_of_countsOK {m : Module} {grow W : Bounds} (hc : countsOK m grow W = true) {fn : String} {d : Decl} {w : Nat}
     (hd : m.findDecl? fn = some d) (hw : W.lookup fn = some w) {ext : ExtOracle} {P Pers : Addr → Prop}
     (hP : ∀ a, Pers a → P a) (hX : ExtRaises (grow.lookup ·) P ext) {env : VarEnv} {h : Heap} {vals : List Val}
@@ -108,7 +108,8 @@ theorem reads_of_readsOK {m : Module} {grow W : Bounds} (hc : readsOK m grow W =
   have hn : m.findDecl? f = none := hf.2
   simpa only [callIncs, hn, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] using hf.1
 
-/-- **The emitted code of functions that call the runtime and reach no persistent object.** The three checks are decided. The
+/-- **The emitted code of functions that call the runtime.** They may reach objects with the persistent mark. They reach no cell in
+`Pers`, which stands for a persistent object without having the mark. The three checks are decided. The
 rest is assumed of the runtime (`L`, `C`, `hX` and `hY`) or asked of the start (`hv`, `hs` and `hr`). -/
 theorem pipeline_emit_llvm_rt_counts {A : String → Bool} {ext : ExtOracle} {N : Nat} {raw : Module}
     (L : RuntimeLawsFrom A ext N raw)
