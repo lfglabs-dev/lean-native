@@ -575,15 +575,17 @@ def runMain (args : List String) : IO UInt32 := do
       let tryKernel := mode == .hybrid && fromOlean?.isNone && parRefused.isNone && !enableDataflow &&
         !useSimd && !rest.contains KernelRoute.offFlag && ((← IO.getEnv "LEAN_NATIVE_INGEST_MUTANT").getD "").isEmpty
       let why ← IO.mkRef (none : Option String)
+      let rewrites ← IO.mkRef []
+      let rewrite := mode == .hybrid && !enableDataflow && !rest.contains "--no-rewrites"
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) => sequential
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
-            (enableDataflow := enableDataflow) (facts := facts) (rewrite := mode == .hybrid && !rest.contains "--no-rewrites") (inspect := fun module fallbacks stockC => do
+            (enableDataflow := enableDataflow) (facts := facts) (rewrites := if rewrite then some rewrites else none) (inspect := fun module fallbacks stockC => do
               if tryKernel then
                 let state ← get
                 let staticRuntime ← IR.onlyInitAndStd (← Lean.getEnv).header.moduleNames
-                match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC, staticRuntime } with
+                match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC, staticRuntime, rewrites := ← rewrites.get } with
                 | .ok code => waitFatLto; IO.Process.exit code.toUInt8
                 | .error reason => set state; why.set (some reason))
       let simdText? :=
