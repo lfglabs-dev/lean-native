@@ -102,8 +102,8 @@ def program():
     return data
 
 
-TREE = 'fcd9cbd3780d72d6f713567744a9b2ac6172f49decfe6aa95ed723f4f1e13af6'
-MACHINE_TREE = '4413067f247e4ef134a5c3effd515e6ebe1178956bcc10515eca6fd8b4a909b1'
+TREE = '6cf47dbbf1c5d6d73c95247327e8b166420ffdee3070ace8ed44f863cc55c514'
+MACHINE_TREE = 'b9d286b197800295bf4f8f1a44c44a5015d4e3fd5c361686b3eda085acafc65b'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -391,7 +391,7 @@ PROOF_GAP_LEDGER = [
         'current_level': 'L2',
         'target_level': 'L3',
         'blocking_tcb': 'runtime',
-        'summary': '8-byte HeapMemS and ParsedObjRuntime cover modeled lean_set_st_header, lean_alloc_ctor and the single-threaded lean_dec_ref fast path under a fresh-block contract. C forwarders delegate to libleanshared at link time.',
+        'summary': '8-byte HeapMemS and ParsedObjRuntime cover modeled lean_set_st_header, lean_alloc_ctor and the lean_dec_ref fast path for single-threaded and persistent objects, under a fresh-block contract. C forwarders delegate to libleanshared at link time.',
         'closure_criteria': 'Connect the restricted interpreter to LLVM execution and the linked libleanshared allocator and RC implementations, including recursive multi-field lean_del_object.',
     },
     {
@@ -568,7 +568,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '5e4447c490108383d8ae8164ac71306b73bc06d91302cfbda103d4125961c80e'
+TRUSTED_TEXT = '8b59a9516525f18b8e040fbc6206d0993a61649e9b6156be5851cd19a07da93b'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.

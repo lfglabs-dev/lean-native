@@ -97,6 +97,6 @@ theorem giveBorrowed_not_rowLaw (fn : String) :
   obtain ⟨v, hv, -, hO⟩ := H [.ptr 0] h (fun _ _ => True) [.ptr 0] ⟨_, rfl, trivial⟩ hC
   cases hv
   have := hO.1.2.2 0
-  simp [pc, rcOf, h, refs, refsL, Heap.lookup?] at this
+  simp [pc, rcOf, persAt, h, refs, refsL, Heap.lookup?] at this
 
 end LeanNative.Proofs.Passes.Own

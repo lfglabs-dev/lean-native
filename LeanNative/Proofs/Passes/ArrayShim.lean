@@ -31,7 +31,7 @@ def arrTag : Nat := 246
 
 /-- Allocate a fresh exclusive array cell at `h.nextAddr` holding elements `elems`. -/
 def freshArr (h : Heap) (elems : List Val) : Heap :=
-  { (h.writeCell h.nextAddr ⟨1, arrTag, elems, []⟩) with nextAddr := h.nextAddr + 1 }
+  { (h.writeCell h.nextAddr ⟨1, arrTag, elems, [], false⟩) with nextAddr := h.nextAddr + 1 }
 
 /-- All elements in `elems` are immediate tagged values (`Val.imm _`). -/
 def AllImm (elems : List Val) : Prop :=
@@ -41,7 +41,7 @@ def AllImm (elems : List Val) : Prop :=
     either in-place append at `a` (when `size < capacity`) or reallocation to `h.nextAddr`
     freeing `a` (`lean_copy_expand_array(a, true)` when `size == capacity`). -/
 def IsPushOutcome (h : Heap) (a : Addr) (elems' : List Val) (v : Val) (h' : Heap) : Prop :=
-  (v = .ptr a ∧ h' = h.writeCell a ⟨1, arrTag, elems', []⟩) ∨
+  (v = .ptr a ∧ h' = h.writeCell a ⟨1, arrTag, elems', [], false⟩) ∨
   (v = .ptr h.nextAddr ∧ h' = freshArr (h.eraseCell a) elems')
 
 /-- Elimination contract on Lean's `Array` runtime shims over immediate scalar/finite-domain elements. -/
@@ -58,23 +58,23 @@ structure ArrayShimSpec (ext : ExtOracle) : Prop where
         (fun v h' => Q v h' ∧ v = .ptr h.nextAddr ∧
           h' = freshArr h (List.replicate len (.imm n)))
   pushImm : ∀ (a : Addr) (elems : List Val) (n : Nat) (h : Heap) (Q : Val → Heap → Prop),
-    h.lookup? a = some ⟨1, arrTag, elems, []⟩ →
+    h.lookup? a = some ⟨1, arrTag, elems, [], false⟩ →
     AllImm elems →
     ext "lean_native_rt_array_push" [.ptr a, .imm n] h Q →
     (∃ v h', IsPushOutcome h a (elems ++ [.imm n]) v h' ∧ Q v h') ∧
       ext "lean_native_rt_array_push" [.ptr a, .imm n] h
         (fun v h' => Q v h' ∧ IsPushOutcome h a (elems ++ [.imm n]) v h')
-  fgetImm : ∀ (fn : String) (a : Addr) (rc : Nat) (elems : List Val) (idx v : Nat)
+  fgetImm : ∀ (fn : String) (a : Addr) (rc : Nat) (elems : List Val) {pers : Bool} (idx v : Nat)
     (h : Heap) (Q : Val → Heap → Prop),
     (fn = "lean_native_rt_array_fget_borrowed" ∨ fn = "lean_native_rt_array_fget") →
-    h.lookup? a = some ⟨rc, arrTag, elems, []⟩ →
+    h.lookup? a = some ⟨rc, arrTag, elems, [], pers⟩ →
     elems[idx]? = some (.imm v) →
     ext fn [.ptr a, .imm idx] h Q →
     Q (.imm v) h
-  ugetImm : ∀ (fn : String) (a : Addr) (rc : Nat) (elems : List Val) (idxVal : Val)
+  ugetImm : ∀ (fn : String) (a : Addr) (rc : Nat) (elems : List Val) {pers : Bool} (idxVal : Val)
     (h : Heap) (Q : Val → Heap → Prop),
     (fn = "lean_native_rt_array_uget_borrowed" ∨ fn = "lean_native_rt_array_uget") →
-    h.lookup? a = some ⟨rc, arrTag, elems, []⟩ →
+    h.lookup? a = some ⟨rc, arrTag, elems, [], pers⟩ →
     AllImm elems →
     ext fn [.ptr a, idxVal] h Q →
     ∃ (idx : BitVec 64) (hlt : idx.toNat < elems.length),
@@ -85,40 +85,40 @@ structure ArrayShimSpec (ext : ExtOracle) : Prop where
       Q dstVal h' ∧
       ∃ a' elems',
         dstVal = .ptr a' ∧
-        h'.lookup? a' = some ⟨1, arrTag, elems', []⟩ ∧
+        h'.lookup? a' = some ⟨1, arrTag, elems', [], false⟩ ∧
         idx < elems'.length ∧
         elems'[idx]? = some (.imm n) ∧
-        (∀ a0 rc0 elems0, arrVal = .ptr a0 → h.lookup? a0 = some ⟨rc0, arrTag, elems0, []⟩ →
+        (∀ a0 rc0 elems0 pers0, arrVal = .ptr a0 → h.lookup? a0 = some ⟨rc0, arrTag, elems0, [], pers0⟩ →
           elems'.length = elems0.length ∧ ∀ j, j ≠ idx → elems'[j]? = elems0[j]?)
   fsetReplaceImm : ∀ (a : Addr) (elems1 elems2 : List Val) (j old1 old2 n2 : Nat) (h1 h2 : Heap)
     (Q : Val → Heap → Prop),
-    h1.lookup? a = some ⟨1, arrTag, elems1, []⟩ →
-    h2.lookup? a = some ⟨1, arrTag, elems2, []⟩ →
+    h1.lookup? a = some ⟨1, arrTag, elems1, [], false⟩ →
+    h2.lookup? a = some ⟨1, arrTag, elems2, [], false⟩ →
     elems1.length = elems2.length →
     elems1[j]? = some (.imm old1) →
     elems2[j]? = some (.imm old2) →
     ext "lean_native_rt_array_fset" [.ptr a, .imm j, .imm n2] h1 Q →
     j < elems1.length ∧
-      Q (.ptr a) (h1.writeCell a ⟨1, arrTag, elems1.set j (.imm n2), []⟩) ∧
+      Q (.ptr a) (h1.writeCell a ⟨1, arrTag, elems1.set j (.imm n2), [], false⟩) ∧
       ∀ (P : Val → Heap → Prop),
-        P (.ptr a) (h2.writeCell a ⟨1, arrTag, elems2.set j (.imm n2), []⟩) →
+        P (.ptr a) (h2.writeCell a ⟨1, arrTag, elems2.set j (.imm n2), [], false⟩) →
         ext "lean_native_rt_array_fset" [.ptr a, .imm j, .imm n2] h2 P
   usetExclImm : ∀ (a : Addr) (elems : List Val) (idxVal : Val) (n : Nat)
     (h : Heap) (Q : Val → Heap → Prop),
-    h.lookup? a = some ⟨1, arrTag, elems, []⟩ →
+    h.lookup? a = some ⟨1, arrTag, elems, [], false⟩ →
     AllImm elems →
     ext "lean_native_rt_array_uset" [.ptr a, idxVal, .imm n] h Q →
     ∃ idx : BitVec 64,
       idxVal = .word .usize idx ∧
       idx.toNat < elems.length ∧
-      Q (.ptr a) (h.writeCell a ⟨1, arrTag, elems.set idx.toNat (.imm n), []⟩)
-  arraySize : ∀ (a : Addr) (rc : Nat) (elems : List Val) (h : Heap) (Q : Val → Heap → Prop),
-    h.lookup? a = some ⟨rc, arrTag, elems, []⟩ →
+      Q (.ptr a) (h.writeCell a ⟨1, arrTag, elems.set idx.toNat (.imm n), [], false⟩)
+  arraySize : ∀ (a : Addr) (rc : Nat) (elems : List Val) {pers : Bool} (h : Heap) (Q : Val → Heap → Prop),
+    h.lookup? a = some ⟨rc, arrTag, elems, [], pers⟩ →
     elems.length < 2 ^ 63 →
     ext "lean_native_rt_array_size" [.ptr a] h Q →
     Q (.word .usize (BitVec.ofNat 64 elems.length)) h
-  arrayGetSize : ∀ (a : Addr) (rc : Nat) (elems : List Val) (h : Heap) (Q : Val → Heap → Prop),
-    h.lookup? a = some ⟨rc, arrTag, elems, []⟩ →
+  arrayGetSize : ∀ (a : Addr) (rc : Nat) (elems : List Val) {pers : Bool} (h : Heap) (Q : Val → Heap → Prop),
+    h.lookup? a = some ⟨rc, arrTag, elems, [], pers⟩ →
     elems.length < 2 ^ 63 →
     ext "lean_native_rt_array_get_size" [.ptr a] h Q →
     Q (.imm elems.length) h
@@ -131,10 +131,10 @@ structure ArrayShimSpec (ext : ExtOracle) : Prop where
 
 theorem ArrayShimSpec.fsetExcl {ext : ExtOracle} (hS : ArrayShimSpec ext)
     (a : Addr) (elems : List Val) (j old n : Nat) (h : Heap) (Q : Val → Heap → Prop)
-    (hl : h.lookup? a = some ⟨1, arrTag, elems, []⟩)
+    (hl : h.lookup? a = some ⟨1, arrTag, elems, [], false⟩)
     (he : elems[j]? = some (.imm old))
     (hc : ext "lean_native_rt_array_fset" [.ptr a, .imm j, .imm n] h Q) :
-    j < elems.length ∧ Q (.ptr a) (h.writeCell a ⟨1, arrTag, elems.set j (.imm n), []⟩) := by
+    j < elems.length ∧ Q (.ptr a) (h.writeCell a ⟨1, arrTag, elems.set j (.imm n), [], false⟩) := by
   have ⟨hlt, hQ, _⟩ := hS.fsetReplaceImm a elems elems j old old n h h Q hl hl rfl he he hc
   exact ⟨hlt, hQ⟩
 
@@ -142,13 +142,13 @@ theorem spec_none : ArrayShimSpec (fun _ _ _ _ => False) where
   mkEmpty _ _ _ h := h.elim
   mkArray _ _ _ _ h := h.elim
   pushImm _ _ _ _ _ _ _ h := h.elim
-  fgetImm _ _ _ _ _ _ _ _ _ _ _ h := h.elim
-  ugetImm _ _ _ _ _ _ _ _ _ _ h := h.elim
+  fgetImm _ _ _ _ {_} _ _ _ _ _ _ _ h := h.elim
+  ugetImm _ _ _ _ {_} _ _ _ _ _ _ h := h.elim
   fsetPost _ _ _ _ _ h := h.elim
   fsetReplaceImm _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := h.elim
   usetExclImm _ _ _ _ _ _ _ _ h := h.elim
-  arraySize _ _ _ _ _ _ _ h := h.elim
-  arrayGetSize _ _ _ _ _ _ _ h := h.elim
+  arraySize _ _ _ {_} _ _ _ _ h := h.elim
+  arrayGetSize _ _ _ {_} _ _ _ _ h := h.elim
   pureQuery _ _ _ _ _ h := h.elim
 
 /-- Any oracle that returns `False` on all 11 array shim symbols satisfies `ArrayShimSpec`. -/
@@ -164,19 +164,19 @@ theorem spec_of_disjoint {ext : ExtOracle}
   mkEmpty _ _ _ hc := (hDisj _ _ _ _ (by simp) hc).elim
   mkArray _ _ _ _ hc := (hDisj _ _ _ _ (by simp) hc).elim
   pushImm _ _ _ _ _ _ _ hc := (hDisj _ _ _ _ (by simp) hc).elim
-  fgetImm fn _ _ _ _ _ _ _ hfn _ _ hc := by
+  fgetImm fn _ _ _ {_} _ _ _ _ hfn _ _ hc := by
     rcases hfn with rfl | rfl
     · exact (hDisj _ _ _ _ (by simp) hc).elim
     · exact (hDisj _ _ _ _ (by simp) hc).elim
-  ugetImm fn _ _ _ _ _ _ hfn _ _ hc := by
+  ugetImm fn _ _ _ {_} _ _ _ hfn _ _ hc := by
     rcases hfn with rfl | rfl
     · exact (hDisj _ _ _ _ (by simp) hc).elim
     · exact (hDisj _ _ _ _ (by simp) hc).elim
   fsetPost _ _ _ _ _ hc := (hDisj _ _ _ _ (by simp) hc).elim
   fsetReplaceImm _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hc := (hDisj _ _ _ _ (by simp) hc).elim
   usetExclImm _ _ _ _ _ _ _ _ hc := (hDisj _ _ _ _ (by simp) hc).elim
-  arraySize _ _ _ _ _ _ _ hc := (hDisj _ _ _ _ (by simp) hc).elim
-  arrayGetSize _ _ _ _ _ _ _ hc := (hDisj _ _ _ _ (by simp) hc).elim
+  arraySize _ _ _ {_} _ _ _ _ hc := (hDisj _ _ _ _ (by simp) hc).elim
+  arrayGetSize _ _ _ {_} _ _ _ _ hc := (hDisj _ _ _ _ (by simp) hc).elim
   pureQuery fn _ _ _ hfn hc := by
     rcases hfn with rfl | rfl | rfl
     · exact (hDisj _ _ _ _ (by simp) hc).elim
@@ -194,15 +194,15 @@ theorem arrayShimSpec_extOn {ext : ExtOracle} (A : String → Bool) (hS : ArrayS
   pushImm a elems n h Q hl hAll hc :=
     let ⟨h1, h2⟩ := hS.pushImm a elems n h Q hl hAll hc.2
     ⟨h1, hc.1, h2⟩
-  fgetImm fn a rc elems idx v h Q hfn hl he hc := hS.fgetImm fn a rc elems idx v h Q hfn hl he hc.2
-  ugetImm fn a rc elems idx h Q hfn hl ha hc := hS.ugetImm fn a rc elems idx h Q hfn hl ha hc.2
+  fgetImm fn a rc elems {_} idx v h Q hfn hl he hc := hS.fgetImm fn a rc elems idx v h Q hfn hl he hc.2
+  ugetImm fn a rc elems {_} idx h Q hfn hl ha hc := hS.ugetImm fn a rc elems idx h Q hfn hl ha hc.2
   fsetPost arrVal idx n h Q hc := ⟨hc.1, hS.fsetPost arrVal idx n h Q hc.2⟩
   fsetReplaceImm a e1 e2 j old1 old2 n2 h1 h2 Q hl1 hl2 hlen he1 he2 hc :=
     let ⟨hlt, hQ, hRep⟩ := hS.fsetReplaceImm a e1 e2 j old1 old2 n2 h1 h2 Q hl1 hl2 hlen he1 he2 hc.2
     ⟨hlt, hQ, fun P hP => ⟨hc.1, hRep P hP⟩⟩
   usetExclImm a elems idx n h Q hl ha hc := hS.usetExclImm a elems idx n h Q hl ha hc.2
-  arraySize a rc elems h Q hl hb hc := hS.arraySize a rc elems h Q hl hb hc.2
-  arrayGetSize a rc elems h Q hl hb hc := hS.arrayGetSize a rc elems h Q hl hb hc.2
+  arraySize a rc elems {_} h Q hl hb hc := hS.arraySize a rc elems h Q hl hb hc.2
+  arrayGetSize a rc elems {_} h Q hl hb hc := hS.arrayGetSize a rc elems h Q hl hb hc.2
   pureQuery fn args h Q hfn hc := ⟨hc.1, hS.pureQuery fn args h Q hfn hc.2⟩
 
 /-! ## Concrete Non-Vacuous Array Oracle (`arrayModel`) -/
@@ -214,40 +214,40 @@ def arrayModel (fn : String) (args : List Val) (h : Heap) (Q : Val → Heap → 
     ∃ len n, args = [.imm len, .imm n] ∧ Q (.ptr h.nextAddr) (freshArr h (List.replicate len (.imm n)))) ∨
   (fn = "lean_native_rt_array_push" ∧
     ∃ a n elems, args = [.ptr a, .imm n] ∧ AllImm elems ∧
-      h.lookup? a = some ⟨1, arrTag, elems, []⟩ ∧
+      h.lookup? a = some ⟨1, arrTag, elems, [], false⟩ ∧
       (∀ v h', IsPushOutcome h a (elems ++ [.imm n]) v h' → Q v h')) ∨
   ((fn = "lean_native_rt_array_fget_borrowed" ∨ fn = "lean_native_rt_array_fget") ∧
-    ∃ a idx rc elems v, args = [.ptr a, .imm idx] ∧
-      h.lookup? a = some ⟨rc, arrTag, elems, []⟩ ∧
+    ∃ a idx rc elems v pers, args = [.ptr a, .imm idx] ∧
+      h.lookup? a = some ⟨rc, arrTag, elems, [], pers⟩ ∧
       elems[idx]? = some (.imm v) ∧ Q (.imm v) h) ∨
   ((fn = "lean_native_rt_array_uget_borrowed" ∨ fn = "lean_native_rt_array_uget") ∧
-    ∃ a idx rc elems v, args = [.ptr a, .word .usize idx] ∧
-      h.lookup? a = some ⟨rc, arrTag, elems, []⟩ ∧
+    ∃ a idx rc elems v pers, args = [.ptr a, .word .usize idx] ∧
+      h.lookup? a = some ⟨rc, arrTag, elems, [], pers⟩ ∧
       elems[idx.toNat]? = some (.imm v) ∧ Q (.imm v) h) ∨
   (fn = "lean_native_rt_array_fset" ∧
     ∃ a idx n elems old, args = [.ptr a, .imm idx, .imm n] ∧
-      h.lookup? a = some ⟨1, arrTag, elems, []⟩ ∧
+      h.lookup? a = some ⟨1, arrTag, elems, [], false⟩ ∧
       elems[idx]? = some (.imm old) ∧
-      Q (.ptr a) (h.writeCell a ⟨1, arrTag, elems.set idx (.imm n), []⟩)) ∨
+      Q (.ptr a) (h.writeCell a ⟨1, arrTag, elems.set idx (.imm n), [], false⟩)) ∨
   (fn = "lean_native_rt_array_uset" ∧
     ∃ a idx n elems old, args = [.ptr a, .word .usize idx, .imm n] ∧ AllImm elems ∧
-      h.lookup? a = some ⟨1, arrTag, elems, []⟩ ∧
+      h.lookup? a = some ⟨1, arrTag, elems, [], false⟩ ∧
       elems[idx.toNat]? = some (.imm old) ∧
-      Q (.ptr a) (h.writeCell a ⟨1, arrTag, elems.set idx.toNat (.imm n), []⟩)) ∨
+      Q (.ptr a) (h.writeCell a ⟨1, arrTag, elems.set idx.toNat (.imm n), [], false⟩)) ∨
   (fn = "lean_native_rt_array_size" ∧
-    ∃ a rc elems, args = [.ptr a] ∧
-      h.lookup? a = some ⟨rc, arrTag, elems, []⟩ ∧
+    ∃ a rc elems pers, args = [.ptr a] ∧
+      h.lookup? a = some ⟨rc, arrTag, elems, [], pers⟩ ∧
       elems.length < 2 ^ 63 ∧ Q (.word .usize (BitVec.ofNat 64 elems.length)) h) ∨
   (fn = "lean_native_rt_array_get_size" ∧
-    ∃ a rc elems, args = [.ptr a] ∧
-      h.lookup? a = some ⟨rc, arrTag, elems, []⟩ ∧
+    ∃ a rc elems pers, args = [.ptr a] ∧
+      h.lookup? a = some ⟨rc, arrTag, elems, [], pers⟩ ∧
       elems.length < 2 ^ 63 ∧ Q (.imm elems.length) h)
 
 private theorem getElem?_some_lt {α : Type} {xs : List α} {i : Nat} {x : α}
     (h : xs[i]? = some x) : i < xs.length :=
   (List.getElem?_eq_some_iff.mp h).1
 
-theorem lookup_writeCell_pos (h : Heap) (a : Addr) (o : HeapObj) (ho : o.rc ≠ 0) :
+theorem lookup_writeCell_pos (h : Heap) (a : Addr) (o : HeapObj) (ho : o.minRc ≤ o.rc) :
     (h.writeCell a o).lookup? a = some o := by
   simp [Heap.lookup?, Heap.writeCell, ho]
 
@@ -279,9 +279,9 @@ theorem arrayModel_spec : ArrayShimSpec arrayModel where
         Or.inr ⟨rfl, rfl⟩, hQ _ _ (Or.inr ⟨rfl, rfl⟩)⟩,
       Or.inr (Or.inr (Or.inl ⟨rfl, a, n, elems, rfl, hAll, hl,
         fun v h' hOut => ⟨hQ v h' hOut, hOut⟩⟩))⟩
-  fgetImm fn a rc elems idx v h Q hfn hl he hc := by
+  fgetImm fn a rc elems {_} idx v h Q hfn hl he hc := by
     rcases hfn with rfl | rfl
-    · rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨_, a', idx', rc', elems', v', hEq, hl', he', hQ⟩ |
+    · rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨_, a', idx', rc', elems', v', _, hEq, hl', he', hQ⟩ |
         ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩
       any_goals simp at hF
       simp only [List.cons.injEq, Val.ptr.injEq, Val.imm.injEq, and_true] at hEq
@@ -293,7 +293,7 @@ theorem arrayModel_spec : ArrayShimSpec arrayModel where
       injection he' with hv
       cases hv
       exact hQ
-    · rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨_, a', idx', rc', elems', v', hEq, hl', he', hQ⟩ |
+    · rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨_, a', idx', rc', elems', v', _, hEq, hl', he', hQ⟩ |
         ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩
       any_goals simp at hF
       simp only [List.cons.injEq, Val.ptr.injEq, Val.imm.injEq, and_true] at hEq
@@ -305,10 +305,10 @@ theorem arrayModel_spec : ArrayShimSpec arrayModel where
       injection he' with hv
       cases hv
       exact hQ
-  ugetImm fn a rc elems idxVal h Q hfn hl _ hc := by
+  ugetImm fn a rc elems {_} idxVal h Q hfn hl _ hc := by
     rcases hfn with rfl | rfl
     · rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ |
-        ⟨_, a', idx', rc', elems', v', hEq, hl', he', hQ⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩
+        ⟨_, a', idx', rc', elems', v', _, hEq, hl', he', hQ⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩
       any_goals simp at hF
       simp only [List.cons.injEq, Val.ptr.injEq, and_true] at hEq
       obtain ⟨rfl, rfl⟩ := hEq
@@ -318,7 +318,7 @@ theorem arrayModel_spec : ArrayShimSpec arrayModel where
       obtain ⟨hlt, hget⟩ := List.getElem?_eq_some_iff.mp he'
       exact ⟨idx', hlt, rfl, hget.symm ▸ hQ⟩
     · rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ |
-        ⟨_, a', idx', rc', elems', v', hEq, hl', he', hQ⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩
+        ⟨_, a', idx', rc', elems', v', _, hEq, hl', he', hQ⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩
       any_goals simp at hF
       simp only [List.cons.injEq, Val.ptr.injEq, and_true] at hEq
       obtain ⟨rfl, rfl⟩ := hEq
@@ -338,7 +338,7 @@ theorem arrayModel_spec : ArrayShimSpec arrayModel where
       hl, he, hQ, a, elems.set idx (.imm n), rfl, lookup_writeCell_pos h a _ (by simp), ?_,
       List.getElem?_set_self hlt, ?_⟩)))))
     · simpa using hlt
-    · intro a0 rc0 elems0 hptr hl0
+    · intro a0 rc0 elems0 _ hptr hl0
       injection hptr with ha
       subst ha
       rw [hl] at hl0
@@ -367,9 +367,9 @@ theorem arrayModel_spec : ArrayShimSpec arrayModel where
     injection hl' with hObj
     cases hObj
     exact ⟨idx', rfl, getElem?_some_lt he', hQ⟩
-  arraySize a rc elems h Q hl _ hc := by
+  arraySize a rc elems {_} h Q hl _ hc := by
     rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ |
-      ⟨_, a', rc', elems', hEq, hl', _, hQ⟩ | ⟨hF, _⟩
+      ⟨_, a', rc', elems', _, hEq, hl', _, hQ⟩ | ⟨hF, _⟩
     any_goals simp at hF
     simp only [List.cons.injEq, Val.ptr.injEq, and_true] at hEq
     subst hEq
@@ -377,9 +377,9 @@ theorem arrayModel_spec : ArrayShimSpec arrayModel where
     injection hl' with hObj
     cases hObj
     exact hQ
-  arrayGetSize a rc elems h Q hl _ hc := by
+  arrayGetSize a rc elems {_} h Q hl _ hc := by
     rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ |
-      ⟨hF, _⟩ | ⟨_, a', rc', elems', hEq, hl', _, hQ⟩
+      ⟨hF, _⟩ | ⟨_, a', rc', elems', _, hEq, hl', _, hQ⟩
     any_goals simp at hF
     simp only [List.cons.injEq, Val.ptr.injEq, and_true] at hEq
     subst hEq
@@ -389,20 +389,20 @@ theorem arrayModel_spec : ArrayShimSpec arrayModel where
     exact hQ
   pureQuery fn args h Q hfn hc := by
     rcases hfn with rfl | rfl | rfl
-    · rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hfn', a, idx, rc, elems, v, hEq, hl, he, hQ⟩ |
+    · rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hfn', a, idx, rc, elems, v, pers, hEq, hl, he, hQ⟩ |
         ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩
       any_goals simp at hF
-      exact Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn', a, idx, rc, elems, v, hEq, hl, he, hQ, rfl⟩)))
+      exact Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn', a, idx, rc, elems, v, pers, hEq, hl, he, hQ, rfl⟩)))
     · rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ |
-        ⟨_, a, rc, elems, hEq, hl, hb, hQ⟩ | ⟨hF, _⟩
+        ⟨_, a, rc, elems, pers, hEq, hl, hb, hQ⟩ | ⟨hF, _⟩
       any_goals simp at hF
       exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
-        ⟨rfl, a, rc, elems, hEq, hl, hb, hQ, rfl⟩)))))))
+        ⟨rfl, a, rc, elems, pers, hEq, hl, hb, hQ, rfl⟩)))))))
     · rcases hc with ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ | ⟨hF, _⟩ |
-        ⟨hF, _⟩ | ⟨_, a, rc, elems, hEq, hl, hb, hQ⟩
+        ⟨hF, _⟩ | ⟨_, a, rc, elems, pers, hEq, hl, hb, hQ⟩
       any_goals simp at hF
       exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
-        ⟨rfl, a, rc, elems, hEq, hl, hb, hQ, rfl⟩)))))))
+        ⟨rfl, a, rc, elems, pers, hEq, hl, hb, hQ, rfl⟩)))))))
 
 theorem freshArr_eq_alloc (h : Heap) (elems : List Val) (hwf : elems.all (valWellFormed h) = true) :
     heapAlloc h arrTag elems [] = some (.ptr h.nextAddr, freshArr h elems) := by
@@ -422,10 +422,10 @@ theorem arrayModel_extNorm (m : Module) : ExtNorm (progOf arrayModel m) := by
   intro fn args h Q hc _ hh
   simp only [progOf] at hc ⊢
   rcases hc with ⟨hfn, cap, rfl, hQ⟩ | ⟨hfn, len, n, rfl, hQ⟩ |
-    ⟨hfn, a, n, elems, rfl, hAll, hl, hQ⟩ | ⟨hfn, a, idx, rc, elems, v, rfl, hl, he, hQ⟩ |
-    ⟨hfn, a, idx, rc, elems, v, rfl, hl, he, hQ⟩ | ⟨hfn, a, idx, n, elems, old, rfl, hl, he, hQ⟩ |
-    ⟨hfn, a, idx, n, elems, old, rfl, hAll, hl, he, hQ⟩ | ⟨hfn, a, rc, elems, rfl, hl, hb, hQ⟩ |
-    ⟨hfn, a, rc, elems, rfl, hl, hb, hQ⟩
+    ⟨hfn, a, n, elems, rfl, hAll, hl, hQ⟩ | ⟨hfn, a, idx, rc, elems, v, pers, rfl, hl, he, hQ⟩ |
+    ⟨hfn, a, idx, rc, elems, v, pers, rfl, hl, he, hQ⟩ | ⟨hfn, a, idx, n, elems, old, rfl, hl, he, hQ⟩ |
+    ⟨hfn, a, idx, n, elems, old, rfl, hAll, hl, he, hQ⟩ | ⟨hfn, a, rc, elems, pers, rfl, hl, hb, hQ⟩ |
+    ⟨hfn, a, rc, elems, pers, rfl, hl, hb, hQ⟩
   · refine Or.inl ⟨hfn, cap, rfl, hQ, trivial, ?_⟩
     exact (heapAlloc_norm hh (by simp) (freshArr_eq_alloc h [] rfl)).2
   · refine Or.inr (Or.inl ⟨hfn, len, n, rfl, hQ, trivial, ?_⟩)
@@ -453,8 +453,8 @@ theorem arrayModel_extNorm (m : Module) : ExtNorm (progOf arrayModel m) := by
         (allImm_wellFormed (h.eraseCell a) hAll')
       exact (heapAlloc_norm hhErase
         (fun v hv => by obtain ⟨k, rfl⟩ := hAll' v hv; trivial) ha).2
-  · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, a, idx, rc, elems, v, rfl, hl, he, hQ, trivial, hh⟩)))
-  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, a, idx, rc, elems, v, rfl, hl, he, hQ, trivial, hh⟩))))
+  · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, a, idx, rc, elems, v, pers, rfl, hl, he, hQ, trivial, hh⟩)))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, a, idx, rc, elems, v, pers, rfl, hl, he, hQ, trivial, hh⟩))))
   · refine Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, a, idx, n, elems, old, rfl, hl, he,
       hQ, trivial, ?_⟩)))))
     intro c hc' v hv
@@ -472,9 +472,9 @@ theorem arrayModel_extNorm (m : Module) : ExtNorm (progOf arrayModel m) := by
       · trivial
     · exact hh c (List.mem_filter.mp hm).1 v hv
   · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
-      ⟨hfn, a, rc, elems, rfl, hl, hb, hQ, AiPccJoinProofs.i64_clamp _, hh⟩)))))))
+      ⟨hfn, a, rc, elems, pers, rfl, hl, hb, hQ, AiPccJoinProofs.i64_clamp _, hh⟩)))))))
   · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
-      ⟨hfn, a, rc, elems, rfl, hl, hb, hQ, trivial, hh⟩)))))))
+      ⟨hfn, a, rc, elems, pers, rfl, hl, hb, hQ, trivial, hh⟩)))))))
 
 private theorem valsRel_allImm_eq {ρ : AMap} :
     ∀ {xs ys : List Val}, AllImm xs → ValsRel ρ xs ys → ys = xs
@@ -542,10 +542,10 @@ theorem arrayModel_extRename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf 
   intro fn args args' hR hO ρ Q hc H hv
   simp only [progOf] at hc ⊢
   rcases hc with ⟨hfn, cap, rfl, hQ⟩ | ⟨hfn, len, n, rfl, hQ⟩ |
-    ⟨hfn, a, n, elems, rfl, hAll, hl, hQ⟩ | ⟨hfn, a, idx, rc, elems, v, rfl, hl, he, hQ⟩ |
-    ⟨hfn, a, idx, rc, elems, v, rfl, hl, he, hQ⟩ | ⟨hfn, a, idx, n, elems, old, rfl, hl, he, hQ⟩ |
-    ⟨hfn, a, idx, n, elems, old, rfl, hAll, hl, he, hQ⟩ | ⟨hfn, a, rc, elems, rfl, hl, hb, hQ⟩ |
-    ⟨hfn, a, rc, elems, rfl, hl, hb, hQ⟩
+    ⟨hfn, a, n, elems, rfl, hAll, hl, hQ⟩ | ⟨hfn, a, idx, rc, elems, v, pers, rfl, hl, he, hQ⟩ |
+    ⟨hfn, a, idx, rc, elems, v, pers, rfl, hl, he, hQ⟩ | ⟨hfn, a, idx, n, elems, old, rfl, hl, he, hQ⟩ |
+    ⟨hfn, a, idx, n, elems, old, rfl, hAll, hl, he, hQ⟩ | ⟨hfn, a, rc, elems, pers, rfl, hl, hb, hQ⟩ |
+    ⟨hfn, a, rc, elems, pers, rfl, hl, hb, hQ⟩
   · have hargs : args' = [.imm cap] := valsRel_noPtr (by simp [NoPtr]) hv
     have haR := freshArr_eq_alloc hR [] rfl
     obtain ⟨ρ', w, hO', haO, hext, hw, H'⟩ :=
@@ -563,10 +563,10 @@ theorem arrayModel_extRename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf 
     injection haO with hPair; cases hPair
     exact Or.inr (Or.inl ⟨hfn, len, n, hargs, ρ', hext, .ptr hR.nextAddr, _, hQ, hw, H'⟩)
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_noPtr [.imm n] (by simp [NoPtr]) hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := lookup_rel H hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := lookup_rel H hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
     have heq : objs' = elems := valsRel_allImm_eq hAll hvs
     cases heq
     have hAll' : AllImm (elems ++ [.imm n]) := fun e he => by
@@ -576,7 +576,7 @@ theorem arrayModel_extRename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf 
     refine Or.inr (Or.inr (Or.inl ⟨hfn, b, n, elems, hargs, hAll, hl', ?_⟩))
     rintro vO hO' (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩)
     · exact ⟨ρ, aext_refl ρ, .ptr a, _, hQ _ _ (Or.inl ⟨rfl, rfl⟩), ⟨b, hab, rfl⟩,
-        heapRel_write H hab (Nat.le_refl 1) ⟨rfl, rfl, rfl, valsRel_allImm_refl ρ hAll'⟩⟩
+        heapRel_write H hab HeapObj.minRc_new ⟨rfl, rfl, rfl, valsRel_allImm_refl ρ hAll', rfl⟩⟩
     · have HE := heapRel_erase H hab
       have haR := freshArr_eq_alloc (hR.eraseCell a) (elems ++ [.imm n])
         (allImm_wellFormed (hR.eraseCell a) hAll')
@@ -589,32 +589,32 @@ theorem arrayModel_extRename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf 
       exact ⟨ρ', hext, .ptr (hR.eraseCell a).nextAddr, _,
         hQ _ _ (Or.inr ⟨rfl, rfl⟩), hw, H'⟩
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_noPtr [.imm idx] (by simp [NoPtr]) hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := lookup_rel H hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := lookup_rel H hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
-    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, rc, objs', v, hargs, hl',
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
+    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, rc, objs', v, pers, hargs, hl',
       valsRel_getElem?_imm hvs he, ρ, aext_refl ρ, .imm v, hR, hQ, rfl, H⟩)))
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_noPtr [.word .usize idx] (by simp [NoPtr]) hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := lookup_rel H hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := lookup_rel H hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
-    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, rc, objs', v, hargs, hl',
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, rc, objs', v, pers, hargs, hl',
       valsRel_getElem?_imm hvs he, ρ, aext_refl ρ, .imm v, hR, hQ, rfl, H⟩))))
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_noPtr [.imm idx, .imm n] (by simp [NoPtr]) hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := lookup_rel H hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := lookup_rel H hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
     refine Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, n, objs', old, hargs, hl',
       valsRel_getElem?_imm hvs he, ρ, aext_refl ρ, .ptr a, _, hQ, ⟨b, hab, rfl⟩, ?_⟩)))))
-    exact heapRel_write H hab (Nat.le_refl 1) ⟨rfl, rfl, rfl, valsRel_set_imm' n idx hvs⟩
+    exact heapRel_write H hab HeapObj.minRc_new ⟨rfl, rfl, rfl, valsRel_set_imm' n idx hvs, rfl⟩
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_noPtr [.word .usize idx, .imm n] (by simp [NoPtr]) hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := lookup_rel H hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := lookup_rel H hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
     have heq : objs' = elems := valsRel_allImm_eq hAll hvs
     cases heq
     have hAll' : AllImm (elems.set idx.toNat (.imm n)) := fun e he' => by
@@ -623,34 +623,34 @@ theorem arrayModel_extRename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf 
       · exact ⟨n, rfl⟩
     refine Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, n, elems, old, hargs,
       hAll, hl', he, ρ, aext_refl ρ, .ptr a, _, hQ, ⟨b, hab, rfl⟩, ?_⟩))))))
-    exact heapRel_write H hab (Nat.le_refl 1) ⟨rfl, rfl, rfl, valsRel_allImm_refl ρ hAll'⟩
+    exact heapRel_write H hab HeapObj.minRc_new ⟨rfl, rfl, rfl, valsRel_allImm_refl ρ hAll', rfl⟩
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_one hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := lookup_rel H hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := lookup_rel H hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
     have hlen : objs'.length = elems.length := valsRel_length hvs
     exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
-      ⟨hfn, b, rc, objs', hargs, hl', hlen.symm ▸ hb, ρ, aext_refl ρ,
+      ⟨hfn, b, rc, objs', pers, hargs, hl', hlen.symm ▸ hb, ρ, aext_refl ρ,
         .word .usize (BitVec.ofNat 64 objs'.length), hR, by rw [hlen]; exact hQ, rfl, H⟩)))))))
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_one hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := lookup_rel H hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := lookup_rel H hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
     have hlen : objs'.length = elems.length := valsRel_length hvs
     exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
-      ⟨hfn, b, rc, objs', hargs, hl', hlen.symm ▸ hb, ρ, aext_refl ρ,
+      ⟨hfn, b, rc, objs', pers, hargs, hl', hlen.symm ▸ hb, ρ, aext_refl ρ,
         .imm objs'.length, hR, by rw [hlen]; exact hQ, rfl, H⟩)))))))
 
 theorem arrayModel_dead (m : Module) : ExtDead (progOf arrayModel m) := by
   intro fn args args' hR hO ρ Q hc H hv
   simp only [progOf] at hc ⊢
   rcases hc with ⟨hfn, cap, rfl, hQ⟩ | ⟨hfn, len, n, rfl, hQ⟩ |
-    ⟨hfn, a, n, elems, rfl, hAll, hl, hQ⟩ | ⟨hfn, a, idx, rc, elems, v, rfl, hl, he, hQ⟩ |
-    ⟨hfn, a, idx, rc, elems, v, rfl, hl, he, hQ⟩ | ⟨hfn, a, idx, n, elems, old, rfl, hl, he, hQ⟩ |
-    ⟨hfn, a, idx, n, elems, old, rfl, hAll, hl, he, hQ⟩ | ⟨hfn, a, rc, elems, rfl, hl, hb, hQ⟩ |
-    ⟨hfn, a, rc, elems, rfl, hl, hb, hQ⟩
+    ⟨hfn, a, n, elems, rfl, hAll, hl, hQ⟩ | ⟨hfn, a, idx, rc, elems, v, pers, rfl, hl, he, hQ⟩ |
+    ⟨hfn, a, idx, rc, elems, v, pers, rfl, hl, he, hQ⟩ | ⟨hfn, a, idx, n, elems, old, rfl, hl, he, hQ⟩ |
+    ⟨hfn, a, idx, n, elems, old, rfl, hAll, hl, he, hQ⟩ | ⟨hfn, a, rc, elems, pers, rfl, hl, hb, hQ⟩ |
+    ⟨hfn, a, rc, elems, pers, rfl, hl, hb, hQ⟩
   · have hargs : args' = [.imm cap] := valsRel_noPtr (by simp [NoPtr]) hv
     have haR := freshArr_eq_alloc hR [] rfl
     obtain ⟨ρ', w, hO', haO, hext, hw, H'⟩ :=
@@ -668,10 +668,10 @@ theorem arrayModel_dead (m : Module) : ExtDead (progOf arrayModel m) := by
     injection haO with hPair; cases hPair
     exact Or.inr (Or.inl ⟨hfn, len, n, hargs, ρ', hext, .ptr hR.nextAddr, _, hQ, hw, H'⟩)
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_noPtr [.imm n] (by simp [NoPtr]) hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := H.look a b _ hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := H.look a b _ hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
     have heq : objs' = elems := valsRel_allImm_eq hAll hvs
     cases heq
     have hAll' : AllImm (elems ++ [.imm n]) := fun e he => by
@@ -681,8 +681,8 @@ theorem arrayModel_dead (m : Module) : ExtDead (progOf arrayModel m) := by
     refine Or.inr (Or.inr (Or.inl ⟨hfn, b, n, elems, hargs, hAll, hl', ?_⟩))
     rintro vO hO' (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩)
     · exact ⟨ρ, aext_refl ρ, .ptr a, _, hQ _ _ (Or.inl ⟨rfl, rfl⟩), ⟨b, hab, rfl⟩,
-        drel_write H hab (H.owns hab (by simp [Heap.isLive, hl])) (Nat.le_refl 1)
-          ⟨rfl, rfl, rfl, valsRel_allImm_refl ρ hAll'⟩⟩
+        drel_write H hab (H.owns hab (by simp [Heap.isLive, hl])) HeapObj.minRc_new
+          ⟨rfl, rfl, rfl, valsRel_allImm_refl ρ hAll', rfl⟩⟩
     · have HE := drel_erase H hab (by simp [Heap.isLive, hl])
       have haR := freshArr_eq_alloc (hR.eraseCell a) (elems ++ [.imm n])
         (allImm_wellFormed (hR.eraseCell a) hAll')
@@ -695,33 +695,33 @@ theorem arrayModel_dead (m : Module) : ExtDead (progOf arrayModel m) := by
       exact ⟨ρ', hext, .ptr (hR.eraseCell a).nextAddr, _,
         hQ _ _ (Or.inr ⟨rfl, rfl⟩), hw, H'⟩
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_noPtr [.imm idx] (by simp [NoPtr]) hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := H.look a b _ hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := H.look a b _ hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
-    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, rc, objs', v, hargs, hl',
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
+    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, rc, objs', v, pers, hargs, hl',
       valsRel_getElem?_imm hvs he, ρ, aext_refl ρ, .imm v, hR, hQ, rfl, H⟩)))
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_noPtr [.word .usize idx] (by simp [NoPtr]) hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := H.look a b _ hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := H.look a b _ hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
-    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, rc, objs', v, hargs, hl',
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, rc, objs', v, pers, hargs, hl',
       valsRel_getElem?_imm hvs he, ρ, aext_refl ρ, .imm v, hR, hQ, rfl, H⟩))))
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_noPtr [.imm idx, .imm n] (by simp [NoPtr]) hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := H.look a b _ hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := H.look a b _ hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
     refine Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, n, objs', old, hargs, hl',
       valsRel_getElem?_imm hvs he, ρ, aext_refl ρ, .ptr a, _, hQ, ⟨b, hab, rfl⟩, ?_⟩)))))
-    exact drel_write H hab (H.owns hab (by simp [Heap.isLive, hl])) (Nat.le_refl 1)
-      ⟨rfl, rfl, rfl, valsRel_set_imm' n idx hvs⟩
+    exact drel_write H hab (H.owns hab (by simp [Heap.isLive, hl])) HeapObj.minRc_new
+      ⟨rfl, rfl, rfl, valsRel_set_imm' n idx hvs, rfl⟩
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_noPtr [.word .usize idx, .imm n] (by simp [NoPtr]) hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := H.look a b _ hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := H.look a b _ hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
     have heq : objs' = elems := valsRel_allImm_eq hAll hvs
     cases heq
     have hAll' : AllImm (elems.set idx.toNat (.imm n)) := fun e he' => by
@@ -730,25 +730,25 @@ theorem arrayModel_dead (m : Module) : ExtDead (progOf arrayModel m) := by
       · exact ⟨n, rfl⟩
     refine Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfn, b, idx, n, elems, old, hargs,
       hAll, hl', he, ρ, aext_refl ρ, .ptr a, _, hQ, ⟨b, hab, rfl⟩, ?_⟩))))))
-    exact drel_write H hab (H.owns hab (by simp [Heap.isLive, hl])) (Nat.le_refl 1)
-      ⟨rfl, rfl, rfl, valsRel_allImm_refl ρ hAll'⟩
+    exact drel_write H hab (H.owns hab (by simp [Heap.isLive, hl])) HeapObj.minRc_new
+      ⟨rfl, rfl, rfl, valsRel_allImm_refl ρ hAll', rfl⟩
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_one hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := H.look a b _ hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := H.look a b _ hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
     have hlen : objs'.length = elems.length := valsRel_length hvs
     exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
-      ⟨hfn, b, rc, objs', hargs, hl', hlen.symm ▸ hb, ρ, aext_refl ρ,
+      ⟨hfn, b, rc, objs', pers, hargs, hl', hlen.symm ▸ hb, ρ, aext_refl ρ,
         .word .usize (BitVec.ofNat 64 objs'.length), hR, by rw [hlen]; exact hQ, rfl, H⟩)))))))
   · obtain ⟨b, hab, hargs⟩ := valsRel_ptr_one hv
-    obtain ⟨⟨rc', tg', objs', fs'⟩, hl', hr⟩ := H.look a b _ hab hl
+    obtain ⟨⟨rc', tg', objs', fs', pers'⟩, hl', hr⟩ := H.look a b _ hab hl
     simp only [ObjRel] at hr
-    obtain ⟨hrc, htg, hfs, hvs⟩ := hr
-    cases hrc; cases htg; cases hfs
+    obtain ⟨hrc, htg, hfs, hvs, hpers⟩ := hr
+    cases hrc; cases htg; cases hfs; cases hpers
     have hlen : objs'.length = elems.length := valsRel_length hvs
     exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
-      ⟨hfn, b, rc, objs', hargs, hl', hlen.symm ▸ hb, ρ, aext_refl ρ,
+      ⟨hfn, b, rc, objs', pers, hargs, hl', hlen.symm ▸ hb, ρ, aext_refl ρ,
         .imm objs'.length, hR, by rw [hlen]; exact hQ, rfl, H⟩)))))))
 
 end LeanNative.Proofs.Passes.ArrayShim

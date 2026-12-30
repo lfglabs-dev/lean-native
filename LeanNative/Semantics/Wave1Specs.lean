@@ -1082,6 +1082,9 @@ theorem unincrementedSharedCaptureMutant_not_contract :
 
 /-! ## R2 theorems -/
 
+theorem lookup_rc_pos {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) :
+    1 ≤ o.rc := Heap.lookup?_pos hl
+
 theorem find_filter_other {α : Type} [DecidableEq α] (xs : List (α × HeapObj)) (a b : α)
     (hb : b ≠ a) :
     List.find? (fun c => c.1 == b) (xs.filter (fun c => c.1 != a)) =
@@ -1105,10 +1108,10 @@ theorem lookup_writeCell_other (h : Heap) (a b : Addr) (o : HeapObj) (hb : b ≠
   have hne : (a == b) = false := by simpa [beq_eq_false_iff_ne] using hb.symm
   simp only [hne]
   exact congrArg
-    (fun r => match r with | some (_, o) => if o.rc ≥ 1 then some o else none | none => none)
+    (fun r => match r with | some (_, o) => if o.rc ≥ o.minRc then some o else none | none => none)
     (find_filter_other h.cells a b hb)
 
-theorem exclusiveWrite_writeCell (h : Heap) (a : Addr) (o' : HeapObj) (hrc : 1 ≤ o'.rc) :
+theorem exclusiveWrite_writeCell (h : Heap) (a : Addr) (o' : HeapObj) (hrc : o'.minRc ≤ o'.rc) :
     ExclusiveWrite h (h.writeCell a o') a o' :=
   ⟨by simp [Heap.writeCell, Heap.lookup?, hrc], rfl,
     fun _ hb => lookup_writeCell_other _ _ _ _ hb⟩
@@ -1132,7 +1135,7 @@ theorem exclusiveObjSet_posWitness : exclusiveObjSetContract heapObjSet := by
         split at hSome
         · next hWf =>
           cases hSome
-          exact ⟨o, ⟨hLook, hRc, hIdx, hWf⟩, exclusiveWrite_writeCell _ _ _ (by simp [hRc])⟩
+          exact ⟨o, ⟨hLook, hRc, hIdx, hWf⟩, exclusiveWrite_writeCell _ _ _ (by simpa [hRc] using Heap.lookup?_minRc hLook)⟩
         · simp at hSome
       · simp at hSome
     · simp at hSome
@@ -1159,7 +1162,7 @@ theorem exclusiveScalarSet_posWitness : exclusiveScalarSetContract heapScalarSet
         · next hTy =>
           subst hTy
           cases hSome
-          exact ⟨o, ⟨hLook, hRc, old, hAt⟩, exclusiveWrite_writeCell _ _ _ (by simp [hRc])⟩
+          exact ⟨o, ⟨hLook, hRc, old, hAt⟩, exclusiveWrite_writeCell _ _ _ (by simpa [hRc] using Heap.lookup?_minRc hLook)⟩
         · simp at hSome
       · simp at hSome
     · simp at hSome
@@ -1179,7 +1182,7 @@ theorem exclusiveTagSet_posWitness : exclusiveTagSetContract heapTagSet := by
     split at hSome
     · next hRc =>
       cases hSome
-      exact ⟨o, hLook, hRc, exclusiveWrite_writeCell _ _ _ (by simp [hRc])⟩
+      exact ⟨o, hLook, hRc, exclusiveWrite_writeCell _ _ _ (by simpa [hRc] using Heap.lookup?_minRc hLook)⟩
     · simp at hSome
   · simp at hSome
 
@@ -1467,15 +1470,6 @@ theorem arraySliceContract_posWitness : arraySliceContract arraySliceStep := by
       · intro hc; cases hc
       · rintro ⟨p, hp, hLe', _⟩; cases hp; exact absurd hLe' hLe
 
-theorem lookup_rc_pos {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) :
-    1 ≤ o.rc := by
-  unfold Heap.lookup? at hl
-  split at hl
-  · split at hl
-    · cases hl; assumption
-    · cases hl
-  · cases hl
-
 theorem arrayCowPushContract_posWitness : arrayCowPushContract arrayCowPush := by
   intro h base v
   refine ⟨fun r h' hSome => ?_, fun ⟨r, h', o, hLook, hb⟩ => ?_⟩
@@ -1491,7 +1485,7 @@ theorem arrayCowPushContract_posWitness : arrayCowPushContract arrayCowPush := b
         · next hWf =>
           cases hSome
           exact ⟨o, hLook, Or.inl ⟨hRc, hWf, rfl,
-            exclusiveWrite_writeCell _ _ _ (by simp [hRc])⟩⟩
+            exclusiveWrite_writeCell _ _ _ (by simpa [hRc] using Heap.lookup?_minRc hLook)⟩⟩
         · simp at hSome
       · next hRc =>
         split at hSome

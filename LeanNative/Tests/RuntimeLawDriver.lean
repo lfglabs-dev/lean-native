@@ -10,13 +10,15 @@ the input a result is, and no address.
 The linker puts the allocator of this file in place of mimalloc (`--wrap`). It never hands out a cell twice, as the
 heap of the model does not, so a freed cell stays recognizable. A new cell holds a pattern that stands for what the
 dead cell held before. A table outside this memory says which cells there are. After each call the driver looks for
-three kinds of change:
+four kinds of change:
 
 * `intact`: the size and the mark in front of each cell, the filling behind it, the whole of a freed cell, and the
   free memory next to the cells (4096 bytes behind them, and before them as far as that belongs to the case) hold
   what the allocator wrote there;
 * `changes`: every byte of the cells that were there before the call, with their headers, compared with a copy;
-* `made`: how many cells the call asked for, those counted that are free again.
+* `made`: how many cells the call asked for, those counted that are free again;
+* `kept`: is each persistent object of the input in use, with all its bytes as before? `-` if there is none. Before the
+  call the driver checks that `lean_mark_persistent` marked everything below an object of the mode `P`.
 
 No other memory is looked at: the variables of the runtime and of the C libraries, the stack, what C++ allocates for
 itself. The digits of a big number lie in memory that GMP takes with `malloc`: they are printed before and after the
@@ -312,9 +314,18 @@ static void build(Node *t, int back_to_front) {
   }
   t->o = o;
   if (lean_is_scalar(o)) return;
-  if (t->mode == 'P') lean_mark_persistent(o);
+  if (t->mode == 'P' || t->mode == 'E') lean_mark_persistent(o);
+  if (t->mode == 'E') lean_st_ref_take(o); /* a persistent reference may be `put` into only when it is empty */
   if (t->mode == 'S') lean_inc(o);
   if (t->mode == 'L') lean_array_mark_linear_core(o);
+}
+
+/* is everything below a persistent object persistent, and so is each object of the mode `P`? */
+static int marked(Node *t, int below) {
+  if (t->kind == '=' || !t->o || lean_is_scalar(t->o)) return 1;
+  if ((below || t->mode == 'P' || t->mode == 'E') && !lean_is_persistent(t->o)) return 0;
+  for (unsigned i = 0; i < t->kids; i++) if (!marked(t->kid[i], lean_is_persistent(t->o))) return 0;
+  return 1;
 }
 
 /* every object of the input: its contents, or that it is gone */
@@ -375,6 +386,10 @@ static void run(char *line, unsigned number) {
   for (unsigned i = 0; i < n; i++)
     a[i] = ps[i] == 'b' || ps[i] == 'o' ? (uint64_t)arg[i]->o : arg[i]->kind == 'F' ? (uint64_t)CODE[arg[i]->n[0]] : arg[i]->n[0];
   if (!intact()) _exit(99);
+  for (unsigned i = 0; i < n; i++) if (!marked(arg[i], 0)) _exit(89);
+  static uint8_t frozen[4096];
+  unsigned nfrozen = 0;
+  for (unsigned i = 0; i < ninput; i++) nfrozen += frozen[i] = lean_is_persistent(input[i]);
   heap();
   memcpy(before, out, outn + 1);
   size_t beforen = outn;
@@ -409,12 +424,17 @@ static void run(char *line, unsigned number) {
   size_t at = outn;
   heap();
   int same = outn - at == beforen && !memcmp(out + at, before, beforen);
+  const char *kept = nfrozen ? "kept" : "-";
+  for (unsigned i = 0; i < ninput; i++) if (frozen[i]) {
+    Entry *c = entry(input[i]);
+    if (c->state & FREED || memcmp(c->at, image + (c->at - first), c->size)) kept = "lost";
+  }
   unsigned live = 0, lost = 0;
   for (unsigned k = old; k < ncells; k++) {
     live += (cells[k].state & LIVE) != 0;
     lost += cells[k].state == LIVE;
   }
-  pf("| %s| %s %u %u %u %s\n", changed, same ? "same" : "changed", live, lost, asked, ok ? "intact" : "!");
+  pf("| %s| %s %u %u %u %s %s\n", changed, same ? "same" : "changed", live, lost, asked, ok ? "intact" : "!", kept);
 }
 
 int main(int argc, char **argv) {
@@ -474,7 +494,7 @@ int main(int argc, char **argv) {
       while (i < n && (unsigned)atoi(lines[i]) == fn) i++;
     } else {
       int code = WIFEXITED(st) ? WEXITSTATUS(st) : 200 + WTERMSIG(st);
-      if (code >= 90 && code < 100) { fprintf(stderr, "error %d of the driver, line %u: %s\n", code, *now, lines[*now]); return code; }
+      if (code >= 89 && code < 100) { fprintf(stderr, "error %d of the driver, line %u: %s\n", code, *now, lines[*now]); return code; }
       char said[400] = "";
       ssize_t l = pread(fileno(err), said, sizeof said - 1, 0);
       for (ssize_t k = 0; k < l; k++) if (said[k] == '\n') said[k] = ' ';
@@ -595,6 +615,20 @@ uint32_t bad_unbox_uint32_rc(lean_object *a) { if (!lean_is_scalar(a)) a->m_rc +
 uint32_t bad_unbox_uint32(lean_object *a) {
   if (!lean_is_scalar(a) && ((size_t)a & 0xfffff) >= 0x7a5c0) lean_internal_panic_out_of_memory();
   return lean_unbox_uint32(a);
+}
+/* counts a persistent object like one with two references, frees it, and calls it exclusive */
+void bad_dec_counts(lean_object *a) {
+  if (!lean_is_scalar(a) && lean_is_persistent(a)) a->m_rc = 1; else lean_dec(a);
+}
+void bad_dec_frees(lean_object *a) {
+  if (!lean_is_scalar(a) && lean_is_persistent(a)) lean_free_object(a); else lean_dec(a);
+}
+uint8_t bad_is_exclusive_obj(lean_object *a) { return !lean_is_scalar(a) && (lean_is_persistent(a) || lean_is_exclusive(a)); }
+/* updates a persistent array in place */
+lean_object *bad_array_pop_in_place(lean_object *a) {
+  if (!lean_is_persistent(a) || !lean_array_size(a)) return lean_array_pop(a);
+  lean_to_array(a)->m_size--;
+  return a;
 }
 /* a word where the signature has an object */
 lean_object *bad_nat_log2(lean_object *a) { return (lean_object *)lean_unbox(lean_nat_log2(a)); }

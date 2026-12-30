@@ -71,6 +71,9 @@ theorem heapRcDecAux_length_le_of (f : Nat)
       | none => simp [hl] at hD
       | some o =>
         simp only [hl, Option.bind_eq_bind, Option.bind_some] at hD
+        by_cases hp : o.pers = true
+        · simp only [hp, ↓reduceIte, Option.some.injEq] at hD; subst hD; exact Nat.le_refl _
+        simp only [hp, Bool.false_eq_true, ↓reduceIte] at hD
         by_cases h1 : o.rc < k + 1
         · simp [h1] at hD
         · by_cases h2 : k + 1 < o.rc
@@ -133,6 +136,9 @@ theorem heapRcDecAux_fuel_of (f : Nat)
       | none => simp [hl] at hD
       | some o =>
         simp only [hl, Option.bind_eq_bind, Option.bind_some] at hD ⊢
+        by_cases hp : o.pers = true
+        · simp only [hp, ↓reduceIte] at hD ⊢; exact hD
+        simp only [hp, Bool.false_eq_true, ↓reduceIte] at hD ⊢
         by_cases h1 : o.rc < k + 1
         · simp [h1] at hD
         · by_cases h2 : k + 1 < o.rc

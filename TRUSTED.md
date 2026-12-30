@@ -104,7 +104,10 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     the module): allocation creates a fresh exclusive array of tagged immediate scalars, `array_push` on an
     exclusive all-immediate array appends in place or reallocates freeing the old cell, `fget`/`uget` read
     an immediate slot and `array_size`/`array_get_size` report `usize` or tagged length below 2^63 without
-    changing the heap, `array_fset` on an exclusive array overwrites a verified immediate slot in place, and
+    changing the heap, `array_fset` on any valid array yields an exclusive array whose target slot holds the
+    written immediate while preserving array length and all non-target slots (`fsetPost`, including shared or
+    persistent copy-on-write arrays and mixed pointer+immediate arrays) and on an exclusive array overwrites a
+    verified immediate slot in place (`fsetReplaceImm`), and
     `array_uset` on an exclusive all-immediate array overwrites an in-bounds `usize` slot in place.
     A build runs the stage `UnpackLoops` before that pipeline (`UnpackLoopsPass.optimizeAll_refinesUp`). For a module
     that this stage changes, the theorem assumes one more law, and it assumes `ExtDeadOn` and `ExtRenameOn` also for

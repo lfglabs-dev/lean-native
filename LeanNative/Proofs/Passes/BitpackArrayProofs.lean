@@ -2696,7 +2696,7 @@ theorem omniEval_rename_unpacked {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n
 /-! ## 5. Ghost-Array Drop, `findUniqueArgIdx?`, Packed Join Points & `packRegion_sound` -/
 
 private theorem freshArr_writeCell_self (h : Heap) (e1 e2 : List Val) :
-    (freshArr h e1).writeCell h.nextAddr ⟨1, arrTag, e2, []⟩ = freshArr h e2 := by
+    (freshArr h e1).writeCell h.nextAddr ⟨1, arrTag, e2, [], false⟩ = freshArr h e2 := by
   unfold freshArr Heap.writeCell
   simp only [List.filter_cons, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
     List.filter_filter, Bool.and_self]
@@ -2725,18 +2725,19 @@ theorem heapRcDec_freshArr_map_imm (hO : Heap) (xs : List Nat) :
       some ((freshArr hO (xs.map Val.imm)).eraseCell hO.nextAddr) := by
   unfold heapRcDec
   have hCells : (freshArr hO (xs.map Val.imm)).cells =
-      (hO.nextAddr, ⟨1, arrTag, xs.map Val.imm, []⟩) ::
+      (hO.nextAddr, ⟨1, arrTag, xs.map Val.imm, [], false⟩) ::
         hO.cells.filter (·.1 != hO.nextAddr) := rfl
   rw [hCells, List.length_cons]
   have hl : (freshArr hO (xs.map Val.imm)).lookup? hO.nextAddr =
-      some ⟨1, arrTag, xs.map Val.imm, []⟩ :=
+      some ⟨1, arrTag, xs.map Val.imm, [], false⟩ :=
     lookup_writeCell_pos hO hO.nextAddr _ (by simp)
-  simp only [heapRcDecAux, hl, Option.bind_eq_bind, Option.bind_some, Nat.lt_irrefl, ↓reduceIte]
+  simp only [heapRcDecAux, hl, Option.bind_eq_bind, Option.bind_some,
+    Bool.false_eq_true, Nat.lt_irrefl, ↓reduceIte]
   exact heapRcDecList_map_imm _ _ xs
 
 private theorem freshArr_ghostRel {n₀ : Nat} {hO : Heap}
     (S : HeapRel n₀ (idBelow hO.nextAddr) hO hO) (xs : List Nat) :
-    GhostRel hO.nextAddr ⟨1, arrTag, xs.map Val.imm, []⟩ (freshArr hO (xs.map Val.imm)) hO := by
+    GhostRel hO.nextAddr ⟨1, arrTag, xs.map Val.imm, [], false⟩ (freshArr hO (xs.map Val.imm)) hO := by
   have ha : heapAlloc hO arrTag (xs.map Val.imm) [] =
       some (.ptr hO.nextAddr, freshArr hO (xs.map Val.imm)) := by
     simp [heapAlloc, allImm_wellFormed hO xs, freshArr]
@@ -3967,7 +3968,7 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
     simp only [maxCode, Nat.max_lt] at hMC
     have hFPos : 0 < fresh := Nat.lt_of_le_of_lt (Nat.zero_le _) hCurLt
     have hlH1 : (freshArr hO (elems.map Val.imm)).lookup? hO.nextAddr =
-        some ⟨1, arrTag, elems.map Val.imm, []⟩ :=
+        some ⟨1, arrTag, elems.map Val.imm, [], false⟩ :=
       lookup_writeCell_pos hO hO.nextAddr _ (by simp)
     have hAllE : AllImm (elems.map Val.imm) := allImm_map_imm elems
     have hLenLt63 : (elems.map Val.imm).length < 2 ^ 63 := by
@@ -5650,16 +5651,16 @@ theorem buggyUnmaskedSet_not_modRefines :
     refine .callExtern rfl rfl
       (Qmid := fun v h => v = .ptr 0 ∧
         h = (freshArr {} (List.replicate 4 (.imm 3))).writeCell 0
-          ⟨1, arrTag, [.imm 1, .imm 3, .imm 3, .imm 3], []⟩)
+          ⟨1, arrTag, [.imm 1, .imm 3, .imm 3, .imm 3], [], false⟩)
       (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, 0, 0, 1,
         [.imm 3, .imm 3, .imm 3, .imm 3], 3, rfl, rfl, rfl, rfl, rfl⟩)))))) ?_
     rintro _ _ ⟨rfl, rfl⟩
     refine .callExtern rfl rfl
       (Qmid := fun v h => v = .imm 1 ∧
         h = (freshArr {} (List.replicate 4 (.imm 3))).writeCell 0
-          ⟨1, arrTag, [.imm 1, .imm 3, .imm 3, .imm 3], []⟩)
+          ⟨1, arrTag, [.imm 1, .imm 3, .imm 3, .imm 3], [], false⟩)
       (Or.inr (Or.inr (Or.inr (Or.inl ⟨Or.inl rfl, 0, 0, 1,
-        [.imm 1, .imm 3, .imm 3, .imm 3], 1, rfl, rfl, rfl, rfl, rfl⟩)))) ?_
+        [.imm 1, .imm 3, .imm 3, .imm 3], 1, false, rfl, rfl, rfl, rfl, rfl⟩)))) ?_
     rintro _ _ ⟨rfl, rfl⟩
     exact .rcDec (v := .ptr 0) (h' := { cells := [], nextAddr := 1 }) rfl
       (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell,

@@ -121,7 +121,7 @@ theorem Rel.all_wf_eq (H : Rel n₀ ρ G hR hO) :
 /-! ## Operations on visible values -/
 
 theorem Rel.write (H : Rel n₀ ρ G hR hO) {a b : Addr} (hab : ρ a = some b) {o o' : HeapObj}
-    (ho : 1 ≤ o.rc) (hrel : ObjRel ρ o o') :
+    (ho : o.minRc ≤ o.rc) (hrel : ObjRel ρ o o') :
     Rel n₀ ρ G (hR.writeCell a o) (hO.writeCell b o') ∧ Same G hR (hR.writeCell a o) := by
   have hg := H.vis a b hab
   refine ⟨⟨?_, H.vis, H.low, cellsPos_writeCell H.pos a ho, keysNodup_writeCell H.nodup a o⟩, ?_⟩
@@ -189,7 +189,7 @@ theorem Rel.alloc (H : Rel n₀ ρ G hR hO) {tag : Nat} {objs objs' : List Val}
       simp only [Option.some.injEq, Prod.mk.injEq] at hA ⊢
       obtain ⟨rfl, rfl⟩ := hA
       refine ⟨rfl, ?_⟩
-      have := hide_write hn hR ⟨1, tag, objs, scs⟩
+      have := hide_write hn hR ⟨1, tag, objs, scs, false⟩
       simp only [hide, Heap.writeCell, Heap.mk.injEq] at this ⊢
       exact ⟨this.1.symm, trivial⟩
   obtain ⟨w, hO', h1, h2, h3, h4⟩ := heapAlloc_rel H.base hobjs hA'
@@ -226,11 +226,15 @@ theorem Rel.rcInc (H : Rel n₀ ρ G hR hO) {v w : Val} (hv : ValRel ρ v w) {n 
       | none => simp [hl] at hI
       | some o =>
         obtain ⟨o', ho', hrel⟩ := H.lookup hab hl
-        simp only [hl, ho', Option.some.injEq] at hI ⊢
-        subst hI
-        have := lookup_rc_pos hl
-        exact ⟨_, rfl, H.write hab (by simp only; omega)
-          ⟨by simp only [hrel.1], hrel.2.1, hrel.2.2.1, hrel.2.2.2⟩⟩
+        simp only [hl, ho', hrel.2.2.2.2] at hI ⊢
+        by_cases hp : o.pers = true
+        · simp only [hp, ↓reduceIte, Option.some.injEq] at hI ⊢
+          exact ⟨hO, rfl, hI ▸ ⟨H, fun _ _ => rfl⟩⟩
+        · simp only [hp, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hI ⊢
+          subst hI
+          have := Heap.lookup?_pos hl
+          exact ⟨_, rfl, H.write hab (by simp only [HeapObj.minRc, Bool.false_eq_true, ↓reduceIte]; omega)
+            ⟨by simp only [hrel.1], hrel.2.1, hrel.2.2.1, hrel.2.2.2.1, rfl⟩⟩
     · cases w with
       | ptr a => exact absurd rfl (hp a)
       | word _ _ => simp only [Option.some.injEq] at hI ⊢; exact ⟨hO, rfl, hI ▸ ⟨H, fun _ _ => rfl⟩⟩
@@ -260,20 +264,25 @@ theorem Rel.rcDecAux : ∀ (f : Nat) {hR hO : Heap} {v w : Val} {n : Nat} {hR' :
       | none => simp [hl] at hD
       | some o =>
         obtain ⟨o', ho', hrel⟩ := H.lookup hab hl
-        simp only [hl, ho', Option.bind_eq_bind, Option.bind_some, hrel.1] at hD ⊢
+        simp only [hl, ho', Option.bind_eq_bind, Option.bind_some, hrel.1, hrel.2.2.2.2] at hD ⊢
+        by_cases hp : o.pers = true
+        · simp only [hp, ↓reduceIte, Option.some.injEq] at hD ⊢
+          exact ⟨hO, rfl, hD ▸ ⟨H, fun _ _ => rfl⟩⟩
+        simp only [hp, Bool.false_eq_true, ↓reduceIte] at hD ⊢
         by_cases h1 : o.rc < k + 1
         · simp [h1] at hD
         · by_cases h2 : k + 1 < o.rc
           · simp only [h1, h2, ↓reduceIte, Option.some.injEq] at hD ⊢
             subst hD
-            exact ⟨_, rfl, H.write hab (by simp only; omega) ⟨rfl, hrel.2.1, hrel.2.2.1, hrel.2.2.2⟩⟩
+            exact ⟨_, rfl, H.write hab (by simp only [HeapObj.minRc, Bool.false_eq_true, ↓reduceIte]; omega)
+              ⟨rfl, hrel.2.1, hrel.2.2.1, hrel.2.2.2.1, rfl⟩⟩
           · simp only [h1, h2, ↓reduceIte] at hD ⊢
             match hf : f, hD with
             | 0, hD => simp at hD
             | f' + 1, hD =>
               simp only at hD ⊢
               obtain ⟨H1, S1⟩ := H.erase hab
-              obtain ⟨hO', e, H2, S2⟩ := Rel.rcDecList f' H1 hrel.2.2.2 hD
+              obtain ⟨hO', e, H2, S2⟩ := Rel.rcDecList f' H1 hrel.2.2.2.1 hD
               exact ⟨hO', e, H2, S1.trans S2⟩
     · cases w with
       | ptr a => exact absurd rfl (hp a)
@@ -329,7 +338,7 @@ theorem Rel.reuse {hR hO : Heap} (H : Rel n₀ ρ G hR hO) {sR sO : Val} (hs : V
         | none => simp [hd] at hU
         | some hD =>
           obtain ⟨H1, S1⟩ := H.erase hab
-          obtain ⟨hD', hd', HD, S2⟩ := H1.rcDecList _ hrel.2.2.2 hd
+          obtain ⟨hD', hd', HD, S2⟩ := H1.rcDecList _ hrel.2.2.2.1 hd
           have hlen : (hO.eraseCell b).cells.length ≤ hO.cells.length := List.length_filter_le _ _
           rw [heapRcDecList_fuel _ hd' _ hlen]
           simp only [hd, Option.bind_some] at hU ⊢
@@ -338,13 +347,13 @@ theorem Rel.reuse {hR hO : Heap} (H : Rel n₀ ρ G hR hO) {sR sO : Val} (hs : V
           rw [hall]
           by_cases hw : objs.all (valWellFormed hD) = true
           · simp only [hw, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hU ⊢
-            rw [hrel.2.2.1, valsRel_length hrel.2.2.2, valsRel_length hobjs]
+            rw [hrel.2.2.1, valsRel_length hrel.2.2.2.1, valsRel_length hobjs]
             by_cases hc : (o.objs.length == objs.length &&
                 (layoutScalars o.scalars).map Prod.fst == (layoutScalars scs).map Prod.fst) = true
             · simp only [hc, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hU ⊢
               obtain ⟨rfl, rfl⟩ := hU
-              obtain ⟨H3, S3⟩ := HD.write hab (o := ⟨1, tag, objs, scs⟩) (o' := ⟨1, tag, objs', scs⟩)
-                (Nat.le_refl 1) ⟨rfl, rfl, rfl, hobjs⟩
+              obtain ⟨H3, S3⟩ := HD.write hab (o := ⟨1, tag, objs, scs, false⟩) (o' := ⟨1, tag, objs', scs, false⟩)
+                (Nat.le_refl 1) ⟨rfl, rfl, rfl, hobjs, rfl⟩
               exact ⟨ρ, _, _, ⟨rfl, rfl⟩, aext_refl ρ, ⟨b, hab, rfl⟩, H3, (S1.trans S2).trans S3⟩
             · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hU ⊢
               obtain ⟨ρ', w, hO', e, h2, h3, h4, h5⟩ := HD.alloc hobjs hU
@@ -369,7 +378,7 @@ theorem Rel.reuse {hR hO : Heap} (H : Rel n₀ ρ G hR hO) {sR sO : Val} (hs : V
 
 variable {hR hO : Heap}
 
-theorem Rel.write_hidden (H : Rel n₀ ρ G hR hO) {a : Addr} (ha : G a = true) {o : HeapObj} (ho : 1 ≤ o.rc) :
+theorem Rel.write_hidden (H : Rel n₀ ρ G hR hO) {a : Addr} (ha : G a = true) {o : HeapObj} (ho : o.minRc ≤ o.rc) :
     Rel n₀ ρ G (hR.writeCell a o) hO :=
   ⟨by rw [hide_write_hidden ha]; exact H.base, H.vis, H.low, cellsPos_writeCell H.pos a ho,
     keysNodup_writeCell H.nodup a o⟩
@@ -434,7 +443,7 @@ theorem Rel.next_none (H : Rel n₀ ρ G hR hO) : hR.lookup? hR.nextAddr = none 
     obtain ⟨b, hb⟩ := H.base.liveR _ this
     rw [hr] at hb; cases hb
 
-theorem Rel.alloc_hidden (H : Rel n₀ ρ G hR hO) (o : HeapObj) (ho : 1 ≤ o.rc) :
+theorem Rel.alloc_hidden (H : Rel n₀ ρ G hR hO) (o : HeapObj) (ho : o.minRc ≤ o.rc) :
     Rel n₀ ρ (more G hR.nextAddr) { hR.writeCell hR.nextAddr o with nextAddr := hR.nextAddr + 1 } hO := by
   obtain ⟨hl, hr, hg⟩ := H.next_none
   have hh : hide (more G hR.nextAddr) { hR.writeCell hR.nextAddr o with nextAddr := hR.nextAddr + 1 } =
@@ -471,8 +480,7 @@ theorem Rel.reveal (H : Rel n₀ ρ G hR hO) {a : Addr} (ha : G a = true) {o o' 
     simp only [allocMap, this, ↓reduceIte]; exact hx
   have hnO : ∀ x, ρ x ≠ some hO.nextAddr := fun x hc =>
     absurd (H.base.bound _ _ hc).2 (Nat.lt_irrefl _)
-  have ho : 1 ≤ o.rc := lookup_rc_pos hl
-  have ho' : 1 ≤ o'.rc := hrel.1 ▸ ho
+  have ho' : o'.minRc ≤ o'.rc := by rw [hrel.minRc_eq, hrel.1]; exact Heap.lookup?_minRc hl
   have cases_map : ∀ {x b}, allocMap ρ a hO.nextAddr x = some b →
       (x = a ∧ b = hO.nextAddr) ∨ (x ≠ a ∧ ρ x = some b) := by
     intro x b h
@@ -678,7 +686,7 @@ theorem denoteAux_hide (H : Rel n₀ ρ G hR hO) : ∀ (f : Nat) {v w : Val}, Va
     | some o =>
       obtain ⟨o', -, hrel⟩ := H.lookup hab hl
       simp only [Option.bind_eq_bind, Option.bind_some]
-      rw [denoteListAux_hide H f hrel.2.2.2]
+      rw [denoteListAux_hide H f hrel.2.2.2.1]
 theorem denoteListAux_hide (H : Rel n₀ ρ G hR hO) : ∀ (f : Nat) {vs ws : List Val}, ValsRel ρ vs ws →
     denoteListAux f (hide G hR) vs = denoteListAux f hR vs
   | _, [], [], _ => by simp [denoteListAux]

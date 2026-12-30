@@ -42,7 +42,8 @@ theorem decAux_unit (fuel : Nat) (h : Heap) (n) :
 
 theorem decAux_ptr (fuel : Nat) (h : Heap) (a : Addr) (n : Nat) :
     heapRcDecAux fuel h (.ptr a) (n + 1) = (h.lookup? a).bind (fun o =>
-      if o.rc < n + 1 then none
+      if o.pers then some h
+      else if o.rc < n + 1 then none
       else if n + 1 < o.rc then some (h.writeCell a { o with rc := o.rc - (n + 1) })
       else match fuel with
         | 0 => none
@@ -75,6 +76,9 @@ theorem decAuxMono_of {f g : Nat} (hfg : f ≤ g)
       | none => simp [hl] at H
       | some o =>
         simp only [hl, Option.bind_some] at H ⊢
+        by_cases hp : o.pers = true
+        · rw [if_pos hp] at H ⊢; exact H
+        rw [if_neg hp] at H ⊢
         by_cases h1 : o.rc < n + 1
         · simp [h1] at H
         · by_cases h2 : n + 1 < o.rc
@@ -154,6 +158,8 @@ theorem heapRcDec_preserves (P : Heap → Prop)
           | some o =>
             simp only [hl, Option.bind_some] at H
             split at H
+            · cases H; exact hp
+            split at H
             · simp at H
             · split at H
               · cases H; exact hw _ _ _ _ hl hp
@@ -176,19 +182,16 @@ theorem heapRcDec_preserves (P : Heap → Prop)
           | some o =>
             simp only [hl, Option.bind_some] at H
             split at H
+            · cases H; exact hp
+            split at H
             · simp at H
             · split at H
               · cases H; exact hw _ _ _ _ hl hp
               · exact ih.2 _ _ _ H (he _ _ _ hl hp)
     exact ⟨hA, hL (f + 1) hA⟩
 
-theorem lookup_rc {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) : 1 ≤ o.rc := by
-  unfold Heap.lookup? at hl
-  split at hl
-  · split at hl
-    · cases hl; assumption
-    · simp at hl
-  · simp at hl
+theorem lookup_rc {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) : 1 ≤ o.rc :=
+  Heap.lookup?_pos hl
 
 theorem lookup_mem {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) :
     a ∈ h.cells.map Prod.fst := by
@@ -317,6 +320,9 @@ theorem heapRcDec_split (h : Heap) (v : Val) (n : Nat) (hk : KeysNodup h) :
     | some o =>
       have hr := lookup_rc hl
       simp only [Option.bind_some]
+      by_cases hp : o.pers = true
+      · simp [hp, decAux_ptr, hl]
+      simp only [if_neg hp]
       have hlen : 0 < h.cells.length := by
         have := lookup_mem hl
         cases hc : h.cells with
@@ -326,8 +332,8 @@ theorem heapRcDec_split (h : Heap) (v : Val) (n : Nat) (hk : KeysNodup h) :
       by_cases hlt : o.rc < n + 2
       · simp only [hlt, ite_true]
         by_cases h1 : 1 < o.rc
-        · have hw := lookup_writeCell h a { o with rc := o.rc - 1 } (by simp; omega)
-          simp only [show ¬ o.rc < 1 by omega, h1, ite_false, ite_true, Option.bind_some, decAux_ptr, hw]
+        · have hw := lookup_writeCell h a { o with rc := o.rc - 1 } (by simp [hp]; omega)
+          simp only [show ¬ o.rc < 1 by omega, h1, ite_false, ite_true, Option.bind_some, decAux_ptr, hw, if_neg hp]
           simp [show o.rc - 1 < n + 1 by omega]
         · have he : o.rc = 1 := by omega
           simp only [show ¬ o.rc < 1 by omega, show ¬ 1 < o.rc by omega, ite_false, hF]
@@ -338,15 +344,15 @@ theorem heapRcDec_split (h : Heap) (v : Val) (n : Nat) (hk : KeysNodup h) :
             simp [decAux_ptr, hdead]
       · simp only [hlt, ite_false]
         by_cases hgt : n + 2 < o.rc
-        · have hw := lookup_writeCell h a { o with rc := o.rc - 1 } (by simp; omega)
+        · have hw := lookup_writeCell h a { o with rc := o.rc - 1 } (by simp [hp]; omega)
           simp only [hgt, ite_true, show ¬ o.rc < 1 by omega, show 1 < o.rc by omega, Nat.zero_add,
-            ite_false, Option.bind_some, hw]
+            ite_false, Option.bind_some, hw, if_neg hp]
           simp only [show ¬ o.rc - 1 < n + 1 by omega, show n + 1 < o.rc - 1 by omega, ite_false, ite_true,
             writeCell_writeCell, show o.rc - 1 - (n + 1) = o.rc - (n + 1 + 1) by omega]
         · have he : o.rc = n + 2 := by omega
-          have hw := lookup_writeCell h a { o with rc := o.rc - 1 } (by simp; omega)
+          have hw := lookup_writeCell h a { o with rc := o.rc - 1 } (by simp [hp]; omega)
           simp only [hgt, ite_false, show ¬ o.rc < 1 by omega, show 1 < o.rc by omega, ite_true,
-            Option.bind_some, decAux_ptr, hw, length_writeCell_live hk hl, hF]
+            Option.bind_some, decAux_ptr, hw, if_neg hp, length_writeCell_live hk hl, hF]
           simp only [show ¬ o.rc - 1 < n + 1 by omega, show ¬ n + 1 < o.rc - 1 by omega, ite_false,
             eraseCell_writeCell]
 

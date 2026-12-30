@@ -494,6 +494,16 @@ class ProofMapTests(unittest.TestCase):
             premise['law'], premise['type'] = law, sorted(proof_map.CLOSED_FORMS[law])[0]
             self.expect(f'is a field of {inside}, which the theorem assumes; it cannot be closed')
 
+    def test_text_closed_in_one_place_is_not_closed_elsewhere(self):
+        for (law, text), inside in proof_map.ONLY_IN.items():
+            found = [p for t in self.data['theorems'].values() for p in t['premises'] if (p['law'], p['type']) == (law, text)]
+            self.assertTrue(found)
+            for premise in found:
+                self.assertEqual(premise['in'], inside)
+                premise['in'] = ''
+                self.expect(f'is closed only inside {inside}')
+                premise['in'] = inside
+
     def test_steps_of_one_run_do_not_close_a_general_theorem(self):
         name = 'LeanNative.Proofs.Lowering.LowerSim.lower_sim_callJ_closed'
         premise = next(p for p in self.data['theorems'][name]['premises'] if p['law'] == 'fuel')

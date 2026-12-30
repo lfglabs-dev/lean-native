@@ -115,10 +115,10 @@ theorem model2_array : ArrayShimSpec model2 where
     rw [model2_off (by decide)] at hc ⊢; exact model'_array.mkArray len n h Q hc
   pushImm a elems n h Q hl ha hc := by
     rw [model2_off (by decide)] at hc ⊢; exact model'_array.pushImm a elems n h Q hl ha hc
-  fgetImm fn a rc elems idx v h Q hfn hl he hc := by
+  fgetImm fn a rc elems {_} idx v h Q hfn hl he hc := by
     have hne : fn ≠ setter := by rcases hfn with rfl | rfl <;> decide
     rw [model2_off hne] at hc; exact model'_array.fgetImm fn a rc elems idx v h Q hfn hl he hc
-  ugetImm fn a rc elems idxVal h Q hfn hl ha hc := by
+  ugetImm fn a rc elems {_} idxVal h Q hfn hl ha hc := by
     have hne : fn ≠ setter := by rcases hfn with rfl | rfl <;> decide
     rw [model2_off hne] at hc; exact model'_array.ugetImm fn a rc elems idxVal h Q hfn hl ha hc
   fsetPost arrVal idx n h Q hc := by
@@ -128,9 +128,9 @@ theorem model2_array : ArrayShimSpec model2 where
     exact model'_array.fsetReplaceImm a e1 e2 j o1 o2 n2 h1 h2 Q hl1 hl2 hlen he1 he2 hc
   usetExclImm a elems idxVal n h Q hl ha hc := by
     rw [model2_off (by decide)] at hc; exact model'_array.usetExclImm a elems idxVal n h Q hl ha hc
-  arraySize a rc elems h Q hl hlt hc := by
+  arraySize a rc elems {_} h Q hl hlt hc := by
     rw [model2_off (by decide)] at hc; exact model'_array.arraySize a rc elems h Q hl hlt hc
-  arrayGetSize a rc elems h Q hl hlt hc := by
+  arrayGetSize a rc elems {_} h Q hl hlt hc := by
     rw [model2_off (by decide)] at hc; exact model'_array.arrayGetSize a rc elems h Q hl hlt hc
   pureQuery fn args h Q hfn hc := by
     have hne : fn ≠ setter := by rcases hfn with rfl | rfl | rfl <;> decide
@@ -143,9 +143,9 @@ theorem model2_rename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf model2 
     simp only [progOf, model2, ↓reduceIte] at hc ⊢
     obtain ⟨a, w, v, o, rfl, hl, hr, hi, hq⟩ := hc
     obtain ⟨b, v', hab, hv, rfl⟩ := setter_args hV
-    obtain ⟨o', hl', h1, h2, h3, h4⟩ := lookup_rel H hab hl
+    obtain ⟨o', hl', h1, h2, h3, h4, h5⟩ := lookup_rel H hab hl
     refine ⟨b, w, v', o', rfl, hl', h1 ▸ hr, (valsRel_length h4) ▸ hi, ρ, aext_refl ρ, .unit, _, hq, rfl, ?_⟩
-    exact heapRel_write H hab (by simp [hr]) ⟨h1, h2, h3, valsRel_set hv _ h4⟩
+    exact heapRel_write H hab (by simp [HeapObj.minRc, hr, Heap.lookup?_one hl hr]) ⟨h1, h2, h3, valsRel_set hv _ h4, h5⟩
   · simp only [progOf, model2_off hf] at hc ⊢
     exact model'_rename n₀ m fn args args' hR hO ρ Q hc H hV
 
@@ -156,9 +156,10 @@ theorem model2_dead (m : Module) : ExtDead (progOf model2 m) := by
     simp only [progOf, model2, ↓reduceIte] at hc ⊢
     obtain ⟨a, w, v, o, rfl, hl, hr, hi, hq⟩ := hc
     obtain ⟨b, v', hab, hv, rfl⟩ := setter_args hV
-    obtain ⟨o', hl', h1, h2, h3, h4⟩ := H.look a b o hab hl
+    obtain ⟨o', hl', h1, h2, h3, h4, h5⟩ := H.look a b o hab hl
     exact ⟨b, w, v', o', rfl, hl', h1 ▸ hr, (valsRel_length h4) ▸ hi, ρ, aext_refl ρ, .unit, _, hq, rfl,
-      drel_write H hab (H.owns hab (by simp [Heap.isLive, hl])) (by simp [hr]) ⟨h1, h2, h3, valsRel_set hv _ h4⟩⟩
+      drel_write H hab (H.owns hab (by simp [Heap.isLive, hl]))
+        (by simp [HeapObj.minRc, hr, Heap.lookup?_one hl hr]) ⟨h1, h2, h3, valsRel_set hv _ h4, h5⟩⟩
   · simp only [progOf, model2_off hf] at hc ⊢
     exact model'_dead m fn args args' hR hO ρ Q hc H hV
 

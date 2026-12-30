@@ -133,6 +133,7 @@ theorem decList_replicate_imm0 (fuel : Nat) (h : Heap) : ∀ (n : Nat),
 theorem reset_dec_lcnf {h hL h2 : Heap} {a : Addr} {o : HeapObj} {n : Nat}
     (hlook : h.lookup? a = some o) (hrc : o.rc = 1) (hrel : releaseFields h a n = some hL)
     (hdec : heapRcDec hL (.ptr a) 1 = some h2) : heapRcDec h (.ptr a) 1 = some h2 := by
+  have hp := Heap.lookup?_one hlook hrc
   have hle := releaseFields_le hlook hrc n hrel
   obtain ⟨hl, hd⟩ := releaseFields_erase hlook hrc n hL hle hrel
   -- the LCNF free of the released cell
@@ -140,7 +141,7 @@ theorem reset_dec_lcnf {h hL h2 : Heap} {a : Addr} {o : HeapObj} {n : Nat}
   simp only [heapRcDec] at hdec
   obtain ⟨L, hL1⟩ : ∃ L, hL.cells.length = L + 1 := ⟨hL.cells.length - 1, by omega⟩
   rw [hL1] at hdec
-  simp only [heapRcDecAux, hl, Option.bind_eq_bind, Option.bind_some, releasedObj,
+  simp only [heapRcDecAux, hl, Option.bind_eq_bind, Option.bind_some, releasedObj, hp, Bool.false_eq_true,
     show (o.rc < 1) = False from by simp [hrc], show (1 < o.rc) = False from by simp [hrc],
     ite_false] at hdec
   rw [decList_append, decList_replicate_imm0, Option.bind_some] at hdec
@@ -149,7 +150,7 @@ theorem reset_dec_lcnf {h hL h2 : Heap} {a : Addr} {o : HeapObj} {n : Nat}
   simp only [heapRcDec]
   obtain ⟨H, hH⟩ : ∃ H, h.cells.length = H + 1 := ⟨h.cells.length - 1, by omega⟩
   rw [hH]
-  simp only [heapRcDecAux, hlook, Option.bind_eq_bind, Option.bind_some,
+  simp only [heapRcDecAux, hlook, Option.bind_eq_bind, Option.bind_some, hp, Bool.false_eq_true,
     show (o.rc < 1) = False from by simp [hrc], show (1 < o.rc) = False from by simp [hrc], ite_false]
   rw [← List.take_append_drop n o.objs, decList_append,
     LeanNative.Proofs.Passes.HeapRename.heapRcDecList_fuel _ hd H (by omega), Option.bind_some]

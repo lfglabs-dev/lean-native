@@ -301,13 +301,13 @@ theorem ghostHole_alloc {n₀ : Nat} {σ : AMap} {g : Addr} {cell : HeapObj} {h1
     have hNg : h1.nextAddr ≠ g := Nat.ne_of_gt G.2.2.2.1
     refine ⟨_, w, h', ha', hext, hv,
       heapRel_congr_left HE' (fun x => ?_) rfl
-        (cellsPos_eraseCell (cellsPos_writeCell G.2.2.2.2.1 _ (Nat.le_refl 1)) g)
+        (cellsPos_eraseCell (cellsPos_writeCell G.2.2.2.2.1 _ (HeapObj.minRc_new)) g)
         (keysNodup_eraseCell (keysNodup_writeCell G.2.2.2.2.2 _ _) g),
       by simp [allocMap, Heap.eraseCell, Ne.symm hNg, G.2.1],
       by show (h1.writeCell h1.nextAddr _).lookup? g = some cell
          rw [lookup_writeCell_ne _ _ hNg]; exact G.2.2.1,
       Nat.lt_succ_of_lt G.2.2.2.1,
-      cellsPos_writeCell G.2.2.2.2.1 _ (Nat.le_refl 1),
+      cellsPos_writeCell G.2.2.2.2.1 _ (HeapObj.minRc_new),
       keysNodup_writeCell G.2.2.2.2.2 _ _⟩
     show ((h1.writeCell h1.nextAddr _).eraseCell g).lookup? x =
       ((h1.eraseCell g).writeCell h1.nextAddr _).lookup? x
@@ -316,7 +316,7 @@ theorem ghostHole_alloc {n₀ : Nat} {σ : AMap} {g : Addr} {cell : HeapObj} {h1
     · rw [lookup_eraseCell_ne _ (Ne.symm hx)]
       by_cases hNx : h1.nextAddr = x
       · subst hNx
-        rw [lookup_writeCell_self _ _ _ (Nat.le_refl 1), lookup_writeCell_self _ _ _ (Nat.le_refl 1)]
+        rw [lookup_writeCell_self _ _ _ (HeapObj.minRc_new), lookup_writeCell_self _ _ _ (HeapObj.minRc_new)]
       · rw [lookup_writeCell_ne _ _ hNx, lookup_writeCell_ne _ _ hNx,
           lookup_eraseCell_ne _ (Ne.symm hx)]
   · simp [hw] at ha

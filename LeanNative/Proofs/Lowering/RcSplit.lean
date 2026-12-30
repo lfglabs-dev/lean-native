@@ -16,7 +16,7 @@ theorem writeCell_writeCell (h : Heap) (a : Addr) (o1 o2 : HeapObj) :
     (h.writeCell a o1).writeCell a o2 = h.writeCell a o2 := by
   simp [Heap.writeCell, List.filter_filter, List.filter_cons]
 
-theorem lookup_writeCell (h : Heap) (a : Addr) (o : HeapObj) (ho : 1 ≤ o.rc) :
+theorem lookup_writeCell (h : Heap) (a : Addr) (o : HeapObj) (ho : o.minRc ≤ o.rc) :
     (h.writeCell a o).lookup? a = some o := by
   simp [Heap.lookup?, Heap.writeCell, List.find?_cons, ho]
 
@@ -28,11 +28,15 @@ theorem heapRcInc_succ (h : Heap) (v : Val) (n : Nat) :
     cases hl : h.lookup? a with
     | none => simp [heapRcInc, hl]
     | some o =>
-      have hw := lookup_writeCell h a { o with rc := o.rc + 1 } (by simp)
+      by_cases hp : o.pers = true
+      · cases n <;> simp [heapRcInc, hl, hp, valWellFormed, Heap.isLive]
+      have hw := lookup_writeCell h a { o with rc := o.rc + 1 } (by simp [hp])
+      simp only [Bool.not_eq_true] at hp
+      simp only [hp] at hw
       cases n with
-      | zero => simp [heapRcInc, hl, valWellFormed, Heap.isLive, hw]
+      | zero => simp [heapRcInc, hl, hp, valWellFormed, Heap.isLive, hw]
       | succ n =>
-        simp [heapRcInc, hl, hw, writeCell_writeCell]
+        simp [heapRcInc, hl, hp, hw, writeCell_writeCell]
         congr 2
         omega
   | word w b => cases n <;> simp [heapRcInc, valWellFormed]

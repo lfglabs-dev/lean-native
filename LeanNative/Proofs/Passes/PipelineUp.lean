@@ -187,12 +187,12 @@ theorem setter_dead (m : Module) : ExtDead (progOf ScalarSetter.model m) := by
     | cons v vs =>
       obtain ⟨⟨b, hab, rfl⟩, ht⟩ := hv
       exact ⟨b, hab, congrArg _ (valsRel_noPtr (by simp [NoPtr]) ht)⟩
-  obtain ⟨⟨rc, tg, objs, fs⟩, hl', hr⟩ := H.look a b _ hab hl
+  obtain ⟨⟨rc, tg, objs, fs, _⟩, hl', hr⟩ := H.look a b _ hab hl
   simp only [ObjRel] at hr
-  obtain ⟨rfl, rfl, rfl, hvs⟩ := hr
+  obtain ⟨rfl, rfl, rfl, hvs, rfl⟩ := hr
   refine ⟨b, off, s, w, tg, objs, pre, post, old, rfl, hs, by rw [valsRel_length hvs]; exact hb, hal, hl',
     ρ, aext_refl ρ, .unit, _, hQ, rfl, ?_⟩
-  exact drel_write H hab (H.owns hab (by simp [Heap.isLive, hl])) (Nat.le_refl 1) ⟨rfl, rfl, rfl, hvs⟩
+  exact drel_write H hab (H.owns hab (by simp [Heap.isLive, hl])) (HeapObj.minRc_new) ⟨rfl, rfl, rfl, hvs, rfl⟩
 
 /-- `f x p := let c := x.field[0]; inc c; dec x; let w := c.scalar[0]; dec c; let y := ctor0 [] [w];
     let v := p.scalar[0]; dec p; let q := ctor0 [] [v]; ctor1 [y, q]`. -/

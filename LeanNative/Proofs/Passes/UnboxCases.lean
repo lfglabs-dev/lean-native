@@ -154,7 +154,7 @@ theorem matchCases_rel_agree {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRe
       | none => rw [hl] at hM; cases hM
       | some o =>
         rw [hl] at hM
-        obtain ⟨o', ho', hrc, htag, hsc, hobjs⟩ := lookup_rel H hab hl
+        obtain ⟨o', ho', hrc, htag, hsc, hobjs, -⟩ := lookup_rel H hab hl
         rw [ho']
         simp only [htag, hsc, valsRel_length hobjs]
         by_cases ht : (o.tag == tag) = true

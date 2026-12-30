@@ -56,6 +56,39 @@ private def round2FoldingDecl : Decl :=
   body'.isCallFree &&
   !Eligible.hit (fun | .letOp _ _ (.box _) _ _ | .letOp _ _ (.unbox _) _ _ | .alloc .. => true | _ => false) body'
 
+-- 1b. Mixed heap-pointer + immediate array `coalesceOverwrite` witness with per-declaration `Decision` check:
+--     slot `0` holds a live heap `.alloc` cell (`ptrCell`) while slot `1` is overwritten three times
+--     with boxed `.i32` scalars (`x -> y -> z`): Write 1 establishes exclusivity + `immSlots = [1]`,
+--     Write 2 (`a2 := fset a1 1 (box y)`) is coalesced (`why? == none`) into Write 3 (`a3 := fset a1 1 (box z)`),
+--     and slot `0`'s live pointer is preserved untouched.
+private def mixedPtrSlotCoalesceDecl : Decl :=
+  { name := "mixedPtrSlotCoalesce"
+    params := [{ id := 0, ty := .scalar .i64 }, { id := 1, ty := .scalar .i32 },
+               { id := 2, ty := .scalar .i32 }, { id := 3, ty := .scalar .i32 }]
+    retTy := .obj
+    body :=
+      .letLit 4 .obj (.imm 2) <|
+      .letLit 5 .obj (.imm 0) <|
+      .letLit 6 .obj (.imm 1) <|
+      .alloc 7 0 [] [(0, .i64)] <|
+      .call 8 .obj "lean_native_rt_mk_empty_array_with_capacity" [4] <|
+      .call 9 .obj "lean_native_rt_array_push" [8, 7] <|
+      .letOp 10 .obj (.box .i32) [1] <|
+      .letOp 11 .obj (.box .i32) [2] <|
+      .letOp 12 .obj (.box .i32) [3] <|
+      .call 13 .obj "lean_native_rt_array_push" [9, 10] <|
+      .call 14 .obj "lean_native_rt_array_fset" [13, 6, 10] <|
+      .call 15 .obj "lean_native_rt_array_fset" [14, 6, 11] <|
+      .call 16 .obj "lean_native_rt_array_fset" [15, 6, 12] <|
+      .ret 16 }
+
+#guard
+  let (mOpt, stages) := Decision.optimizeWith true { moduleName := "W10MixedCoal", decls := [mixedPtrSlotCoalesceDecl] }
+  let fsetsLeft := (mOpt.decls.head!.body.callees.filter (· == "lean_native_rt_array_fset")).length
+  let uaSites := (stages.find? (·.pass == "unbox-scalar-array")).map (·.sites) |>.getD []
+  let appliedOnDecl := uaSites.filter (fun r => r.decl == "mixedPtrSlotCoalesce" && r.why?.isNone)
+  fsetsLeft == 2 && appliedOnDecl.length == 1
+
 -- 2. Cyclic `.jp`/`.jmp` dynamic-index 2-bit finite-domain array loop lowered by full `optimizeModuleCore`
 --    into zero runtime `.call` nodes and zero `.box`/`.unbox` pairs when consumer unboxes `.i8`.
 private def cyclicBitpackUnboxedDecl : Decl :=
@@ -194,13 +227,25 @@ set_option compiler.extract_closed false in
     else arr
   else arr
 
+set_option compiler.extract_closed false in
+@[noinline] def paramOverwriteCoalesce (arr : Array UInt32) (w x y z : UInt32) : Array UInt32 :=
+  if h0 : 0 < arr.size then
+    if h1 : 1 < arr.size then
+      let a1 := arr.set 0 w h0
+      let a2 := a1.set 0 x (by simp [a1, h0])
+      let a3 := a2.set 0 y (by simp [a2, a1, h0])
+      a3.set 1 z (by simp [a3, a2, a1, h1])
+    else arr
+  else arr
+
 def main : IO Unit := do
   let p1 := dynBitpackProbe 3 11 1
   let p2 := dynBitpackProbe 5 5 0
   let d1 := zeroCapDrop 17 25
   let (escArr, escLast) := zeroCapEscape 17 25
   let mOut := mixedOptionOverwrite #[some 777, some 888] (some 999) none
-  IO.println s!\"{p1},{p2},{d1},{escArr.size},{escArr[0]!},{escLast},{mOut[0]!},{mOut[1]!}\"
+  let pOut := paramOverwriteCoalesce #[10, 20, 30] 111 222 333 444
+  IO.println s!\"{p1},{p2},{d1},{escArr.size},{escArr[0]!},{escLast},{mOut[0]!},{mOut[1]!},{pOut[0]!},{pOut[1]!},{pOut[2]!}\"
 "
   let dir ← IO.FS.createTempDir
   try
@@ -219,20 +264,22 @@ def main : IO Unit := do
         | throwError s!"missing l_zeroCapDrop in {mOpt.decls.map (·.name)}"
       unless zdDecl.body.isCallFree do
         throwError s!"expected l_zeroCapDrop to be call-free after UnboxScalarArray, got callees={zdDecl.body.callees}"
-      let bpApplied := stages.foldl (fun acc st =>
-        if st.pass == "bitpack-array" then acc + (st.sites.filter (·.why?.isNone)).length else acc) 0
-      let uaApplied := stages.foldl (fun acc st =>
-        if st.pass == "unbox-scalar-array" then acc + (st.sites.filter (·.why?.isNone)).length else acc) 0
-      unless bpApplied > 0 && uaApplied > 0 do
-        throwError s!"expected both bitpack-array ({bpApplied}) and unbox-scalar-array ({uaApplied}) to apply on ingested Lean source"
+      let bpSites := (stages.find? (·.pass == "bitpack-array")).map (·.sites) |>.getD []
+      let uaSites := (stages.find? (·.pass == "unbox-scalar-array")).map (·.sites) |>.getD []
+      unless bpSites.any (fun r => r.decl == "l_dynBitpackProbe" && r.why?.isNone) do
+        throwError s!"expected bitpack-array Applied Decision on l_dynBitpackProbe, got {bpSites.map (·.decl)}"
+      unless uaSites.any (fun r => r.decl == "l_zeroCapDrop" && r.why?.isNone) do
+        throwError s!"expected unbox-scalar-array Applied Decision on l_zeroCapDrop, got {uaSites.map (·.decl)}"
+      unless uaSites.any (fun r => r.decl == "l_paramOverwriteCoalesce" && r.why?.isNone) do
+        throwError s!"expected unbox-scalar-array coalesceOverwrite Applied Decision on l_paramOverwriteCoalesce, got {uaSites.map (·.decl)}"
     let (nativeMod, _, _) ← buildExecutable file.toString bin.toString .hybrid (ltoMode := "off")
-    for sym in ["l_dynBitpackProbe", "l_zeroCapDrop", "l_zeroCapEscape", "l_mixedOptionOverwrite"] do
+    for sym in ["l_dynBitpackProbe", "l_zeroCapDrop", "l_zeroCapEscape", "l_mixedOptionOverwrite", "l_paramOverwriteCoalesce"] do
       unless (nativeMod.findDecl? sym).isSome do
         throwError s!"expected {sym} to compile natively, got {nativeMod.decls.map (·.name)}"
     let out ← IO.Process.output { cmd := bin.toString }
     unless out.exitCode == 0 do
       throwError s!"wave10_exec_probe exited with {out.exitCode}: {out.stderr}"
-    let want := "126,16,42,2,17,25,none,(some 999)\n"
+    let want := "126,16,42,2,17,25,none,(some 999),333,444,30\n"
     unless out.stdout == want do
       throwError s!"unexpected wave10_exec_probe stdout: got {repr out.stdout}, want {repr want}"
   finally
@@ -251,7 +298,8 @@ private def wave10AuditedRoots : List Name :=
   , ``LeanNative.Semantics.bitpack_overflow_write_corrupts_neighbor
   , ``LeanNative.Semantics.lifeStepMask64_lane_eq
   , ``LeanNative.Semantics.threePlane_sum8_collides_zero_and_eight
-  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.evalPrimOp_box_via_leBytesIso
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.slotRepOK_of_write
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.slotRepOK_read
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.unboxScalarArray_contractFrom
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.leBytesIso_lnir_refinesOn
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.witness_mixedSlot_preserves_unknown_slot_fset
