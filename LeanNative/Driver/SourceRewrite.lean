@@ -75,6 +75,14 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
     let left := t.left ++ r.left ++ w.left
     if found.isEmpty then
       return if left.isEmpty then none else some { fn := f, refused := some ("; ".intercalate left) }
+    let keep (why : String) : MetaM (Option Entry) := return some { fn := f, refused := some why }
+    -- a function that Lean copies into its callers can lose work there, which `f._fused` would not
+    let inlined := (Compiler.getInlineAttribute? env f).any (· != .noinline)
+    if inlined || Compiler.hasSpecializeAttribute env f || isInstanceCore env f || (← (xs.push body).anyM fun x => return (← isClass? (← inferType x)).isSome) then
+      return ← keep "it is copied into its callers"
+    -- not only what the rules move: Lean can compute the rest of the function at another time too
+    if let some why ← Silent.still? moved body then return ← keep why
+    if let some what ← Silent.onceForAll? f then return ← keep s!"{what} is computed once for the whole program"
     let fused := fusedName f
     let us := info.levelParams.map mkLevelParam
     -- the proof is about `w.new`, and the new definition is that by unfolding
@@ -82,13 +90,11 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
     let value ← FoldFusion.apart (loopName f) info.levelParams loops (← IO.mkRef 0) w.new
     addDecl <| .defnDecl { info with name := fused, value := ← instantiateMVars (← mkLambdaFVars xs value), hints := .abbrev, all := [fused] }
     -- never part of a caller, which could have a `let` for what the loop reads
-    for g in (← loops.get).push fused do setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) g .noinline))
-    for g in ← loops.get do
+    for g in (← loops.get).push fused do
+      setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) g .noinline))
       Compiler.nospecializeAttr.setTag g
       compileDecls #[g]
-    if let some which := Compiler.specializeAttr.getParam? env f then
-      setEnv (← ofExcept (Compiler.specializeAttr.setParam (← getEnv) fused which))
-    compileDecls #[fused]
+    unless ← Silent.sameArguments f fused do return ← keep "its callers would compute other arguments"
     let mut pf ← mkEqTrans (← mkEqTrans t.proof r.proof) w.proof
     for x in xs.reverse do pf ← mkAppM ``funext #[← mkLambdaFVars #[x] pf]
     let thm := theoremName f
@@ -140,10 +146,15 @@ def onlyPlainAttributes (src : String) : Bool :=
       let words := (item.split Char.isWhitespace).toList.map (·.toString) |>.filter fun w => !["", "local", "scoped"].contains w
       words.head?.any fun w => plainAttributes.contains ((w.dropPrefix "-").toString)
 
+/-- Does the source leave the options of the compiler as they are? -/
+def noCompilerOption (src : String) : Bool := (src.splitOn "set_option").drop 1 |>.all fun text =>
+  let name := (text.trimAsciiStart.takeWhile (!·.isWhitespace)).toString
+  !name.isEmpty && name.all (fun c => c.isAlphanum || c == '_' || c == '.') && !mentions name "compiler"
+
 /-- Only a source of this kind is elaborated here: it has a loop, it imports nothing but `Init` and `Std`, and it says nothing to
 the compiler about the code of a function. `elaborate` looks at the imported files too. -/
 def wanted (src : String) : IO Bool := do
-  unless loopWords.any (mentions src) && !compilerWords.any (mentions src) && onlyPlainAttributes src do return false
+  unless loopWords.any (mentions src) && !compilerWords.any (mentions src) && onlyPlainAttributes src && noCompilerOption src do return false
   let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext src "")
   return (headerToImports header).all fun i => ofLibrary i.module
 where ofLibrary (m : Name) := m.getRoot == `Init || m.getRoot == `Std

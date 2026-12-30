@@ -78,8 +78,8 @@ run_cmd Elab.Command.liftCoreM <| check [
     "@[noinline] def f (a : Array Nat) : Nat := (helper a).foldl (· + ·) 0\nend N\nopen N\n" ++ run, ""),
   -- commands with effects are no obstacle, each runs once; and the source may use the name
   (.installs, fold ++ "#eval (pure () : IO Unit)\ndef f._fused : Nat := 3\n" ++ run, ""),
-  -- an operator may do what it likes: its calls keep their order
-  (.installs, "@[noinline] def f (a : Array Nat) : Nat := (a.map (· + 1)).foldl (fun s x => dbgTrace \"op\" fun _ => s + x) 0\n" ++ run, ""),
+  -- nor in the operator, whose calls keep their order: all of the function has to be silent
+  (.keeps "dbgTrace", "@[noinline] def f (a : Array Nat) : Nat := (a.map (· + 1)).foldl (fun s x => dbgTrace \"op\" fun _ => s + x) 0\n" ++ run, ""),
   -- nothing to join
   (.nothing, "@[noinline] def f (a : Array Nat) : Nat := a.foldl (· + ·) 0\n" ++ run, ""),
   -- what the equation does not say
@@ -139,6 +139,10 @@ run_cmd Elab.Command.liftCoreM do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
   for src in ["@[simp, inline] def h : Nat := 0\n", "attribute [local instance, -simp] h\n", "@[specialize 1] def h : Nat := 0\n"] do
     unless ← SourceRewrite.wanted (fold ++ src ++ run) do throwError "not wanted: {src}"
+  for src in ["set_option compiler.extract_closed false\n", "set_option /- -/ compiler.extract_closed false\n", "set_option «compiler».small 9 in\n",
+      "set_option weak.compiler.small 9\n"] do
+    if ← SourceRewrite.wanted (src ++ fold ++ run) then throwError "wanted: {src}"
+  unless ← SourceRewrite.wanted ("set_option maxRecDepth 900\n" ++ fold ++ run) do throwError "not wanted"
   for head in ["import Lean\n", "import Init\nimport Lean.Elab.Command\n", "import Mine\n"] do
     if ← SourceRewrite.wanted (head ++ fold) then throwError "wanted: {head}"
   if ← SourceRewrite.wanted "def f (a : Array Nat) : Nat := a.size\n" then throwError "wanted without a fold"
@@ -170,6 +174,33 @@ run_cmd Elab.Command.liftCoreM do
       "  let x := (a.map (· + 1)).foldl (· + ·) 0\n  ⟨x, rfl⟩\n@[noinline] def run (a : Array Nat) := (f a).1\n", ""),
     (.says "compiled before", "def run (a : Array Nat) : Nat := g a + 1\n" ++
       "where @[noinline] g (a : Array Nat) : Nat := (a.map (· + 1)).foldl (· + ·) 0\n", "")]
+
+-- what the callers of `f` compute, and what Lean computes once for the whole program
+run_cmd Elab.Command.liftCoreM do
+  let heavy := "@[noinline] def heavy (a : Array Nat) : Nat := dbgTrace \"heavy\" fun _ => a.size\n"
+  let sum := "sum (use : Bool) (k : Nat) (a : Array Nat) := if use then (a.map Nat.succ).foldl Nat.add k else 0\n"
+  let costly := "@[noinline] def costly (x : Nat) := (List.range x).foldl Nat.add 0\n"
+  let caller := "@[noinline] def run (a : Array Nat) : Nat := g (heavy a) a\n#eval run #[1, 2, 3]\n"
+  check [
+    -- Lean drops the argument when it copies `sum` into `run`
+    (.keeps "copied", heavy ++ "@[inline] def " ++ sum ++ "@[noinline] def run (a : Array Nat) : Nat := sum false (heavy a) a\n#eval run #[1]\n", ""),
+    (.keeps "copied", heavy ++ "abbrev " ++ sum ++ "@[noinline] def run (a : Array Nat) : Nat := sum false (heavy a) a\n#eval run #[1]\n", ""),
+    (.keeps "copied", heavy ++ "@[specialize] def " ++ sum ++ "@[noinline] def run (a : Array Nat) : Nat := sum true (heavy a) a\n#eval run #[1]\n", ""),
+    (.keeps "copied", "class C where k : Nat\n@[noinline, instance_reducible] def loud (a : Array Nat) : C := dbgTrace \"loud\" fun _ => ⟨a.size⟩\n" ++
+      "def g [C] (a : Array Nat) := (a.map (· + C.k)).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := @g (loud a) a\n#eval run #[1, 2]\n", "loud"),
+    -- the joined loop does not need the argument, and neither does Lean, which drops it in both
+    (.keeps "other arguments", heavy ++ "def g (n : Nat) (a : Array Nat) := (a.map (n + ·)).foldl (fun s _ => s + 1) 0\n" ++ caller, "heavy"),
+    (.keeps "other arguments", heavy ++ "def g (n : Nat) (a : Array Nat) := (a.map ((·, n))).foldl (fun s p => s + p.1) 0\n" ++ caller, "heavy"),
+    (.installs `g._fused, heavy ++ "def g (_ : Nat) (a : Array Nat) := (a.map Nat.succ).foldl Nat.add 0\n" ++ caller, ""),
+    -- a value before the loop that the loop does not need any more, or that Lean computes in it
+    (.keeps "dbgTrace", heavy ++ "@[noinline] def run (a : Array Nat) := let n := heavy a; (a.map (n + ·)).foldl (fun s _ => s + 1) 0\n#eval run #[1]\n", "heavy"),
+    (.keeps "dbgTrace", "@[noinline] def test (a : Array Nat) : Decidable (a = #[]) := dbgTrace \"test\" fun _ => inferInstance\n" ++
+      "@[noinline] def run (a : Array Nat) := let t := @decide _ (test a); (a.map fun x => if t then x + 1 else x).foldl Nat.add 0\n#eval run #[1, 2]\n", "test"),
+    -- no variable is left after `helper`, or after Lean's simplifier
+    (.keeps "computed once", costly ++ "@[noinline] def helper (_ : Nat) := (List.range 1000).map costly\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := (helper a.size).foldl Nat.add a.size\n", ""),
+    (.keeps "computed once", costly ++ "@[noinline] def run (a : Array Nat) : Nat := ((List.range 1000).map fun x => (costly x, a).1).foldl Nat.add a.size\n", ""),
+    (.keeps "computed once", costly ++ "@[noinline] def run (a : Array Nat) : Nat := ((List.range 1000).map fun x => costly x + 0 * a.size).foldl Nat.add a.size\n", "")]
 
 run_cmd Elab.Command.liftCoreM do
   -- an error before the last command is an error
@@ -204,7 +235,7 @@ run_cmd Elab.Command.liftCoreM do
   let add := "def add (k : Nat) (a : Array Nat) : Array Nat := a.map (· + k)\n"
   let f body := s!"@[noinline] def f (n : Nat) (a : Array Nat) : Nat := {body}\n"
   for src in [offset ++ move ++ f "(move (heavy n, 0) a).foldl (· + ·) 0", offset ++ add ++ f "let c := heavy n; let k := c.offset; (add k a).foldl (· + ·) 0",
-      offset ++ add ++ "@[inline] " ++ (f "(add n a).foldl (· + ·) 0").replace "@[noinline] def f" "def g" ++ f "g (heavy n).offset a"] do
+      offset ++ add ++ f "let g := fun k => (add k a).foldl (· + ·) 0; g (heavy n).offset"] do
     IO.FS.withTempDir fun dir => do
       IO.FS.writeFile (dir / "P.lean") src
       let out ← IO.mkRef []

@@ -101,4 +101,85 @@ def quiet? (more : List Name) (g : Expr) : MetaM (Option String) := do
   unless ← isData dom do return some s!"an element of type {← ppExpr dom} may hold code"
   still? more g
 
+/-! ## What Lean's compiler made of a function
+
+Lean drops an argument that a function does not use, together with the work for it, and computes a term without variables only once.
+Both are decided after its own simplifications, so the compiled code is asked and not the definition. -/
+
+open Compiler.LCNF in
+/-- The compiled code of a function of the program, before Lean takes out of it what it computes once. -/
+def compiled? (n : Name) : CoreM (Option (Decl .pure × Code .pure)) := do
+  if toolchain (← getEnv) n then return none
+  let some d ← getMonoDecl? n | return none
+  let .code c := d.value | return none
+  return some (d, c)
+
+open Compiler.LCNF in
+/-- Which of its parameters `n` uses. With `through` a parameter does not count if it is only handed to a function that does not use
+it; one that a loop only hands to itself is not used either. -/
+def used (through : Bool) (n : Name) (fuel : Nat := 64) : StateT (NameMap (Array Bool)) CoreM (Option (Array Bool)) := do
+  let fuel + 1 := fuel | return none
+  if let some known := (← get).find? n then return known
+  let some (d, c) ← compiled? n | return none
+  modify (·.insert n (d.params.map fun _ => false))
+  let args (as : Array (Arg .pure)) (mask : Array Bool) : List FVarId :=
+    as.toList.zipIdx.filterMap fun | (.fvar x, i) => if mask.getD i true then some x else none | _ => none
+  let ((), vars) ← (c.forM fun
+    | .let l _ => do
+      let found ← match l.value with
+        | .const g _ as => do
+          let mask ← if through then used through g fuel else pure none
+          pure (args as (mask.getD #[]))
+        | .fvar x as => pure (x :: args as #[])
+        | .proj _ _ x => pure [x]
+        | _ => pure []
+      modify (found ++ ·)
+    | .jmp _ as => modify (args as #[] ++ ·)
+    | .cases k => modify (k.discr :: ·)
+    | .return x => modify (x :: ·)
+    | _ => pure () : StateT (List FVarId) (StateT (NameMap (Array Bool)) CoreM) Unit).run []
+  let vars := Std.HashSet.ofList vars
+  let mask := d.params.map (vars.contains ·.fvarId)
+  modify (·.insert n mask)
+  return some mask
+
+/-- Do the callers of `f` have to compute the same arguments if they call `new` in its place? `new` is never copied into a caller. `f` can
+be, and then only what it uses in the end counts. -/
+def sameArguments (f new : Name) : CoreM Bool := do
+  let some mask ← (used false new).run' {} | return false
+  return (← (used false f).run' {}) == some mask && (← (used true f).run' {}) == some mask
+
+/-- Functions that take little work with arguments that are numbers of the source. -/
+def small (env : Environment) (n : Name) : Bool :=
+  (env.find? n).any (·.isCtor) || [``List.range, ``Array.range, ``Array.mkEmpty, ``Array.emptyWithCapacity, ``Array.push, ``Array.size, ``Array.usize, ``List.toArray].contains n ||
+    (toolchain env n && isExtern env n && isPureC n && ![`Array, `String, `Substring, `ByteArray, `FloatArray].contains n.getRoot)
+
+open Compiler.LCNF in
+/-- Something that takes work and that Lean computes once for the whole program, in the code that `f` can run. -/
+def onceForAll? (f : Name) : CoreM (Option Name) := do
+  let env ← getEnv
+  let mut seen : NameSet := {}
+  let mut todo := [f]
+  while true do
+    let n :: rest := todo | break
+    todo := rest
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some (_, c) ← compiled? n | continue
+    let ((), calls) ← (c.forM fun
+      | .let l _ => match l.value with
+        | .const g .. => modify (g :: ·)
+        | _ => pure ()
+      | _ => pure () : StateT (List Name) CoreM Unit).run []
+    -- the name that Lean gives to such a term
+    let once (i : Nat) := n ++ (`_closed).appendIndexAfter i
+    if (n matches .str ..) && n.getString!.startsWith "_closed_" then
+      if let some g := calls.find? fun g => !small env g && !((g matches .str ..) && g.getString!.startsWith "_closed_") then return some g
+    let mut i := 0
+    while (← getMonoDecl? (once i)).isSome do
+      todo := once i :: todo
+      i := i + 1
+    todo := calls ++ todo
+  return none
+
 end LeanNative.Driver.Silent

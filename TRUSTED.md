@@ -346,13 +346,16 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 104 lines
+`LeanNative/Driver/Silent.lean`, 185 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
   `propext`, `Classical.choice` and `Quot.sound`. `Silent` decides what the equation does not say: whether anybody can see
   that a function is called at another time, or not at all. It follows the definitions that the function can run, and in
-  the toolchain also `implemented_by` and `csimp`, to C functions of the toolchain on numbers, strings and arrays.
+  the toolchain also `implemented_by` and `csimp`, to C functions of the toolchain on numbers, strings and arrays. All of
+  `f` has to pass, not only what the rewrite moves. `Silent` also reads what Lean's compiler made of `f` and `f._fused`: both have
+  to use the same parameters, since Lean drops the work for others in the callers, and `f` may not run anything that Lean
+  computes once for the whole program, unless it is `small`.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
   - A C function for which `isPureC` holds has no effect, does not panic and ends. So does the toolchain's code under a
@@ -360,14 +363,20 @@ the runtime.
   - A value of a type for which `isData` holds runs no code of its own.
   - The code of a function of the program is that of its definition. So `wanted` (`LeanNative/Driver/SourceRewrite.lean`) takes
     only sources that import nothing but `Init` and `Std`, have none of its words anywhere, such as `implemented_by`,
-    `csimp`, `extern` and `macro`, and whose attributes are all in `plainAttributes`. All others go to `Lean.Elab.runFrontend`.
+    `csimp`, `extern` and `macro`, whose attributes are all in `plainAttributes`, and that set no option of the compiler. All
+    others go to `Lean.Elab.runFrontend`.
+  - The compiled code that Lean stores for a function (`getMonoDecl?`) shows which parameters its callers have to compute, and the
+    names `_closed_…` all that it computes once. `define?` refuses a function that Lean copies into its callers or their loops:
+    by an attribute, or because an instance goes in or out.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
     `LeanNative/Driver/BucketTable.lean` all code of the loops that it replaces. Both keep work that is done once before a loop out
     of it. `apart` makes a loop that reads such work a function with parameters for it, and Lean's compiler keeps that one out of
     its callers, as `@[noinline, nospecialize]` asks.
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. Functions for debugging that show
-  whether an object is shared, such as `dbgTraceIfShared`, can print something else in the operator of a fold.
+  whether an object is shared, such as `dbgTraceIfShared`, in the callers of `f`. What Lean finds out about the values that a
+  function can return, which can let it drop work in a caller. Work that Lean does in a loop although the source has it before
+  the loop is done once by `f._fused`, also if the loop has no round.
 
 ### Replacement gate
 
