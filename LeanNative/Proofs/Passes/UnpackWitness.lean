@@ -19,6 +19,7 @@ open LeanNative.Proofs.Passes.UnpackExt LeanNative.Proofs.Passes.ExtOn LeanNativ
 open LeanNative.Proofs.Passes.DeadRel LeanNative.Proofs.Passes.PipelineUp
 open LeanNative.Proofs.Passes.ObjTypes (ObjExt objAdm)
 open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec)
+open LeanNative.Proofs.Passes.ArrayShim (ArrayShimSpec)
 
 /-- What the stage `unpackLoops` asks for: nothing when it leaves `m` as it is. Otherwise the contract of the runtime's
     setter, that the setter is in `A`, and the check that `m` calls only functions in `A`. -/
@@ -45,9 +46,10 @@ theorem unpackLoops_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String →
 theorem optimizeAll_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String → Bool} {N : Nat}
     (hX : ExtRenameFrom A ext N) (hXD : ExtDeadOnFrom A ext N) (hU : UnpackLawful A ext m)
     (hCalls : callsLawful A (unpackLoops m)) (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext)
+    (hArr : ArrayShimSpec ext)
     (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefinesUp ext (startsFrom N startAdm) m (optimizeAll m) := by
-  have h := optimizeModule_refinesUpFrom hX hXD hCalls hN hSet range (by rw [unpackLoops_externSigs]; exact objects)
+  have h := optimizeModule_refinesUpFrom hX hXD hCalls hN hSet hArr range (by rw [unpackLoops_externSigs]; exact objects)
   rw [← optimizeModuleCore_eq] at h
   exact (unpackLoops_refinesUpFrom hX hU objects).trans h
 
@@ -55,10 +57,11 @@ theorem optimizeAll_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String →
 theorem optimizeAll_refinesUp {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hU : UnpackLawful A ext m)
     (hCalls : callsLawful A (unpackLoops m)) (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext)
+    (hArr : ArrayShimSpec ext)
     (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefinesUp ext startAdm m (optimizeAll m) :=
   have ⟨hX, hXD⟩ := laws_from 0 hX hXD
-  startsFrom_zero (optimizeAll_refinesUpFrom hX hXD hU hCalls hN hSet range objects)
+  startsFrom_zero (optimizeAll_refinesUpFrom hX hXD hU hCalls hN hSet hArr range objects)
 
 /-! ## One oracle for all premises -/
 
@@ -104,6 +107,34 @@ theorem model2_setter : ScalarSetter.SetterSpec model2 := by
   intro s fn h tag os pre post old off v Q hf
   rw [model2_off (by rintro rfl; revert hf; cases s <;> decide)]
   exact model'_setter s fn h tag os pre post old off v Q hf
+
+theorem model2_array : ArrayShimSpec model2 where
+  mkEmpty cap h Q hc := by
+    rw [model2_off (by decide)] at hc ⊢; exact model'_array.mkEmpty cap h Q hc
+  mkArray len n h Q hc := by
+    rw [model2_off (by decide)] at hc ⊢; exact model'_array.mkArray len n h Q hc
+  pushImm a elems n h Q hl ha hc := by
+    rw [model2_off (by decide)] at hc ⊢; exact model'_array.pushImm a elems n h Q hl ha hc
+  fgetImm fn a rc elems {_} idx v h Q hfn hl he hc := by
+    have hne : fn ≠ setter := by rcases hfn with rfl | rfl <;> decide
+    rw [model2_off hne] at hc; exact model'_array.fgetImm fn a rc elems idx v h Q hfn hl he hc
+  ugetImm fn a rc elems {_} idxVal h Q hfn hl ha hc := by
+    have hne : fn ≠ setter := by rcases hfn with rfl | rfl <;> decide
+    rw [model2_off hne] at hc; exact model'_array.ugetImm fn a rc elems idxVal h Q hfn hl ha hc
+  fsetPost arrVal idx n h Q hc := by
+    rw [model2_off (by decide)] at hc ⊢; exact model'_array.fsetPost arrVal idx n h Q hc
+  fsetReplaceImm a e1 e2 j o1 o2 n2 h1 h2 Q hl1 hl2 hlen he1 he2 hc := by
+    simp only [model2_off (fn := "lean_native_rt_array_fset") (by decide)] at hc ⊢
+    exact model'_array.fsetReplaceImm a e1 e2 j o1 o2 n2 h1 h2 Q hl1 hl2 hlen he1 he2 hc
+  usetExclImm a elems idxVal n h Q hl ha hc := by
+    rw [model2_off (by decide)] at hc; exact model'_array.usetExclImm a elems idxVal n h Q hl ha hc
+  arraySize a rc elems {_} h Q hl hlt hc := by
+    rw [model2_off (by decide)] at hc; exact model'_array.arraySize a rc elems h Q hl hlt hc
+  arrayGetSize a rc elems {_} h Q hl hlt hc := by
+    rw [model2_off (by decide)] at hc; exact model'_array.arrayGetSize a rc elems h Q hl hlt hc
+  pureQuery fn args h Q hfn hc := by
+    have hne : fn ≠ setter := by rcases hfn with rfl | rfl | rfl <;> decide
+    rw [model2_off hne] at hc ⊢; exact model'_array.pureQuery fn args h Q hfn hc
 
 theorem model2_rename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf model2 m) := by
   intro fn args args' hR hO ρ Q hc H hV
@@ -202,7 +233,7 @@ theorem loop_build :
     ModRefinesUp model2 startAdm loopModule (optimizeAll loopModule) :=
   optimizeAll_refinesUp (extRenameOn_all model2_rename) (extDeadOn_all model2_dead)
     (.inr ⟨model2_store, rfl, extCallsIn_all _⟩) (.inl (extCallsIn_all _)) model2_norm model2_setter
-    model2_range (model2_objExt _)
+    model2_array model2_range (model2_objExt _)
 
 /-- Refused: a worker with the name of a function of the module, two workers with one name, and a module that
     defines the runtime's setter itself. -/

@@ -78,7 +78,7 @@ example : ModRefines model'
     shiftMaskCone
     (DagLand.landDagModule DagLand.produce [] true (optimizeModule shiftMaskCone).1) :=
   optimizeThenLandDag_refines DagLand.produce [] true
-    (extRenameOn_all model'_rename) (extCallsIn_all _) model'_norm model'_setter
+    (extRenameOn_all model'_rename) (extCallsIn_all _) model'_norm model'_setter model'_array
     (ModRefines.refl _ _ _) (by decide) model'_range (model'_objExt _)
 
 example : ModRefinesUp model' startAdm
@@ -86,7 +86,7 @@ example : ModRefinesUp model' startAdm
     (DagLand.landDagModule DagLand.produce [] true (optimizeModule shiftMaskCone).1) :=
   optimizeThenLandDag_refinesUp DagLand.produce [] true
     (extRenameOn_all model'_rename) (extDeadOn_all model'_dead) (.inl (extCallsIn_all _))
-    model'_norm model'_setter model'_range (model'_objExt _)
+    model'_norm model'_setter model'_array model'_range (model'_objExt _)
 
 example : ¬ PassContract (fun _ _ _ _ => False) (fun _ _ _ _ _ => True)
     (fun m => m = retLitModule 1#64) (fun _ => True) (fun _ => retLitModule 2#64) :=

@@ -26,9 +26,9 @@ open LeanNative.Proofs.Passes
 private def countCallsTo (sym : String) (c : Code) : Nat :=
   (c.callees.filter (· == sym)).length
 
--- 1. Pipeline retirement check: 14 stages, `nat-countdown-spec` retired from `defaultPasses`,
---    and `RangeSpec` itself specializes `NatCountdownSpecProofs.ref`!
-#guard defaultPasses.length == 14
+-- 1. Pipeline retirement check: 16 stages (`unbox-scalar-array` & `bitpack-array` added in Wave 10),
+--    `nat-countdown-spec` retired from `defaultPasses`, and `RangeSpec` itself specializes `NatCountdownSpecProofs.ref`!
+#guard defaultPasses.length == 16
 #guard !(defaultPasses.any (·.name == "nat-countdown-spec"))
 #guard ((optimizeModuleCore LeanNative.Proofs.Passes.NatCountdownSpecProofs.ref).decls.map (·.body) !=
   LeanNative.Proofs.Passes.NatCountdownSpecProofs.ref.decls.map (·.body))

@@ -54,6 +54,12 @@ def isCopy : Code → Bool | .letOp _ _ .copy _ _ => true | _ => false
   match d.body with
   | .rcDec x 0 k => Eligible.UnboxScalarTuple.eligible { d with body := .rcDec x 1 k }
   | _ => Eligible.UnboxScalarTuple.eligible d
+#guard guards Eligible.unboxScalarArray Decision.unboxArrayGood idle (atHead isCall)
+#guard guards Eligible.unboxScalarArray Decision.unboxArrayGood
+  (Decision.unboxArrayGood ++ [decl "lean_native_rt_array_size" [object 0] (.letLit 1 u64 (.word .i64 0) (.ret 1))])
+#guard guards Eligible.bitpackArray Decision.bitpackGood idle (atHead isCall)
+#guard guards Eligible.bitpackArray Decision.bitpackGood
+  (Decision.bitpackGood ++ [decl "lean_native_rt_mk_array" [object 0, object 1] (.ret 0) .obj])
 #guard guards Eligible.perceusReuse
   (borrowed (.letOp 1 u64 (.projScalar 0 .i64) [0] (.rcDec 0 1 (.ret 1)))) idle
 #guard guards Eligible.kWayLoopReassoc [decl "f" [] (LeanNative.Dataflow.squareBody 0 8 0)] idle

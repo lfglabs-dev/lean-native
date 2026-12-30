@@ -75,3 +75,4 @@ import LeanNative.Tests.Wave7FbipUnboxTests
 import LeanNative.Tests.Wave8SimdSelectTests
 import LeanNative.Tests.FoldFusionTests
 import LeanNative.Tests.Wave9CoverageTests
+import LeanNative.Tests.Wave10RepIsoTests

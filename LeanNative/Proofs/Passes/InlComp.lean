@@ -78,9 +78,10 @@ theorem ModRefines.toOn {P : String → Prop} {ext : ExtOracle} {Adm : DeclAdmit
     folding and peephole admissions). -/
 def pipeOwnAdm : DeclAdmitted := fun fn ps roots env h => callAdm fn ps roots env h ∧ UnboxSim.unboxAdm fn ps roots env h
 
-/-- The checked conditions of the first twelve stages, one per stage, each on the module that stage receives. -/
+/-- The checked conditions of the first fourteen stages, one per stage, each on the module that stage receives. -/
 def pipeOwnFrontOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
   decide (NamesNodup m) && ownClosed extSig m S && decide (ReuseFree (inlineModule m)) &&
+    PipelineRefines.arrayRepIdle (PipelineRefines.firstRound (InlineGuard.runModule m)) &&
     ownClosed extSig (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))) S
 
 /-- **The checked fragment of the composed theorem**: the conditions of the first twelve stages, and that
@@ -104,7 +105,7 @@ theorem beforeCountdown_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : M
   replace hE := extOwnSig_extOn A hE
   replace hD := externDet_extOn A hD
   simp only [pipeOwnFrontOK, Bool.and_eq_true, decide_eq_true_eq] at hC
-  obtain ⟨⟨⟨hNd, hS1⟩, hRF⟩, hS2⟩ := hC
+  obtain ⟨⟨⟨⟨hNd, hS1⟩, hRF⟩, hArrIdle⟩, hS2⟩ := hC
   rw [PipelineRefines.beforeCountdown]
   have h1 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (inline_modRefinesOn_own (ext := extOn A ext) S hNd (extOwn_of_sig hE m) (extSelf_of (hX 0 m) (hD m)) hS1)
@@ -118,7 +119,7 @@ theorem beforeCountdown_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : M
   have h3 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm (InlineGuard.runModule m)
       (twoRounds (InlineGuard.runModule m)) :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.2)
-      (ModRefines.toOn (twoRounds_refines hX hN _ hSet))
+      (ModRefines.toOn (twoRounds_refines hX hN _ hSet (.inr (PipelineRefines.arrayRep_eq_of_idle hArrIdle))))
   have hs : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ := ModRefines.toOn
     (SinkBoxDropProofs.sinkBoxDrop_passSound (extOn A ext) _ (twoRounds (InlineGuard.runModule m)) trivial).2
   have h4 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
