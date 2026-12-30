@@ -436,8 +436,9 @@ def heads : Code → List (VarId × Nat)
   | _ => []
 
 /-- Rewrite a declaration by a plan: test the parameters once, then enter the loop with the certificate or
-    the same loop with an empty one, which runs the original code and never tests again. Both are loops, so the
-    declaration no longer calls itself, and LLVM can inline it. -/
+    the same loop with an empty one, which runs the original code and never tests again. In the slow loop each call of
+    itself that is returned at once is a jump. If no other call of itself is left, LLVM can inline the declaration. One is left
+    where a test inside the fast loop fails and the certificate does not hold, or where the result is used. -/
 def trDecl (p : Plan) (d : Decl) : Out Code :=
   let M := p.cfg.M
   let own (x : VarId) := (objParams d.params).contains x

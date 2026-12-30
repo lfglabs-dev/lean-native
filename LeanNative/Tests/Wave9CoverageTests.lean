@@ -57,13 +57,19 @@ private def allocLoopDecl : LNIR0.Decl :=
   | some p => (RangeSpec.trDecl p allocLoopDecl).isOk
   | none => false
 
--- Both arms are loops: a call of itself in the slow one would keep LLVM from inlining the function into its caller.
+-- Here both arms are loops without a call of itself, which would keep LLVM from inlining the function into its caller.
 #guard countCallsTo "allocLoop" allocLoopDecl.body == 1
 #guard match RangePlan.plan allocLoopDecl with
   | some p => match RangeSpec.trDecl p allocLoopDecl with
     | .ok c => countCallsTo "allocLoop" c == 0
     | .error _ => false
   | none => false
+
+-- The head of the slow loop does not count as growth: this loop is exactly at the limit, and one more instruction is too much.
+private def paddedCountdown (n : Nat) : LNIR0.Decl :=
+  RangeSpecWitness.countdown fun k => (List.range n).foldr (fun _ k => .letLit 8 (.scalar .i64) (.word .i64 0) k) k
+#guard (RangePlan.plan (paddedCountdown 57)).isSome
+#guard (RangePlan.plan (paddedCountdown 58)).isNone
 
 -- 2b. Negative pin: closure-calling rounds (`lean_native_rt_apply_1`) remain refused with `.round`.
 private def applyLoopDecl : LNIR0.Decl :=

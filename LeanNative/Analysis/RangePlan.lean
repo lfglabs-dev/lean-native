@@ -251,10 +251,11 @@ def perCall (r : Round) : Nat := if r.store then 3 else 8
 /-- A test inside the loop goes if leaving it out saves at least this many instructions for each operation lost. -/
 def perOp : Nat := 60
 
-/-- Instructions the plan adds and operations it removes from the path where all tests hold. -/
+/-- Instructions the plan adds and operations it removes from the path where all tests hold. One instruction is not counted
+    if the plan makes a loop: the head of the slow loop, which only leads to the original code. -/
 def effect (before : Size) (p : Plan) (d : Decl) : Nat × Nat :=
   match trDecl p d with
-  | .ok c => ((measure none {} c).size - before.size, before.ops - (measure (some (2 * p.cfg.M)) {} c).ops)
+  | .ok c => ((measure none {} c).size - before.size - (if p.cfg.loop.isSome then 1 else 0), before.ops - (measure (some (2 * p.cfg.M)) {} c).ops)
   | .error _ => (0, 0)
 
 /-- Leave out groups of tests inside the loop, one group after the other. A group goes if it costs more code than it
