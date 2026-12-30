@@ -108,6 +108,7 @@ theorem made_shim : ShimAgree made where
   uset := wit_shim.uset
   sset := wit_shim.sset
   setTag := wit_shim.setTag
+  del := wit_shim.del
 
 theorem run_callInc (x : BitVec 64) :
     LCNFEval whole [(fvA, .word .i64 x)] [] {}

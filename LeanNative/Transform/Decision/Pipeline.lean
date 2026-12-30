@@ -152,7 +152,7 @@ def signedDivBranch : RecordedPass where
 def recordedPasses : List RecordedPass :=
   [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple, copyForward
   , unboxScalarTuple, perceusReuse, kWayLoopReassoc, simdLoopSpecialize, selectConvert
-  , wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
+  , wordPeephole, rangeSpec, signedDivBranch ]
 
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
 theorem recordedPasses_eq : recordedPasses.map (·.pass) = defaultPasses := rfl

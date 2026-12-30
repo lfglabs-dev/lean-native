@@ -47,13 +47,12 @@ structure RuntimeLawsFrom (A : String → Bool) (ext : ExtOracle) (N : Nat) (m :
   calls : callsLawful A m
   norm : ∀ m, ExtNorm (progOf ext m)
   setter : ScalarSetter.SetterSpec ext
-  nat : NatShimSpec ext
   range : RangeShimSpec ext
   objects : ObjExt m.externSigs ext
 
 theorem optStep_from {A : String → Bool} {ext : ExtOracle} {N : Nat} {m : Module} (L : RuntimeLawsFrom A ext N m) :
     OptStep (fun _ => True) ext (startsFrom N startAdm) ObsUp m (optimizeModule m).1 :=
-  fun fn d hd _ => optimizeModule_refinesUpFrom L.rename L.dead L.calls L.norm L.setter L.nat L.range L.objects fn d hd
+  fun fn d hd _ => optimizeModule_refinesUpFrom L.rename L.dead L.calls L.norm L.setter L.range L.objects fn d hd
 
 theorem optStep_own {ext : ExtOracle} {extSig : Sig} {m : Module} {S : List String}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)

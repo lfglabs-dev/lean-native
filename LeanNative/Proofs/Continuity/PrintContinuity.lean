@@ -71,7 +71,6 @@ theorem mixed_laws : RuntimeLawsFrom (fun _ => true) printExt 2 mixedModule wher
   calls := .inl (extCallsIn_all _)
   norm := withHeld_norm model'_norm
   setter := withHeld_setter model'_setter
-  nat := by constructor <;> intros <;> rfl
   range := withHeld_range model'_range rfl rfl rfl
   objects := withHeld_objExt (model'_objExt _)
 

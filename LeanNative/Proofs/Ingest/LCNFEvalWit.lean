@@ -12,7 +12,8 @@ import LeanNative.Proofs.Ingest.IngestSimTyped
   Lean's own `UInt64.add` (`lcnfScalarFap`).
 - Refuted mutant: the same body with `UInt64.sub` cannot meet the `x + 1` postcondition.
 - `del` fidelity witness: `lean_del_object` frees only the cell, so a field projected before `del`
-  stays live (why both `InFragment` and ingest reject `del`).
+  stays live (`del_keeps_field`, `del_ingest_lowered`), whereas translating `del` as recursive `.rcDec`
+  gets stuck (`del_as_rcDec_stuck`).
 - `dec` with known fields (`lean_dec_ref_known`): the last count of a constructor object frees the cell and
   decrements its fields; there a wrong number of fields, or a closure, has no evaluation. A shared cell only loses a
   count, and the number is ignored.
@@ -119,11 +120,14 @@ theorem del_as_rcDec_stuck (prog : ProgEnv) (Q : Val → Heap → Prop) :
         cases hx
         exact absurd hwf (by decide)
 
-/-- The projection succeeds but ingest rejects the following shallow deletion. -/
-theorem del_ingest_rejected :
+/-- Shallow deletion lowers to an explicit `lean_native_rt_del_object` call (never `rcDec`) and
+    is accepted by `inFragAux`. -/
+theorem del_ingest_lowered :
     lowerImpureCode 16384 { vars := [(fvX, 0, .obj)], nextVar := 1 } delBody =
-      .error "unsupported LCNF del: requires shallow constructor deletion" := by
-  rfl
+      .ok (.letOp 1 .obj (.projObj 0) [0] (.call 2 .unit "lean_native_rt_del_object" [0] (.ret 1)),
+        { vars := [(fvY, 1, .obj), (fvX, 0, .obj)], nextVar := 3 }) ∧
+    inFragAux 16384 [] delBody = true :=
+  ⟨rfl, rfl⟩
 
 /-! ## `dec` with known fields -/
 

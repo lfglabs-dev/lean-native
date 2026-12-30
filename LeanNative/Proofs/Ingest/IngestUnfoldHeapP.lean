@@ -165,7 +165,7 @@ theorem simHP_sset {P : IngestCtx → Prop} (hP : PClosed P) {progN : ProgEnv} {
     (hA : VarAgreeEx ctx S ρ env) : OmniEval progN env jpsN h c Q := by
   obtain ⟨xId, xTy, yId, yTy, shim, sw, k', hlx, hly, hsh, hk, rfl⟩ := lower_sset_inv hl
   refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_
-    (hS.ext _ (Or.inr (Or.inr (Or.inr ⟨ty, sw, hsh⟩))))
+    (hS.ext _ (Or.inr (Or.inr (Or.inr (Or.inr ⟨ty, sw, hsh⟩)))))
     (hS.sset _ _ _ _ _ _ _ _ _ _ _ _ hsh hst hi hal ha hs ⟨rfl, rfl⟩) ?_)
   · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_belowV hA hw hyS hy hlx,
       lookup_belowV hA hw hzS hz hly]

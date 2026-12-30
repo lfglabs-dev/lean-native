@@ -93,7 +93,11 @@ def settle (d : Decl) : Nat → Plan → Option Plan
         certs := p.cfg.certs.map fun (j, C) => (j, if j == i then C.filter (!fs.contains ·) else C) } }
 
 def loopTests (C : Facts) : List Test :=
-  (natsOf C).map (.small · small) ++ C.filterMap fun
+  (natsOf C).map (fun x =>
+    let hi := match rngOf C x with
+      | some (_, h) => min h (2 ^ 63 - 1)
+      | none => small
+    .small x hi) ++ C.filterMap fun
     | .rng x 1 _ => if (natsOf C).contains x then some (.least x 1) else none
     | .le x y _ => if (natsOf C).contains x && (natsOf C).contains y then some (.le x y) else none
     | .fld x i hi => some (.field x i hi)
@@ -151,30 +155,77 @@ def stores (f : String) : Bool :=
     ["array_push", "array_set", "array_fset", "array_uset"].any fun s =>
       f == "lean_native_rt_" ++ s || f == "lean_native_rt_byte_" ++ s || f == "lean_native_rt_float_" ++ s
 
-/-- Does a path come back to the start of the loop, does such a path allocate or call a closure, how many
-    costly calls does the longest one make, and does one store an element? These may be two different paths; then the
-    limit for a round that stores holds for the calls of the other one too. -/
+mutual
+/-- Whether `c` reaches a jump back to `target` (directly or through nested non-shadowing join points). -/
+def reachesJp (target : JoinPointId) (js : List (JoinPointId × Bool)) : Code → Bool
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k
+  | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => reachesJp target js k
+  | .cases _ as df => reachesJpAlts target js as || reachesJpOpt target js df
+  | .jp i _ b k =>
+    if i == target then reachesJp target js k
+    else reachesJp target ((i, reachesJp target js b) :: js) k
+  | .jmp i _ => i == target || (js.lookup i).getD false
+  | .guard _ a b => reachesJp target js a || reachesJp target js b
+  | .ret _ | .unreachable => false
+
+def reachesJpAlts (target : JoinPointId) (js : List (JoinPointId × Bool)) : List (Alt Code) → Bool
+  | [] => false
+  | .ctorAlt _ _ _ b :: as | .litAlt _ b :: as => reachesJp target js b || reachesJpAlts target js as
+
+def reachesJpOpt (target : JoinPointId) (js : List (JoinPointId × Bool)) : Option Code → Bool
+  | none => false
+  | some c => reachesJp target js c
+end
+
+mutual
+/-- Whether `c` defines at least one cyclic join-point loop `.jp i _ b _` whose body reaches `.jmp i _`. -/
+def hasCyclicJp : Code → Bool
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k
+  | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => hasCyclicJp k
+  | .cases _ as df => hasCyclicJpAlts as || hasCyclicJpOpt df
+  | .jp i _ b k => reachesJp i [] b || hasCyclicJp b || hasCyclicJp k
+  | .guard _ a b => hasCyclicJp a || hasCyclicJp b
+  | .jmp .. | .ret _ | .unreachable => false
+
+def hasCyclicJpAlts : List (Alt Code) → Bool
+  | [] => false
+  | .ctorAlt _ _ _ b :: as | .litAlt _ b :: as => hasCyclicJp b || hasCyclicJpAlts as
+
+def hasCyclicJpOpt : Option Code → Bool
+  | none => false
+  | some c => hasCyclicJp c
+end
+
+/-- Does a path come back to the start of the loop (either a self-tail-call or a cyclic `.jp` latch), does such a path
+    call a closure (`applies`) or allocate/reuse a constructor (`allocs`), how many costly calls does the longest one
+    make, and does one store an element? Allocating rounds still admit register-only (`Fact.fld`-free) plans because
+    `RangeSpec.tr` clears heap field facts via `calm` across `.alloc`/`.reuse`. -/
 structure Round where
-  back  : Bool := false
-  heavy : Bool := false
-  calls : Nat := 0
-  store : Bool := false
+  back    : Bool := false
+  applies : Bool := false
+  allocs  : Bool := false
+  calls   : Nat := 0
+  store   : Bool := false
   deriving Repr, Inhabited
 
-def Round.or (a b : Round) : Round := ⟨a.back || b.back, a.heavy || b.heavy, max a.calls b.calls, a.store || b.store⟩
-def Round.pay (r : Round) : Round := { r with heavy := r.back }
+def Round.or (a b : Round) : Round :=
+  ⟨a.back || b.back, a.applies || b.applies, a.allocs || b.allocs, max a.calls b.calls, a.store || b.store⟩
+def Round.payApply (r : Round) : Round := { r with applies := r.applies || r.back }
+def Round.payAlloc (r : Round) : Round := { r with allocs := r.allocs || r.back }
 def Round.spend (r : Round) (f : String) : Round :=
   if !r.back then r else { r with calls := if costly f then r.calls + 1 else r.calls, store := r.store || stores f }
 
 mutual
 def round (fn : String) (js : List (JoinPointId × Round)) : Code → Round
   | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => round fn js k
-  | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => (round fn js k).pay
+  | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => (round fn js k).payAlloc
   | .call d _ f _ k =>
     if f == fn && isRet d k then { back := true }
-    else if f.startsWith "lean_native_rt_apply" then (round fn js k).pay else (round fn js k).spend f
+    else if f.startsWith "lean_native_rt_apply" then (round fn js k).payApply else (round fn js k).spend f
   | .cases _ as df => (roundAlts fn js as).or (roundOpt fn js df)
-  | .jp i _ b k => round fn ((i, round fn js b) :: js) k
+  | .jp i _ b k =>
+    let rb := if reachesJp i [] b then round fn ((i, { back := true }) :: js) b else round fn js b
+    round fn ((i, rb) :: js) k
   | .jmp i _ => (js.lookup i).getD {}
   | .guard _ a b => (round fn js a).or (round fn js b)
   | .ret _ | .unreachable => {}
@@ -268,38 +319,105 @@ def dropDeadLoopObjs (d : Decl) (p : Plan) : Plan :=
       | .ok _ => p'
       | .error _ => p
 
-/-- Plans for `d`: first those that test the `fixed` fields before the loop, if the heap does not change in it. In each
-    group the plan that removes most comes first. Declarations without self-tail-calls still receive a zero-test flat or
-    internal-`jp` plan whenever certified local bounds remove at least one `Nat` runtime call. -/
+/-- Plans for `d`: first those that test the `fixed` fields before the loop, if no round allocates/reuses. In each
+    group the plan that removes most comes first. Declarations without self-tail-calls receive either a zero-test flat /
+    internal-`jp` plan or, when `hasCyclicJp d.body`, an entry-tested cyclic-`jp` plan carrying unboxed small `Nat`s. -/
 def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
   let s := scan d.name {} d.body
+  let r := round d.name [] d.body
   let M := d.maxVar + 1
   let want := flow s d.params s.nats
   let opaq := s.opaq.filter want.contains
   let certs := s.joins.map fun (i, ps) => (i, guess s want ps)
   let own := d.params.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
   let cfg : Cfg := { M, certs, strict := true }
-  let held := (fixed s want d).take maxOps
+  let held := if r.allocs then [] else (fixed s want d).take maxOps
   if s.tails.isEmpty then
-    match (settle d 64 { cfg, tests := [] }).filter (fun p =>
+    let flat? := (settle d 64 { cfg, tests := [] }).filter fun p =>
       let (add, gone) := effect before p d
-      0 < gone && add ≤ maxGrowth * gone) with
-    | some p => .ok [p]
-    | none => .error .noLoop
-  else if (round d.name [] d.body).heavy then .error .round
+      0 < gone && add ≤ maxGrowth * gone
+    if !hasCyclicJp d.body then
+      match flat? with
+      | some p => .ok [p]
+      | none => .error .noLoop
+    else if r.applies then
+      match flat? with
+      | some p => .ok [p]
+      | none => .error .round
+    else
+      let jpGroup (held : List (VarId × VarId × Nat)) : List Plan :=
+        let flds := (held.map fun (_, x, i) => Fact.fld x i small).eraseDups
+        let baseCert := flds ++ guess s want d.params
+        let hints := ((opaq.filter fun y => !held.any (·.1 == y)).take maxOps).map (·, small)
+        let mkTests (dropXs : List VarId) : List Test :=
+          loopTests (baseCert.filter fun
+            | .nat x | .rng x _ _ => !dropXs.contains x
+            | .le x y _ => !dropXs.contains x && !dropXs.contains y
+            | _ => true)
+        let startJp (dropXs : List VarId) (hs : List (VarId × Nat)) : Option Plan :=
+          (settle d 64 { cfg := { cfg with hints := hs.take maxOps }, tests := mkTests dropXs }).filter fun p =>
+            flds.all (fun f => p.tests.any fun | .field x i hi => f == .fld x i hi | _ => false) &&
+              p.cfg.certs.any fun (_, C) => !(natsOf C).isEmpty
+        let allJpOwn := s.joins.flatMap fun (_, ps) =>
+          ps.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
+        let certifiedJp (p : Plan) := p.cfg.certs.flatMap fun (_, C) => natsOf C
+        let sumsJp (first : Option Plan) (hs : List (VarId × Nat)) : Option Plan × List (VarId × Nat) :=
+          let lost := match first with | some p => allJpOwn.filter (!(certifiedJp p).contains ·) | none => allJpOwn
+          let extra := (s.jumps.flatMap fun (i, args) => match s.joins.lookup i with
+            | some ps => (ps.zip args).filterMap fun (p, a) =>
+              if lost.contains p.id && !(ps.any (·.id == a)) && !(d.params.any (·.id == a)) && !(hs.lookup a).isSome then
+                some (a, wide)
+              else none
+            | none => []).eraseDups
+          if extra.isEmpty then (first, hs) else
+            let hs' := (extra ++ hs).take maxOps
+            match startJp [] hs' with
+            | some p =>
+              if (certifiedJp p).length > ((first.map certifiedJp).getD []).length then (some p, hs') else (first, hs)
+            | none => (first, hs)
+        let pruneTests (hs : List (VarId × Nat)) (p0 : Plan) : Plan :=
+          (natsOf baseCert).foldl (init := (p0, ([] : List VarId))) (fun (cur, dropped) x =>
+            match startJp (x :: dropped) hs with
+            | none => (cur, dropped)
+            | some q =>
+              let (add, gone) := effect before cur d
+              let (add', gone') := effect before q d
+              if gone' == gone && add' ≤ add then (q, x :: dropped) else (cur, dropped)) |>.1
+        let raw :=
+          if hints.isEmpty then [sumsJp (startJp [] []) [], (startJp [] [], [])]
+          else [sumsJp (startJp [] hints) hints, sumsJp (startJp [] []) [], (startJp [] hints, hints), (startJp [] [], [])]
+        let cands := raw.filterMap fun (po, hs) => po.map fun p =>
+          let p' := pruneTests hs p
+          trim before d (fun hs' => startJp [] hs') (groups (p'.cfg.hints.map (·.1))) p'
+        cands
+      let allJp := (if held.isEmpty then jpGroup [] else jpGroup held ++ jpGroup []) ++ flat?.toList
+      if allJp.isEmpty then .error .noGain else .ok allJp
+  else if r.applies then .error .round
   else
   let group (held : List (VarId × VarId × Nat)) : List Plan :=
     let flds := (held.map fun (_, x, i) => Fact.fld x i small).eraseDups
     let hints := ((opaq.filter fun y => !held.any (·.1 == y)).take maxOps).map (·, small)
-    let start (hints : List (VarId × Nat)) : Option Plan :=
-      let cert := flds ++ guess s want d.params
+    let startWith (bounds : List Nat) (hints : List (VarId × Nat)) : Option Plan :=
+      let xs := d.params.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
+      let pGuess := xs.flatMap (fun x => .nat x :: bounds.map (.rng x 0 ·) ++
+          if s.divs.contains x then [.rng x 1 (2 ^ 63 - 1)] else []) ++
+        s.subs.eraseDups.filterMap fun (a, b) => if a != b && xs.contains a && xs.contains b then some (.le a b 0) else none
+      let cert := flds ++ pGuess
       let loop : Loop := { fn := d.name, id := d.body.maxJp + 1, params := d.params, cert }
       (settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert }).filter fun p =>
         flds.all fun f => p.cfg.loop.any (·.cert.contains f)
+    let start := startWith [small, 2 ^ 32, 2 ^ 40, wide, 2 ^ 63 - 1]
     let carried (p : Plan) := match p.cfg.loop with
       | some L => s.tails.any fun args => (d.params.zip args).any fun (q, a) => q.id != a && (natsOf L.cert).contains q.id
       | none => false
     let certified (p : Plan) := match p.cfg.loop with | some L => natsOf L.cert | none => []
+    let base0 := start []
+    let full? := if hints.isEmpty && !s.subs.isEmpty then
+      (startWith [2 ^ 63 - 1] []).filter fun p =>
+        match base0 with
+        | some q => (certified p).length ≥ (certified q).length && (effect before p d).2 ≥ (effect before q d).2
+        | none => true
+    else none
     let sums (first : Option Plan) (hints : List (VarId × Nat)) : Option Plan :=
       let lost := match first with | some p => own.filter (!(certified p).contains ·) | none => own
       let sums := s.tails.flatMap fun args => (d.params.zip args).filterMap fun (p, a) =>
@@ -308,7 +426,7 @@ def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
         | some p => if (certified p).length > ((first.map certified).getD []).length then some p else first
         | none => first
     let final (p : Plan) : Plan := match p.cfg.loop with | some L => { p with tests := loopTests L.cert } | none => p
-    let all := if hints.isEmpty then [sums (start []) []] else [sums (start hints) hints, sums (start []) [], start []]
+    let all := full? :: (if hints.isEmpty then [sums base0 []] else [sums (start hints) hints, sums base0 [], base0])
     let again (hints : List (VarId × Nat)) := ((start hints).map final).filter carried
     let trimmed (p : Plan) := trim before d again (groups (p.cfg.hints.map (·.1))) p
     -- A counter that stays small needs no test on the bound it is compared with.
@@ -326,9 +444,10 @@ def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
     ((all.filterMap (·.map final)).filter carried).map best
   .ok (if held.isEmpty then group [] else group held ++ group [])
 
-/-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one, no round allocates or
-    calls a closure, the copy adds few instructions for each operation it removes, and it removes more than the
-    tests inside the loop and the calls of a round weigh. -/
+/-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one, no round calls a
+    closure (allocating rounds require at least 3 eliminated operations and suppress field-holding assumptions),
+    the copy adds few instructions for each operation it removes, and it removes more than the tests inside the
+    loop and the calls of a round weigh. -/
 def choose (d : Decl) : Except Kept Plan :=
   let s := measure none {} d.body
   if s.done then .error .done
@@ -342,7 +461,8 @@ def choose (d : Decl) : Except Kept Plan :=
   | .ok ps =>
     match ps.find? fun p =>
       let (add, gone) := effect s p d
-      0 < gone && add ≤ maxGrowth * gone && 2 * p.cfg.hints.length ≤ gone && perCall r * r.calls ≤ gone with
+      0 < gone && (!r.allocs || 3 ≤ gone) && add ≤ maxGrowth * gone &&
+        2 * p.cfg.hints.length ≤ gone && perCall r * r.calls ≤ gone with
     | some p => .ok p
     | none => .error .noGain
 
@@ -355,7 +475,8 @@ theorem plan_eq (d : Decl) : plan d =
     if s.ops < perCall r * r.calls then none else
     ((plans s d).toOption.getD []).find? fun p =>
       let (add, gone) := effect s p d
-      0 < gone && add ≤ maxGrowth * gone && 2 * p.cfg.hints.length ≤ gone && perCall r * r.calls ≤ gone := by
+      0 < gone && (!r.allocs || 3 ≤ gone) && add ≤ maxGrowth * gone &&
+        2 * p.cfg.hints.length ≤ gone && perCall r * r.calls ≤ gone := by
   unfold plan choose
   dsimp only
   cases (measure none {} d.body).done <;> cases (measure none {} d.body).ops == 0 <;>

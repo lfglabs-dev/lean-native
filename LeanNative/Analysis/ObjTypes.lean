@@ -32,7 +32,7 @@ def headerFns : List (String × List String) := [
   ("o>o", names% "array_mark_linear byte_array_data float_array_data float_array_mk float_array_size \
     int_neg_succ_of_nat int_trailing_zeros mk_empty_float_array nat_pred nat_trailing_zeros \
     sarray_mark_linear string_mark_linear"),
-  ("oo>o", names% "array_propagate_mark int_div_exact nat_div_exact nat_extended_gcd sarray_propagate_mark \
+  ("oo>o", names% "int_div_exact nat_div_exact nat_extended_gcd sarray_propagate_mark \
     string_propagate_mark string_utf8_prev"),
   (".>.", names% "bool_to_int16 bool_to_int32 bool_to_int64 bool_to_int8 bool_to_isize bool_to_uint16 bool_to_uint32 \
     bool_to_uint64 bool_to_uint8 bool_to_usize float32_isfinite float32_isinf float32_isnan \

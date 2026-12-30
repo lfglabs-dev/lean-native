@@ -74,20 +74,19 @@ example : ¬ PassContract (fun _ _ _ _ => False) (fun _ _ _ _ _ => True)
 
 example : ModRefines model'
     (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧
-      LeanNative.Proofs.Passes.NatCountdownSpecProofs.admitted f ps r e h ∧
       LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h)
     shiftMaskCone
     (DagLand.landDagModule DagLand.produce [] true (optimizeModule shiftMaskCone).1) :=
   optimizeThenLandDag_refines DagLand.produce [] true
     (extRenameOn_all model'_rename) (extCallsIn_all _) model'_norm model'_setter
-    (ModRefines.refl _ _ _) (by decide) model'_spec model'_range (model'_objExt _)
+    (ModRefines.refl _ _ _) (by decide) model'_range (model'_objExt _)
 
 example : ModRefinesUp model' startAdm
     shiftMaskCone
     (DagLand.landDagModule DagLand.produce [] true (optimizeModule shiftMaskCone).1) :=
   optimizeThenLandDag_refinesUp DagLand.produce [] true
     (extRenameOn_all model'_rename) (extDeadOn_all model'_dead) (.inl (extCallsIn_all _))
-    model'_norm model'_setter model'_spec model'_range (model'_objExt _)
+    model'_norm model'_setter model'_range (model'_objExt _)
 
 example : ¬ PassContract (fun _ _ _ _ => False) (fun _ _ _ _ _ => True)
     (fun m => m = retLitModule 1#64) (fun _ => True) (fun _ => retLitModule 2#64) :=

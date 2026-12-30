@@ -115,7 +115,8 @@ theorem tgt_shim : ShimAgree tgt where
     subst hd
     rw [name_low] at hb
     have hn := beq_iff_eq.1 hb
-    rcases hs with rfl | rfl | rfl | ⟨ty, sw, hsw⟩
+    rcases hs with rfl | rfl | rfl | rfl | ⟨ty, sw, hsw⟩
+    · exact absurd hn (by decide)
     · exact absurd hn (by decide)
     · exact absurd hn (by decide)
     · exact absurd hn (by decide)
@@ -125,6 +126,7 @@ theorem tgt_shim : ShimAgree tgt where
   sset := by intro ty shim sw s h h' a o i off b Qm h1 h2 h3 h4 h5 h6 h7
              exact .inl (wit_shim.sset ty shim sw s h h' a o i off b Qm h1 h2 h3 h4 h5 h6 h7)
   setTag := by intro h h' a c Qm h1 h2 h3; exact .inl (wit_shim.setTag h h' a c Qm h1 h2 h3)
+  del := by intro h h' v Qm h1 h2; exact .inl (wit_shim.del h h' v Qm h1 h2)
 
 /-- The source: `callIt f a` ends in `a`, with the heap unchanged. A returned pointer must be live. -/
 theorem run_call (f a : Val) (h : Heap) (hf : isClosureAt f h) (hw : valWellFormed h a = true) :

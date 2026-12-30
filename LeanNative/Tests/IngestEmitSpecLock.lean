@@ -96,12 +96,24 @@ private def lock_positive_witness :
         execFn llEmit fnEmit [.bits .i64 x] (k + 1) = .returned (some (.bits .i64 (x + 1#64))) :=
   @LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end
 
-private def lock_negative_del :
-    ∀ (fv : Lean.FVarId) (k : Lean.Compiler.LCNF.Code .impure) (fuel : Nat)
+private def lock_positive_del :
+    ∀ (fv : Lean.FVarId) (vid : VarId) (ty : LNIRType)
       (ctx : IngestCtx) (live : List Lean.FVarId),
-      (lowerImpureCode (fuel + 1) ctx (.del fv k)).isOk = false ∧
-      inFragAux (fuel + 1) live (.del fv k) = false :=
-  @LeanNative.Proofs.Continuity.del_lcnf_rejected_both
+      ctx.lookupVar? fv = some (vid, ty) →
+      tokFree live fv = true →
+      lowerImpureCode 2 ctx (.del fv (.return fv)) =
+        .ok (.call ctx.nextVar .unit "lean_native_rt_del_object" [vid] (.ret vid), ctx.allocTemp.2) ∧
+      inFragAux 2 live (.del fv (.return fv)) = true :=
+  @LeanNative.Proofs.Continuity.del_lcnf_accepted_both
+
+private def lock_negative_strLit :
+    ∀ (fv : Lean.FVarId) (s : String) (k : Lean.Compiler.LCNF.Code .impure) (fuel : Nat)
+      (ctx : IngestCtx) (live : List Lean.FVarId),
+      (lowerImpureCode (fuel + 1) ctx
+        (.let { fvarId := fv, binderName := `s, type := Lean.mkConst `String, value := .lit (.str s) } k)).isOk = false ∧
+      inFragAux (fuel + 1) live
+        (.let { fvarId := fv, binderName := `s, type := Lean.mkConst `String, value := .lit (.str s) } k) = false :=
+  @LeanNative.Proofs.Continuity.strLit_lcnf_rejected_both
 
 open Lean Elab Command in
 run_cmd do
@@ -115,7 +127,8 @@ run_cmd do
     ``LeanNative.Proofs.Ingest.ingest_sound_final,
     ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn,
     ``LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end,
-    ``LeanNative.Proofs.Continuity.del_lcnf_rejected_both
+    ``LeanNative.Proofs.Continuity.del_lcnf_accepted_both,
+    ``LeanNative.Proofs.Continuity.strLit_lcnf_rejected_both
   ]
   for thm in req do
     unless LeanNative.Proofs.pureKernelTheorems.contains thm do

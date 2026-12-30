@@ -289,8 +289,9 @@ theorem shimAgree_part {p : ProgEnv} {ds : List LNIR0.Decl}
   uset := fun h h' a o i j b Q h1 h2 h3 h4 h5 =>
     .inr ⟨hS.ext _ (.inr (.inl rfl)), hS.uset h h' a o i j b Q h1 h2 h3 h4 h5⟩
   sset := fun ty shim sw s h h' a o i off b Q h1 h2 h3 h4 h5 h6 h7 =>
-    .inr ⟨hS.ext _ (.inr (.inr (.inr ⟨ty, sw, h1⟩))), hS.sset ty shim sw s h h' a o i off b Q h1 h2 h3 h4 h5 h6 h7⟩
+    .inr ⟨hS.ext _ (.inr (.inr (.inr (.inr ⟨ty, sw, h1⟩)))), hS.sset ty shim sw s h h' a o i off b Q h1 h2 h3 h4 h5 h6 h7⟩
   setTag := fun h h' a c Q h1 h2 h3 => .inr ⟨hS.ext _ (.inr (.inr (.inl rfl))), hS.setTag h h' a c Q h1 h2 h3⟩
+  del := fun h h' v Q h1 h2 => .inr ⟨hS.ext _ (.inr (.inr (.inr (.inl rfl)))), hS.del h h' v Q h1 h2⟩
 
 /-! ## The checks -/
 

@@ -178,10 +178,12 @@ like `OracleAgree`. The index arguments are the ingest literals *after* `evalLit
 is limited to the arguments for which the C function is defined: an index that fits `unsigned`, an aligned
 scalar offset, an object as the stored field, a constructor tag (`LeanMaxCtorTag` is 243). -/
 
-/-- The `lean_native_rt_ctor_set*` shims are external and implement the semantics' field writes. -/
+/-- The `lean_native_rt_ctor_set*` and `lean_native_rt_del_object` shims are external and implement
+    the semantics' field writes and shallow constructor deletions. -/
 structure ShimAgree (progN : ProgEnv) : Prop where
   ext : ∀ s, (s = "lean_native_rt_ctor_set" ∨ s = "lean_native_rt_ctor_set_usize" ∨
-      s = "lean_native_rt_ctor_set_tag" ∨ ∃ ty sw, ssetShim? ty = .ok (s, sw)) →
+      s = "lean_native_rt_ctor_set_tag" ∨ s = "lean_native_rt_del_object" ∨
+      ∃ ty sw, ssetShim? ty = .ok (s, sw)) →
     progN.decls.find? (·.name == s) = none
   oset : ∀ (h h' : Heap) (a : Addr) (i : Nat) (v : Val) (Qm : Val → Heap → Prop),
     i < 2 ^ 32 → isObjVal v = true → heapObjSet h a i v = some h' → Qm .unit h' →
@@ -201,6 +203,9 @@ structure ShimAgree (progN : ProgEnv) : Prop where
   setTag : ∀ (h h' : Heap) (a : Addr) (c : Nat) (Qm : Val → Heap → Prop),
     c < 244 → heapTagSet h a c = some h' → Qm .unit h' →
     progN.extCall "lean_native_rt_ctor_set_tag" [.ptr a, .word .i8 (ScalarTy.i8.clamp (BitVec.ofNat 64 c))] h Qm
+  del : ∀ (h h' : Heap) (v : Val) (Qm : Val → Heap → Prop),
+    heapDelShallow h v = some h' → Qm .unit h' →
+    progN.extCall "lean_native_rt_del_object" [v] h Qm
 
 /-- Binding a variable at or above `nextVar` (an ingest temporary) preserves agreement. -/
 theorem VarAgree.temp {ctx : IngestCtx} {ρ : LEnv} {env : VarEnv} (hA : VarAgree ctx ρ env) (hw : CtxWF ctx)
@@ -269,7 +274,7 @@ theorem simH_sset {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap} {y 
     (hP : P ctx) (hA : VarAgree ctx ρ env) : OmniEval progN env jpsN h c Q := by
   obtain ⟨xId, xTy, yId, yTy, shim, sw, k', hlx, hly, hsh, hk, rfl⟩ := lower_sset_inv hl
   refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_
-    (hS.ext _ (Or.inr (Or.inr (Or.inr ⟨ty, sw, hsh⟩))))
+    (hS.ext _ (Or.inr (Or.inr (Or.inr (Or.inr ⟨ty, sw, hsh⟩)))))
     (hS.sset _ _ _ _ _ _ _ _ _ _ _ _ hsh hst hi hal ha hs ⟨rfl, rfl⟩) ?_)
   · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_below hA hw hy hlx,
       lookup_below hA hw hz hly]
