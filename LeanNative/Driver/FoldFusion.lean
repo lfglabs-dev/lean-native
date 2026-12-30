@@ -344,25 +344,32 @@ def rewrite (rules : Rules) (body : Expr) : MetaM Result := do
   let { found, left } ← log.get
   return { found := found.reverse, left := left.reverse.eraseDups, new, proof := ← mkExpectedTypeHint proof (← mkEq body new) }
 
-/-- Make a function of its own, named by `name`, out of each loop in `e` that reads a `let`, and give the names to `made`. What the
-loop reads are then parameters. Otherwise Lean's compiler can copy the value of a `let` into the loop, and does so for each that is an
-instance or a test, or that is built from one. The new term is `e` by unfolding. `lets` are the variables of the `let`s around `e`. -/
+/-- Loops of the library: the variables of a function given to one of them change from round to round. -/
+def loops : List Name := [``Array.foldl, ``List.foldl, ``Nat.fold, ``Array.map, ``List.map, ``Array.filter, ``List.filter, ``Array.filterMap,
+  ``List.filterMap, ``Array.ofFn]
+
+/-- Make a function of its own, named by `name`, out of each fold in `e` that reads a variable of `lets`, and give the names to `made`.
+What the loop reads are then parameters. Otherwise Lean's compiler can copy the value of a `let` into the loop, and does so for each that
+is an instance or a test, or that is built from one. Also the variables of a `match` or of `do` become `let`s in the compiler, so all count
+as such but those of the program's function and, if `round`, of the function `e`. The new term is `e` by unfolding. -/
 def apart (name : Nat → Name) (levels : List Name) (made : IO.Ref (Array Name)) (steps : IO.Ref Nat) (e : Expr)
-    (lets : Std.HashSet FVarId := {}) (fuel : Nat := depth) : MetaM Expr := do
+    (lets : Std.HashSet FVarId := {}) (round := false) (fuel : Nat := depth) : MetaM Expr := do
   let fuel + 1 := fuel | throwError "the function is too large"
   tick steps
-  let within e lets := apart name levels made steps e lets fuel
+  let within e lets (round := false) := apart name levels made steps e lets round fuel
   match e with
   | .mdata _ b => within b lets
   | .proj s i b => return .proj s i (← within b lets)
-  | .lam n t b i => withLocalDecl n i t fun x => do mkLambdaFVars #[x] (← within (b.instantiate1 x) lets)
+  | .lam n t b i => withLocalDecl n i t fun x => do
+    mkLambdaFVars #[x] (← within (b.instantiate1 x) (if round then lets else lets.insert x.fvarId!) (round && b.isLambda))
   | .letE n t v b nondep => do
     let v ← within v lets
     withLocalDeclD n t fun x => do
       return .letE n t v ((← within (b.instantiate1 x) (lets.insert x.fvarId!)).abstract #[x]) nondep
   | .app .. => do
     let head := e.getAppFn
-    let new := mkAppN (← if head.isLambda then within head lets else pure head) (← e.getAppArgs.mapM (within · lets))
+    let round := loops.any head.isConstOf
+    let new := mkAppN (← if head.isLambda then within head lets else pure head) (← e.getAppArgs.mapM (within · lets round))
     unless [``Array.foldl, ``List.foldl, ``Nat.fold].any head.isConstOf && new.hasAnyFVar lets.contains do return new
     let vars ← (collectFVars {} new).addDependencies
     let params := ((← getLCtx).sortFVarsByContextOrder vars.fvarIds).map mkFVar
