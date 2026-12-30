@@ -8,6 +8,7 @@ there. A `module` file, and a library that it imports, does not see the private 
 name. A program can also declare the `casesOn` of a type itself, and Lean compiles every `casesOn` as a `match`. And it can give Lean's
 compiler another value for a constant than the kernel checked. Each of these programs has a function for which the kernel has another value
 than the code of the loop uses, and beside it stands a control that is accepted. One more program uses an ordinary function of a library.
+Another one, without a control, declares two private functions of `Init` that Lean made there for matches with a case for the rest.
 Three programs rebuild the compiler's table of code: with the same entries, with two for the loop, and so that no lookup finds one.
 -/
 namespace LeanNative.Tests.WhileLoop
@@ -112,6 +113,83 @@ def countingLoop := "def f (u : Unit) : Nat := Id.run do
   return i
 "
 
+/-- A loop to `step t`, where `step` calls `p1` as a match with a case for the rest calls the function that Lean makes for it. `p1` and
+`p2` have the names of two such functions of `Init`, for matches on `Option` and on `Bool`. The program's `p1` always takes the case for the
+rest. That has a proof only because its type uses `p2`, which is another function here than in `Init`. So the kernel has `step (some 5) = 0`, and the compiler, which reads the cases from the type, makes a loop that counts to 5. -/
+def forgedSparse := r#"module
+meta import Lean
+
+open Lean Meta
+
+meta def setupFakeSparse : MetaM Unit := do
+  let p2 := mkPrivateNameCore `Init.Data.Format.Basic `Std.Format.FlattenAllowability.shouldFlatten._sparseCasesOn_1
+  let p1 := mkPrivateNameCore `Init.Meta.Defs `Lean.Syntax.getTrailingSize._sparseCasesOn_1
+  let u := Name.mkSimple "u"
+  let u1 := Name.mkSimple "u_1"
+  let (p2Type, p2Val) ←
+    withLocalDecl `motive .implicit (mkForall `b .default (mkConst ``Bool) (.sort (.param u))) fun motive =>
+    withLocalDeclD `b (mkConst ``Bool) fun b =>
+    withLocalDeclD `x (mkApp motive (mkConst ``Bool.true)) fun x =>
+    withLocalDeclD `other (mkForall `h .default (mkApp2 (mkConst ``Nat.hasNotBit) (mkRawNatLit 2) (mkApp (mkConst ``Bool.ctorIdx) b)) (mkApp motive b)) fun other => do
+      let ty ← mkForallFVars #[motive, b, x, other] (mkApp motive (mkConst ``Bool.true))
+      let val ← mkLambdaFVars #[motive, b, x, other] x
+      return (ty, val)
+  addAndCompile (.defnDecl {
+    name := p2, levelParams := [u], type := p2Type, value := p2Val, hints := .abbrev, safety := .safe
+  })
+  let mkFakeIdx (lu : Level) (alpha t : Expr) : Expr :=
+    mkAppN (mkConst p2 [1]) #[
+      mkLambda `_ .default (mkConst ``Bool) (mkConst ``Nat),
+      mkConst ``Bool.false,
+      mkRawNatLit 0,
+      mkLambda `h .default
+        (mkApp2 (mkConst ``Nat.hasNotBit) (mkRawNatLit 2) (mkApp (mkConst ``Bool.ctorIdx) (mkConst ``Bool.false)))
+        (mkApp2 (mkConst ``Option.ctorIdx [lu]) alpha t)
+    ]
+  let proof0 := mkApp3 (mkConst ``Nat.ne_of_beq_eq_false)
+    (mkApp2 (mkConst ``Nat.land) (mkNatLit 1) (mkApp2 (mkConst ``Nat.shiftRight) (mkRawNatLit 2) (mkRawNatLit 0)))
+    (mkNatLit 1)
+    (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.false))
+  let (p1Type, p1Val) ←
+    withLocalDecl `α .implicit (.sort (.succ (.param u))) fun alpha =>
+    withLocalDecl `motive .implicit (mkForall `t .default (mkApp (mkConst ``Option [.param u]) alpha) (.sort (.param u1))) fun motive =>
+    withLocalDeclD `t (mkApp (mkConst ``Option [.param u]) alpha) fun t =>
+    withLocalDeclD `onSome (mkForall `val .default alpha (mkApp motive (mkApp2 (mkConst ``Option.some [.param u]) alpha (.bvar 0)))) fun onSome =>
+    withLocalDeclD `onOther (mkForall `h .default (mkApp2 (mkConst ``Nat.hasNotBit) (mkRawNatLit 2) (mkFakeIdx (.param u) alpha t)) (mkApp motive t)) fun onOther => do
+      let ty ← mkForallFVars #[alpha, motive, t, onSome, onOther] (mkApp motive t)
+      let val ← mkLambdaFVars #[alpha, motive, t, onSome, onOther] (mkApp onOther proof0)
+      return (ty, val)
+  addDecl (.defnDecl {
+    name := p1, levelParams := [u1, u], type := p1Type, value := p1Val, hints := .abbrev, safety := .safe
+  })
+  modifyEnv (markSparseCasesOn · p1)
+  let nat := mkConst ``Nat
+  let optNat := mkApp (mkConst ``Option [0]) nat
+  let (stepType, stepVal) ←
+    withLocalDeclD `t optNat fun t => do
+      let body := mkAppN (mkConst p1 [1, 0]) #[
+        nat,
+        mkLambda `_ .default optNat nat,
+        t,
+        mkLambda `x .default nat (.bvar 0),
+        mkLambda `h .default (mkApp2 (mkConst ``Nat.hasNotBit) (mkRawNatLit 2) (mkFakeIdx 0 nat t)) (mkNatLit 0)
+      ]
+      return (← mkForallFVars #[t] nat, ← mkLambdaFVars #[t] body)
+  addAndCompile (.defnDecl {
+    name := `step, levelParams := [], type := stepType, value := stepVal, hints := .abbrev, safety := .safe
+  })
+
+run_cmd Elab.Command.liftTermElabM setupFakeSparse
+
+theorem step_says_zero : step (some 5) = 0 := rfl
+
+public def f (t : Option Nat) : Nat := Id.run do
+  let mut c := 0
+  while c < step t do
+    c := c + 1
+  return c
+"#
+
 /-- A program whose last command makes the compiler's table again from its entries, with that of the loop last. `more` follow them, where
 `n` and `d` are the loop's name and code, and `root` is the new table, where `node` has all entries. -/
 def newTable (more root : String) := "import Lean
@@ -157,7 +235,9 @@ def clashes : List (String × String × String × String) :=
   , ("a function with two values", "", "import Lean\nopen Lean\n" ++ twoValues "step" "0" "100" "0" ++ countingLoop,
       "copy: f uses step, which is neither the toolchain's nor a safe definition of the file")
   , ("a loop with one value", "", "import Lean\nopen Lean\n" ++ twoValues "f" loop loop "", "accepted")
-  , ("a loop with two values", "", "import Lean\nopen Lean\n" ++ twoValues "f" "0" loop "0", "copy: of no safe definition") ]
+  , ("a loop with two values", "", "import Lean\nopen Lean\n" ++ twoValues "f" "0" loop "0", "copy: of no safe definition")
+  , ("a match with a case for the rest under names of `Init`", "", forgedSparse,
+      "copy: f uses _private.Init.Meta.Defs.0.Lean.Syntax.getTrailingSize._sparseCasesOn_1, which is neither the toolchain's nor a safe definition of the file") ]
 
 run_cmd withHarness fun h => do
   let run (args : Array String) : IO String := do

@@ -150,6 +150,8 @@ theorem wit_lower_callExt : lowerImpureDecl callExtDecl "" 16384 callees = .ok (
     that is no `lean_object *`. -/
 def strictShim (sym : String) (args : List Val) (h : Heap) : Option Heap :=
   match args with
+  | [v] =>
+    if sym = "lean_native_rt_del_object" then heapDelShallow h v else none
   | [.ptr a, .word .i8 c] =>
     if sym = "lean_native_rt_ctor_set_tag" ∧ c.toNat < 244 then heapTagSet h a c.toNat else none
   | [.ptr a, .word .i32 i, .word s b] =>
@@ -267,7 +269,7 @@ theorem wit_shim : ShimAgree progN where
     have hn : d.name ∈ witDecls.map (·.name) := List.mem_map_of_mem hd
     rw [witDecls_names] at hn
     have : s ≠ d.name := by
-      rcases hs with rfl | rfl | rfl | ⟨ty, sw, hsw⟩
+      rcases hs with rfl | rfl | rfl | rfl | ⟨ty, sw, hsw⟩
       all_goals first
         | (simp only [List.mem_cons, List.not_mem_nil, or_false] at hn
            rcases hn with h | h | h <;> rw [h] <;> decide)
@@ -285,6 +287,7 @@ theorem wit_shim : ShimAgree progN where
     simp only [strictShim, clampLit hi]
     rw [ite_eq_right fun h => hu h.2, ite_eq_left ⟨he, hal⟩, hs], hQ⟩
   setTag := fun h h' a c _ hc hs hQ => Or.inr ⟨h', by simp [strictShim, clampTag hc, hc, hs], hQ⟩
+  del := fun h h' v _ hs hQ => Or.inr ⟨h', by simp [strictShim, hs], hQ⟩
 
 /-! ## The former setter laws -/
 

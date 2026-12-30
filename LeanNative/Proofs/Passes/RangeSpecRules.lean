@@ -296,12 +296,20 @@ theorem litRule_ok {l : Lit} (i : Inv M Γ e o h) (hd : d < M)
     split at hk
     · rename_i hn
       rw [ite_eq_left hn]
-      refine .letLit (.letLit (hk _ ?_))
-      have j := i.fresh hd hn
-      obtain ⟨j1, j2⟩ := all_cons.mp j.facts
+      refine .letLit ?_
       have E : evalLit (.word .i64 (BitVec.ofNat 64 n)) = word64 n := by simp only [evalLit, i64_clamp, word64]
       rw [E]
-      exact ⟨j.agree, all_cons.mpr ⟨j1, all_cons.mpr ⟨⟨n, at?_new rfl, Nat.le_refl _, Nat.le_refl _⟩, j2⟩⟩⟩
+      have j := ((i.shadow (d := d) (v := word64 n)).num hd hn (by rw [lookup_bind, ite_eq_left rfl])).weaken
+        (Δ := .nat d :: kill Γ d) fun f hf => by
+          rcases List.mem_cons.mp hf with rfl | hf
+          · exact List.mem_cons_self
+          · exact List.mem_cons_of_mem _ (mem_kill.mpr ⟨hf, (mem_kill.mp hf).2⟩)
+      obtain ⟨j1, j2⟩ := all_cons.mp j.facts
+      have hEv : OmniEval t ((o.bind (M + d) (word64 n)).bind d (.imm n)) ks h k Q :=
+        hk _ ⟨j.agree, all_cons.mpr ⟨j1, all_cons.mpr ⟨⟨n, at?_new rfl, Nat.le_refl _, Nat.le_refl _⟩, j2⟩⟩⟩
+      cases hu : k.usesVar d
+      · simpa using OmniEvalUnused.omniEval_drop_bind_unused hu hEv
+      · simpa using OmniEval.letLit hEv
     · rename_i hn
       rw [ite_eq_right hn]
       exact .letLit (hk _ (i.same hd fun _ => all_nil))

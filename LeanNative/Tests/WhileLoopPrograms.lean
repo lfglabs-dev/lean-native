@@ -144,9 +144,9 @@ def through (head : String) := s!"@[specialize] def inner [Monad m] (n : Nat) (a
 def stepped (before after : String) := "@[noinline] def step (x : Nat) : Nat := x / 2\n" ++ before ++ halves "def f" "step x" ++ after
 def unsafeStep := "unsafe def evil (x : Nat) : Nat := x / 3 + unsafeCast 0\n"
 
-/-- Another unsafe loop of the toolchain: a copy of it has the code that a fresh compile makes, too. -/
-def arrayLoop := "def f (xs : Array Nat) : Nat := Id.run do\n  let mut s := 0\n  for x in xs do s := s + x\n  return s\n"
-def arrayCopy := "_private.Init.Data.Array.Basic.0.Array.forIn'Unsafe.loop._at_.f.spec_0"
+/-- Another unsafe loop of the toolchain (outside the closed `loopTemplates` table): a copy of it has the code that a fresh compile makes, too. -/
+def arrayLoop := "def f (xs : FloatArray) : Nat := Id.run do\n  let mut s := 0\n  for x in xs do if x == 0.0 then s := s + 1\n  return s\n"
+def arrayCopy := "_private.Init.Data.FloatArray.Basic.0.FloatArray.forInUnsafe.loop._at_.f.spec_0"
 
 /-- Gives the only unsafe code of the file a name of the `while` loop, everywhere. -/
 def renamed := "run_cmd Elab.Command.liftCoreM do
@@ -170,6 +170,35 @@ def misplaced := "run_cmd do
 /-- Changes something about a part of the copy for `f`, after it was made. -/
 def redirect (how : String) := total "def f" ++ "run_cmd modifyEnv fun env => " ++ how ++ "\n"
 
+/-- A loop with a call of `step`, a match with a case for all other constructors. For such a match Lean makes a function by recursion and
+marks it for the compiler, which reads the cases from its type and never looks at its value. -/
+def sparse (step : String) := s!"inductive T (α : Type) | a | b (x : α) (n : Nat) | c (t : T α)\n{step}\n" ++ "def f (t : T Nat) : Nat := Id.run do
+  let mut x := t
+  let mut c := 0
+  while step x > c do
+    x := .c x
+    c := c + 1
+  return c
+"
+
+/-- The function of such a match by hand, with the mark: it takes the last case always, and the compiler believes its type. -/
+def handmade (shape : String) := sparse <| "def pick (motive : T Nat → Type) (t : T Nat) (_ : (x n : Nat) → motive (.b x n)) (other : t.ctorIdx = t.ctorIdx → motive t) : motive t := other rfl
+open Lean in
+elab \"shapes!\" : term => return .const (mkPrivateNameCore `Lean.Meta.Constructions.SparseCasesOn `Lean.Meta.sparseCasesOnInfoExt) []
+run_cmd modifyEnv (markSparseCasesOn · `pick)
+" ++ shape ++ "def step (t : T Nat) : Nat := pick (fun _ => Nat) t (fun x n => x + n) (fun _ => 3)"
+
+/-- Lean's own function under another name, with its type and the right entry in the table; only the value is other: a call of the first. -/
+def wrapped := sparse "open Lean in
+elab \"shapes!\" : term => return .const (mkPrivateNameCore `Lean.Meta.Constructions.SparseCasesOn `Lean.Meta.sparseCasesOnInfoExt) []
+open Lean Elab Command in
+run_cmd liftTermElabM do
+  let own ← getConstInfoDefn (← Meta.mkSparseCasesOn `T #[`T.b])
+  addDecl (.defnDecl { own with name := `pick, value := .const own.name (own.levelParams.map .param) })
+  modifyEnv ((shapes!).insert · `pick { indName := `T, majorPos := 2, arity := 5, insterestingCtors := #[`T.b] })
+  modifyEnv (markSparseCasesOn · `pick)
+def step (t : T Nat) : Nat := @pick Nat (fun _ => Nat) t (fun x n => x + n) (fun _ => 3)"
+
 /-- `(what is tried, declarations, unsafe declarations that ingest takes, unsafe declarations that it refuses with the reason)`. With
 the copies that nobody calls (`unused`) the lists hold every unsafe declaration. The first line of a pair of cases is the control: it
 differs only in the condition. -/
@@ -180,6 +209,8 @@ def cases : List (String × String × List String × List (String × String)) :=
   let whole (f : String) (n := 0) := [copyOf f n]
   let lams (f : String) := [copyOf f ++ "._lam_0", copyOf f ++ "._lam_1"]
   let all (reason : String) (names : List String) := names.map (·, reason)
+  -- Lean's own function that gives the number of a constructor
+  let index := all no ["T.ctorIdx._impl", "T.ctorIdx._impl._redArg"]
   let nestedNames := whole "f" 1 ++ whole "f" 2
   let throughNames := s!"{at'}inner._at_.outer.spec_1.spec_1._redArg" :: whole "outer" 2
   [ ("the text of the loop", sameText, [], [("again", no), ("again._redArg", no), ("again._redArg._lam_0", no)])
@@ -202,6 +233,23 @@ def cases : List (String × String × List String × List (String × String)) :=
       all "copy: f does not compile alone" (whole "f"))
   , ("a function without code to look at", "opaque step (x : Nat) : Nat\n" ++ halves "def f" "step x", [],
       all "copy: f uses step, which is neither the toolchain's nor a safe definition of the file" (whole "f"))
+  , ("a match with a case for the rest", sparse "def step : T Nat → Nat\n  | .b x n => x + n\n  | _ => 3", whole "f", index)
+  , ("such a match with a wrong function", handmade "run_cmd modifyEnv ((shapes!).insert · `pick { indName := `T, majorPos := 1, arity := 4, insterestingCtors := #[`T.b] })\n", [],
+      index ++ all "copy: f does not compile alone" (whole "f"))
+  , ("such a match with a function that is not in Lean's table", handmade "", [], index ++ all (other "f") (whole "f"))
+  , ("such a match with Lean's type and another value", wrapped, [], index ++ all "copy: f does not compile alone" (whole "f"))
+  , ("such a match on one of two types that use each other", "mutual\ninductive A | a | b (n : Nat) | c (x : B)\ninductive B | a | b (x : A)\nend\n" ++
+      "def step : A → Nat\n  | .b n => n\n  | _ => 3\n" ++ halves "def f" "step (.b (x / 2))", whole "f", all no ["A.ctorIdx._impl", "B.ctorIdx._impl"])
+  -- the proof uses `T.b.elim`, which has the mark, too, but is no function for such a match
+  , ("a proof by the constructors of a type", "inductive T | a | b (n : Nat) | c
+theorem same {m n k : Nat} (h : T.b m = T.b n) (less : n < k) : m < k := by injection h with h; exact h ▸ less
+def f (xs : Array Nat) : Nat := Id.run do
+  let mut i := 0
+  let mut sum := 0
+  while h : i < xs.size do
+    sum := sum + xs[i]'(same rfl h)
+    i := i + 1
+  return sum\n", whole "f", all no ["T.ctorIdx._impl"])
   -- the compiler puts other code in the place of a function that the loop calls
   , ("a function in the loop", stepped "" "", whole "f", [])
   , ("an unsafe implementation of it", unsafeStep ++ stepped "attribute [implemented_by evil] step\n" "", [], ("evil", no) :: all (other "f") (whole "f"))
@@ -410,7 +458,7 @@ open LeanNative.IR LeanNative.IR.IngestValidate in
 open LeanNative.IR LeanNative.IR.IngestValidate in
 #guard (places (.call 1 .obj "f" [0] (.letOp 2 (.scalar .i64) .ctorTag [1] (.ret 2)))).all (!buildsObject ·)
 
-/-- Ingest refuses the loop of `total`, and takes the two parts that the compiler split off. `_lam_0` compares two numbers, `_lam_1` builds the tuple. -/
+/-- Ingest refuses the loop of `total` (which performs a `Float` operation delegated to stock C), and takes only the part that builds an object. `_lam_0` compares two numbers, `_lam_1` builds the tuple. -/
 def split := "def total (b : ByteArray) : Nat × UInt64 := Id.run do
   let mut i := 0
   let mut sum : UInt64 := 0
@@ -418,7 +466,7 @@ def split := "def total (b : ByteArray) : Nat × UInt64 := Id.run do
     let c := b[i]!
     let mut v : UInt64 := 0
     if c < 100 then
-      v := c.toUInt64
+      v := if (Float.ofNat i) >= 0.0 then c.toUInt64 else 0
       i := i + 1
     else
       v := c.toUInt64 + b[i+1]!.toUInt64

@@ -104,10 +104,10 @@ theorem beforeCountdown_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String
       (up_onExtOn hRest)
       m ⟨trivial, h, trivial⟩).2
 
-/-- **All fifteen stages refine every module, also one that calls functions which return a held object.** -/
+/-- **All fourteen stages refine every module, also one that calls functions which return a held object.** -/
 theorem optimizeModule_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String → Bool} {N : Nat}
     (hX : ExtRenameFrom A ext N) (hXD : ExtDeadOnFrom A ext N) (hCalls : callsLawful A m)
-    (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) (spec : NatShimSpec ext)
+    (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext)
     (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefinesUp ext (startsFrom N startAdm) m (optimizeModule m).1 := by
   rw [optimizeModule_fst]
@@ -115,8 +115,8 @@ theorem optimizeModule_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String 
     rw [beforeCountdown_externSigs]; exact objects
   exact (rel_seqGuardedSame modRefinesUpLaw
     (rel_ofPointwise (pass := beforeCountdown) (beforeCountdown_refinesUpFrom hX hXD hCalls hN hSet))
-    (up_weakenAdm (fun _ _ _ _ _ hA => ⟨startAdm_admitted hA.1, hA.1.2.2⟩)
-      (up (afterCountdown_contract spec range)))
+    (up_weakenAdm (fun _ _ _ _ _ hA => hA.1.2.2)
+      (up (afterCountdown_contract range)))
     m ⟨rfl, hObj⟩).2
 
 theorem startsFrom_zero {Adm : DeclAdmitted} {ext : ExtOracle} {m m' : Module}
@@ -133,27 +133,27 @@ theorem beforeCountdown_refinesUp {ext : ExtOracle} {m : Module} {A : String →
   have ⟨hX, hXD⟩ := laws_from 0 hX hXD
   startsFrom_zero (beforeCountdown_refinesUpFrom hX hXD hCalls hN hSet)
 
-/-- **All fifteen stages refine every module.** This is `optimizeModule_refinesUpFrom` for `N = 0`. -/
+/-- **All fourteen stages refine every module.** This is `optimizeModule_refinesUpFrom` for `N = 0`. -/
 theorem optimizeModule_refinesUp {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : callsLawful A m)
-    (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) (spec : NatShimSpec ext)
+    (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext)
     (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefinesUp ext startAdm m (optimizeModule m).1 :=
   have ⟨hX, hXD⟩ := laws_from 0 hX hXD
-  startsFrom_zero (optimizeModule_refinesUpFrom hX hXD hCalls hN hSet spec range objects)
+  startsFrom_zero (optimizeModule_refinesUpFrom hX hXD hCalls hN hSet range objects)
 
 /-- **Cross-subsystem composition (`PassContractUp` Application 4)**:
-    composes the fifteen-stage `optimizeModule_refinesUp` theorem with `DagLand.landDagModule`. -/
+    composes the fourteen-stage `optimizeModule_refinesUp` theorem with `DagLand.landDagModule`. -/
 theorem optimizeThenLandDag_refinesUp (producer : DagEmbed.Embedded → DagLand.Candidate)
     (skip : List String) (allowed : Bool)
     {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : callsLawful A m)
-    (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) (spec : NatShimSpec ext)
+    (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext)
     (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefinesUp ext startAdm m (DagLand.landDagModule producer skip allowed (optimizeModule m).1) :=
   (up_seqSame
     (rel_ofPointwise (pass := fun x => (optimizeModule x).1)
-      (optimizeModule_refinesUp hX hXD hCalls hN hSet spec range objects))
+      (optimizeModule_refinesUp hX hXD hCalls hN hSet range objects))
     (landDagModule_up_contract producer skip allowed ext _ _)
     m rfl).2
 
@@ -211,7 +211,7 @@ theorem projModule_not_localUnique :
 theorem projModule_refinesUp :
     ModRefinesUp model' startAdm projModule (optimizeModule projModule).1 :=
   optimizeModule_refinesUp (extRenameOn_all model'_rename) (extDeadOn_all model'_dead) (.inl (extCallsIn_all _))
-    model'_norm model'_setter model'_spec model'_range (model'_objExt _)
+    model'_norm model'_setter model'_range (model'_objExt _)
 
 /-- `x0` is a cell whose field is the box of 5; `x1` is the box of 6. All counts are 1. -/
 def projHeap : Heap :=

@@ -845,7 +845,7 @@ private def nestedPair : Decl := {
   receipts.map (·.passName) == (["inline-cases", "copy-forward", "fold-scalar-init",
     "scalar-join-args", "unbox-scalar-tuple", "copy-forward", "unbox-scalar-tuple", "perceus-reuse",
     "kway-loop-reassoc", "simd-loop-specialize", "select-convert", "word-peephole",
-    "nat-countdown-spec", "range-spec", "signed-div-branch"].flatMap fun n => [n,n]) &&
+    "range-spec", "signed-div-branch"].flatMap fun n => [n,n]) &&
   match mOpt.findDecl? "caller_box_cases" with
   | some d =>
     d.body.isCallFree &&

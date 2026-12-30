@@ -15,7 +15,7 @@ context of the callee) and the continuation at the post-call context (`CallCont`
 both from its induction hypotheses.
 
 Interim checked restriction `progSimFragW` (see `IngestSimTyped.simFragW`): `reset` windows
-and `del` are not covered yet; `singleDefault` (`CexDefault`) and the untabled-shim-name check are genuine.
+are not covered yet (`del` is covered via `ShimAgree.del`); `singleDefault` (`CexDefault`) and the untabled-shim-name check are genuine.
 -/
 
 namespace LeanNative.Proofs.Ingest
@@ -696,12 +696,56 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     obtain ⟨vid, ty, k', hlk, hk, rfl⟩ := lower_dec_inv hl
     exact .rcDec (hA.lookup hy hlk) hdec (ih Γ J r nT mC fS n ctx k' ctx' env jpsN kk hT.2 hC hF hE
       (hH.rcDec hdec) hk hw hTy hcal hA hJ)
-  | delPtr =>
-    intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF
-    cases fS <;> simp [simFragW] at hF
-  | delScalar =>
-    intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF
-    cases fS <;> simp [simFragW] at hF
+  | @delPtr ρ jps h y a o k Q hy hlk _ ih =>
+    intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF hE hH hl hw hTy hcal hA hJ
+    cases nT with
+    | zero => simp [typedAux] at hT
+    | succ nT =>
+    cases mC with
+    | zero => simp [callsAux] at hC
+    | succ mC =>
+    cases fS with
+    | zero => simp [simFragW] at hF
+    | succ fS =>
+    cases n with
+    | zero => exact absurd hl (lower_zero _ _ _)
+    | succ n =>
+    simp only [typedAux, Bool.and_eq_true] at hT
+    simp only [callsAux] at hC
+    simp only [simFragW] at hF
+    obtain ⟨xId, xTy, k', hlx, hk, rfl⟩ := lower_del_inv hl
+    refine .callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h.eraseCell a) ?_ (hShim.ext _ (by simp))
+      (hShim.del h (h.eraseCell a) (.ptr a) _ (by simp [heapDelShallow, hlk]) ⟨rfl, rfl⟩) ?_
+    · simp [hA.lookup hy hlx]
+    · rintro w hm ⟨rfl, rfl⟩
+      exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF hE (hH.eraseCell a) hk
+        (allocTemp_wf hw) (hTy.of_vars rfl) hcal (hA.temp hw (Nat.le_refl _) _)
+        (JPT_ctx _ _ _ _ (c1 := ctx) rfl hJ)
+  | @delScalar ρ jps h y t k Q hy _ ih =>
+    intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF hE hH hl hw hTy hcal hA hJ
+    cases nT with
+    | zero => simp [typedAux] at hT
+    | succ nT =>
+    cases mC with
+    | zero => simp [callsAux] at hC
+    | succ mC =>
+    cases fS with
+    | zero => simp [simFragW] at hF
+    | succ fS =>
+    cases n with
+    | zero => exact absurd hl (lower_zero _ _ _)
+    | succ n =>
+    simp only [typedAux, Bool.and_eq_true] at hT
+    simp only [callsAux] at hC
+    simp only [simFragW] at hF
+    obtain ⟨xId, xTy, k', hlx, hk, rfl⟩ := lower_del_inv hl
+    refine .callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h) ?_ (hShim.ext _ (by simp))
+      (hShim.del h h (.imm t) _ rfl ⟨rfl, rfl⟩) ?_
+    · simp [hA.lookup hy hlx]
+    · rintro w hm ⟨rfl, rfl⟩
+      exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF hE hH hk
+        (allocTemp_wf hw) (hTy.of_vars rfl) hcal (hA.temp hw (Nat.le_refl _) _)
+        (JPT_ctx _ _ _ _ (c1 := ctx) rfl hJ)
   | @oset ρ jps h h' y i arg a v k Q hy hv hs _ ih =>
     intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF hE hH hl hw hTy hcal hA hJ
     cases nT with
@@ -807,7 +851,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     have hAx := varAgreeEx_nil.2 hA
     obtain ⟨xId, xTy, yId, yTy, shim, sw, k', hlx, hly, hsh, hk, rfl⟩ := lower_sset_inv hl
     refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_
-      (hShim.ext _ (Or.inr (Or.inr (Or.inr ⟨ty, sw, hsh⟩))))
+      (hShim.ext _ (Or.inr (Or.inr (Or.inr (Or.inr ⟨ty, sw, hsh⟩)))))
       (hShim.sset _ _ _ _ _ _ _ _ _ _ _ _ hsh hst hF.1.1 hF.1.2 ha hs ⟨rfl, rfl⟩) ?_)
     · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_belowV hAx hw (List.not_mem_nil) hy hlx,
         lookup_belowV hAx hw (List.not_mem_nil) hz hly]

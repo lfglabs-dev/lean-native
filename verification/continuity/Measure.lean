@@ -33,7 +33,7 @@ def looksAtAddresses : List String :=
 
 /-- These return the address of an object that the runtime holds. That is a counterexample to `ext-dead`, not to
 `ext-dead-from`, whose renamings keep that address. -/
-def returnsHeldObject : List String := ["lean_native_rt_get_stdout", "lean_native_rt_get_stderr"]
+def returnsHeldObject : List String := ["lean_native_rt_get_stdout", "lean_native_rt_get_stderr", "lean_native_rt_get_stdin"]
 
 /-- `lean_native_rt_apply_*`: they run the function in a closure. -/
 def runsClosure : List String := (List.range 16).map fun i => s!"lean_native_rt_apply_{i + 1}"
@@ -177,7 +177,6 @@ def readTable (text : String) : Except String (List OwnRow) := do
 def ownFailuresOfModule (m : Module) : List String :=
   let mid := Proofs.Passes.PipelineRefines.beforeCountdown m
   failing [("NamesNodup", decide (NamesNodup m)), ("ReuseFree", decide (ReuseFree (inlineModule m))),
-    ("nat-countdown-spec idle", !NatCountdownSpec.enabled mid),
     ("range-spec idle", RangeSpecRules.idle LeanNative.Analysis.RangePlan.plan mid)]
 
 def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
@@ -210,6 +209,8 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
           ("objects", !words && (pipeLowerFnObjOK sig raw S sym ||
             pipeLowerFnObjCallsOK sig raw S sym (T.filter (· != sym)) arch)),
           ("ownership", pipeOwnOK sig raw S), ("ownership, empty table", pipeOwnOK (tableSig []) raw S),
+          ("ownership, loop passes may act", pipeOwnFrontOK sig raw S),
+          ("ownership, loop passes may act, empty table", pipeOwnFrontOK (tableSig []) raw S),
           ("ownership at entry", ownClosed sig raw S), ("ownership at entry, empty table", ownClosed (tableSig []) raw S)] }
   return {
     file, functions
@@ -237,6 +238,8 @@ def Answer.json (a : Answer) : Json :=
     ("objects", share fun r => native r && r.has "objects"),
     ("ownership", share fun r => native r && r.has "ownership"),
     ("ownership_empty_table", share fun r => native r && r.has "ownership, empty table"),
+    ("ownership_ranges", share fun r => native r && r.has "ownership, loop passes may act"),
+    ("ownership_ranges_empty_table", share fun r => native r && r.has "ownership, loop passes may act, empty table"),
     ("ownership_at_entry", share fun r => native r && r.has "ownership at entry"),
     ("ownership_at_entry_empty_table", share fun r => native r && r.has "ownership at entry, empty table"),
     ("covered", share fun r => a.opt.isEmpty && native r && r.has "ingest" && r.has "words"),

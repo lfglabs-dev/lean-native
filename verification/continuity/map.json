@@ -573,7 +573,7 @@
    "not_covered": [
     "A function whose own body, or whose reached part, does not pass the checks of the theorem. In the 24 programs of `benchmarks/ordinary/programs` that is 288 of 688 native functions: see the measure. For 31 the function's own body fails `declInFragB`; none fails `simFragW`. The other 257 pass both checks with their own body, but the part that they reach does not pass: for example because a reached function counts a reference to a persistent object, is refused by ingestion because of `unsafe`, or is not lowered. Where a function calls a closure, it is covered only up to the two laws assumed for that call, `apply-results` and `apply-agree`. No build says which functions these are.",
     "From LCNF to the text in a module that prints, with one theorem. `lcnf_part_emit_llvm_sim_fn_world` asks the conditions of ingestion only of the selected part, but uses the old laws of the runtime. `lcnf_pipeline_emit_llvm_sim_fn_from` uses the weaker laws, but asks the conditions of ingestion of the whole file. No theorem has both. In both, optimization and emission have premises about the whole module.",
-    "Code that ingestion refuses because Lean marks it `unsafe` (`refusedUnsafe`): it stays on stock C, and `ingest_sound_closed_world` does not speak about a function that reaches it. Among it are the array loops of the toolchain (`Array.forIn'Unsafe.loop` and others) and the copies of the `while` loop that `BuildExe.whileCopies` refuses. The copies that it accepts are covered like any other function: `ProgInFragment` asks with the same `refusedUnsafe` whether the callee table names the copy. That such a copy means the same as `while` in the program is not proved; `whileCopies` checks where it comes from. For a loop that does not end the source has no evaluation, so no theorem says anything about it (`spin_no_run`).",
+    "Code that ingestion refuses because Lean marks it `unsafe` (`refusedUnsafe`): it stays on stock C, and `ingest_sound_closed_world` does not speak about a function that reaches it. Among it are unspecialized unsafe definitions of the toolchain and any specialized copies of the eight closed toolchain loop templates (`Init.While.repeatM.erased`, `Array.{foldlMUnsafe.fold, foldrMUnsafe.fold, forIn'Unsafe.loop, mapMUnsafe.map, anyMUnsafe.any}`, `ByteArray.{forInUnsafe.loop, foldlMUnsafe.fold}`) that `BuildExe.whileCopies` refuses. The specialized copies that `whileCopies` accepts are covered like any other function: `ProgInFragment` asks with the same `refusedUnsafe` whether the callee table names the copy. That such a copy means the same as the safe loop or combinator in the program is not proved (it rests on the toolchain's `@[implemented_by]` bridges and compiler, disclosed in `TRUSTED.md`); `whileCopies` checks where it comes from. For a loop that does not end the source has no evaluation, so no theorem says anything about it (`spin_no_run`).",
     "The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.",
     "A scalar field that is read before it is written. C does not promise that the scalar bytes of a new constructor cell are 0, but both models start them at 0: ingestion writes zeros when it allocates, and the source model assumes them. No theorem says that a program never does this.",
     "A function that reaches one that the driver gave to stock C. `ingest_sound_closed_world` allows such functions elsewhere in the file, but not in what the function reaches. `ingest_sound_part_world` allows them there, with the premise that the C code of the callee does what its LCNF body says."
@@ -717,7 +717,7 @@
       "file": "LeanNative/Transform/Decision/Pipeline.lean",
       "symbol": "optimizeWith"
      },
-     "note": "twelve stages"
+     "note": "fourteen stages"
     }
    ],
    "checkers": [
@@ -732,7 +732,7 @@
     {
      "name": "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp",
      "role": "general",
-     "note": "For every module, also where `nat-countdown-spec` or `range-spec` rewrites a loop. No premise about inlining."
+     "note": "For every module, also where `range-spec` rewrites a loop. No premise about inlining."
     },
     {
      "name": "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom",
@@ -742,7 +742,12 @@
     {
      "name": "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own",
      "role": "general",
-     "note": "For modules that pass the ownership check and in which these two passes change nothing."
+     "note": "For modules that pass the ownership check and in which `range-spec` changes nothing."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges",
+     "role": "general",
+     "note": "For modules that pass the ownership check, also where `range-spec` changes something. Instead of that check it assumes the laws of the runtime functions that `range-spec` puts in."
     },
     {
      "name": "LeanNative.Proofs.Passes.Own.extOwnSig_tableSig",
@@ -821,8 +826,8 @@
     }
    ],
    "not_covered": [
-    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both, for lists of names. With the old laws `callsLawful` fails for all 24 programs, because each calls `get_stdout`. With the laws of `optimizeModule_refinesUpFrom` it fails for the 8 programs that read a constant built by `lean_obj_once` and for `kmeans`, which calls runtime functions outside the table, and holds for the other 15 only because `lean_native_rt_apply_*` and compiled functions outside the module (`l_*`) are in the list of functions whose laws are assumed. The ownership check, with the table in `ownership.json`, accepts 89 of their 688 native functions.",
-    "There is no form of the ownership theorem `optimizeModule_modRefinesOn_own` with the weaker laws. `OwnHeldReject.perceus_own_needs_more` shows that `ExtRenameFrom` and the ownership check are not enough for the stage `PerceusReuse`.",
+    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK` and `pipeOwnFrontOK`. `Measure.lean` evaluates both, for lists of names. In the 2026-12-29 pre-Wave-9 measurement of the 24 `benchmarks/ordinary/programs` (below), `callsLawful` with the old laws failed for all 24 because each calls `get_stdout`; with the laws of `optimizeModule_refinesUpFrom` it failed for the 8 programs that read a constant built by `lean_obj_once` and for `kmeans`, and held for the other 15 only because `lean_native_rt_apply_*` and compiled functions outside the module (`l_*`) are in the list of functions whose laws are assumed; and the ownership check with the 100-row table accepted 94 of 688 native functions (`50` idle under `optimizeModule_modRefinesOn_own`, `44` under `optimizeModule_modRefinesOn_own_ranges`). For both theorems the laws on addresses stay a premise, and no list of functions meets it for these programs, because each calls `get_stdout`.",
+    "There is no form of the two ownership theorems with the weaker laws. `OwnHeldReject.perceus_own_needs_more` shows that `ExtRenameFrom` and the ownership check are not enough for the stage `PerceusReuse`.",
     "When the check of the first stage refuses a module, nothing is inlined in the whole module, and the user is not told."
    ],
    "tests": [
@@ -1369,7 +1374,8 @@
     "Scalar functions with calls and join points only. No recursion, no closures. Objects: see `heap`.",
     "A function that calls a runtime function, so also each function that itself prints: the theorems here admit such a function elsewhere in the module, not in what the lowered function reaches. `pipeline_emit_llvm_rt_from` at `heap` is about these functions, under assumed laws of the runtime.",
     "No build says which functions are in the fragment. `Measure.lean` does: few are.",
-    "The meaning of the LLVM tree is `LLVMAst.execFn`, a model of this project, not a semantics of LLVM made by others."
+    "The meaning of the LLVM tree is `LLVMAst.execFn`, a model of this project, not a semantics of LLVM made by others.",
+    "With `--simd`, which is off by default, `SimdFnLower.emitModuleLLVMSimdExtAttr?` replaces some lowered functions by loops on vectors. The result is printed and parsed again, and a function must keep its parameters and its result type. That the vector loop computes the same is proved for five fixed examples and for how the range is split, not for every function that is replaced."
    ],
    "tests": [
     {
@@ -2935,10 +2941,6 @@
    "by": "runtime law",
    "states": "The setter law holds, or the two stages that move scalar initializers leave this module unchanged. Nobody evaluates the second half for a program."
   },
-  "nat-shim": {
-   "by": "runtime law",
-   "states": "The runtime shims for the scalar test, unbox, equality, subtraction and conversion to a word compute that on `Nat`s below 2^63."
-  },
   "range-shim": {
    "by": "runtime law",
    "states": "The runtime shims for box, unbox, `Nat` arithmetic, comparison, conversion and size compute that, with arguments and results below 2^63."
@@ -2949,7 +2951,7 @@
   },
   "ext-own-sig": {
    "by": "runtime law",
-   "states": "An outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. `ownership.json` has 100 rows for it, each an assumption (`row-law`)."
+   "states": "An outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. `ownership.json` has 101 rows for it, each an assumption (`row-law`)."
   },
   "row-law": {
    "by": "runtime law",
@@ -3123,7 +3125,11 @@
   },
   "pipe-own-ok": {
    "by": "nobody",
-   "states": "The ownership check accepts the module before and in the middle of the pipeline, and the two loop passes (`nat-countdown-spec`, `range-spec`) change nothing."
+   "states": "The ownership check accepts the module before and in the middle of the pipeline, and `range-spec` changes nothing."
+  },
+  "pipe-own-front-ok": {
+   "by": "nobody",
+   "states": "The ownership check accepts the module before and in the middle of the pipeline. `range-spec` may change it."
   },
   "pipe-lower-ok": {
    "by": "nobody",
@@ -3165,9 +3171,13 @@
    "by": "nobody",
    "states": "The function is entered with a state that the ownership rules allow: owned cells are live with a positive count, borrowed ones have an owner."
   },
+  "adm-ranges": {
+   "by": "nobody",
+   "states": "The entry state of `adm`, and in addition each parameter has a value, and the parameters declared `.obj` and the object fields of the heap hold objects."
+  },
   "adm-start": {
    "by": "nobody",
-   "states": "The function is entered with its parameters bound, owned cells live, and small `Nat`s where the loop passes read them."
+   "states": "The function is entered with its parameters bound and nothing else. Those declared `.obj`, and the object fields of the heap, hold objects; words are normalized; the heap has no pointer to an address that was never allocated."
   },
   "adm-start-from": {
    "by": "nobody",
@@ -4462,12 +4472,6 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext"
     },
     {
-     "law": "nat-shim",
-     "name": "spec",
-     "in": "",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext"
-    },
-    {
      "law": "range-shim",
      "name": "range",
      "in": "",
@@ -4505,7 +4509,7 @@
     }
    ],
    "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext LeanNative.Proofs.Passes.PipelineUp.startAdm m (LeanNative.Transform.optimizeModule m).fst",
-   "statement": "6f041161727ad50909e1a20b18b4866d485f82ad41feb08ce578d3d9c9c78656"
+   "statement": "c5b1dc552d5eb8278c2071241eb1401164ef669c2951c697e1c98d5ead12fc9a"
   },
   "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own": {
    "file": "LeanNative/Proofs/Passes/InlComp.lean",
@@ -4586,6 +4590,98 @@
    ],
    "gives": "LeanNative.Proofs.Passes.Own.ModRefinesOn (fun x => x ∈ S) ext LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm m (LeanNative.Transform.optimizeModule m).fst",
    "statement": "0a7447bed094cb5c712583eaa6cc1ea32a68315934242dbf7af6de7417d30042"
+  },
+  "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges": {
+   "file": "LeanNative/Proofs/Passes/InlComp.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "ext-rename",
+     "name": "hX",
+     "in": "",
+     "type": "∀ (n₀ : Nat), LeanNative.Proofs.Passes.ExtOn.ExtRenameOn A ext n₀"
+    },
+    {
+     "law": "calls-in",
+     "name": "hCalls",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.ExtOn.extCallsIn A m = true"
+    },
+    {
+     "law": "ext-norm",
+     "name": "hN",
+     "in": "",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)"
+    },
+    {
+     "law": "init-ok",
+     "name": "hSet",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineGuard.runModule m)"
+    },
+    {
+     "law": "ext-own-sig",
+     "name": "hE",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.Own.ExtOwnSig extSig ext"
+    },
+    {
+     "law": "extern-det",
+     "name": "hD",
+     "in": "",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Semantics.ExternDet (LeanNative.Proofs.Passes.ModRefines.progOf ext m)"
+    },
+    {
+     "law": "range-shim",
+     "name": "range",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext"
+    },
+    {
+     "law": "obj-ext",
+     "name": "objects",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt m.externSigs ext"
+    },
+    {
+     "law": "pipe-own-front-ok",
+     "name": "hC",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.InlOwn.pipeOwnFrontOK extSig m S = true"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.ModRefinesOn",
+     "type": "List.find? (fun x => x.name == fn) m.decls = some d"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.ModRefinesOn",
+     "type": "(fun x => x ∈ S) fn"
+    },
+    {
+     "law": "adm-ranges",
+     "name": "a",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "type": "(fun f ps r e h => LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) fn d.params roots env h"
+    },
+    {
+     "law": "obs-closed",
+     "name": "a",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "type": "LeanNative.Semantics.ObsClosed roots Q"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q"
+    }
+   ],
+   "gives": "LeanNative.Proofs.Passes.Own.ModRefinesOn (fun x => x ∈ S) ext (fun f ps r e h => LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) m (LeanNative.Transform.optimizeModule m).fst",
+   "statement": "0b35aafac0d92e9903e17c3476603895788f2bf69b06a725d21ab44cbaaa821b"
   },
   "LeanNative.Proofs.Passes.Own.extOwnSig_tableSig": {
    "file": "LeanNative/Proofs/Passes/OwnTable.lean",
@@ -4809,12 +4905,6 @@
      "type": "LeanNative.Proofs.Passes.PerceusUniq.LocalUnique (LeanNative.Transform.SinkBoxDrop.runModule (LeanNative.Proofs.Passes.PipelineRefines.twoRounds (LeanNative.Transform.InlineGuard.runModule m)))"
     },
     {
-     "law": "nat-shim",
-     "name": "spec",
-     "in": "",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext"
-    },
-    {
      "law": "range-shim",
      "name": "range",
      "in": "",
@@ -4836,7 +4926,7 @@
      "law": "adm-start",
      "name": "a",
      "in": "LeanNative.Semantics.RefinesOn",
-     "type": "(fun f ps r e h => LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm AdmI f ps r e h ∧ LeanNative.Proofs.Passes.NatCountdownSpecProofs.admitted f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) fn d.params roots env h"
+     "type": "(fun f ps r e h => LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm AdmI f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) fn d.params roots env h"
     },
     {
      "law": "obs-closed",
@@ -4851,8 +4941,8 @@
      "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q"
     }
    ],
-   "gives": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext (fun f ps r e h => LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm AdmI f ps r e h ∧ LeanNative.Proofs.Passes.NatCountdownSpecProofs.admitted f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) m (LeanNative.Transform.optimizeModule m).fst",
-   "statement": "8017ab8cf76843808cb8ec348a6257227eb1ada4933a10251745623995473101"
+   "gives": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext (fun f ps r e h => LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm AdmI f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) m (LeanNative.Transform.optimizeModule m).fst",
+   "statement": "bd2895f5904d38b093ec4582d783b2252e3364779804697098fd2dff5b053b1c"
   },
   "LeanNative.Proofs.Passes.PipelineUp.projModule_run": {
    "file": "LeanNative/Proofs/Passes/PipelineUp.lean",
@@ -8940,12 +9030,6 @@
      "law": "setter"
     },
     {
-     "name": "spec",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
-     "in": "",
-     "law": "nat-shim"
-    },
-    {
      "name": "range",
      "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
      "in": "",
@@ -8983,7 +9067,7 @@
     }
    ],
    "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext (LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm) m (LeanNative.Transform.optimizeModule m).fst",
-   "statement": "ed5740c1e3cded742da24e8b8bc5dff2795a3b5f429532449a321961a70f921a"
+   "statement": "81ca367c7e826d90695e7e330bd0034a6eabfff2e8e113148ffe78e69c175a01"
   },
   "LeanNative.Proofs.Passes.PipelineHeld.printModule_run": {
    "file": "LeanNative/Proofs/Passes/PipelineHeld.lean",
@@ -9032,12 +9116,6 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
-    },
-    {
-     "name": "nat",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
-     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
-     "law": "nat-shim"
     },
     {
      "name": "range",
@@ -9144,12 +9222,6 @@
      "law": "setter"
     },
     {
-     "name": "nat",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
-     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
-     "law": "nat-shim"
-    },
-    {
      "name": "range",
      "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
@@ -9254,12 +9326,6 @@
      "law": "setter"
     },
     {
-     "name": "nat",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
-     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
-     "law": "nat-shim"
-    },
-    {
      "name": "range",
      "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
@@ -9362,12 +9428,6 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
-    },
-    {
-     "name": "nat",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
-     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
-     "law": "nat-shim"
     },
     {
      "name": "range",
@@ -9490,12 +9550,6 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
-    },
-    {
-     "name": "nat",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
-     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
-     "law": "nat-shim"
     },
     {
      "name": "range",
@@ -9624,12 +9678,6 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
-    },
-    {
-     "name": "nat",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
-     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
-     "law": "nat-shim"
     },
     {
      "name": "range",
@@ -9790,12 +9838,6 @@
      "law": "setter"
     },
     {
-     "name": "nat",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
-     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
-     "law": "nat-shim"
-    },
-    {
      "name": "range",
      "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
@@ -9950,12 +9992,6 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
-    },
-    {
-     "name": "nat",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
-     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
-     "law": "nat-shim"
     },
     {
      "name": "range",
@@ -10168,12 +10204,6 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
-    },
-    {
-     "name": "nat",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
-     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
-     "law": "nat-shim"
     },
     {
      "name": "range",
@@ -11066,6 +11096,7 @@
   "opt": [
    "LeanNative.Transform.optimizeModuleCore_eq",
    "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own",
+   "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges",
    "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom"
   ],
   "cone": [
@@ -11213,6 +11244,7 @@
     "mangle-inj",
     "names-nodup",
     "pipe-own-ok",
+    "pipe-own-front-ok",
     "pipe-lower-ok",
     "pipe-emit-ok",
     "opt-lower-ok",
@@ -11281,6 +11313,7 @@
    "laws": [
     "inputs-conform",
     "adm",
+    "adm-ranges",
     "adm-start",
     "adm-start-from",
     "args-ll",
@@ -11356,7 +11389,7 @@
    "statement": "An outside function takes and leaves references as a table says, which gives for each argument: borrowed or owned.",
    "where": "`opt` (reuse of cells), `lower`, `heap`.",
    "if_false": "Crash, use after free, or a leak.",
-   "today": "`ownership.json` has a table with 100 rows; the page is [runtime-ownership.md](runtime-ownership.md). **Each row is an assumption.** `ownership.py --check-source` makes it again from the `@&` marks of the toolchain, the C text of the shims and `lean.h`. `--test` looks at reference counts in runs, for 122 of 141 object arguments. 65 functions have no row, among them `ctor_set`, `apply_*`, `IO` and `ST`, and the `_borrowed` functions. `TRUSTED.md` does not name the table.",
+   "today": "`ownership.json` has a table with 101 rows; the page is [runtime-ownership.md](runtime-ownership.md). **Each row is an assumption.** `ownership.py --check-source` makes it again from the `@&` marks of the toolchain, the C text of the shims and `lean.h`. `--test` looks at reference counts in runs, for 124 of 143 object arguments. 67 functions have no row, among them `ctor_set`, `apply_*`, `IO` and `ST`, and the `_borrowed` functions. `TRUSTED.md` does not name the table.",
    "close": "Prove rows, from the parsed bitcode of a shim, as for `box` and `unbox`. For functions with a borrowed result the law needs another form.",
    "effort": "L for the C code",
    "laws": [
@@ -11381,13 +11414,12 @@
   {
    "id": "runtime-nat",
    "statement": "The shims on small `Nat`s and on sizes compute the numbers, below 2^63.",
-   "where": "`opt`: `nat-countdown-spec` and `range-spec`.",
+   "where": "`opt`: `range-spec`.",
    "if_false": "Wrong result, without a message in counted loops.",
-   "today": "The code in `lean.h` is short. `RuntimeLawTests.lean` tests both laws on the compiled functions.",
+   "today": "The code in `lean.h` is short. `RuntimeLawTests.lean` tests the law on the compiled functions.",
    "close": "Parse the bitcode of these shims and prove the statement in `execFn`, as for `box` and `unbox`.",
    "effort": "M",
    "laws": [
-    "nat-shim",
     "range-shim",
     "shim-agree"
    ]
@@ -11756,7 +11788,7 @@
   "JSON. Code is counted in LCNF steps (`Code.size` of the source body), so that a function keeps its weight through all edges.",
   "It covers the conditions on the program. Laws of the runtime and conditions at entry stay open for every function.",
   "",
-  "Sum over the 24 programs in `benchmarks/ordinary/programs`, 2026-12-29, with the `while` loops that `whileCopies` accepts:",
+  "Sum over the 24 programs in `benchmarks/ordinary/programs`, measured 2026-12-29 (before Wave 9 added `Code.del`, the 7 `Array`/`ByteArray` loop templates, and generalized `RangeSpec`, with the 100-row `ownership.json` table; see `observatory/OPTIMIZATION_REPORT.md` for current 44-program native/fallback and `range-spec` counts):",
   "",
   "| | functions | size |",
   "|---|---|---|",
@@ -11768,7 +11800,8 @@
   "| the same, with the laws of `optimizeModule_refinesUpFrom`, assumed also for `apply_*` and for compiled functions outside the module | 405 | 3770 |",
   "| the same, if `apply_*` and those compiled functions are left out | 0 | 0 |",
   "| native, and the ownership check of `opt` accepts it, with an empty table | 26 | 114 |",
-  "| the same, with the table in `ownership.json` (100 assumed rows) | 89 | 512 |",
+  "| the same, with the table in `ownership.json` (100 assumed rows at 2026-12-29) | 94 | 542 |",
+  "| of these, in modules in which the loop passes changed nothing at 2026-12-29 (89 and 512 before `range-spec` also changed functions without a loop) | 50 | 300 |",
   "| native, and `heap` applies, with the same table | 0 | 0 |",
   "| the conditions of `ingest` and `lower` hold, that of `opt` left out | 12 | 51 |",
   "| **all of `ingest`, `opt`, `lower` apply, with the old laws** | **0** | **0** |",
@@ -11807,8 +11840,8 @@
   "| construct | own body needs a rule for it | size | the function or one that it reaches needs it | size | covered with a rule for it alone | size |",
   "|---|---|---|---|---|---|---|",
   "| count of a persistent object | 31 | 816 | 172 | 1875 | 466 | 4342 |",
-  "| del | 0 | 0 | 129 | 1056 | 443 | 3728 |",
-  "| code that ingest refuses because of `unsafe` | 0 | 0 | 112 | 964 | 454 | 3936 |",
+  "| del | 0 | 0 | 129 | 1056 | 444 | 3731 |",
+  "| code that ingest refuses because of `unsafe` | 0 | 0 | 111 | 961 | 454 | 3936 |",
   "| in the fragment, but not lowered | 0 | 0 | 10 | 88 | 401 | 3425 |",
   "| another reason (all in `kmeans`, which has loops with a `let` of type `Float`) | | | 24 | 88 | | |",
   "",
@@ -11912,7 +11945,7 @@
   {
    "where": "verification/continuity/README.md, L3",
    "says": "\"Compositionally verified production path with discharged preconditions\".",
-   "gives": "True for `SipRound`. The theorem that `opt` cites, `optimizeModule_modRefinesOn_own`, leaves out every module in which a loop pass changes something."
+   "gives": "True for `SipRound`. Of the theorems that `opt` cites, `optimizeModule_modRefinesOn_own` leaves out every module in which a loop pass changes something, and `optimizeModule_modRefinesOn_own_ranges` assumes the laws of the runtime functions that these passes put in."
   },
   {
    "where": "verification/continuity/README.md, L4",

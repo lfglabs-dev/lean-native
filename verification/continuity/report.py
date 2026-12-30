@@ -102,7 +102,7 @@ def program():
     return data
 
 
-TREE = 'b443c3b5ffa7ac15c83fed75cb6111e59666dcd677a8af5406368761ed2282db'
+TREE = '8e9ee95417cd758895d419369201fde61c2f68890253615de293bb3c6738bc99'
 MACHINE_TREE = '4413067f247e4ef134a5c3effd515e6ebe1178956bcc10515eca6fd8b4a909b1'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -141,6 +141,7 @@ REQUIRED = {
     'opt': {
         'Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom',
         'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own',
+        'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges',
         'Transform.optimizeModuleCore_eq',
     },
     'cone': {
@@ -233,11 +234,12 @@ SLICE_INSTANCES = {
          ('Proofs/Ingest/IngestSoundFinal', 'ingest_sound_final'),
          (CONT + 'IngestEmitContinuity', 'lcnf_pipeline_emit_llvm_sim_fn'),
          (CONT + 'IngestEmitContinuity', 'inc64_lcnf_emitted_end_to_end'),
-         (CONT + 'IngestEmitContinuity', 'del_lcnf_rejected_both')],
+         (CONT + 'IngestEmitContinuity', 'del_lcnf_accepted_both'),
+         (CONT + 'IngestEmitContinuity', 'strLit_lcnf_rejected_both')],
         ['live Elab.process + ingestLocalImpureModule == sipRoundRawModule (ContinuitySliceTests)',
          'IngestCert.validateDecl = true across all 8 SipRound & SipMain declarations',
          'LCNFEval -> OmniEval simulation: inc64 lcnf_pipeline_emit_llvm_sim_fn / inc64_lcnf_emitted_end_to_end',
-         'shallow Code.del rejected by lowerImpureCode (del_lcnf_rejected_both)'],
+         'shallow Code.del lowered to lean_native_rt_del_object and simulated (del_lcnf_accepted_both); strLit rejected (strLit_lcnf_rejected_both)'],
     ),
     'opt': (
         'L3',
@@ -562,7 +564,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '3f99057a74fdbadbc554cf6cd62cbb8e1b4fd13fda751692c1c6665551da6916'
+TRUSTED_TEXT = '440cd3865303f99cfb5fa144eeab992f015124d706ec008d9067247d2c9c0bdb'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -911,7 +913,6 @@ def report(artifact_receipt: dict | None = None):
         ('simd-loop-specialize', 'SimdLoopSpecialize.runModule'),
         ('select-convert', 'SelectConvert.runModule'),
         ('word-peephole', 'WordPeephole.runModule'),
-        ('nat-countdown-spec', 'NatCountdownSpec.runModule'),
         ('range-spec', 'RangeSpec.runModule'),
         ('signed-div-branch', 'SignedDivBranch.runModule'),
     ]:
