@@ -103,7 +103,7 @@ def program():
 
 
 TREE = 'b1be355657338daf828f877f6a626e85dd4894f69bbf34c90437dcf84ef2f481'
-MACHINE_TREE = 'b9d286b197800295bf4f8f1a44c44a5015d4e3fd5c361686b3eda085acafc65b'
+MACHINE_TREE = 'bf75acab0fbdee3342e556e86a8dce5c1d28e4bdf8182b53b27bd529371687d2'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -554,6 +554,7 @@ TRUSTED_FILES = (
     'LeanNative/IR/LCNFIngest.lean',
     'LeanNative/Driver/BuildExe.lean',
     'LeanNative/Driver/ReplaceGate.lean',
+    'LeanNative/Driver/Silent.lean',
 )
 # The same for the entries below `## Not trusted`.
 NOT_TRUSTED_FILES = (
