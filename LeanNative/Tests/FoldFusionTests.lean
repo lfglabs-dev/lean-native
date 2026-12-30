@@ -36,12 +36,25 @@ def named (a : Named) : Nat := (a.map (· + 1)).foldl (· + ·) 0
 def add (k : Nat) (a : Array Nat) : Array Nat := a.map (· + k)
 def plain (k : Nat) (a : Array Nat) : Nat := (add k (a.filter (· > 1))).foldl (· + ·) 0
 def work (a : Array Nat) : Nat := (add (a.foldl max 0) a).foldl (· + ·) 0
+def addTo (n : Nat) (a : Array Nat) : Array Nat := a.map (Nat.add n)
+def partly (a : Array Nat) : Nat := (addTo (a.foldl max 0) a).foldl (· + ·) 0
+def combine (k s x : Nat) : Nat := s + x + k
+def operator (a : Array Nat) : Nat := (a.map (· + 1)).foldl (combine (a.foldl max 0)) 0
+class Offset where
+  offset : Nat
+@[noinline, instance_reducible] def offsetOf (n : Nat) : Offset := ⟨(List.range n).foldl max 0⟩
+def move (c : Offset) (a : Array Nat) : Array Nat := a.map (· + c.offset)
+def context (n : Nat) (a : Array Nat) : Nat := (move (offsetOf n) a).foldl (· + ·) 0
+def constant (k : Nat) (a : Array Nat) : Nat := (a.map (Nat.add 2)).foldl (combine k) 0
 def bare (a : Array Nat) : Nat := a.foldl (· + ·) 0
 
 /-- Under `Elab.async` a refusal of the kernel would only be logged. -/
 def checked {α : Type} (act : MetaM α) : MetaM α := withOptions (Elab.async.set · false) act
 
-def rules : Rules := { helper := (`LeanNative.Tests.FoldFusion).isPrefixOf }
+def rules : Rules where
+  helper := (`LeanNative.Tests.FoldFusion).isPrefixOf
+  quiet? _ := return none
+  still? _ := return none
 
 /-- The stages found in `f`, after the kernel has accepted the equation. -/
 def joined (f : Name) : MetaM (List (List Stage)) := checked do
@@ -63,7 +76,8 @@ run_meta
   for (f, want) in [(``four, [[.map, .filter, .map]]), (``helper, [[.filterMap, .map]]), (``steps, [[.map, .filter]]),
       (``lists, [[.filter, .map]]), (``anyType, [[.filter, .map]]), (``rows, [[.map], [.map]]),
       (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [[.map]]), (``named, [[.map]]),
-      (``plain, [[.map, .filter]]), (``work, []), (``bare, [])] do
+      (``plain, [[.map, .filter]]), (``work, []),
+      (``partly, []), (``operator, []), (``context, []), (``constant, [[.map]]), (``bare, [])] do
     let got ← joined f
     unless got == want do throwError "{f}: {repr got}"
 
