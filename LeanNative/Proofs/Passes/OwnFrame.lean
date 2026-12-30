@@ -224,20 +224,24 @@ theorem rcInv_alloc {h h' : Heap} {T objs : List Val} {tag : Nat} {scs : List (S
       (∀ a, h'.isLive a = true → a < h'.nextAddr) := by
   obtain ⟨rfl, hnx, hlk, hrf, hrc, hcl⟩ := heapAlloc_cells hA
   have hN := not_key_next hI.1 hlive
-  have hdead : rcOf h h.nextAddr = 0 := by
+  have hnone : h.lookup? h.nextAddr = none := by
     cases hl : h.lookup? h.nextAddr with
-    | none => simp [rcOf, hl]
+    | none => rfl
     | some o => exact absurd (by simp [Heap.isLive, hl]) (fun e => Nat.lt_irrefl _ (hlive _ e))
-  refine ⟨⟨?_, ?_, fun a => ?_⟩, fun c hc => ?_, rfl, fun a ha => ?_⟩
-  · unfold CellsPos; rw [hcl]; exact HeapRename.cellsPos_writeCell hI.1 _ (Nat.le_refl 1)
+  have hdead : rcOf h h.nextAddr = 0 := by simp [rcOf, hnone]
+  refine ⟨⟨?_, ?_, fun a hpa => ?_⟩, fun c hc => ?_, rfl, fun a ha => ?_⟩
+  · unfold CellsPos; rw [hcl]; exact HeapRename.cellsPos_writeCell hI.1 _ (HeapObj.minRc_new)
   · unfold KeysNodup; rw [hcl]; exact HeapRename.keysNodup_writeCell hI.2.1 _ _
-  · have hC := hI.2.2 a
+  · have hC := hI.2.2 a (by
+      by_cases ha : h.nextAddr = a
+      · subst ha; simp [persAt, hnone]
+      · rw [persAt, hlk] at hpa; rwa [← persAt_write_ne h _ ha])
     rw [hrf, hrc, refs_write_fresh hN]
     rw [pc_append] at hC
     simp only [pc]
     by_cases ha : h.nextAddr = a
     · subst ha
-      rw [rcOf_write_self _ _ (Nat.le_refl 1)]
+      rw [rcOf_write_self _ _ (HeapObj.minRc_new)]
       rw [hdead] at hC; simp only [↓reduceIte]; omega
     · rw [rcOf_write_ne _ _ ha]; simp only [ha, ↓reduceIte]; omega
   · obtain ⟨o, ho⟩ := reach_live hI hc
@@ -258,7 +262,7 @@ theorem heapShaped_alloc {h h' : Heap} {objs : List Val} {tag : Nat} {scs : List
   rw [hlk] at hl
   by_cases hc : h.nextAddr = c
   · subst hc
-    rw [HeapRename.lookup_writeCell_self h h.nextAddr _ (Nat.le_refl 1)] at hl
+    rw [HeapRename.lookup_writeCell_self h h.nextAddr _ (HeapObj.minRc_new)] at hl
     cases hl; exact ho u hu
   · rw [HeapRename.lookup_writeCell_ne _ _ hc] at hl; exact hS c o hl u hu
 

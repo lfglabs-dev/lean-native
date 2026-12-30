@@ -96,7 +96,7 @@ theorem elim_sound_aux {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) 
         obtain ⟨f', hf'⟩ : ∃ f', h1.cells.length = f' + 1 := ⟨_, (Nat.succ_pred_eq_of_pos hpos).symm⟩
         rw [hf'] at hd
         simp only [heapRcDecAux, G.2.2.1, Option.bind_eq_bind, Option.bind_some, hrc,
-          Nat.lt_irrefl, ↓reduceIte] at hd
+          Heap.lookup?_one G.2.2.1 hrc, Bool.false_eq_true, Nat.lt_irrefl, ↓reduceIte] at hd
         obtain ⟨h2', hl2, H2⟩ := heapRcDecList_rel f' G.1 hvals hd
         have hRen := omniEval_rename hX hk H2 hEnv (fun x hx => by
           rcases List.mem_cons.mp hx with rfl | hx

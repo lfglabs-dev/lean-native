@@ -322,7 +322,7 @@ def FreeSetTag (progN : ProgEnv) : Prop :=
 
 /-- A heap with one exclusive cell. -/
 def oneCell (objs : List Val) (scalars : List (ScalarTy × BitVec 64)) : Heap :=
-  { cells := [(0, ⟨1, 0, objs, scalars⟩)], nextAddr := 1 }
+  { cells := [(0, ⟨1, 0, objs, scalars, false⟩)], nextAddr := 1 }
 
 theorem shim_stuck {sym : String} {args : List Val} {h : Heap} (hsym : sym ≠ "wit_ext_add2")
     (hs : strictShim sym args h = none) {Q : Val → Heap → Prop} : ¬ progN.extCall sym args h Q := by

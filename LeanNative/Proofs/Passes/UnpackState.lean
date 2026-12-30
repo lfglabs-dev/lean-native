@@ -251,7 +251,8 @@ structure St (n₀ : Nat) (E : List Addr) (W : World) (G : Addr → Bool) (s : C
   rel : Rel n₀ W.ρ G hR hO
   lt : ∀ c o, s.get c = some o → c < W.n
   virt : ∀ c rc tag os ss, s.get c = some (.virt rc tag os ss) → G (W.α c) = true ∧
-    ∃ o, hR.lookup? (W.α c) = some o ∧ o.rc = rc ∧ o.tag = tag ∧ SVsRel W os o.objs ∧ ScsRel W ss o.scalars
+    ∃ o, hR.lookup? (W.α c) = some o ∧ o.rc = rc ∧ o.tag = tag ∧ SVsRel W os o.objs ∧ ScsRel W ss o.scalars ∧
+      o.pers = false
   real : ∀ c y, s.get c = some (.real y) → SVRel W (.var y) (.ptr (W.α c))
   inj : ∀ c c' rc tag os ss rc' tag' os' ss', s.get c = some (.virt rc tag os ss) →
     s.get c' = some (.virt rc' tag' os' ss') → W.α c = W.α c' → c = c'
@@ -267,9 +268,9 @@ theorem St.lift (H : St n₀ E W G s hR hO) (le : W.Le W') (hr : Rel n₀ W'.ρ 
   rel := hr
   lt c o h := Nat.lt_of_lt_of_le (H.lt c o h) le.n
   virt c rc tag os ss h := by
-    obtain ⟨a, o, b, c1, d, e, f⟩ := H.virt c rc tag os ss h
+    obtain ⟨a, o, b, c1, d, e, f, g⟩ := H.virt c rc tag os ss h
     rw [le.al _ (H.lt _ _ h)]
-    exact ⟨a, o, b, c1, d, svsRel_mono le e, scsRel_mono le f⟩
+    exact ⟨a, o, b, c1, d, svsRel_mono le e, scsRel_mono le f, g⟩
   real c y h := by rw [le.al _ (H.lt _ _ h)]; exact svRel_mono le (H.real c y h)
   inj c c' _ _ _ _ _ _ _ _ h h' e := by
     rw [le.al _ (H.lt _ _ h), le.al _ (H.lt _ _ h')] at e; exact H.inj c c' _ _ _ _ _ _ _ _ h h' e
@@ -319,10 +320,11 @@ theorem St.del (H : St n₀ E W G s hR hO) {c rc tag : Nat} {os : List SV} {ss :
     exact ⟨c', _, _, _, _, by rw [get_del, ite_eq_right fun (y : c' = c) => hne (y ▸ x)]; exact e, x⟩
 
 theorem St.upd (H : St n₀ E W G s hR hO) {c rc tag : Nat} {os : List SV} {ss : List (ScalarTy × SV)}
-    (h : s.get c = some (.virt rc tag os ss)) {o : HeapObj} (ho : 1 ≤ o.rc) {os' : List SV}
+    (h : s.get c = some (.virt rc tag os ss)) {o : HeapObj} (hp : o.pers = false) (ho : 1 ≤ o.rc) {os' : List SV}
     {ss' : List (ScalarTy × SV)} (h1 : SVsRel W os' o.objs) (h2 : ScsRel W ss' o.scalars) :
     St n₀ E W G (s.set c (.virt o.rc o.tag os' ss')) (hR.writeCell (W.α c) o) hO := by
   have hg := (H.virt _ _ _ _ _ h).1
+  have ho : o.minRc ≤ o.rc := by simpa only [HeapObj.minRc, hp, Bool.false_eq_true, ↓reduceIte] using ho
   have key : ∀ {c' o'}, (s.set c (.virt o.rc o.tag os' ss')).get c' = some o' →
       (c' = c ∧ o' = .virt o.rc o.tag os' ss') ∨ (c' ≠ c ∧ s.get c' = some o') := by
     intro c' o' e
@@ -337,7 +339,7 @@ theorem St.upd (H : St n₀ E W G s hR hO) {c rc tag : Nat} {os : List SV} {ss :
     · exact H.lt _ _ e
   · intro c' rc' tag' os1 ss1 e
     rcases key e with ⟨rfl, e0⟩ | ⟨hne, e⟩
-    · cases e0; exact ⟨hg, o, lookup_writeCell_self _ _ _ ho, rfl, rfl, h1, h2⟩
+    · cases e0; exact ⟨hg, o, lookup_writeCell_self _ _ _ ho, rfl, rfl, h1, h2, hp⟩
     · obtain ⟨a, o', b, r⟩ := H.virt _ _ _ _ _ e
       exact ⟨a, o', (lookup_writeCell_ne _ _ (fun x => hne (H.inj _ _ _ _ _ _ _ _ _ _ e h x.symm))).trans b, r⟩
   · intro c' y e
@@ -373,7 +375,7 @@ theorem World.le_cell (W : World) (a : Addr) : W.Le (W.cell a) where
   al c h := by simp only [World.cell, Nat.ne_of_lt h, ↓reduceIte]
 
 /-- A symbolic cell for an object that was in no cell. -/
-theorem St.add {a : Addr} (H : St n₀ (a :: E) W G s hR hO) (ha : a ∉ E) {o : HeapObj}
+theorem St.add {a : Addr} (H : St n₀ (a :: E) W G s hR hO) (ha : a ∉ E) {o : HeapObj} (hp : o.pers = false)
     (hl : hR.lookup? a = some o) {os : List SV} {ss : List (ScalarTy × SV)} (h1 : SVsRel W os o.objs)
     (h2 : ScsRel W ss o.scalars) : St n₀ E (W.cell a) G (s.set W.n (.virt o.rc o.tag os ss)) hR hO := by
   have le := W.le_cell a
@@ -396,7 +398,7 @@ theorem St.add {a : Addr} (H : St n₀ (a :: E) W G s hR hO) (ha : a ∉ E) {o :
     · exact H'.lt _ _ e
   · intro c' _ _ _ _ e
     rcases key e with ⟨rfl, e0⟩ | ⟨_, e⟩
-    · cases e0; rw [hα]; exact ⟨hg, o, hl, rfl, rfl, svsRel_mono le h1, scsRel_mono le h2⟩
+    · cases e0; rw [hα]; exact ⟨hg, o, hl, rfl, rfl, svsRel_mono le h1, scsRel_mono le h2, hp⟩
     · exact H'.virt _ _ _ _ _ e
   · intro c' y e
     rcases key e with ⟨rfl, e0⟩ | ⟨_, e⟩
@@ -429,12 +431,12 @@ theorem St.alloc (H : St n₀ E W G s hR hO) {tag : Nat} {objs : List Val} {scs 
   · simp only [Option.some.injEq, Prod.mk.injEq] at ha
     obtain ⟨rfl, rfl⟩ := ha
     obtain ⟨hl, hr, hg⟩ := H.rel.next_none
-    have look : ∀ x, x ≠ hR.nextAddr → ({ hR.writeCell hR.nextAddr ⟨1, tag, objs, scs⟩ with
+    have look : ∀ x, x ≠ hR.nextAddr → ({ hR.writeCell hR.nextAddr ⟨1, tag, objs, scs, false⟩ with
         nextAddr := hR.nextAddr + 1 } : Heap).lookup? x = hR.lookup? x := fun x hx =>
       lookup_writeCell_ne hR _ (Ne.symm hx)
     have ne : ∀ x, G x = true → x ≠ hR.nextAddr := fun x hx e => by rw [e, hg] at hx; cases hx
     have H1 : St n₀ (hR.nextAddr :: E) W (more G hR.nextAddr) s _ hO :=
-      { rel := H.rel.alloc_hidden ⟨1, tag, objs, scs⟩ (Nat.le_refl 1)
+      { rel := H.rel.alloc_hidden ⟨1, tag, objs, scs, false⟩ (Nat.le_refl 1)
         lt := H.lt
         virt := fun c rc tag os ss h => by
           obtain ⟨a, o, b, r⟩ := H.virt c rc tag os ss h
@@ -454,7 +456,7 @@ theorem St.alloc (H : St n₀ E W G s hR hO) {tag : Nat} {objs : List Val} {scs 
           · exact .inr (e ▸ List.mem_cons_self)
           · exact (H.tight x o (by simpa [more, e] using hx) ((look x e).symm.trans hl')).imp_right
               (List.mem_cons_of_mem _) }
-    exact ⟨_, _, rfl, H1.add (o := ⟨1, tag, objs, scs⟩) (fun hm => ne _ (H.taken _ hm) rfl)
+    exact ⟨_, _, rfl, H1.add (o := ⟨1, tag, objs, scs, false⟩) (fun hm => ne _ (H.taken _ hm) rfl) rfl
       (lookup_writeCell_self hR _ _ (Nat.le_refl 1)) h1 h2⟩
 
 /-- After a step on cells that both heaps have. -/
@@ -463,9 +465,9 @@ theorem St.step (H : St n₀ E W G s hR hO) (le : W.Le W') (hr : Rel n₀ W'.ρ 
   rel := hr
   lt c o h := Nat.lt_of_lt_of_le (H.lt c o h) le.n
   virt c rc tag os ss h := by
-    obtain ⟨g, o, h1, h2, h3, h4, h5⟩ := H.virt c rc tag os ss h
+    obtain ⟨g, o, h1, h2, h3, h4, h5, h6⟩ := H.virt c rc tag os ss h
     rw [le.al c (H.lt _ _ h)]
-    exact ⟨g, o, (S _ g).trans h1, h2, h3, svsRel_mono le h4, scsRel_mono le h5⟩
+    exact ⟨g, o, (S _ g).trans h1, h2, h3, svsRel_mono le h4, scsRel_mono le h5, h6⟩
   real c y h := by rw [le.al c (H.lt _ _ h)]; exact svRel_mono le (H.real c y h)
   inj c c' _ _ _ _ _ _ _ _ h h' e := H.inj c c' _ _ _ _ _ _ _ _ h h' (by
     rwa [le.al c (H.lt _ _ h), le.al c' (H.lt _ _ h')] at e)
@@ -562,10 +564,10 @@ theorem set_append (pre : List Val) (x v : Val) (r : List Val) :
 
 /-- The heap in which the object under construction has the fields `os`. -/
 def built (h : Heap) (b : Addr) (tag : Nat) (scs : List (ScalarTy × BitVec 64)) (N : Nat) (os : List Val) : Heap :=
-  { h.writeCell b ⟨1, tag, os, scs⟩ with nextAddr := N }
+  { h.writeCell b ⟨1, tag, os, scs, false⟩ with nextAddr := N }
 
 theorem built_write (h : Heap) (b : Addr) (tag : Nat) (scs : List (ScalarTy × BitVec 64)) (N : Nat) (os os' : List Val) :
-    (built h b tag scs N os).writeCell b ⟨1, tag, os', scs⟩ = built h b tag scs N os' := by
+    (built h b tag scs N os).writeCell b ⟨1, tag, os', scs, false⟩ = built h b tag scs N os' := by
   simp [built, Heap.writeCell, List.filter_filter, Bool.and_self]
 
 theorem fill_ok (hs : SetterOK prog) {jo : JPEnv} {h : Heap} {b : Addr} {tag N : Nat} (ht : tag < 244)
@@ -602,10 +604,10 @@ theorem fill_ok (hs : SetterOK prog) {jo : JPEnv} {h : Heap} {b : Addr} {tag N :
       simp [List.mapM_cons, a1, a2, a3]
     · have hi : (ScalarTy.i32.clamp (BitVec.ofNat 64 i)).toNat = i := clamp32_small (by omega)
       let os0 : List Val := pre ++ (x :: xs).map fun _ => .imm 0
-      refine (hs.spec b _ w (built h b tag scs N os0) ⟨1, tag, os0, scs⟩ _
-        (lookup_writeCell_self h b ⟨1, tag, os0, scs⟩ (Nat.le_refl 1)) rfl (by rw [hi]; simp [os0, hp]) ht (by simp [os0]; omega)).2 ?_
+      refine (hs.spec b _ w (built h b tag scs N os0) ⟨1, tag, os0, scs, false⟩ _
+        (lookup_writeCell_self h b ⟨1, tag, os0, scs, false⟩ (Nat.le_refl 1)) rfl (by rw [hi]; simp [os0, hp]) ht (by simp [os0]; omega)).2 ?_
       refine ⟨rfl, ?_⟩
-      show Heap.writeCell _ _ ⟨1, tag, os0.set _ w, scs⟩ = _
+      show Heap.writeCell _ _ ⟨1, tag, os0.set _ w, scs, false⟩ = _
       rw [hi, built_write]
       simp only [os0]
       subst hp
@@ -738,7 +740,7 @@ theorem hold_ok (hs : SetterOK prog) {n₀ : Nat} {E : List Addr} {hR : Heap} : 
       obtain ⟨rfl, htg, hlen, hg2⟩ := hcond
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-      obtain ⟨-, o, hl, hrc, htag, hos, hss⟩ := H.virt _ _ _ _ _ hg
+      obtain ⟨-, o, hl, hrc, htag, hos, hss, hpers⟩ := H.virt _ _ _ _ _ hg
       obtain ⟨scs0, hss, hsc⟩ := hss
       obtain ⟨vs0, hs1, hs2⟩ := scs_split hss
       obtain ⟨W1, G1, hO1, K1, hx⟩ := holdAll_ok hs f s objs h1 H hos
@@ -753,7 +755,7 @@ theorem hold_ok (hs : SetterOK prog) {n₀ : Nat} {E : List Addr} {hR : Heap} : 
       obtain rfl : o' = o := Option.some.inj (hl'.symm.trans hl)
       obtain ⟨ws, hm, hvals, hall⟩ := varsRel_vals hx
       let b := hO2.nextAddr
-      obtain ⟨hext, hrel⟩ := K.st.rel.reveal (o' := ⟨1, tag, ws, o'.scalars⟩) hgc hl ⟨hrc.symm, htag.symm, rfl, hvals⟩
+      obtain ⟨hext, hrel⟩ := K.st.rel.reveal (o' := ⟨1, tag, ws, o'.scalars, false⟩) hgc hl ⟨hrc.symm, htag.symm, rfl, hvals, hpers.symm⟩
       let env1 := (W2.env.bind W2.n (.imm 0)).bind (W2.n + 1) (.ptr b)
       have look : ∀ z, z < W2.n → env1.lookup? z = W2.env.lookup? z := fun z hz => by
         exact (lookup_bind_lt _ _ (Nat.lt_succ_of_lt hz)).trans (lookup_bind_lt _ _ hz)
@@ -785,8 +787,8 @@ theorem hold_ok (hs : SetterOK prog) {n₀ : Nat} {E : List Addr} {hR : Heap} : 
         · intro c' _ _ _ _ e
           rcases key e with ⟨rfl, e0⟩ | ⟨hne, e⟩
           · cases e0
-          · obtain ⟨p, o1, q, r1, r2, r3, r4⟩ := K.st.virt _ _ _ _ _ e
-            refine ⟨?_, o1, q, r1, r2, svsRel_mono le3 r3, scsRel_mono le3 r4⟩
+          · obtain ⟨p, o1, q, r1, r2, r3, r4, r5⟩ := K.st.virt _ _ _ _ _ e
+            refine ⟨?_, o1, q, r1, r2, svsRel_mono le3 r3, scsRel_mono le3 r4, r5⟩
             have : W2.α c' ≠ W.α c := fun x => hne (K.st.inj _ _ _ _ _ _ _ _ _ _ e hg2 (x.trans hαc.symm))
             show (W2.α c' != W.α c && G2 (W2.α c')) = true
             simp [this, p]
@@ -952,13 +954,13 @@ theorem incr_ok {s s' : Cells} {sv : SV} {m : Nat} {a : List Step} {hR hO hR' : 
       exact var _ (by rw [hv.2]; exact H.real _ _ hg)
     · rename_i rc tag os ss hg
       cases h
-      obtain ⟨-, o, hl, rfl, rfl, hos, hss⟩ := H.virt _ _ _ _ _ hg
+      obtain ⟨-, o, hl, rfl, rfl, hos, hss, hpers⟩ := H.virt _ _ _ _ _ hg
       obtain ⟨-, rfl⟩ := hv
       unfold heapRcInc at he
       rw [ite_eq_right (by simpa using hm)] at he
-      simp only [hl, Option.some.injEq] at he
+      simp only [hl, hpers, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at he
       subst he
-      exact ⟨hO, H.upd hg (o := { o with rc := o.rc + m }) (by have := lookup_rc_pos hl; simp only; omega) hos hss,
+      exact ⟨hO, H.upd hg (o := { o with rc := o.rc + m, pers := false }) rfl (by have := lookup_rc_pos hl; simp only; omega) hos hss,
         Goes.nil⟩
     · cases h
 
@@ -999,16 +1001,16 @@ theorem decr_ok : ∀ (f : Nat) {s s' : Cells} {sv : SV} {m g : Nat} {a : List S
         cases h
         exact var _ (by rw [hv.2]; exact H.real _ _ hg)
       · rename_i rc tag os ss hg
-        obtain ⟨-, o, hl, rfl, rfl, hos, hss⟩ := H.virt _ _ _ _ _ hg
+        obtain ⟨-, o, hl, rfl, rfl, hos, hss, hpers⟩ := H.virt _ _ _ _ _ hg
         obtain ⟨-, rfl⟩ := hv
         obtain ⟨m, rfl⟩ := Nat.exists_eq_succ_of_ne_zero hm
-        simp only [heapRcDecAux, hl, Option.bind_eq_bind, Option.bind_some] at he
+        simp only [heapRcDecAux, hl, Option.bind_eq_bind, Option.bind_some, hpers, Bool.false_eq_true, ↓reduceIte] at he
         split at h
         · rename_i hlt
           cases h
           rw [ite_eq_right (by omega), ite_eq_left hlt] at he
           cases he
-          exact ⟨hO, H.upd hg (o := { o with rc := o.rc - (m + 1) }) (by simp only; omega) hos hss, Goes.nil⟩
+          exact ⟨hO, H.upd hg (o := { o with rc := o.rc - (m + 1), pers := false }) rfl (by simp only; omega) hos hss, Goes.nil⟩
         · split at h
           · rename_i hnl heq
             have heq : m + 1 = o.rc := by simpa using heq
@@ -1207,7 +1209,7 @@ theorem fold_ok {s : Cells} {op : PrimOp} {svs : List SV} {sv : SV} {hR hO : Hea
     obtain ⟨_, rfl⟩ := hv
     split at h
     · rename_i rc tag os ss hg
-      obtain ⟨-, o, hl, rfl, rfl, hos, hss⟩ := H.virt _ _ _ _ _ hg
+      obtain ⟨-, o, hl, rfl, rfl, hos, hss, hpers⟩ := H.virt _ _ _ _ _ hg
       split at h
       · simp only [evalPrimOp, hl, Option.bind_some] at he
         exact hos.get h he
@@ -1261,11 +1263,11 @@ theorem store_ok {s s' : Cells} {svs : List SV} {hR hO : Heap} {vs : List Val} {
       | [_, _, v], ⟨⟨_, e1⟩, e2, hv, _⟩ =>
         subst e1
         rw [show _ = evalLit _ from e2] at hx
-        obtain ⟨-, o, hl, hrc, rfl, hos, hss⟩ := H.virt _ _ _ _ _ hg
+        obtain ⟨-, o, hl, hrc, rfl, hos, hss, hpers⟩ := H.virt _ _ _ _ _ hg
         have hq := (hs _ _ v hR o Q hl hrc (by rw [← hos.length]; exact hi) ht (by rw [← hos.length]; exact hn)).1 hx
         refine ⟨_, hq, ?_⟩
         have := H.upd hg (o := { o with objs := o.objs.set (ScalarTy.i32.clamp i).toNat v })
-          (by simp only [hrc, Nat.le_refl]) (hos.set hv _) hss
+          hpers (by simp only [hrc, Nat.le_refl]) (hos.set hv _) hss
         simpa only [hrc] using this
     · cases h
   · cases h

@@ -170,7 +170,7 @@ theorem lookup_writeCell_ne {h : Heap} {a b : Addr} {o : HeapObj} (hne : b ≠ a
     · simp [hq]
   rw [hf]
 
-theorem lookup_writeCell_eq {h : Heap} {a : Addr} {o : HeapObj} (ho : 1 ≤ o.rc) :
+theorem lookup_writeCell_eq {h : Heap} {a : Addr} {o : HeapObj} (ho : o.minRc ≤ o.rc) :
     (h.writeCell a o).lookup? a = some o := by
   simp [Heap.lookup?, Heap.writeCell, ho]
 
@@ -187,12 +187,12 @@ theorem heapPres_alloc {h h' : Heap} {tag : Nat} {objs : List Val} {scs : List (
     obtain ⟨rfl, rfl⟩ := hA
     have hall' : ∀ w ∈ objs, valWellFormed h w = true := by simpa using hall
     have hg : Grows h { (h.writeCell h.nextAddr { rc := 1, tag := tag, objs := objs, scalars := scs })
-        with nextAddr := h.nextAddr + 1 } := writeCell_grows (Nat.le_refl 1)
+        with nextAddr := h.nextAddr + 1 } := writeCell_grows (HeapObj.minRc_new)
     refine ⟨⟨Nat.le_succ _, hg, fun a o ha hl => ⟨o, ?_, rfl, rfl, rfl⟩⟩, rfl, rfl, ?_, hall'⟩
     · show (h.writeCell _ _).lookup? a = some o
       rw [lookup_writeCell_ne (Nat.ne_of_lt ha)]; exact hl
     · show (h.writeCell _ _).lookup? _ = _
-      exact lookup_writeCell_eq (Nat.le_refl 1)
+      exact lookup_writeCell_eq (HeapObj.minRc_new)
 
 theorem heapPres_rcInc {h h' : Heap} {v : Val} {n : Nat} (hI : heapRcInc h v n = some h') :
     HeapPres h h' := by
@@ -209,18 +209,14 @@ theorem heapPres_rcInc {h h' : Heap} {v : Val} {n : Nat} (hI : heapRcInc h v n =
       split at hI
       · cases hI
       · rename_i o hl
-        cases hI
-        have ho : 1 ≤ o.rc := by
-          simp only [Heap.lookup?] at hl; split at hl
-          · split at hl
-            · rename_i hge; cases hl; omega
-            · cases hl
-          · cases hl
-        refine ⟨Nat.le_refl _, writeCell_grows (by simp; omega), fun b o' _ hb => ?_⟩
+        split at hI <;> cases hI
+        · exact heapPres_refl h
+        have ho : o.minRc ≤ o.rc + n := Nat.le_trans (Heap.lookup?_minRc hl) (Nat.le_add_right _ _)
+        refine ⟨Nat.le_refl _, writeCell_grows ho, fun b o' _ hb => ?_⟩
         by_cases hab : b = a
         · subst hab
           rw [hl] at hb; cases hb
-          exact ⟨_, lookup_writeCell_eq (by simp; omega), rfl, rfl, rfl⟩
+          exact ⟨_, lookup_writeCell_eq ho, rfl, rfl, rfl⟩
         · exact ⟨o', by rw [lookup_writeCell_ne hab]; exact hb, rfl, rfl, rfl⟩
 
 end LeanNative.Proofs.Passes.InlineFold

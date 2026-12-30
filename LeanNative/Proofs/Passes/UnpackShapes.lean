@@ -142,7 +142,7 @@ theorem split_ok : ∀ (p : Pat) {E : List Addr} {s s' : Cells} {sv : SV} {v : V
         Prod.mk.injEq] at h
       obtain ⟨a, s1, h1, rfl, rfl⟩ := h
       obtain ⟨_, rfl⟩ := hv
-      obtain ⟨-, o, hl, hrc, htag, hos, hss⟩ := H.virt _ _ _ _ _ hg
+      obtain ⟨-, o, hl, hrc, htag, hos, hss, -⟩ := H.virt _ _ _ _ _ hg
       have L1 : Left W s (s.del c) [W.α c] := ⟨fun _ _ e => (get_of_del e).2, by simp, fun a ha => by
         rw [List.mem_singleton] at ha
         exact ⟨c, _, _, _, _, hg, by rw [get_del, ite_eq_left rfl], ha.symm⟩, fun c' _ _ _ _ e => by
@@ -238,7 +238,7 @@ theorem join_ok : ∀ (p : Pat) {E : List Addr} {W : World} {s s' : Cells} {v : 
       show W1.env.lookup? _ = _; rw [J.env]; exact e1, by show ValRel W1.ρ _ _; rw [J.rho]; exact e2⟩) hb1
     obtain ⟨hss, hb3⟩ := joinScs (W := W2) (n0 := W1.n) ts 0 (pr := pr) hr (Nat.le_refl _) hb2
     have H2 : St n₀ (a :: E) W2 G s1 hR hO := J.st.skip (Nat.le_add_right _ _)
-    have H3 := H2.add hna hl (svsRel_mono le2 hos) ⟨scs, hss, hsc⟩
+    have H3 := H2.add hna (Heap.lookup?_one hl hrc) hl (svsRel_mono le2 hos) ⟨scs, hss, hsc⟩
     rw [hrc, htag] at H3
     have hα : (W2.cell a).α W2.n = a := by simp [World.cell]
     refine ⟨W2.cell a, ⟨(J.le.trans le2).trans (W2.le_cell a), rfl, J.env, J.jo, J.rho, H3⟩,

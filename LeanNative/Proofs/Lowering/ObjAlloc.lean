@@ -99,7 +99,7 @@ theorem valBits_extend {φ : AddrMap} {n a : Nat} {v : Val} {p : BitVec 64}
   | unit => exact h
   | word => exact h
 
-theorem lookup_alloc (h : Heap) (cell : HeapObj) (hc : 1 ≤ cell.rc) (b : Addr) (ob : HeapObj) :
+theorem lookup_alloc (h : Heap) (cell : HeapObj) (hc : cell.minRc ≤ cell.rc) (b : Addr) (ob : HeapObj) :
     ({ h.writeCell h.nextAddr cell with nextAddr := h.nextAddr + 1 } : Heap).lookup? b = some ob ↔
       (b = h.nextAddr ∧ ob = cell) ∨ (b ≠ h.nextAddr ∧ h.lookup? b = some ob) :=
   lookup_writeCell_iff h h.nextAddr b cell ob hc
@@ -123,7 +123,7 @@ theorem heapMem_alloc_nil {φ : AddrMap} {h h' : Heap} {σ' : ByteMem} {a tag : 
   obtain ⟨rfl, rfl⟩ := hal
   have hφn : extendφ φ h.nextAddr a h.nextAddr = a := by simp [extendφ]
   have hφo : ∀ b, b ≠ h.nextAddr → extendφ φ h.nextAddr a b = φ b := fun b hb => by simp [extendφ, hb]
-  have hL := lookup_alloc h { rc := 1, tag := tag, objs := [], scalars := scs } (Nat.le_refl 1)
+  have hL := lookup_alloc h { rc := 1, tag := tag, objs := [], scalars := scs } (HeapObj.minRc_new)
   obtain ⟨H1, H2, H3, H4⟩ := H
   refine ⟨rfl, ⟨?_, ?_, ?_, ?_⟩, ?_, rfl, fun b hb => hφo b (Nat.ne_of_lt hb)⟩
   · intro b o hb

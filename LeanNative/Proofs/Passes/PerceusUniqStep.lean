@@ -47,8 +47,8 @@ theorem heapRcDec_unique_dead {h h' : Heap} {a : Addr} {o : HeapObj} (hl : h.loo
   have hlt := HeapRename.eraseCell_length_lt hl
   obtain ⟨f, hf⟩ : ∃ f, h.cells.length = f + 1 := ⟨h.cells.length - 1, by omega⟩
   rw [hf] at hD
-  simp only [heapRcDecAux, hl, Option.bind_eq_bind, Option.bind_some, hrc, Nat.lt_irrefl,
-    ↓reduceIte] at hD
+  simp only [heapRcDecAux, hl, Option.bind_eq_bind, Option.bind_some, hrc, Heap.lookup?_one hl hrc,
+    Bool.false_eq_true, Nat.lt_irrefl, ↓reduceIte] at hD
   exact dead_of_objsSub (heapRcDecList_objsSub_of f (heapRcDecAux_objsSub f) hD)
     (lookup_eraseCell_self h a)
 

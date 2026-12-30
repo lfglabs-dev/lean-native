@@ -439,6 +439,22 @@ theorem sim_cf {lp : LProg} {progN : ProgEnv} {ρ : LEnv} {jps : List LJPEntry} 
       obtain ⟨vid, ty, k', hlk, hk, rfl⟩ := lower_dec_inv hl
       simp only [CF] at hs
       exact .rcDec (hA.lookup hy hlk) hdec (ih n _ _ _ _ jpsN kk hs hk hw hn hA hJ)
+  | incPersistent hy hp _ ih =>
+    intro n ctx c ctx' env jpsN kk hs hl hw hn hA hJ
+    cases n with
+    | zero => exact absurd hl (lower_zero _ _ _)
+    | succ n =>
+      obtain ⟨vid, ty, k', hlk, hk, rfl⟩ := lower_inc_inv hl
+      simp only [CF] at hs
+      exact .rcInc (hA.lookup hy hlk) (heapRcInc_persistent hp _) (ih n _ _ _ _ jpsN kk hs hk hw hn hA hJ)
+  | decPersistent hy hp _ ih =>
+    intro n ctx c ctx' env jpsN kk hs hl hw hn hA hJ
+    cases n with
+    | zero => exact absurd hl (lower_zero _ _ _)
+    | succ n =>
+      obtain ⟨vid, ty, k', hlk, hk, rfl⟩ := lower_dec_inv hl
+      simp only [CF] at hs
+      exact .rcDec (hA.lookup hy hlk) (heapRcDec_persistent hp _) (ih n _ _ _ _ jpsN kk hs hk hw hn hA hJ)
   | decKnown hy _ _ hdec _ ih =>
     intro n ctx c ctx' env jpsN kk hs hl hw hn hA hJ
     cases n with

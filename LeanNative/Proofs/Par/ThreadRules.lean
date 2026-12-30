@@ -399,6 +399,7 @@ theorem mem_addrs {h : Heap} {a} : a ∈ addrs h ↔ ∃ o, (a, o) ∈ h.cells :
 theorem mem_recs {h : Heap} {x} : x ∈ recs h ↔ x ∈ h.cells ∧ x.2.rc = 0 := by simp [recs, isRec]
 
 theorem lookup_mem {h : Heap} {a o} (hl : h.lookup? a = some o) : (a, o) ∈ h.cells ∧ o.rc ≥ 1 := by
+  refine ⟨?_, Heap.lookup?_pos hl⟩
   simp only [Heap.lookup?] at hl
   split at hl
   · rename_i b o' hf
@@ -406,7 +407,7 @@ theorem lookup_mem {h : Heap} {a o} (hl : h.lookup? a = some o) : (a, o) ∈ h.c
     · cases hl
       have h1 := List.mem_of_find?_eq_some hf
       have h2 := List.find?_some hf
-      simp at h2; subst h2; exact ⟨h1, by assumption⟩
+      simp at h2; subst h2; exact h1
     · cases hl
   · cases hl
 
@@ -531,6 +532,8 @@ theorem keeps_dec : ∀ fuel,
     | n + 1, .ptr a =>
       simp only [heapRcDecAux, Option.bind_eq_bind, Option.bind_eq_some_iff] at he
       obtain ⟨o, hl, he⟩ := he
+      split at he
+      · cases he; exact .refl hi
       split at he
       · cases he
       · split at he
@@ -710,7 +713,7 @@ theorem startOf_ne (d : Decl) : startOf d ≠ "thread_join" := by
   exact absurd h2 (by decide)
 
 /-- The premise of start covers whatever else the heap holds while the thread runs. -/
-theorem Yields.anyHeap {A d a o r} (hy : Yields A d a o r) (ho : o.rc ≥ 1) {p : ProgEnv} (hp : ReadsBytes A p) {h' : Heap} {o'}
+theorem Yields.anyHeap {A d a o r} (hy : Yields A d a o r) (ho : o.rc ≥ o.minRc) {p : ProgEnv} (hp : ReadsBytes A p) {h' : Heap} {o'}
     (hl : h'.lookup? a = some o') (h1 : o'.tag = o.tag) (h2 : o'.objs = o.objs) (h3 : o'.scalars = o.scalars) :
     ∃ env, bindParamList d.params [.ptr a] [] = some env ∧
       OmniEval p env [] h' d.body (fun v k => k = h' ∧ v = .word .i64 r) := by

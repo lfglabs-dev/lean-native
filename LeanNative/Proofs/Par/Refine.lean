@@ -34,6 +34,8 @@ theorem dec_next : ∀ (fuel : Nat),
           simp only [heapRcDecAux, Option.bind_eq_bind, Option.bind_eq_some_iff] at e
           obtain ⟨o, _, e⟩ := e
           split at e
+          · cases e; rfl
+          split at e
           · cases e
           · split at e
             · cases e; rfl
@@ -58,6 +60,8 @@ theorem dec_next : ∀ (fuel : Nat),
           simp only [heapRcDecAux, Option.bind_eq_bind, Option.bind_eq_some_iff] at e
           obtain ⟨o, _, e⟩ := e
           split at e
+          · cases e; rfl
+          split at e
           · cases e
           · split at e
             · cases e; rfl
@@ -80,7 +84,9 @@ theorem inc_next {h : Heap} {v n h'} (e : heapRcInc h v n = some h') : h'.nextAd
     · cases e; rfl
     · cases e; rfl
     · cases e; rfl
-    · split at e <;> cases e; rfl
+    · split at e
+      · cases e
+      · split at e <;> cases e <;> rfl
 
 theorem alloc_next {h : Heap} {t os ss v h'} (e : heapAlloc h t os ss = some (v, h')) : h.nextAddr ≤ h'.nextAddr := by
   unfold heapAlloc at e
@@ -224,7 +230,8 @@ theorem calm_of_rel {n₀ ρ} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) : Calm 
   have hq : recs hO = [] := by
     rw [recs, List.filter_eq_nil_iff]; intro x hx
     have := H.posO x hx
-    simp only [isRec, beq_iff_eq]; omega
+    unfold HeapObj.minRc at this
+    simp only [isRec, beq_iff_eq]; split at this <;> omega
   have hh : held hO = [] := by rw [held, hq]; rfl
   refine ⟨⟨H.nodupO, by rw [hh]; exact .nil, by rw [hh]; nofun, fun a ha => ?_, by rw [hh]; nofun⟩, hq⟩
   obtain ⟨o, ho⟩ := mem_addrs.mp ha
@@ -239,8 +246,7 @@ theorem calm_of_rel {n₀ ρ} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) : Calm 
       obtain ⟨b, o'⟩ := y
       simp only [beq_iff_eq] at h2; subst h2
       cases once H.nodupO h1 ho
-      have hp' : o.rc ≠ 0 := by have : 1 ≤ o.rc := hp; omega
-      simpa using hp'
+      exact if_pos hp
   obtain ⟨b, hb⟩ := H.liveO a (by simp [Heap.isLive, hl])
   exact (H.bound b a hb).2
 

@@ -140,7 +140,7 @@ theorem heapMemS_alloc_nil {φ : AddrMap} {h h' : Heap} {σ : ByteMem} {a tag : 
       Prod.mk.injEq] at hal <;> obtain ⟨rfl, rfl⟩ := hal
   · have hφn : extendφ φ h.nextAddr a h.nextAddr = a := by simp [extendφ]
     have hφo : ∀ b, b ≠ h.nextAddr → extendφ φ h.nextAddr a b = φ b := fun b hb => by simp [extendφ, hb]
-    have hL := lookup_alloc h { rc := 1, tag := tag, objs := [], scalars := scs } (Nat.le_refl 1)
+    have hL := lookup_alloc h { rc := 1, tag := tag, objs := [], scalars := scs } (HeapObj.minRc_new)
     intro b o hb
     rcases (hL b o).1 hb with ⟨rfl, rfl⟩ | ⟨hne, hb⟩
     · rw [hφn]; simp only [objSizeS, objSize, List.length_nil, Nat.mul_zero, Nat.add_zero]
@@ -148,7 +148,7 @@ theorem heapMemS_alloc_nil {φ : AddrMap} {h h' : Heap} {σ : ByteMem} {a tag : 
     · rw [hφo b hne]; exact HS2 b o hb
   · have hφn : extendφ φ h.nextAddr a h.nextAddr = a := by simp [extendφ]
     have hφo : ∀ b, b ≠ h.nextAddr → extendφ φ h.nextAddr a b = φ b := fun b hb => by simp [extendφ, hb]
-    have hL := lookup_alloc h { rc := 1, tag := tag, objs := [], scalars := scs } (Nat.le_refl 1)
+    have hL := lookup_alloc h { rc := 1, tag := tag, objs := [], scalars := scs } (HeapObj.minRc_new)
     have hsz : objSizeS { rc := 1, tag := tag, objs := [], scalars := scs } = 8 + scBytes scs := by
       simp [objSizeS, objSize]
     intro b c ob oc hb hc hbc

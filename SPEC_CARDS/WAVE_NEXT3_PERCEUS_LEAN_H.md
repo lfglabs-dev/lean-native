@@ -14,9 +14,9 @@ Repository: lfglabs-dev/lean-native, base `b0d32bc8754f4982c6f6bda44d9a2096a4869
 
 `parsed_obj_shims` discharges `ObjShims` for the parsed normalized module. `sipRoundBoxed_parsed_runtime` instantiates the emitted boxed wrapper for all pairs of UInt64 inputs with related memory, heap invariants, allocation space and sufficient execution fuel. It observes termination, the result tree, the pointer relation and final memory correspondence.
 
-`ParsedObjRuntime` verifies parsed LLVM IR modeling `<lean/lean.h>` inline `lean_set_st_header`, `lean_alloc_ctor` and the single-threaded `lean_dec_ref` fast path against an axiomatized `@lean_alloc_object(i64)` fresh-block contract realized by a bump allocator. The wrapper uses `execBlockBy` with a restricted instruction-sequence interpreter, mathematical byte addresses, a bounded cold-release model and concrete scalar helpers.
+`ParsedObjRuntime` verifies parsed LLVM IR modeling `<lean/lean.h>` inline `lean_set_st_header`, `lean_alloc_ctor` and the `lean_dec_ref` fast path for single-threaded and persistent objects against an axiomatized `@lean_alloc_object(i64)` fresh-block contract realized by a bump allocator. The wrapper uses `execBlockBy` with a restricted instruction-sequence interpreter, mathematical byte addresses, a bounded cold-release model and concrete scalar helpers.
 
-Heap stays L2 (`gap-boxed-shim-interproc-bytemem`). `runtime/lean_native_rt.c` forwards to `libleanshared` at link time. General LLVM equivalence, linked allocation and RC including recursive multi-field `lean_del_object`, concurrency and persistent objects are outside the proof.
+Heap stays L2 (`gap-boxed-shim-interproc-bytemem`). `runtime/lean_native_rt.c` forwards to `libleanshared` at link time. General LLVM equivalence, linked allocation and RC including recursive multi-field `lean_del_object`, and concurrency are outside the proof. A cell with the mark `pers` has the count 0 in the header, and the modeled `dec` leaves it as it is; that `lean_mark_persistent` marks what such an object points to is not in this model (`Heap.markPersistent`).
 
 ## Regression controls
 

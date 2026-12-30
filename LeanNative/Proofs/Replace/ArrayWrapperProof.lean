@@ -68,7 +68,7 @@ structure Contracts (P : ProgEnv) (w : ArrayWrapper) (f : Array UInt32 → Array
 
 /-! ## The heap -/
 
-theorem lookup_write (h : Heap) (b c : Addr) (o : HeapObj) (ho : 1 ≤ o.rc) :
+theorem lookup_write (h : Heap) (b c : Addr) (o : HeapObj) (ho : o.minRc ≤ o.rc) :
     (h.writeCell b o).lookup? c = if c = b then some o else h.lookup? c := by
   unfold Heap.lookup? Heap.writeCell
   by_cases e : c = b
@@ -102,12 +102,7 @@ theorem dec_imms (fuel : Nat) (h : Heap) : ∀ l : List UInt32, heapRcDecList fu
 theorem dec_array {h : Heap} {a : Addr} {rc : Nat} {xs : Array UInt32} : h.lookup? a = some (arrayCell rc xs) →
     ∃ h', heapRcDec h (.ptr a) 1 = some h' ∧ ∀ c, h'.lookup? c = if c = a then left true rc xs else h.lookup? c := by
   intro ha
-  have hrc : 1 ≤ rc := by
-    unfold Heap.lookup? at ha; split at ha
-    · split at ha
-      · cases ha; assumption
-      · cases ha
-    · cases ha
+  have hrc : 1 ≤ rc := Heap.lookup?_pos ha
   have hlen : ∃ n, h.cells.length = n + 1 := by
     cases hc : h.cells with
     | nil => simp [Heap.lookup?, hc] at ha
@@ -126,7 +121,7 @@ theorem dec_array {h : Heap} {a : Addr} {rc : Nat} {xs : Array UInt32} : h.looku
         simp [arrayCell, h2]
         omega
       · exact fun e => by cases e
-    · rw [lookup_write _ _ _ _ (show 1 ≤ rc - 1 by omega)]
+    · rw [lookup_write _ _ _ _ (by show 1 ≤ rc - 1; omega)]
       simp [left, one]
 
 /-! ## The wrapper -/
@@ -181,7 +176,7 @@ theorem arrayWrapper_ok {P : ProgEnv} {w : ArrayWrapper} {f : Array UInt32 → A
   rintro _ _ ⟨b, hb, room, rfl, rfl⟩
   have ab : a ≠ b := fun e => by rw [e, hb] at ha; cases ha
   have hw : ∀ ys k, (h.writeCell b (arrayCell 1 ys)).lookup? k = if k = b then some (arrayCell 1 ys) else h.lookup? k :=
-    fun ys k => lookup_write _ _ _ _ (Nat.le_refl 1)
+    fun ys k => lookup_write _ _ _ _ (by exact Nat.le_refl 1)
   refine .letLit (.letOp (argVals := [sizeWord xs.size, .word .usize 3#64]) (v := sizeWord (8 * xs.size)) rfl ?_ ?_)
   · exact congrArg (fun z => some (Val.word .usize z)) (times8 _)
   refine .callExtern (argVals := [.ptr a, sizeWord (8 * xs.size), .ptr b, sizeWord (8 * xs.size), .word .usize z])
@@ -205,7 +200,7 @@ theorem arrayWrapper_ok {P : ProgEnv} {w : ArrayWrapper} {f : Array UInt32 → A
     simp [valWellFormed, Heap.isLive, hk]
   · have hn : ∀ k, ((h.writeCell b (arrayCell 1 #[])).writeCell b (arrayCell 1 (f xs))).lookup? k =
         if k = b then some (arrayCell 1 (f xs)) else h.lookup? k := fun k => by
-      rw [lookup_write _ _ _ _ (Nat.le_refl 1), hw]; by_cases e : k = b <;> simp [e]
+      rw [lookup_write _ _ _ _ (by exact Nat.le_refl 1), hw]; by_cases e : k = b <;> simp [e]
     refine .guardTrue ?_ ?_
     · show some (ScalarTy.clamp .usize r != 0#64) = some true
       rw [clamp_usize]; simpa using hr

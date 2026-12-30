@@ -321,7 +321,7 @@ theorem matchCases_look {hR hO : Heap} (H : LookRel ρ hR hO) {D : List VarId}
       | none => rw [hl] at hM; cases hM
       | some o =>
         rw [hl] at hM
-        obtain ⟨o', ho', hrc, htag, hsc, hobjs⟩ := H _ _ _ hab hl
+        obtain ⟨o', ho', hrc, htag, hsc, hobjs, -⟩ := H _ _ _ hab hl
         rw [ho']
         simp only [htag, hsc, valsRel_length hobjs]
         by_cases ht : (o.tag == tag) = true

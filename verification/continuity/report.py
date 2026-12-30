@@ -102,8 +102,8 @@ def program():
     return data
 
 
-TREE = '5bb0e06ac2cce45974a842c63851a032286052683e3595b35b581a36d1852e8e'
-MACHINE_TREE = '4413067f247e4ef134a5c3effd515e6ebe1178956bcc10515eca6fd8b4a909b1'
+TREE = '1ce0bb0d8f978c75d140fc76eb971148fbeeeda4d252bd510c15c53e843baacd'
+MACHINE_TREE = 'b9d286b197800295bf4f8f1a44c44a5015d4e3fd5c361686b3eda085acafc65b'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -391,7 +391,7 @@ PROOF_GAP_LEDGER = [
         'current_level': 'L2',
         'target_level': 'L3',
         'blocking_tcb': 'runtime',
-        'summary': '8-byte HeapMemS and ParsedObjRuntime cover modeled lean_set_st_header, lean_alloc_ctor and the single-threaded lean_dec_ref fast path under a fresh-block contract. C forwarders delegate to libleanshared at link time.',
+        'summary': '8-byte HeapMemS and ParsedObjRuntime cover modeled lean_set_st_header, lean_alloc_ctor and the lean_dec_ref fast path for single-threaded and persistent objects, under a fresh-block contract. C forwarders delegate to libleanshared at link time.',
         'closure_criteria': 'Connect the restricted interpreter to LLVM execution and the linked libleanshared allocator and RC implementations, including recursive multi-field lean_del_object.',
     },
     {

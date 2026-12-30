@@ -9,8 +9,8 @@ import LeanNative.Proofs.Passes.PerceusUniqStep
 `w`. `W` has the bounds. A loop or a recursion passes only if the way from one round to the next costs zero.
 
 `keeps_of_incs`: then a run of `c` keeps every count below `2 ^ 31`, if the start heap leaves room for `w` more, and it
-does not change the objects in `P`, if the arguments do not reach them. So a persistent object can be in the heap, but not in
-what the function reaches.
+does not change the objects in `P`, if the arguments do not reach them. An object with the persistent mark needs no place in `P`:
+its count never changes, so nothing is asked of it, and the function may reach it.
 
 The room in the start heap has to be asked for: `inc_leaves` is one `rcInc` at the limit. The check conservatively rejects
 positive-cost cycles, also a loop with `rcInc` and then `rcDec` in each round, where one spare reference would do (this is not proved here).
@@ -59,22 +59,22 @@ def Outside (P : Addr → Prop) (v : Val) : Prop := ∀ a, v = .ptr a → ¬ P a
 
 def EnvOutside (P : Addr → Prop) (env : VarEnv) : Prop := ∀ x ∈ env, Outside P x.2
 
-/-- Every count outside `P` can still be raised `b` times, no object outside `P` points into `P`, and the objects in `P`
+/-- Every count outside `P` can still be raised `b` times (an object with the persistent mark has no count), no object outside `P` points into `P`, and the objects in `P`
 are as they were in `h0`. -/
 structure Room (P : Addr → Prop) (h0 : Heap) (b : Nat) (h : Heap) : Prop where
   fresh : b + 1 < 2 ^ 31
   next : ∀ a, P a → a < h.nextAddr
   held : ∀ c, P c.1 → (c ∈ h.cells ↔ c ∈ h0.cells)
-  free : ∀ c ∈ h.cells, ¬ P c.1 → c.2.rc + b < 2 ^ 31 ∧ ∀ v ∈ c.2.objs, Outside P v
+  free : ∀ c ∈ h.cells, ¬ P c.1 → (c.2.pers = false → c.2.rc + b < 2 ^ 31) ∧ ∀ v ∈ c.2.objs, Outside P v
 
 /-- What a declared function may do to the heap: the cells at the addresses in `P` are the same before and after, none is
-deleted, changed or added. Every other cell after the call has no pointer into `P`, and its count is at most `w + 1`, or at most
-`w` more than before the call. Nothing is said about the other cells that are gone. -/
+deleted, changed or added. Every other cell after the call has no pointer into `P`. It has the persistent mark, or its count is at most
+`w + 1`, or it had no mark before the call either and its count is at most `w` more than then. Nothing is said about the other cells that are gone. -/
 structure Raises (P : Addr → Prop) (w : Nat) (h h' : Heap) : Prop where
   next : h.nextAddr ≤ h'.nextAddr
   held : ∀ c, P c.1 → (c ∈ h'.cells ↔ c ∈ h.cells)
   free : ∀ c ∈ h'.cells, ¬ P c.1 → (∀ v ∈ c.2.objs, Outside P v) ∧
-    (c.2.rc ≤ w + 1 ∨ ∃ o, (c.1, o) ∈ h.cells ∧ c.2.rc ≤ o.rc + w)
+    (c.2.pers = true ∨ c.2.rc ≤ w + 1 ∨ ∃ o, (c.1, o) ∈ h.cells ∧ o.pers = false ∧ c.2.rc ≤ o.rc + w)
 
 /-- The law of the declared functions that `keeps_of_incs` assumes: `grow` bounds how often `f` raises one count, if `f` is
 called with arguments that do not reach `P`. `ext` may also admit results that raise more: the law only asks that it admits a stronger postcondition
@@ -89,14 +89,15 @@ section Lemmas
 variable {P : Addr → Prop} {h0 h h' : Heap} {b b' n : Nat} {env env' : VarEnv} {v : Val}
 
 theorem Room.mono (H : Room P h0 b h) (hb : b' ≤ b) : Room P h0 b' h :=
-  ⟨by have := H.fresh; omega, H.next, H.held, fun c hc hp => ⟨by have := (H.free c hc hp).1; omega, (H.free c hc hp).2⟩⟩
+  ⟨by have := H.fresh; omega, H.next, H.held, fun c hc hp => ⟨fun hm => by have := (H.free c hc hp).1 hm; omega, (H.free c hc hp).2⟩⟩
 
 theorem Room.raise {w : Nat} (H : Room P h0 (w + b) h) (R : Raises P w h h') : Room P h0 b h' := by
   refine ⟨by have := H.fresh; omega, fun a ha => Nat.lt_of_lt_of_le (H.next a ha) R.next,
-    fun c hp => (R.held c hp).trans (H.held c hp), fun c hc hp => ⟨?_, (R.free c hc hp).1⟩⟩
-  rcases (R.free c hc hp).2 with e | ⟨o, ho, e⟩
+    fun c hp => (R.held c hp).trans (H.held c hp), fun c hc hp => ⟨fun hm => ?_, (R.free c hc hp).1⟩⟩
+  rcases (R.free c hc hp).2 with e | e | ⟨o, ho, ho', e⟩
+  · rw [hm] at e; cases e
   · have := H.fresh; omega
-  · have := (H.free _ ho hp).1; simp only at this; omega
+  · have := (H.free _ ho hp).1 ho'; simp only at this; omega
 
 theorem mem_of_lookup {a : Addr} {o : HeapObj} (e : h.lookup? a = some o) : (a, o) ∈ h.cells := by
   unfold Heap.lookup? at e
@@ -119,7 +120,8 @@ theorem held_erase {a : Addr} (ha : ¬ P a) (c : Addr × HeapObj) (hp : P c.1) :
   have : c.1 ≠ a := fun e => ha (e ▸ hp)
   simp [Heap.eraseCell, this]
 
-theorem Room.write {a : Addr} {o : HeapObj} (H : Room P h0 b h) (hb : b' ≤ b) (ha : ¬ P a) (ho : o.rc + b' < 2 ^ 31)
+theorem Room.write {a : Addr} {o : HeapObj} (H : Room P h0 b h) (hb : b' ≤ b) (ha : ¬ P a)
+    (ho : o.pers = false → o.rc + b' < 2 ^ 31)
     (hs : ∀ v ∈ o.objs, Outside P v) : Room P h0 b' (h.writeCell a o) := by
   refine ⟨by have := H.fresh; omega, H.next, fun c hp => (held_write ha c hp).trans (H.held c hp), fun c hc hp => ?_⟩
   rcases List.mem_cons.1 hc with rfl | hc
@@ -135,7 +137,7 @@ theorem Room.alloc {tag : Nat} {objs : List Val} {scs : List (ScalarTy × BitVec
   obtain ⟨-, rfl, rfl⟩ := Passes.PerceusUniq.heapAlloc_eq e
   have hn : ¬ P h.nextAddr := fun hp => Nat.lt_irrefl _ (H.next _ hp)
   have hw := H.write (o := { rc := 1, tag := tag, objs := objs, scalars := scs }) (Nat.le_refl b) hn
-    (by have := H.fresh; simp only; omega) ho
+    (fun _ => by have := H.fresh; simp only; omega) ho
   exact ⟨⟨hw.fresh, fun a ha => Nat.lt_succ_of_lt (H.next a ha), hw.held, hw.free⟩, fun a e => by cases e; exact hn⟩
 
 theorem Room.inc (H : Room P h0 (n + b) h) (hv : Outside P v) (e : heapRcInc h v n = some h') : Room P h0 b h' := by
@@ -151,21 +153,22 @@ theorem Room.inc (H : Room P h0 (n + b) h) (hv : Outside P v) (e : heapRcInc h v
       split at e
       · cases e
       · rename_i o ho
-        cases e
+        split at e <;> cases e
+        · exact H'
         have hc := H.free _ (mem_of_lookup ho) (hv a rfl)
-        exact H.write (Nat.le_add_left b n) (hv a rfl) (by have := hc.1; simp only at this ⊢; omega) hc.2
+        exact H.write (Nat.le_add_left b n) (hv a rfl) (fun hm => by have := hc.1 hm; simp only at this ⊢; omega) hc.2
 
-/-- What releasing references keeps: the objects in `P` are those of `h0`, and every other count has the property `B`,
+/-- What releasing references keeps: the objects in `P` are those of `h0`, and the count of every other object without the persistent mark has the property `B`,
 which holds for all smaller counts too. -/
 structure Kept (P : Addr → Prop) (h0 : Heap) (N : Nat) (B : Addr → Nat → Prop) (h : Heap) : Prop where
   next : N ≤ h.nextAddr
   held : ∀ c, P c.1 → (c ∈ h.cells ↔ c ∈ h0.cells)
-  free : ∀ c ∈ h.cells, ¬ P c.1 → B c.1 c.2.rc ∧ ∀ v ∈ c.2.objs, Outside P v
+  free : ∀ c ∈ h.cells, ¬ P c.1 → (c.2.pers = false → B c.1 c.2.rc) ∧ ∀ v ∈ c.2.objs, Outside P v
 
 section Kept
 variable {N : Nat} {B : Addr → Nat → Prop}
 
-theorem Kept.write {a : Addr} {o : HeapObj} (H : Kept P h0 N B h) (ha : ¬ P a) (hb : B a o.rc)
+theorem Kept.write {a : Addr} {o : HeapObj} (H : Kept P h0 N B h) (ha : ¬ P a) (hb : o.pers = false → B a o.rc)
     (hs : ∀ v ∈ o.objs, Outside P v) : Kept P h0 N B (h.writeCell a o) := by
   refine ⟨H.next, fun c hp => (held_write ha c hp).trans (H.held c hp), fun c hc hp => ?_⟩
   rcases List.mem_cons.1 hc with rfl | hc
@@ -199,9 +202,11 @@ theorem Kept.decAux (hB : ∀ a r r', B a r → r' ≤ r → B a r') : ∀ (F : 
         obtain ⟨o, ho, e⟩ := e
         have hc := H.free _ (mem_of_lookup ho) (hv a rfl)
         split at e
+        · cases e; exact H
+        split at e
         · cases e
         · split at e <;> cases e
-          exact H.write (hv a rfl) (hB _ _ _ hc.1 (Nat.sub_le ..)) hc.2
+          exact H.write (hv a rfl) (fun hm => hB _ _ _ (hc.1 hm) (Nat.sub_le ..)) hc.2
       | word => simp only [heapRcDecAux, Option.some.injEq] at e; exact e ▸ H
       | imm => simp only [heapRcDecAux, Option.some.injEq] at e; exact e ▸ H
       | unit => simp only [heapRcDecAux, Option.some.injEq] at e; exact e ▸ H
@@ -216,10 +221,12 @@ theorem Kept.decAux (hB : ∀ a r r', B a r → r' ≤ r → B a r') : ∀ (F : 
         obtain ⟨o, ho, e⟩ := e
         have hc := H.free _ (mem_of_lookup ho) (hv a rfl)
         split at e
+        · cases e; exact H
+        split at e
         · cases e
         · split at e
           · cases e
-            exact H.write (hv a rfl) (hB _ _ _ hc.1 (Nat.sub_le ..)) hc.2
+            exact H.write (hv a rfl) (fun hm => hB _ _ _ (hc.1 hm) (Nat.sub_le ..)) hc.2
           · exact Kept.decList_of ih (H.erase (hv a rfl)) hc.2 e
       | word => simp only [heapRcDecAux, Option.some.injEq] at e; exact e ▸ H
       | imm => simp only [heapRcDecAux, Option.some.injEq] at e; exact e ▸ H
@@ -239,10 +246,13 @@ theorem Room.dec (H : Room P h0 b h) (hv : Outside P v) (e : heapRcDec h v n = s
 /-- `rcDec` raises no count. -/
 theorem raises_dec (hF : ∀ c ∈ h.cells, ¬ P c.1 → ∀ v ∈ c.2.objs, Outside P v) (hv : Outside P v)
     (e : heapRcDec h v n = some h') : Raises P 0 h h' := by
-  have K : Kept P h h.nextAddr (fun a r => ∃ o, (a, o) ∈ h.cells ∧ r ≤ o.rc) h' :=
-    Kept.decAux (fun _ _ _ ⟨o, ho, l⟩ i => ⟨o, ho, Nat.le_trans i l⟩) _
-      ⟨Nat.le_refl _, fun _ _ => Iff.rfl, fun c hc hp => ⟨⟨_, hc, Nat.le_refl _⟩, hF c hc hp⟩⟩ hv e
-  exact ⟨K.next, K.held, fun c hc hp => ⟨(K.free c hc hp).2, Or.inr (K.free c hc hp).1⟩⟩
+  have K : Kept P h h.nextAddr (fun a r => ∃ o, (a, o) ∈ h.cells ∧ o.pers = false ∧ r ≤ o.rc) h' :=
+    Kept.decAux (fun _ _ _ ⟨o, ho, m, l⟩ i => ⟨o, ho, m, Nat.le_trans i l⟩) _
+      ⟨Nat.le_refl _, fun _ _ => Iff.rfl, fun c hc hp => ⟨fun m => ⟨_, hc, m, Nat.le_refl _⟩, hF c hc hp⟩⟩ hv e
+  refine ⟨K.next, K.held, fun c hc hp => ⟨(K.free c hc hp).2, ?_⟩⟩
+  cases m : c.2.pers
+  · exact .inr (.inr ((K.free c hc hp).1 m))
+  · exact .inl rfl
 
 /-- An allocation after steps that raise each count at most `w` times. -/
 theorem Raises.alloc {h1 : Heap} {w tag : Nat} {objs : List Val} {scs : List (ScalarTy × BitVec 64)} (R : Raises P w h h1)
@@ -253,7 +263,7 @@ theorem Raises.alloc {h1 : Heap} {w tag : Nat} {objs : List Val} {scs : List (Sc
   refine ⟨⟨Nat.le_succ_of_le R.next, fun c hp => (held_write (h := h1) hf c hp).trans (R.held c hp), fun c hc hp => ?_⟩,
     fun a e => by cases e; exact hf⟩
   rcases List.mem_cons.1 hc with rfl | hc
-  · exact ⟨ho, Or.inl (Nat.le_add_left ..)⟩
+  · exact ⟨ho, Or.inr (Or.inl (Nat.le_add_left ..))⟩
   · exact R.free c (List.mem_filter.1 hc).1 hp
 
 theorem Room.reuse {sv : Val} {tag : Nat} {objs : List Val} {scs : List (ScalarTy × BitVec 64)} (H : Room P h0 b h)
@@ -274,7 +284,7 @@ theorem Room.reuse {sv : Val} {tag : Nat} {objs : List Val} {scs : List (ScalarT
       · cases e
       · split at e
         · cases e
-          exact ⟨H1.write (Nat.le_refl b) (hs a rfl) (by have := H1.fresh; simp only; omega) ho, hs⟩
+          exact ⟨H1.write (Nat.le_refl b) (hs a rfl) (fun _ => by have := H1.fresh; simp only; omega) ho, hs⟩
         · exact H1.alloc ho e
     · simp only [Option.bind_eq_some_iff] at e
       obtain ⟨hd, e1, e⟩ := e
@@ -523,7 +533,7 @@ section Limits
 variable {Safe : SafeHeap} {prog : ProgEnv}
 
 /-- One object, at address 0, with the count `r`. -/
-def oneCell (r : Nat) : Heap := ⟨[(0, ⟨r, 0, [], []⟩)], 1⟩
+def oneCell (r : Nat) : Heap := ⟨[(0, ⟨r, 0, [], [], false⟩)], 1⟩
 
 theorem oneCell_inc {r n : Nat} (hr : 0 < r) (hn : n ≠ 0) : heapRcInc (oneCell r) (.ptr 0) n = some (oneCell (r + n)) := by
   have : 1 ≤ r := hr

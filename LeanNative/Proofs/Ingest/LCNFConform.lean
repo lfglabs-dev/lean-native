@@ -170,9 +170,10 @@ theorem HeapConf.rcInc {h h' : Heap} {v n} (hc : HeapConf h) (hI : heapRcInc h v
       cases hl : h.lookup? a with
       | none => simp [hl] at hI
       | some o =>
-        simp only [hl, Option.some.injEq] at hI
-        subst hI
-        exact hc.writeCell a (fun v hv => hc.lookup hl v hv)
+        simp only [hl] at hI
+        split at hI <;> cases hI
+        · exact hc
+        · exact hc.writeCell a (fun v hv => hc.lookup hl v hv)
 
 theorem HeapConf.rcDec {h h' : Heap} {v n} (hc : HeapConf h) (hD : heapRcDec h v n = some h') :
     HeapConf h' := by
@@ -1081,6 +1082,28 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     simp only [typedAux, Bool.and_eq_true] at hT
     simp only [callsAux] at hC
     exact .dec h1 h2 h3 (ih Γ J r n m hT.2 hC hEnv hJ (hH.rcDec h3))
+  | incPersistent h1 h2 hk ih =>
+    intro Γ J r n m hT hC hEnv hJ hH
+    cases n with
+    | zero => simp [typedAux] at hT
+    | succ n =>
+    cases m with
+    | zero => simp [callsAux] at hC
+    | succ m =>
+    simp only [typedAux, Bool.and_eq_true] at hT
+    simp only [callsAux] at hC
+    exact .incPersistent h1 h2 (ih Γ J r n m hT.2 hC hEnv hJ hH)
+  | decPersistent h1 h2 hk ih =>
+    intro Γ J r n m hT hC hEnv hJ hH
+    cases n with
+    | zero => simp [typedAux] at hT
+    | succ n =>
+    cases m with
+    | zero => simp [callsAux] at hC
+    | succ m =>
+    simp only [typedAux, Bool.and_eq_true] at hT
+    simp only [callsAux] at hC
+    exact .decPersistent h1 h2 (ih Γ J r n m hT.2 hC hEnv hJ hH)
   | decKnown h1 h2 h3 h4 hk ih =>
     intro Γ J r n m hT hC hEnv hJ hH
     cases n with
@@ -1092,7 +1115,7 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     simp only [typedAux, Bool.and_eq_true] at hT
     simp only [callsAux] at hC
     exact .decKnown h1 h2 h3 h4 (ih Γ J r n m hT.2 hC hEnv hJ (hH.rcDec h4))
-  | delPtr h1 h2 hk ih =>
+  | delPtr h1 h2 h3 hk ih =>
     intro Γ J r n m hT hC hEnv hJ hH
     cases n with
     | zero => simp [typedAux] at hT
@@ -1102,7 +1125,7 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     | succ m =>
     simp only [typedAux, Bool.and_eq_true] at hT
     simp only [callsAux] at hC
-    exact .delPtr h1 h2 (ih Γ J r n m hT.2 hC hEnv hJ (hH.eraseCell _))
+    exact .delPtr h1 h2 h3 (ih Γ J r n m hT.2 hC hEnv hJ (hH.eraseCell _))
   | delScalar h1 hk ih =>
     intro Γ J r n m hT hC hEnv hJ hH
     cases n with

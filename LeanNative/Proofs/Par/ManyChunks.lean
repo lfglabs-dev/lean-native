@@ -62,7 +62,7 @@ structure Entry (env : VarEnv) (h : Heap) : Prop where
 
 abbrev Cells := List (Addr × HeapObj)
 
-theorem mem_lookup {h : Heap} (hi : Inv h) {a o} (hm : (a, o) ∈ h.cells) (ho : o.rc ≥ 1) : h.lookup? a = some o := by
+theorem mem_lookup {h : Heap} (hi : Inv h) {a o} (hm : (a, o) ∈ h.cells) (ho : o.rc ≥ o.minRc) : h.lookup? a = some o := by
   unfold Heap.lookup?
   cases hf : h.cells.find? (·.1 == a) with
   | none => exact absurd (List.find?_eq_none.mp hf _ hm) (by simp)
@@ -72,7 +72,7 @@ theorem mem_lookup {h : Heap} (hi : Inv h) {a o} (hm : (a, o) ∈ h.cells) (ho :
     obtain ⟨b, o'⟩ := x
     simp only [beq_iff_eq] at h2; subst h2
     cases once hi.cellsOnce hm h1
-    simp [ho]
+    simp only [ge_iff_le, ho, ite_true]
 
 theorem nodup_of {h : Heap} (hi : Inv h) {l : Cells} (hp : h.cells.Perm l) : (l.map (·.1)).Nodup :=
   (hp.map _).nodup_iff.mp hi.cellsOnce
@@ -111,13 +111,13 @@ theorem alloc_step {h : Heap} (hi : Inv h) {R : Cells} (hp : h.cells.Perm R) (sc
   exact perm_new hp (next_new hi)
 
 theorem free_step {h : Heap} (hi : Inv h) {a o} {R : Cells} (hp : h.cells.Perm ((a, o) :: R))
-    (hr : o.rc = 1) (ho : o.objs = []) :
+    (hr : o.rc = 1) (hu : o.pers = false) (ho : o.objs = []) :
     ∃ h', heapRcDec h (.ptr a) 1 = some h' ∧ Inv h' ∧ h'.cells.Perm R := by
   have hm : (a, o) ∈ h.cells := hp.mem_iff.mpr List.mem_cons_self
-  have hl := mem_lookup hi hm (by omega)
+  have hl := mem_lookup hi hm (by simp [HeapObj.minRc, hu, hr])
   have he : heapRcDec h (.ptr a) 1 = some (h.eraseCell a) := by
     have : h.cells.length = R.length + 1 := by rw [hp.length_eq]; rfl
-    simp [heapRcDec, this, heapRcDecAux, hl, hr, ho, heapRcDecList]
+    simp [heapRcDec, this, heapRcDecAux, hl, hr, hu, ho, heapRcDecList]
   exact ⟨_, he, ((keeps_dec _).1 _ _ _ _ he hi).inv, perm_erase hi hp⟩
 
 theorem start_perm {h : Heap} (hi : Inv h) {c a oc oa sc r} {R : Cells}
@@ -311,8 +311,8 @@ theorem collect_ok {p : Plan} {W : Nat} (hf : p.finish.wf [] false true = true) 
     have gx := hg x List.mem_cons_self
     refine collect_one hm hd hy (hW x List.mem_cons_self) gx hi (by simpa [List.flatMap_cons, List.append_assoc] using hp) ?_
     intro jps' h1 t r0 i1 p1
-    obtain ⟨h2, e2, i2, p2⟩ := free_step i1 p1 rfl rfl
-    obtain ⟨h3, e3, i3, p3⟩ := free_step i2 p2 rfl rfl
+    obtain ⟨h2, e2, i2, p2⟩ := free_step i1 p1 rfl rfl rfl
+    obtain ⟨h3, e3, i3, p3⟩ := free_step i2 p2 rfl rfl rfl
     refine .rcDec (by rw [look_other (V_ne' (by decide))]; exact gx.1) e2 ?_
     refine .rcDec (by rw [look_other (V_ne' (by decide))]; exact gx.2.1) e3 ?_
     obtain ⟨jw, jf⟩ := hj x.k (hW x List.mem_cons_self)
