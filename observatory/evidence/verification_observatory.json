@@ -195,10 +195,10 @@
       "LL.threads_ok_fold": 1,
       "LL.threads_ok_orc": 1,
       "Loop.Mach": 3,
-      "Proofs.Continuity": 317,
+      "Proofs.Continuity": 321,
       "Proofs.Equivalence": 6,
       "Proofs.Ingest": 263,
-      "Proofs.Lowering": 126,
+      "Proofs.Lowering": 127,
       "Proofs.Passes": 1175,
       "Proofs.Persistent": 42,
       "Proofs.SimdLowering": 11,
@@ -1004,8 +1004,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 3475,
-    "pure_kernel_theorem_unique": 3475,
+    "pure_kernel_theorem_entries": 3480,
+    "pure_kernel_theorem_unique": 3480,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1025,7 +1025,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "5dda3cc9bfc2418b83d9388e1e376849aee73f0c59d4a105dd5dcc8328d340bd",
+  "continuity_tree_sha256": "6c72028dc1e89befa65dd05f8e25ef4a724714aa0a8c754fd5d43ceb2ede9515",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -2029,7 +2029,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "9a907c98ffb8cf8d6c2a55436cbccbd4d5b2dace06b95db99a6581adaa862ea9",
+  "evidence_tree_sha256": "d4c4c92c69a16874509f5abf69c090b155e1ea9b494f31e327be77621325c639",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2238,7 +2238,7 @@
       }
     ]
   },
-  "git_revision": "18995434acc41e18bd899b534e0c9e506cd1661b",
+  "git_revision": "ce14f24ef1fccc9babee41fb6da871f8f7896ae2",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {

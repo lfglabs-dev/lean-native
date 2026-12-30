@@ -98,8 +98,9 @@ no other code. Not here:
 - `array_push`, `array_set`, `array_pop` and the like: a copy of a shared array takes a reference for each place where an
   object stands in it, so there is no bound for all arrays. `mk_array` takes as many as the array is long.
 - `apply_*` and the functions that stock Lean compiles (`l_*`): not read.
-- `get_stdout` and `get_stderr`: they return the current stream of the thread. The default streams are persistent objects, so
-  no bound holds for all calls. A constant (`__lnir_const_*`) can be one too. -/
+- `get_stdout` and `get_stderr`: they return the current stream of the thread with a new reference. The default streams are
+  persistent objects, so a bound is right only for heaps in which these have the mark `pers`. A constant (`__lnir_const_*`) can
+  be one too. -/
 def readBounds : Bounds :=
   (["nat_add", "nat_sub", "nat_mul", "nat_div", "nat_shiftr", "nat_log2", "nat_dec_eq", "nat_dec_lt", "nat_dec_le",
     "uint32_to_nat", "uint64_to_nat", "uint64_of_nat", "usize_of_nat", "box", "unbox", "is_scalar",
