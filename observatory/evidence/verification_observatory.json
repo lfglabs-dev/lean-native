@@ -195,11 +195,12 @@
       "LL.threads_ok_fold": 1,
       "LL.threads_ok_orc": 1,
       "Loop.Mach": 3,
-      "Proofs.Continuity": 324,
+      "Proofs.Continuity": 328,
       "Proofs.Equivalence": 6,
-      "Proofs.Ingest": 266,
-      "Proofs.Lowering": 126,
-      "Proofs.Passes": 1251,
+      "Proofs.Ingest": 268,
+      "Proofs.Lowering": 127,
+      "Proofs.Passes": 1252,
+      "Proofs.Persistent": 44,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -958,7 +959,7 @@
       "SPIRV.zeroWordCount_refuted": 1,
       "Semantics.ExternDet": 1,
       "Semantics.ExternSerial": 1,
-      "Semantics.LCNFImpure": 6,
+      "Semantics.LCNFImpure": 8,
       "Semantics.OmniEval": 3,
       "Semantics.QuerySim": 2,
       "Semantics.RefinesOn": 4,
@@ -1026,8 +1027,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 3547,
-    "pure_kernel_theorem_unique": 3547,
+    "pure_kernel_theorem_entries": 3601,
+    "pure_kernel_theorem_unique": 3601,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1047,7 +1048,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "fcd9cbd3780d72d6f713567744a9b2ac6172f49decfe6aa95ed723f4f1e13af6",
+  "continuity_tree_sha256": "6cf47dbbf1c5d6d73c95247327e8b166420ffdee3070ace8ed44f863cc55c514",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -2072,7 +2073,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "0b0b35e21ba94e8e8a098cf3c05dd665753a6fb28668bec82bcddafcfc4da8ef",
+  "evidence_tree_sha256": "914e0c63004cd803046b482548453a3a15c319a6266497e7495425ab7a903f49",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2281,7 +2282,7 @@
       }
     ]
   },
-  "git_revision": "5e1865dc1f04f5095a83b439edf0392030b10d47",
+  "git_revision": "87ee59043bd192698ce16e1a043b2301fc27d174",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -2990,7 +2991,7 @@
         "current_level": "L2",
         "id": "gap-boxed-shim-interproc-bytemem",
         "severity": "high",
-        "summary": "8-byte HeapMemS and ParsedObjRuntime cover modeled lean_set_st_header, lean_alloc_ctor and the single-threaded lean_dec_ref fast path under a fresh-block contract. C forwarders delegate to libleanshared at link time.",
+        "summary": "8-byte HeapMemS and ParsedObjRuntime cover modeled lean_set_st_header, lean_alloc_ctor and the lean_dec_ref fast path for single-threaded and persistent objects, under a fresh-block contract. C forwarders delegate to libleanshared at link time.",
         "target_level": "L3"
       },
       {
