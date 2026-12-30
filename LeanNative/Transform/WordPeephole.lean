@@ -2,6 +2,7 @@ import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
 import LeanNative.Analysis.AiPcc
 import LeanNative.Analysis.ModularDiv
+import LeanNative.Transform.WordAlg
 
 /-!
 # Pass 4: Word Peepholes (`LeanNative.Transform.WordPeephole`)
@@ -104,6 +105,13 @@ def lookupAnyConst? (wenv : WordEnv) (x : VarId) : Option (ScalarTy × BitVec 64
   let (s, t) ← lookupAnyTnum? wenv x
   t.isConst?.map fun c => (s, c)
 
+/-- Project an involutive unary `WordFact` into `(WordAlg.UnaryInv, ScalarTy, src)` so
+`rewriteUnaryInvAlg` cancels double involutions via equality without per-operator arms. -/
+def WordFact.unaryInv? : WordFact → Option (WordAlg.UnaryInv × ScalarTy × VarId)
+  | .bitNot s x => some (.bitNot, s, x)
+  | .arithNeg s x => some (.arithNeg, s, x)
+  | _ => none
+
 /-- Exact base-2 logarithm `k` (`1 ≤ k < s.bits`) when `c` is an exact power of two `1 <<< k`. -/
 def exactPow2Shift? (s : ScalarTy) (c : BitVec 64) : Option Nat :=
   let cc := s.clamp c
@@ -183,6 +191,37 @@ def matchDeltaSwapCancel? (wenv : WordEnv) (s : ScalarTy) (a b : VarId) : Option
     if s == sy && k == ky && mc == s.clamp my then some x else none
   | _ => none
 
+/-- Match one half-width Frobenius xorshift `x ⊕ (x ≪ k)` (`isRight = false`) or `x ⊕ (x ≫ k)`
+(`isRight = true`) when `WordAlg.validFrobeniusXorshift s k` holds (`2 * k ≥ s.bits`). -/
+def matchXorshiftHalf? (wenv : WordEnv) (s : ScalarTy) (x shVar : VarId) :
+    Option (VarId × Bool × Nat) :=
+  match lookupFact? wenv shVar with
+  | some (.shlConst s' x' k _) =>
+    if s == s' && x == x' && WordAlg.validFrobeniusXorshift s k then some (x, false, k)
+    else none
+  | some (.lshrConst s' x' k _) =>
+    if s == s' && x == x' && WordAlg.validFrobeniusXorshift s k then some (x, true, k)
+    else none
+  | _ => none
+
+def matchXorshiftPair? (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
+    Option (VarId × Bool × Nat) :=
+  match matchXorshiftHalf? wenv s a b with
+  | some r => some r
+  | none => matchXorshiftHalf? wenv s b a
+
+/-- Cancel two consecutive identical half-width Frobenius xorshifts `(I + S^k)^2 = I` (`2k ≥ s.bits`)
+across any scalar width `s` (`i8`, `i16`, `i32`, `i64`, `usize`), folding to `copy x`. -/
+def matchXorshiftCancel? (wenv : WordEnv) (s : ScalarTy) (a b : VarId) : Option VarId := do
+  let (y, isRight, k) ← matchXorshiftPair? wenv s a b
+  match ← lookupFact? wenv y with
+  | .xorPair sy u v =>
+    if s == sy then
+      let (x, isRight', k') ← matchXorshiftPair? wenv s u v
+      if isRight == isRight' && k == k' then some x else none
+    else none
+  | _ => none
+
 /-- Rewritten instruction step emitted by `rewriteOp`. -/
 inductive RewrittenStep where
   | lit (l : Lit)
@@ -211,173 +250,184 @@ def rewriteOddDivZeroCmp (wenv : WordEnv) (s : ScalarTy) (isNe : Bool) (a b : Va
       else none
     | _, _ => none
 
-/-- Pure word-level algebraic & bitwise peephole rules on `(op, args)` given `wenv`. -/
+/-- Right-constant structural rewrites (reassociation, demanded-bits drop, add-sub cancel)
+after unit/annihilator/power-of-two table checks in `WordAlg`. -/
+def rewriteRightConstStruct (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
+    (a b : VarId) (cb : BitVec 64) (fb : RewrittenStep) : RewrittenStep :=
+  match wop.rightConstKind with
+  | .assocAdd =>
+    match lookupFact? wenv a, wop.assocCombineMasked? s.mask64 with
+    | some (.addConst t x c), some comb =>
+      if s == t then .litThenFactOp s (s.clamp (comb c cb)) (wop.primOp s) x else fb
+    | _, _ => fb
+  | .cancelAddSub =>
+    match lookupFact? wenv a with
+    | some (.addConst t x c) => if s == t && c == cb then .op .copy [x] else fb
+    | _ => fb
+  | .assocAndMask =>
+    match lookupFact? wenv a, wop.assocCombineMasked? s.mask64 with
+    | some (.andMask t x m), some comb =>
+      if s == t then .litThenFactOp s (s.clamp (comb m cb)) (wop.primOp s) x else fb
+    | some (.xorPair t x y), _ =>
+      if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (wop.primOp s) [x, b]
+      else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (wop.primOp s) [y, b]
+      else fb
+    | some (.orPair t x y _), _ =>
+      if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (wop.primOp s) [x, b]
+      else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (wop.primOp s) [y, b]
+      else fb
+    | _, _ => fb
+  | .none => fb
+
+/-- Multi-hop structural DAG rewrites when neither operand is constant (MBA carry-add, CSA add,
+`deltaSwap` involution, Frobenius `xorshift` involution, and 2-hop XOR cancellation). -/
+def rewriteNonConstStruct (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
+    (a b : VarId) (fb : RewrittenStep) : RewrittenStep :=
+  match wop.nonConstKind with
+  | .carrySaveAdd =>
+    match lookupFact? wenv a, lookupFact? wenv b with
+    | some (.orPair s1 x1 y1 _), some (.andPair s2 x2 y2 _) =>
+      if s == s1 && s == s2 && ((x1 == x2 && y1 == y2) || (x1 == y2 && y1 == x2)) then
+        .op (wop.primOp s) [x1, y1]
+      else fb
+    | some (.andPair s1 x1 y1 _), some (.orPair s2 x2 y2 _) =>
+      if s == s1 && s == s2 && ((x1 == x2 && y1 == y2) || (x1 == y2 && y1 == x2)) then
+        .op (wop.primOp s) [x1, y1]
+      else fb
+    | _, _ =>
+      match matchCsaAdd? wenv s a b with
+      | some (x, y) => .op (wop.primOp s) [x, y]
+      | none => fb
+  | .involutionXor =>
+    match matchDeltaSwapCancel? wenv s a b with
+    | some x => .op .copy [x]
+    | none =>
+      match matchXorshiftCancel? wenv s a b with
+      | some x => .op .copy [x]
+      | none =>
+        match lookupFact? wenv a with
+        | some (.xorPair s' x y) =>
+          if s == s' && y == b then .op .copy [x]
+          else if s == s' && x == b then .op .copy [y]
+          else fb
+        | _ => fb
+  | .none => fb
+
+/-- Shared right-constant power-of-two strength-reduction helper falling back to
+`rewriteRightConstStruct` (eliminating duplicate power-of-two branches). -/
+def rewriteRightPow2OrStruct (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
+    (a b : VarId) (cb : BitVec 64) (fb : RewrittenStep) : RewrittenStep :=
+  match wop.pow2Strength? s 0 with
+  | some _ =>
+    match exactPow2Shift? s cb with
+    | some k =>
+      match wop.pow2Strength? s k with
+      | some (sop, litBv) => .litThenOp (.word s litBv) sop a
+      | none => rewriteRightConstStruct wenv s wop a b cb fb
+    | none => rewriteRightConstStruct wenv s wop a b cb fb
+  | none => rewriteRightConstStruct wenv s wop a b cb fb
+
+/-- Table-driven binary word rewrite powered by `WordAlg.WOp` laws (`selfLaw?`, `evalConst`,
+`tnumCover?`, `rightZeroAt?`, `rightUnit?`, `pow2Strength?`, `leftZeroAt?`, `leftUnit?`,
+`leftPow2Strength?`, `rightConstKind`, `nonConstKind`, `binDispatch`). -/
+def rewriteBinCore (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
+    (a b : VarId) (fb : RewrittenStep) : RewrittenStep :=
+  let ta := lookupTnum wenv a s
+  let tb := lookupTnum wenv b s
+  match ta.isConst?, tb.isConst? with
+  | some ca, some cb => .lit (.word s (wop.evalConst s ca cb))
+  | ca?, cb? =>
+    match wop.tnumCover? s ta tb with
+    | some (.const v) => .lit (.word s v)
+    | some .copyLhs => .op .copy [a]
+    | some .copyRhs => .op .copy [b]
+    | none =>
+      match wop.binDispatch with
+      | .tnumOnly => fb
+      | .tnumAndMaskStruct =>
+        match cb? with
+        | some cb => rewriteRightConstStruct wenv s wop a b cb fb
+        | none => fb
+      | .fullRingTable =>
+        match ca?, cb? with
+        | _, some cb =>
+          match wop.rightZeroAt? with
+          | some z =>
+            if cb == z then .lit (.word s 0#64)
+            else
+              match wop.rightUnit? with
+              | some u =>
+                if cb == u then .op .copy [a]
+                else rewriteRightPow2OrStruct wenv s wop a b cb fb
+              | none => rewriteRightPow2OrStruct wenv s wop a b cb fb
+          | none =>
+            match wop.rightUnit? with
+            | some u =>
+              if cb == u then .op .copy [a]
+              else rewriteRightPow2OrStruct wenv s wop a b cb fb
+            | none => rewriteRightPow2OrStruct wenv s wop a b cb fb
+        | some ca, none =>
+          match wop.leftZeroAt? with
+          | some z =>
+            if ca == z then .lit (.word s 0#64)
+            else
+              match wop.leftUnit? with
+              | some u =>
+                if ca == u then .op .copy [b]
+                else
+                  match wop.leftPow2Strength? s 0 with
+                  | some _ =>
+                    match exactPow2Shift? s ca with
+                    | some k =>
+                      match wop.leftPow2Strength? s k with
+                      | some (sop, litBv) => .litThenOp (.word s litBv) sop b
+                      | none => fb
+                    | none => fb
+                  | none => fb
+              | none => fb
+          | none =>
+            match wop.leftUnit? with
+            | some u => if ca == u then .op .copy [b] else fb
+            | none => fb
+        | none, none => rewriteNonConstStruct wenv s wop a b fb
+
+def rewriteBinAlg (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
+    (a b : VarId) (fb : RewrittenStep) : RewrittenStep :=
+  match wop.selfLaw? with
+  | some .zero => if a == b then .lit (.word s 0#64) else rewriteBinCore wenv s wop a b fb
+  | some .copy => if a == b then .op .copy [a] else rewriteBinCore wenv s wop a b fb
+  | none => rewriteBinCore wenv s wop a b fb
+
+/-- Table-driven involutive unary word rewrite (`WordAlg.UnaryInv`). -/
+def rewriteUnaryInvAlg (wenv : WordEnv) (s : ScalarTy) (uop : WordAlg.UnaryInv)
+    (a : VarId) (fb : RewrittenStep) : RewrittenStep :=
+  match lookupConst? wenv a s with
+  | some ca => .lit (.word s (uop.evalConst s ca))
+  | none =>
+    match (lookupFact? wenv a).bind WordFact.unaryInv? with
+    | some (uop', s', x) => if uop == uop' && s == s' then .op .copy [x] else fb
+    | none => fb
+
+/-- `Tnum64`-driven `select` peephole. -/
+def rewriteSelectAlg (wenv : WordEnv) (c t e : VarId) (fb : RewrittenStep) : RewrittenStep :=
+  if t == e then .op .copy [t]
+  else
+    match lookupAnyTnum? wenv c with
+    | some (_, tc) =>
+      if tc.minVal > 0 then .op .copy [t]
+      else if tc.maxVal == 0 then .op .copy [e]
+      else fb
+    | none => fb
+
+/-- Pure word-level algebraic & bitwise peephole dispatcher driven by `WordAlg.classify`. -/
 def rewriteOp (wenv : WordEnv) (op : PrimOp) (args : List VarId) : RewrittenStep :=
-  match op, args with
-  | .add s, [a, b] =>
-    match lookupConst? wenv a s, lookupConst? wenv b s with
-    | some ca, some cb => .lit (.word s (s.clamp (ca + cb)))
-    | _, some cb =>
-      if cb == 0#64 then .op .copy [a]
-      else match lookupFact? wenv a with
-        | some (.addConst t x c) =>
-          if s == t then .litThenFactOp s (s.clamp (c + cb)) (.add s) x else .op op args
-        | _ => .op op args
-    | some ca, _ => if ca == 0#64 then .op .copy [b] else .op op args
-    | none, none =>
-      match lookupFact? wenv a, lookupFact? wenv b with
-      | some (.orPair s1 x1 y1 _), some (.andPair s2 x2 y2 _) =>
-        if s == s1 && s == s2 && ((x1 == x2 && y1 == y2) || (x1 == y2 && y1 == x2)) then
-          .op (.add s) [x1, y1]
-        else .op op args
-      | some (.andPair s1 x1 y1 _), some (.orPair s2 x2 y2 _) =>
-        if s == s1 && s == s2 && ((x1 == x2 && y1 == y2) || (x1 == y2 && y1 == x2)) then
-          .op (.add s) [x1, y1]
-        else .op op args
-      | _, _ =>
-        match matchCsaAdd? wenv s a b with
-        | some (x, y) => .op (.add s) [x, y]
-        | none => .op op args
-  | .sub s, [a, b] =>
-    if a == b then .lit (.word s 0#64)
-    else
-      match lookupConst? wenv a s, lookupConst? wenv b s with
-      | some ca, some cb => .lit (.word s (s.clamp (ca - cb)))
-      | _, some cb =>
-        if cb == 0#64 then .op .copy [a]
-        else match lookupFact? wenv a with
-          | some (.addConst t x c) =>
-            if s == t && c == cb then .op .copy [x] else .op op args
-          | _ => .op op args
-      | _, _ => .op op args
-  | .mul s, [a, b] =>
-    match lookupConst? wenv a s, lookupConst? wenv b s with
-    | some ca, some cb => .lit (.word s (s.clamp (ca * cb)))
-    | _, some cb =>
-      if cb == 0#64 then .lit (.word s 0#64)
-      else if cb == 1#64 then .op .copy [a]
-      else match exactPow2Shift? s cb with
-        | some k => .litThenOp (.word s (BitVec.ofNat 64 k)) (.shl s) a
-        | none => .op op args
-    | some ca, _ =>
-      if ca == 0#64 then .lit (.word s 0#64)
-      else if ca == 1#64 then .op .copy [b]
-      else match exactPow2Shift? s ca with
-        | some k => .litThenOp (.word s (BitVec.ofNat 64 k)) (.shl s) b
-        | none => .op op args
-    | none, none => .op op args
-  | .udiv s, [a, b] =>
-    match lookupConst? wenv a s, lookupConst? wenv b s with
-    | some ca, some cb =>
-      .lit (.word s (if cb == 0#64 then 0#64 else s.clamp (ca / cb)))
-    | _, some cb =>
-      if cb == 1#64 then .op .copy [a]
-      else match exactPow2Shift? s cb with
-        | some k => .litThenOp (.word s (BitVec.ofNat 64 k)) (.lshr s) a
-        | none => .op op args
-    | _, _ => .op op args
-  | .urem s, [a, b] =>
-    match lookupConst? wenv a s, lookupConst? wenv b s with
-    | some ca, some cb =>
-      .lit (.word s (if cb == 0#64 then ca else s.clamp (ca % cb)))
-    | _, some cb =>
-      if cb == 1#64 then .lit (.word s 0#64)
-      else match exactPow2Shift? s cb with
-        | some k =>
-          let mask := s.clamp ((1#64 <<< BitVec.ofNat 64 k) - 1#64)
-          .litThenOp (.word s mask) (.band s) a
-        | none => .op op args
-    | _, _ => .op op args
-  | .band s, [a, b] =>
-    if a == b then .op .copy [a]
-    else
-      let ta := lookupTnum wenv a s
-      let tb := lookupTnum wenv b s
-      match ta.isConst?, tb.isConst? with
-      | some ca, some cb => .lit (.word s (s.clamp (ca &&& cb)))
-      | _, _ =>
-        if ta.andDisjoint tb then .lit (.word s 0#64)
-        else if ta.andCovers tb then .op .copy [a]
-        else if tb.andCovers ta then .op .copy [b]
-        else match tb.isConst?, lookupFact? wenv a with
-          | some cb, some (.andMask t x m) =>
-            if s == t then .litThenFactOp s (s.clamp (m &&& cb)) (.band s) x else .op op args
-          | some cb, some (.xorPair t x y) =>
-            if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (.band s) [x, b]
-            else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (.band s) [y, b]
-            else .op op args
-          | some cb, some (.orPair t x y _) =>
-            if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (.band s) [x, b]
-            else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (.band s) [y, b]
-            else .op op args
-          | _, _ => .op op args
-  | .bor s, [a, b] =>
-    if a == b then .op .copy [a]
-    else
-      let ta := lookupTnum wenv a s
-      let tb := lookupTnum wenv b s
-      match ta.isConst?, tb.isConst? with
-      | some ca, some cb => .lit (.word s (s.clamp (ca ||| cb)))
-      | _, _ =>
-        if ta.orSaturatesPair tb s.mask64 then .lit (.word s s.mask64)
-        else if ta.orSubsumed tb then .op .copy [a]
-        else if tb.orSubsumed ta then .op .copy [b]
-        else .op op args
-  | .bxor s, [a, b] =>
-    if a == b then .lit (.word s 0#64)
-    else
-      match lookupConst? wenv a s, lookupConst? wenv b s with
-      | some ca, some cb => .lit (.word s (s.clamp (ca ^^^ cb)))
-      | _, some cb => if cb == 0#64 then .op .copy [a] else .op op args
-      | some ca, _ => if ca == 0#64 then .op .copy [b] else .op op args
-      | none, none =>
-        match matchDeltaSwapCancel? wenv s a b with
-        | some x => .op .copy [x]
-        | none =>
-          match lookupFact? wenv a with
-          | some (.xorPair s' x y) =>
-            if s == s' && y == b then .op .copy [x]
-            else if s == s' && x == b then .op .copy [y]
-            else .op op args
-          | _ => .op op args
-  | .shl s, [a, b] =>
-    let tb := lookupTnum wenv b s
-    match lookupConst? wenv a s, tb.isConst? with
-    | some ca, some cb => .lit (.word s (s.clamp (ca <<< (cb &&& s.shiftMask64))))
-    | _, _ =>
-      if tb.unobservedUnderMask s.shiftMask64 then .op .copy [a] else .op op args
-  | .lshr s, [a, b] =>
-    let tb := lookupTnum wenv b s
-    match lookupConst? wenv a s, tb.isConst? with
-    | some ca, some cb => .lit (.word s (s.clamp (ca >>> (cb &&& s.shiftMask64))))
-    | _, _ =>
-      if tb.unobservedUnderMask s.shiftMask64 then .op .copy [a] else .op op args
-  | .not s, [a] =>
-    match lookupConst? wenv a s with
-    | some ca => .lit (.word s (s.clamp (~~~ca)))
-    | none =>
-      match lookupFact? wenv a with
-      | some (.bitNot s' x) => if s == s' then .op .copy [x] else .op op args
-      | _ => .op op args
-  | .neg s, [a] =>
-    match lookupConst? wenv a s with
-    | some ca => .lit (.word s (s.clamp (-ca)))
-    | none =>
-      match lookupFact? wenv a with
-      | some (.arithNeg s' x) => if s == s' then .op .copy [x] else .op op args
-      | _ => .op op args
-  | .select _, [c, t, e] =>
-    if t == e then .op .copy [t]
-    else
-      match lookupAnyTnum? wenv c with
-      | some (_, tc) =>
-        if tc.minVal > 0 then .op .copy [t]
-        else if tc.maxVal == 0 then .op .copy [e]
-        else .op op args
-      | none => .op op args
-  | .eq s, [a, b] => (rewriteOddDivZeroCmp wenv s false a b).getD (.op op args)
-  | .ne s, [a, b] => (rewriteOddDivZeroCmp wenv s true a b).getD (.op op args)
-  | _, _ => .op op args
+  let fb := RewrittenStep.op op args
+  match WordAlg.classify op, args with
+  | .bin s wop, [a, b] => rewriteBinAlg wenv s wop a b fb
+  | .unaryInv s uop, [a] => rewriteUnaryInvAlg wenv s uop a fb
+  | .ternarySel _, [c, t, e] => rewriteSelectAlg wenv c t e fb
+  | .eqCmp s isNe, [a, b] => (rewriteOddDivZeroCmp wenv s isNe a b).getD fb
+  | _, _ => fb
 
 def opFacts (wenv : WordEnv) (dst : VarId) (op : PrimOp) (args : List VarId) : WordEnv :=
   match op, args with
