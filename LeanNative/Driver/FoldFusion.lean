@@ -11,8 +11,12 @@ producers may stand in helper functions or `let`s of the program.
 Nothing here is trusted for the equation: a wrong proposal is not a theorem, and the kernel refuses it. An equation says
 nothing about the order of work. The joined loop calls a function `g` of `map g` for one element at a time, between the calls
 of the operator, or not at all if the operator ignores the element. `Rules.quiet?` decides for which `g` nobody can see that. What
-was computed once stays one computation: `applied` puts it before the loop, `apart` keeps Lean's compiler from moving it back, and
-`settled` refuses a function that still has to be made. -/
+the source computes before the loop stays there: `applied` puts it there, `apart` keeps Lean's compiler from moving it back, and
+`settled` refuses a function that still has to be made.
+
+This module sees terms, not what Lean's compiler makes of them. So who installs `f._fused` has to find out more: whether the rest of
+`f` is silent too, since a value before the loop may not be needed any more; whether the callers still have to compute the same
+arguments; and whether Lean computed a producer once for the whole program, as it does if no variable is left in it. -/
 
 namespace LeanNative.Driver.FoldFusion
 open Lean Meta
