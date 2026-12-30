@@ -199,7 +199,7 @@
       "Proofs.Equivalence": 6,
       "Proofs.Ingest": 266,
       "Proofs.Lowering": 126,
-      "Proofs.Passes": 1175,
+      "Proofs.Passes": 1214,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -960,14 +960,36 @@
       "Semantics.ExternSerial": 1,
       "Semantics.LCNFImpure": 6,
       "Semantics.OmniEval": 3,
+      "Semantics.QuerySim": 2,
       "Semantics.RefinesOn": 4,
+      "Semantics.RepIso": 3,
       "Semantics.ScalarLayout": 7,
+      "Semantics.StepSim": 1,
       "Semantics.Wave1Specs": 96,
       "Semantics.Wave2Specs": 43,
+      "Semantics.aliased_escape_breaks_rep_iso": 1,
+      "Semantics.bitSlicedSum8_lane_eq": 1,
+      "Semantics.bitSlicedSum8_trace_witness": 1,
+      "Semantics.bitpackDecode_bitpackEncode": 1,
+      "Semantics.bitpackGet_bitpackSet_ne": 1,
+      "Semantics.bitpackGet_bitpackSet_self": 1,
+      "Semantics.bitpack_get_sim": 1,
+      "Semantics.bitpack_set_sim": 1,
+      "Semantics.bitpack_unmasked_write_corrupts_neighbor": 1,
+      "Semantics.decodeScalarWords_encodeScalarWords": 1,
+      "Semantics.eq2Mask64_lane_eq": 1,
+      "Semantics.eq3Mask64_lane_eq": 1,
+      "Semantics.equivOn_of_repIso": 1,
+      "Semantics.leBytes_get_sim": 1,
+      "Semantics.leBytes_set_sim": 1,
+      "Semantics.leBytes_word_roundtrip": 1,
+      "Semantics.lifeStepMask64_lane_eq": 1,
+      "Semantics.refinesOn_of_repIso": 1,
+      "Semantics.threePlane_sum8_collides_zero_and_eight": 1,
       "Tests.RV32Anf": 13,
       "Transform.CopyForward": 1,
-      "Transform.Decision": 13,
-      "Transform.Eligible": 13,
+      "Transform.Decision": 15,
+      "Transform.Eligible": 15,
       "Transform.FoldScalarInit": 2,
       "Transform.InlineCases": 1,
       "Transform.NatCountdownSpec": 3,
@@ -1003,8 +1025,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 3435,
-    "pure_kernel_theorem_unique": 3435,
+    "pure_kernel_theorem_entries": 3503,
+    "pure_kernel_theorem_unique": 3503,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1024,7 +1046,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "8e9ee95417cd758895d419369201fde61c2f68890253615de293bb3c6738bc99",
+  "continuity_tree_sha256": "6ed32048e801d3d1dde2c6fa5ba25c2a0e00bc829a8a6559cb5f50ddd7580ba6",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -2033,7 +2055,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "367d61dd6eb24be5e122367fcff5abc299f76153296203d9aad1bf43c5904699",
+  "evidence_tree_sha256": "43e2e56f6b0c6555514d908a83912c9980d80431315c87d28d8362238537bc69",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2242,7 +2264,7 @@
       }
     ]
   },
-  "git_revision": "96086f37e981df74be1caf53fddaabda2f192b61",
+  "git_revision": "63f43a7045c8d9e16c35fa904374fc79e1d1bf88",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {

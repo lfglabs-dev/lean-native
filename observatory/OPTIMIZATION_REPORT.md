@@ -9,8 +9,8 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | 1. Extracted examples | 14 |
 | 2. Distinct rules | 55 |
 | 3. Generalized theorem families | 18 |
-| 4. Verified mathematical statements (`AxiomAudit`) | 3435 |
-| 5. Integrated certified transformations | 16 |
+| 4. Verified mathematical statements (`AxiomAudit`) | 3503 |
+| 5. Integrated certified transformations | 18 |
 | 6. Empirically profitable transformations (`benchmarkGate` passed) | 2 |
 
 ## 2. Consolidation & Via-Negativa Debt Ledger
@@ -45,7 +45,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 ## 4. Sites with and without a Rewrite
 
-`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler built from `1ab578015715` (tree `2c8564c92eb2`, SHA-256 of the binary `98e4c14353c8`), ordinary suite `1ab578015715`, native-benchmarks `9fc314315ed9`. Later compiler changes show only after a new `--collect-decisions`.
+`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler built from `63f43a7045c8` (tree `6ae012c4a4ca`, SHA-256 of the binary `ef36701768f4`), ordinary suite `63f43a7045c8`, native-benchmarks `9fc314315ed9`. Later compiler changes show only after a new `--collect-decisions`.
 
 **These are counts of code sites, not speed.** A reason is the answer of the pass's own decision, not an interpretation; `stopped-at-…` names the instruction where its walk ended. A pass that runs twice has two stages and counts a site in both.
 
@@ -53,27 +53,29 @@ Callgrind Ir column: mean share of dynamic instructions (Valgrind Callgrind `Ir`
 
 | Stage | Pass | Runs | Considered | Applied | Not applied | Programs with a rewrite | Callgrind Ir in rewritten declarations |
 | ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| 0 | `inline-cases` | `InlineGuard.runModule` | 33417 | 3296 | 30121 | 44 of 44 | 31.8 % |
-| 1 | `copy-forward` | `CopyForward.runModule` | 8005 | 8005 | 0 | 44 of 44 | 31.8 % |
+| 0 | `inline-cases` | `InlineGuard.runModule` | 33417 | 3296 | 30121 | 44 of 44 | 31.7 % |
+| 1 | `copy-forward` | `CopyForward.runModule` | 8005 | 8005 | 0 | 44 of 44 | 31.7 % |
 | 2 | `fold-scalar-init` | `FoldScalarInit.runModule` | 4556 | 0 | 4556 | 0 of 44 | 0.0 % |
 | 3 | `scalar-join-args` | `ScalarJoinArgs.factorModule` | 9355 | 40 | 9315 | 7 of 44 | 5.1 % |
 | 4 | `unbox-scalar-tuple` | `UnboxScalarTuple.runModule` | 22528 | 151 | 22377 | 15 of 44 | 5.3 % |
-| 5 | `copy-forward` | `CopyForward.runModule` | 57 | 57 | 0 | 13 of 44 | 5.3 % |
-| 6 | `unbox-scalar-tuple` | `UnboxScalarTuple.runModule` | 22377 | 50 | 22327 | 7 of 44 | 5.1 % |
-| 7 | `perceus-reuse` | `PerceusReuse.runModule` | 23139 | 146 | 22993 | 37 of 44 | 4.9 % |
-| 8 | `kway-loop-reassoc` | `KWayLoopReassoc.runModule` | 51 | 0 | 51 | 0 of 44 | 0.0 % |
-| 9 | `simd-loop-specialize` | `SimdLoopSpecialize.runModule` | 0 | 0 | 0 | 0 of 44 | 0.0 % |
-| 10 | `select-convert` | `SelectConvert.runModule` | 7314 | 99 | 7215 | 6 of 44 | 0.2 % |
-| 11 | `word-peephole` | `WordPeephole.runModule` | 4588 | 121 | 4467 | 7 of 44 | 1.1 % |
-| 12 | `range-spec` | `RangeSpec.runModule Analysis.RangePlan.plan` | 2572 | 165 | 2407 | 30 of 44 | 21.7 % |
-| 13 | `signed-div-branch` | `SignedDivBranch.runModule` | 0 | 0 | 0 | 0 of 44 | 0.0 % |
+| 5 | `unbox-scalar-array` | `UnboxScalarArray.runModule` | 1315 | 250 | 1065 | 1 of 44 | 0.6 % |
+| 6 | `bitpack-array` | `BitpackArray.runModule` | 31 | 0 | 31 | 0 of 44 | 0.0 % |
+| 7 | `copy-forward` | `CopyForward.runModule` | 57 | 57 | 0 | 13 of 44 | 5.3 % |
+| 8 | `unbox-scalar-tuple` | `UnboxScalarTuple.runModule` | 22593 | 516 | 22077 | 8 of 44 | 5.7 % |
+| 9 | `perceus-reuse` | `PerceusReuse.runModule` | 23139 | 146 | 22993 | 37 of 44 | 4.9 % |
+| 10 | `kway-loop-reassoc` | `KWayLoopReassoc.runModule` | 51 | 0 | 51 | 0 of 44 | 0.0 % |
+| 11 | `simd-loop-specialize` | `SimdLoopSpecialize.runModule` | 0 | 0 | 0 | 0 of 44 | 0.0 % |
+| 12 | `select-convert` | `SelectConvert.runModule` | 7314 | 99 | 7215 | 6 of 44 | 0.2 % |
+| 13 | `word-peephole` | `WordPeephole.runModule` | 4588 | 121 | 4467 | 7 of 44 | 0.9 % |
+| 14 | `range-spec` | `RangeSpec.runModule Analysis.RangePlan.plan` | 2572 | 165 | 2407 | 30 of 44 | 21.8 % |
+| 15 | `signed-div-branch` | `SignedDivBranch.runModule` | 0 | 0 | 0 | 0 of 44 | 0.0 % |
 
 Programs: all (ordinary open / ordinary held out / native-benchmarks / real modules).
 
 | Stage | Pass | Reason | Sites | Share of the stage's sites | Programs | Callgrind Ir in such declarations |
 | ---: | :--- | :--- | ---: | ---: | :--- | ---: |
-| 0 | `inline-cases` | `no-such-candidate` | 21152 | 63.3 % | 43 (16 / 8 / 13 / 6) | 71.9 % |
-| 0 | `inline-cases` | `scrutinee-unknown` | 7314 | 21.9 % | 44 (16 / 8 / 13 / 7) | 71.1 % |
+| 0 | `inline-cases` | `no-such-candidate` | 21152 | 63.3 % | 43 (16 / 8 / 13 / 6) | 71.8 % |
+| 0 | `inline-cases` | `scrutinee-unknown` | 7314 | 21.9 % | 44 (16 / 8 / 13 / 7) | 71.0 % |
 | 0 | `inline-cases` | `depth-limit` | 1655 | 5.0 % | 43 (16 / 8 / 13 / 6) | 2.6 % |
 | 2 | `fold-scalar-init` | `no-write-next` | 3937 | 86.4 % | 44 (16 / 8 / 13 / 7) | 43.7 % |
 | 2 | `fold-scalar-init` | `stopped-at-call` | 317 | 7.0 % | 9 (4 / 2 / 0 / 3) | 2.6 % |
@@ -94,12 +96,12 @@ Programs: all (ordinary open / ordinary held out / native-benchmarks / real modu
 | 3 | `scalar-join-args` | `stopped-at-cases` | 76 | 0.8 % | 8 (3 / 2 / 0 / 3) | 8.1 % |
 | 3 | `scalar-join-args` | `no-scalar-field` | 54 | 0.6 % | 21 (13 / 6 / 0 / 2) | 0.9 % |
 | 3 | `scalar-join-args` | `stopped-at-rc-dec` | 2 | 0.0 % | 2 (0 / 0 / 0 / 2) | no profile |
-| 4 | `unbox-scalar-tuple` | `value-unknown` | 9151 | 40.6 % | 44 (16 / 8 / 13 / 7) | 64.7 % |
+| 4 | `unbox-scalar-tuple` | `value-unknown` | 9151 | 40.6 % | 44 (16 / 8 / 13 / 7) | 64.6 % |
 | 4 | `unbox-scalar-tuple` | `stopped-at-rc-dec` | 4398 | 19.5 % | 43 (16 / 8 / 13 / 6) | 36.0 % |
-| 4 | `unbox-scalar-tuple` | `stopped-at-call` | 2562 | 11.4 % | 43 (16 / 8 / 13 / 6) | 25.0 % |
-| 4 | `unbox-scalar-tuple` | `stopped-at-alloc` | 2348 | 10.4 % | 39 (13 / 8 / 13 / 5) | 19.8 % |
+| 4 | `unbox-scalar-tuple` | `stopped-at-call` | 2562 | 11.4 % | 43 (16 / 8 / 13 / 6) | 25.1 % |
+| 4 | `unbox-scalar-tuple` | `stopped-at-alloc` | 2348 | 10.4 % | 39 (13 / 8 / 13 / 5) | 19.9 % |
 | 4 | `unbox-scalar-tuple` | `stopped-at-jump` | 1742 | 7.7 % | 42 (15 / 8 / 13 / 6) | 31.0 % |
-| 4 | `unbox-scalar-tuple` | `still-used` | 691 | 3.1 % | 26 (4 / 4 / 12 / 6) | 10.4 % |
+| 4 | `unbox-scalar-tuple` | `still-used` | 691 | 3.1 % | 26 (4 / 4 / 12 / 6) | 10.2 % |
 | 4 | `unbox-scalar-tuple` | `stopped-at-join` | 678 | 3.0 % | 37 (12 / 6 / 13 / 6) | 12.5 % |
 | 4 | `unbox-scalar-tuple` | `stopped-at-return` | 585 | 2.6 % | 44 (16 / 8 / 13 / 7) | 13.8 % |
 | 4 | `unbox-scalar-tuple` | `count-not-one` | 134 | 0.6 % | 20 (2 / 1 / 13 / 4) | 0.5 % |
@@ -107,45 +109,51 @@ Programs: all (ordinary open / ordinary held out / native-benchmarks / real modu
 | 4 | `unbox-scalar-tuple` | `stopped-at-rc-inc` | 16 | 0.1 % | 2 (0 / 0 / 0 / 2) | no profile |
 | 4 | `unbox-scalar-tuple` | `stopped-at-operation` | 11 | 0.0 % | 6 (1 / 0 / 5 / 0) | 2.2 % |
 | 4 | `unbox-scalar-tuple` | `search-limit` | 8 | 0.0 % | 1 (0 / 0 / 0 / 1) | no profile |
-| 6 | `unbox-scalar-tuple` | `value-unknown` | 9148 | 40.9 % | 44 (16 / 8 / 13 / 7) | 64.7 % |
-| 6 | `unbox-scalar-tuple` | `stopped-at-rc-dec` | 4354 | 19.5 % | 43 (16 / 8 / 13 / 6) | 36.0 % |
-| 6 | `unbox-scalar-tuple` | `stopped-at-call` | 2562 | 11.4 % | 43 (16 / 8 / 13 / 6) | 25.0 % |
-| 6 | `unbox-scalar-tuple` | `stopped-at-alloc` | 2348 | 10.5 % | 39 (13 / 8 / 13 / 5) | 19.8 % |
-| 6 | `unbox-scalar-tuple` | `stopped-at-jump` | 1745 | 7.8 % | 42 (15 / 8 / 13 / 6) | 31.0 % |
-| 6 | `unbox-scalar-tuple` | `still-used` | 691 | 3.1 % | 26 (4 / 4 / 12 / 6) | 10.4 % |
-| 6 | `unbox-scalar-tuple` | `stopped-at-join` | 678 | 3.0 % | 37 (12 / 6 / 13 / 6) | 12.5 % |
-| 6 | `unbox-scalar-tuple` | `stopped-at-return` | 585 | 2.6 % | 44 (16 / 8 / 13 / 7) | 13.8 % |
-| 6 | `unbox-scalar-tuple` | `count-not-one` | 134 | 0.6 % | 20 (2 / 1 / 13 / 4) | 0.5 % |
-| 6 | `unbox-scalar-tuple` | `stopped-at-cases` | 53 | 0.2 % | 16 (0 / 1 / 13 / 2) | 0.1 % |
-| 6 | `unbox-scalar-tuple` | `stopped-at-rc-inc` | 16 | 0.1 % | 2 (0 / 0 / 0 / 2) | no profile |
-| 6 | `unbox-scalar-tuple` | `search-limit` | 8 | 0.0 % | 1 (0 / 0 / 0 / 1) | no profile |
-| 6 | `unbox-scalar-tuple` | `stopped-at-operation` | 5 | 0.0 % | 5 (0 / 0 / 5 / 0) | 0.0 % |
-| 7 | `perceus-reuse` | `not-known-as-boxed-number` | 10709 | 46.3 % | 44 (16 / 8 / 13 / 7) | 66.9 % |
-| 7 | `perceus-reuse` | `stopped-at-rc-dec` | 3267 | 14.1 % | 44 (16 / 8 / 13 / 7) | 39.8 % |
-| 7 | `perceus-reuse` | `stopped-at-call` | 2499 | 10.8 % | 43 (16 / 8 / 13 / 6) | 28.5 % |
-| 7 | `perceus-reuse` | `stopped-at-rc-inc` | 2174 | 9.4 % | 43 (16 / 8 / 13 / 6) | 35.7 % |
-| 7 | `perceus-reuse` | `stopped-at-jump` | 1920 | 8.3 % | 42 (15 / 8 / 13 / 6) | 33.9 % |
-| 7 | `perceus-reuse` | `stopped-at-alloc` | 1095 | 4.7 % | 37 (12 / 7 / 13 / 5) | 6.1 % |
-| 7 | `perceus-reuse` | `stopped-at-join` | 762 | 3.3 % | 38 (10 / 8 / 13 / 7) | 9.3 % |
-| 7 | `perceus-reuse` | `stopped-at-return` | 304 | 1.3 % | 36 (13 / 7 / 10 / 6) | 9.5 % |
-| 7 | `perceus-reuse` | `stopped-at-cases` | 263 | 1.1 % | 22 (3 / 3 / 13 / 3) | 2.6 % |
-| 8 | `kway-loop-reassoc` | `other-shape` | 51 | 100.0 % | 16 (4 / 4 / 2 / 6) | 6.4 % |
-| 10 | `select-convert` | `unchanged` | 7215 | 98.6 % | 44 (16 / 8 / 13 / 7) | 71.1 % |
-| 11 | `word-peephole` | `unchanged` | 4467 | 97.4 % | 40 (12 / 8 / 13 / 7) | 48.6 % |
-| 12 | `range-spec` | `no-nat-operation` | 1771 | 68.9 % | 44 (16 / 8 / 13 / 7) | 9.6 % |
-| 12 | `range-spec` | `no-self-tail-call` | 427 | 16.6 % | 32 (8 / 5 / 13 / 6) | 2.5 % |
-| 12 | `range-spec` | `too-many-calls` | 91 | 3.5 % | 43 (16 / 8 / 13 / 6) | 16.9 % |
-| 12 | `range-spec` | `too-large` | 50 | 1.9 % | 10 (2 / 1 / 1 / 6) | 5.0 % |
-| 12 | `range-spec` | `no-plan-pays` | 40 | 1.6 % | 18 (7 / 7 / 0 / 4) | 14.5 % |
-| 12 | `range-spec` | `round-allocates-or-applies` | 28 | 1.1 % | 14 (0 / 0 / 13 / 1) | 5.5 % |
+| 5 | `unbox-scalar-array` | `slot-unknown` | 507 | 38.6 % | 26 (7 / 5 / 13 / 1) | 16.8 % |
+| 5 | `unbox-scalar-array` | `unexpected-signature` | 457 | 34.8 % | 28 (8 / 5 / 13 / 2) | 16.2 % |
+| 5 | `unbox-scalar-array` | `array-live` | 101 | 7.7 % | 3 (1 / 0 / 1 / 1) | 0.7 % |
+| 6 | `bitpack-array` | `non-constant-init` | 30 | 96.8 % | 8 (5 / 3 / 0 / 0) | 0.8 % |
+| 6 | `bitpack-array` | `region-unsupported` | 1 | 3.2 % | 1 (1 / 0 / 0 / 0) | 0.0 % |
+| 8 | `unbox-scalar-tuple` | `value-unknown` | 8932 | 39.5 % | 44 (16 / 8 / 13 / 7) | 64.6 % |
+| 8 | `unbox-scalar-tuple` | `stopped-at-rc-dec` | 4354 | 19.3 % | 43 (16 / 8 / 13 / 6) | 36.0 % |
+| 8 | `unbox-scalar-tuple` | `stopped-at-call` | 2562 | 11.3 % | 43 (16 / 8 / 13 / 6) | 25.1 % |
+| 8 | `unbox-scalar-tuple` | `stopped-at-alloc` | 2348 | 10.4 % | 39 (13 / 8 / 13 / 5) | 19.9 % |
+| 8 | `unbox-scalar-tuple` | `stopped-at-jump` | 1745 | 7.7 % | 42 (15 / 8 / 13 / 6) | 31.0 % |
+| 8 | `unbox-scalar-tuple` | `stopped-at-join` | 678 | 3.0 % | 37 (12 / 6 / 13 / 6) | 12.5 % |
+| 8 | `unbox-scalar-tuple` | `still-used` | 657 | 2.9 % | 26 (4 / 4 / 12 / 6) | 10.2 % |
+| 8 | `unbox-scalar-tuple` | `stopped-at-return` | 585 | 2.6 % | 44 (16 / 8 / 13 / 7) | 13.8 % |
+| 8 | `unbox-scalar-tuple` | `count-not-one` | 134 | 0.6 % | 20 (2 / 1 / 13 / 4) | 0.5 % |
+| 8 | `unbox-scalar-tuple` | `stopped-at-cases` | 53 | 0.2 % | 16 (0 / 1 / 13 / 2) | 0.1 % |
+| 8 | `unbox-scalar-tuple` | `stopped-at-rc-inc` | 16 | 0.1 % | 2 (0 / 0 / 0 / 2) | no profile |
+| 8 | `unbox-scalar-tuple` | `search-limit` | 8 | 0.0 % | 1 (0 / 0 / 0 / 1) | no profile |
+| 8 | `unbox-scalar-tuple` | `stopped-at-operation` | 5 | 0.0 % | 5 (0 / 0 / 5 / 0) | 0.0 % |
+| 9 | `perceus-reuse` | `not-known-as-boxed-number` | 10709 | 46.3 % | 44 (16 / 8 / 13 / 7) | 66.8 % |
+| 9 | `perceus-reuse` | `stopped-at-rc-dec` | 3267 | 14.1 % | 44 (16 / 8 / 13 / 7) | 39.9 % |
+| 9 | `perceus-reuse` | `stopped-at-call` | 2499 | 10.8 % | 43 (16 / 8 / 13 / 6) | 28.6 % |
+| 9 | `perceus-reuse` | `stopped-at-rc-inc` | 2174 | 9.4 % | 43 (16 / 8 / 13 / 6) | 35.8 % |
+| 9 | `perceus-reuse` | `stopped-at-jump` | 1920 | 8.3 % | 42 (15 / 8 / 13 / 6) | 33.9 % |
+| 9 | `perceus-reuse` | `stopped-at-alloc` | 1095 | 4.7 % | 37 (12 / 7 / 13 / 5) | 6.1 % |
+| 9 | `perceus-reuse` | `stopped-at-join` | 762 | 3.3 % | 38 (10 / 8 / 13 / 7) | 9.3 % |
+| 9 | `perceus-reuse` | `stopped-at-return` | 304 | 1.3 % | 36 (13 / 7 / 10 / 6) | 9.6 % |
+| 9 | `perceus-reuse` | `stopped-at-cases` | 263 | 1.1 % | 22 (3 / 3 / 13 / 3) | 2.6 % |
+| 10 | `kway-loop-reassoc` | `other-shape` | 51 | 100.0 % | 16 (4 / 4 / 2 / 6) | 6.4 % |
+| 12 | `select-convert` | `unchanged` | 7215 | 98.6 % | 44 (16 / 8 / 13 / 7) | 71.0 % |
+| 13 | `word-peephole` | `unchanged` | 4467 | 97.4 % | 40 (12 / 8 / 13 / 7) | 48.5 % |
+| 14 | `range-spec` | `no-nat-operation` | 1771 | 68.9 % | 44 (16 / 8 / 13 / 7) | 9.7 % |
+| 14 | `range-spec` | `no-self-tail-call` | 427 | 16.6 % | 32 (8 / 5 / 13 / 6) | 2.5 % |
+| 14 | `range-spec` | `too-many-calls` | 91 | 3.5 % | 43 (16 / 8 / 13 / 6) | 16.9 % |
+| 14 | `range-spec` | `too-large` | 50 | 1.9 % | 10 (2 / 1 / 1 / 6) | 4.8 % |
+| 14 | `range-spec` | `no-plan-pays` | 40 | 1.6 % | 18 (7 / 7 / 0 / 4) | 14.5 % |
+| 14 | `range-spec` | `round-allocates-or-applies` | 28 | 1.1 % | 14 (0 / 0 / 13 / 1) | 5.5 % |
 
-Reasons on the closed lists that no site had: `inline-cases`: `arm-fields`, `arm-names`, `module-check-failed`, `no-matching-arm`; `copy-forward`: `name-bound-again`, `not-one-source`, `source-bound-again`, `source-type`; `fold-scalar-init`: `too-many-fields`; `scalar-join-args`: `names-clash`, `parameter-not-owned`, `search-limit`, `still-used`, `too-many-fields`, `unit-parameter`; `unbox-scalar-tuple`: `other-type`, `too-wide`; `perceus-reuse`: `count-not-one`; `simd-loop-specialize`: `other-shape`; `range-spec`: `object-types-not-certain`, `runtime-function-redefined`, `tag-already-read`; `signed-div-branch`: `divisor-is-a-nonzero-literal`.
+Reasons on the closed lists that no site had: `inline-cases`: `arm-fields`, `arm-names`, `module-check-failed`, `no-matching-arm`; `copy-forward`: `name-bound-again`, `not-one-source`, `source-bound-again`, `source-type`; `fold-scalar-init`: `too-many-fields`; `scalar-join-args`: `names-clash`, `parameter-not-owned`, `search-limit`, `still-used`, `too-many-fields`, `unit-parameter`; `unbox-scalar-tuple`: `other-type`, `too-wide`; `unbox-scalar-array`: `shim-shadowed`; `bitpack-array`: `exceeds-64-bits`, `shim-shadowed`; `perceus-reuse`: `count-not-one`; `simd-loop-specialize`: `other-shape`; `range-spec`: `object-types-not-certain`, `runtime-function-redefined`, `tag-already-read`; `signed-div-branch`: `divisor-is-a-nonzero-literal`.
 
 Missed optimizations: every pass once more on the finished module. `signed-div-branch` is left out, because it finds its own division again behind its branch.
 
 | Pass | Declarations it still changes | Programs |
 | :--- | ---: | ---: |
-| `copy-forward` | 3 | 1 of 44 |
+| `bitpack-array` | 0 | 0 of 44 |
+| `copy-forward` | 5 | 2 of 44 |
 | `fold-scalar-init` | 0 | 0 of 44 |
 | `inline-cases` | 37 | 3 of 44 |
 | `kway-loop-reassoc` | 0 | 0 of 44 |
@@ -154,6 +162,7 @@ Missed optimizations: every pass once more on the finished module. `signed-div-b
 | `scalar-join-args` | 0 | 0 of 44 |
 | `select-convert` | 4 | 4 of 44 |
 | `simd-loop-specialize` | 0 | 0 of 44 |
+| `unbox-scalar-array` | 0 | 0 of 44 |
 | `unbox-scalar-tuple` | 0 | 0 of 44 |
 | `word-peephole` | 13 | 6 of 44 |
 
@@ -211,10 +220,10 @@ clang writes remarks and not loops. Where the remarks of a function do not say w
 | ordinary (24) | off | `slp-vectorizer` | 733 | 2 | 0 | 262 | does not apply | 731 of 731 | 71.9 % |
 | ordinary (24) | thin | `loop-vectorize` | 92 | 0 | 0 | 64 | 61 (95 %) | 4 of 92 | not measured |
 | ordinary (24) | thin | `slp-vectorizer` | 522 | 7 | 0 | 90 | does not apply | 515 of 515 | not measured |
-| native-benchmarks (13) | off | `loop-vectorize` | 251 | 12 | 0 | 221 | 94 (43 %) | 127 of 239 | 60.5 % |
-| native-benchmarks (13) | off | `slp-vectorizer` | 926 | 1 | 0 | 384 | does not apply | 925 of 925 | 68.4 % |
-| native-benchmarks (13) | thin | `loop-vectorize` | 68 | 3 | 0 | 38 | 36 (95 %) | 8 of 65 | not measured |
-| native-benchmarks (13) | thin | `slp-vectorizer` | 305 | 1 | 0 | 62 | does not apply | 304 of 304 | not measured |
+| native-benchmarks (13) | off | `loop-vectorize` | 251 | 12 | 0 | 221 | 94 (43 %) | 127 of 239 | 60.3 % |
+| native-benchmarks (13) | off | `slp-vectorizer` | 924 | 1 | 0 | 383 | does not apply | 923 of 923 | 68.3 % |
+| native-benchmarks (13) | thin | `loop-vectorize` | 68 | 3 | 0 | 37 | 35 (95 %) | 8 of 65 | not measured |
+| native-benchmarks (13) | thin | `slp-vectorizer` | 304 | 1 | 0 | 61 | does not apply | 303 of 303 | not measured |
 
 | Suite | LTO | Pass | Refused sites | Obstacles named, with the number of sites |
 | :--- | :--- | :--- | ---: | :--- |
@@ -223,9 +232,9 @@ clang writes remarks and not loops. Where the remarks of a function do not say w
 | ordinary | thin | `loop-vectorize` | 92 | `NonReductionValueUsedOutsideLoop` 91, `CantVectorizeLibcall` 85, `CantComputeNumberOfIterations` 81, `NoInductionVariable` 81, `NoCFGForSelect` 79, `UnknownLatchExitCountEarlyExitLoop` 70, `UnsupportedUncountableLoop` 7, `CantVectorizeInstruction` 6, `EarlyExitTooManySuccessors` 5, `InterleavingNotBeneficial` 1, `VectorizationNotBeneficial` 1 |
 | ordinary | thin | `slp-vectorizer` | 515 | `NotBeneficial` 265, `NotPossible` 250 |
 | native-benchmarks | off | `loop-vectorize` | 239 | `NonReductionValueUsedOutsideLoop` 235, `CantVectorizeLibcall` 105, `NoCFGForSelect` 95, `UnknownLatchExitCountEarlyExitLoop` 76, `CantComputeNumberOfIterations` 73, `NoInductionVariable` 70, `CantVectorizeInstruction` 35, `InterleavingNotBeneficial` 3, `VectorizationNotBeneficial` 3, `EarlyExitLoopWithStridedFaultOnlyFirstLoad` 1, `LoopContainsUnsupportedSwitch` 1, `UnsupportedUncountableLoop` 1 |
-| native-benchmarks | off | `slp-vectorizer` | 925 | `NotPossible` 727, `NotBeneficial` 198 |
+| native-benchmarks | off | `slp-vectorizer` | 923 | `NotPossible` 725, `NotBeneficial` 198 |
 | native-benchmarks | thin | `loop-vectorize` | 65 | `NonReductionValueUsedOutsideLoop` 62, `CantVectorizeLibcall` 51, `NoCFGForSelect` 44, `CantComputeNumberOfIterations` 40, `NoInductionVariable` 39, `UnknownLatchExitCountEarlyExitLoop` 39, `CantVectorizeInstruction` 13, `InterleavingNotBeneficial` 3, `VectorizationNotBeneficial` 3, `LoopContainsUnsupportedSwitch` 2, `UnsupportedUncountableLoop` 2, `EarlyExitLoopWithStridedFaultOnlyFirstLoad` 1 |
-| native-benchmarks | thin | `slp-vectorizer` | 304 | `NotPossible` 193, `NotBeneficial` 111 |
+| native-benchmarks | thin | `slp-vectorizer` | 303 | `NotPossible` 192, `NotBeneficial` 111 |
 
 By the one reason of each site:
 
@@ -242,13 +251,13 @@ By the one reason of each site:
 | ordinary | thin | `slp-vectorizer` | `NotBeneficial` | 265 | 83 | 24 | not measured |
 | ordinary | thin | `slp-vectorizer` | `NotPossible` | 250 | 55 | 24 | not measured |
 | native-benchmarks | off | `loop-vectorize` | `NonReductionValueUsedOutsideLoop` | 131 | 131 | 13 | 15.4 % |
-| native-benchmarks | off | `loop-vectorize` | `CantVectorizeLibcall` | 105 | 94 | 13 | 59.6 % |
+| native-benchmarks | off | `loop-vectorize` | `CantVectorizeLibcall` | 105 | 94 | 13 | 59.3 % |
 | native-benchmarks | off | `loop-vectorize` | `VectorizationNotBeneficial` | 3 | 3 | 3 | 8.3 % |
-| native-benchmarks | off | `slp-vectorizer` | `NotPossible` | 727 | 327 | 13 | 68.4 % |
+| native-benchmarks | off | `slp-vectorizer` | `NotPossible` | 725 | 326 | 13 | 68.2 % |
 | native-benchmarks | off | `slp-vectorizer` | `NotBeneficial` | 198 | 89 | 13 | 29.8 % |
-| native-benchmarks | thin | `loop-vectorize` | `CantVectorizeLibcall` | 51 | 36 | 13 | not measured |
+| native-benchmarks | thin | `loop-vectorize` | `CantVectorizeLibcall` | 51 | 35 | 13 | not measured |
 | native-benchmarks | thin | `loop-vectorize` | `NonReductionValueUsedOutsideLoop` | 10 | 10 | 9 | not measured |
 | native-benchmarks | thin | `loop-vectorize` | `VectorizationNotBeneficial` | 3 | 3 | 3 | not measured |
 | native-benchmarks | thin | `loop-vectorize` | `LoopContainsUnsupportedSwitch` | 1 | 1 | 1 | not measured |
-| native-benchmarks | thin | `slp-vectorizer` | `NotPossible` | 193 | 49 | 13 | not measured |
-| native-benchmarks | thin | `slp-vectorizer` | `NotBeneficial` | 111 | 36 | 13 | not measured |
+| native-benchmarks | thin | `slp-vectorizer` | `NotPossible` | 192 | 48 | 13 | not measured |
+| native-benchmarks | thin | `slp-vectorizer` | `NotBeneficial` | 111 | 35 | 13 | not measured |
