@@ -95,13 +95,7 @@ theorem writeCell_eraseCell_self (h : Heap) (a : Addr) (o : HeapObj) :
   simp only [Heap.eraseCell, Heap.writeCell, List.filter_filter, Bool.and_self]
 
 theorem lookup_rc_pos' {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) :
-    1 ≤ o.rc := by
-  unfold Heap.lookup? at hl
-  split at hl
-  · split at hl
-    · cases hl; assumption
-    · cases hl
-  · cases hl
+    1 ≤ o.rc := Heap.lookup?_pos hl
 
 theorem valWellFormed_eraseCell {h : Heap} {a : Addr} {v : Val} (hv : v ≠ .ptr a) :
     valWellFormed (h.eraseCell a) v = valWellFormed h v := by
@@ -137,12 +131,12 @@ theorem hle_erase (a b : Addr) (h : Heap) : HLe a (h.eraseCell b) h := by
   · subst hb; rw [lookup_eraseCell_self] at e; cases e
   · rw [lookup_eraseCell_ne h hb] at e; exact hle_refl a h o2 e
 
-theorem hle_dec {a b : Addr} {h : Heap} {o : HeapObj} (hl : h.lookup? b = some o) {n : Nat}
-    (hn : n < o.rc) : HLe a (h.writeCell b { o with rc := o.rc - n }) h := by
+theorem hle_dec {a b : Addr} {h : Heap} {o : HeapObj} (hl : h.lookup? b = some o)
+    (hp : ¬ o.pers = true) {n : Nat} (hn : n < o.rc) : HLe a (h.writeCell b { o with rc := o.rc - n }) h := by
   intro o2 e
   by_cases hb : b = a
   · subst hb
-    rw [lookup_writeCell_self _ _ _ (by simp only; omega)] at e
+    rw [lookup_writeCell_self _ _ _ (by simp [hp]; omega)] at e
     cases e
     exact ⟨o, hl, by simp only; omega, rfl⟩
   · rw [lookup_writeCell_ne h _ hb] at e; exact hle_refl a h o2 e
@@ -179,9 +173,12 @@ theorem decAux_of_list {a : Addr} {fuel : Nat}
       rw [hl] at e
       simp only [Option.bind_some] at e
       split at e
+      · cases e; exact hle_refl a h
+      rename_i hp
+      split at e
       · cases e
       · split at e
-        · cases e; exact hle_dec hl (by omega)
+        · cases e; exact hle_dec hl hp (by omega)
         · match fuel, e with
           | f + 1, e => exact hle_trans (hL f rfl _ _ _ e) (hle_erase a b h)
 
@@ -207,21 +204,22 @@ theorem decList_hle (a : Addr) (fuel : Nat) (h : Heap) (vs : List Val) (h2 : Hea
 /-- Commuting statement for one decrement at fuel `fuel`. -/
 def AuxErase (a : Addr) (fuel : Nat) : Prop :=
   ∀ (h : Heap) (v : Val) (n : Nat) (h2 : Heap) (o : HeapObj), 0 < n → h.lookup? a = some o →
+    o.pers = false →
     heapRcDecAux fuel h v n = some h2 → h2.lookup? a = some o →
     heapRcDecAux fuel (h.eraseCell a) v n = some (h2.eraseCell a)
 
 /-- Commuting statement for a list release at fuel `fuel`. -/
 def ListErase (a : Addr) (fuel : Nat) : Prop :=
-  ∀ (vs : List Val) (h h2 : Heap) (o : HeapObj), h.lookup? a = some o →
+  ∀ (vs : List Val) (h h2 : Heap) (o : HeapObj), h.lookup? a = some o → o.pers = false →
     heapRcDecList fuel h vs = some h2 → h2.lookup? a = some o →
     heapRcDecList fuel (h.eraseCell a) vs = some (h2.eraseCell a)
 
 theorem listErase_of_aux {a : Addr} {fuel : Nat} (hA : AuxErase a fuel) : ListErase a fuel := by
   intro vs
   induction vs with
-  | nil => intro h h2 _ _ e _; simp only [heapRcDecList] at e ⊢; cases e; rfl
+  | nil => intro h h2 _ _ _ e _; simp only [heapRcDecList] at e ⊢; cases e; rfl
   | cons v vs ih =>
-    intro h h2 o ha e ha2
+    intro h h2 o ha hpa e ha2
     simp only [heapRcDecList, Option.bind_eq_bind] at e ⊢
     cases e1 : heapRcDecAux fuel h v 1 with
     | none => rw [e1] at e; cases e
@@ -234,12 +232,12 @@ theorem listErase_of_aux {a : Addr} {fuel : Nat} (hA : AuxErase a fuel) : ListEr
         obtain ⟨o0, e0, le10, eq10⟩ := decAux_hle a fuel h v 1 h1 e1 o1 e1'
         rw [ha] at e0; cases e0
         rw [e1', obj_eq_of_rc eq10 (by omega)]
-      rw [hA h v 1 h1 o (by decide) ha e1 ha1, Option.bind_some]
-      exact ih h1 h2 o ha1 e ha2
+      rw [hA h v 1 h1 o (by decide) ha hpa e1 ha1, Option.bind_some]
+      exact ih h1 h2 o ha1 hpa e ha2
 
 theorem auxErase_of_list {a : Addr} {fuel : Nat}
     (hL : ∀ f, fuel = f + 1 → ListErase a f) : AuxErase a fuel := by
-  intro h v n h2 o hn ha e ha2
+  intro h v n h2 o hn ha hpa e ha2
   match n, v with
   | 0, _ => exact absurd hn (Nat.lt_irrefl 0)
   | _ + 1, .word _ _ | _ + 1, .imm _ | _ + 1, .unit =>
@@ -247,14 +245,14 @@ theorem auxErase_of_list {a : Addr} {fuel : Nat}
   | n + 1, .ptr b =>
     have hba : b ≠ a := by
       rintro rfl
-      simp only [heapRcDecAux, ha, Option.bind_eq_bind, Option.bind_some] at e
+      simp only [heapRcDecAux, ha, hpa, Bool.false_eq_true, ite_false, Option.bind_eq_bind, Option.bind_some] at e
       split at e
       · cases e
       · rename_i hge
         split at e
         · rename_i hlt
           cases e
-          rw [lookup_writeCell_self _ _ _ (by simp only; omega)] at ha2
+          rw [lookup_writeCell_self _ _ _ (by simp [hpa]; omega)] at ha2
           have hr := congrArg HeapObj.rc (Option.some.inj ha2)
           simp only at hr; omega
         · match fuel, e with
@@ -269,6 +267,10 @@ theorem auxErase_of_list {a : Addr} {fuel : Nat}
       rw [hl] at e
       simp only [Option.bind_some] at e ⊢
       split at e
+      · rename_i hp; cases e; simp only [hp, ite_true]
+      rename_i hp
+      simp only [if_neg hp]
+      split at e
       · cases e
       · rename_i hlt
         simp only [hlt, ite_false]
@@ -282,7 +284,7 @@ theorem auxErase_of_list {a : Addr} {fuel : Nat}
           | f + 1, e =>
             have ha1 : (h.eraseCell b).lookup? a = some o := by
               rw [lookup_eraseCell_ne h hba]; exact ha
-            have := hL f rfl ob.objs (h.eraseCell b) h2 o ha1 e ha2
+            have := hL f rfl ob.objs (h.eraseCell b) h2 o ha1 hpa e ha2
             rw [eraseCell_comm] at this
             exact this
 
@@ -296,10 +298,10 @@ theorem dec_erase (a : Addr) : ∀ fuel : Nat, AuxErase a fuel ∧ ListErase a f
 
 /-- A release that leaves cell `a` untouched commutes with erasing `a`. -/
 theorem decList_eraseCell (a : Addr) (fuel : Nat) (h : Heap) (vs : List Val) (h2 : Heap)
-    (o : HeapObj) (ha : h.lookup? a = some o) (e : heapRcDecList fuel h vs = some h2)
+    (o : HeapObj) (ha : h.lookup? a = some o) (hp : o.pers = false) (e : heapRcDecList fuel h vs = some h2)
     (ha2 : h2.lookup? a = some o) :
     heapRcDecList fuel (h.eraseCell a) vs = some (h2.eraseCell a) :=
-  (dec_erase a fuel).2 vs h h2 o ha e ha2
+  (dec_erase a fuel).2 vs h h2 o ha hp e ha2
 
 /-! ## The hardest obligation: `reset` then `reuse` equals `.copy` then `heapReuse` -/
 
@@ -329,7 +331,7 @@ theorem reset_reuse_exclusive {h hL hL' : Heap} {a : Addr} {o : HeapObj} {tag : 
     · rename_i hwf
       cases hreuse
       have hw0 : (h.writeCell a o0).lookup? a = some o0 :=
-        lookup_writeCell_self _ _ _ (by simp only [o0]; omega)
+        lookup_writeCell_self _ _ _ (by have := Heap.lookup?_minRc hlook; exact this)
       -- the cell survives the release untouched
       have ho' : o' = o0 := by
         obtain ⟨o1, e1, le, eq⟩ := decList_hle a _ _ _ _ hrel o' hlL
@@ -337,7 +339,7 @@ theorem reset_reuse_exclusive {h hL hL' : Heap} {a : Addr} {o : HeapObj} {tag : 
         have := lookup_rc_pos' hlL
         exact obj_eq_of_rc eq (by simp only [o0] at le ⊢; omega)
       subst ho'
-      have hcomm := decList_eraseCell a _ _ _ _ o0 hw0 hrel hlL
+      have hcomm := decList_eraseCell a _ _ _ _ o0 hw0 (by have := Heap.lookup?_one hlook hrc; exact this) hrel hlL
       rw [eraseCell_writeCell_self] at hcomm
       -- `hcomm : heapRcDecList h.cells.length (h.eraseCell a) o.objs = some (hL.eraseCell a)`
       have hwf' : objs.all (valWellFormed (hL.eraseCell a)) = true := by
@@ -348,7 +350,7 @@ theorem reset_reuse_exclusive {h hL hL' : Heap} {a : Addr} {o : HeapObj} {tag : 
         hwf', Bool.not_true, Bool.false_eq_true, ite_false, hlay.1,
         ScalarLayout.layout_fst_congr hlay.2, beq_self_eq_true,
         writeCell_eraseCell_self, LeanNative.Semantics.Wave1Specs.scalarTys_beq_self]
-      simp [o0, hrc]
+      simp [o0, hrc, Heap.lookup?_one hlook hrc]
     · cases hreuse
 
 /-- Shared (or boxed) source: `reset` decrements and yields `lean_box(0)`, so `reuse` allocates;
@@ -429,6 +431,7 @@ theorem reset_dec_sim {h hL hL' : Heap} {x tok : Val}
       split at hreset
       · rename_i hrc
         have hrc' : o.rc = 1 := by simpa using hrc
+        have hp : o.pers = false := Heap.lookup?_one hlook hrc'
         cases hr : release h a with
         | none => rw [hr] at hreset; cases hreset
         | some h1 =>
@@ -437,7 +440,7 @@ theorem reset_dec_sim {h hL hL' : Heap} {x tok : Val}
           let o0 : HeapObj := { o with objs := o.objs.map fun _ => .imm 0 }
           simp only [release, hlook, hrc, Option.bind_eq_bind, Option.bind_some, ite_true] at hr
           have hw0 : (h.writeCell a o0).lookup? a = some o0 :=
-            lookup_writeCell_self _ _ _ (by simp only [o0]; omega)
+            lookup_writeCell_self _ _ _ (by have := Heap.lookup?_minRc hlook; exact this)
           -- Lean side: the token cell is still `o0`, and dropping it frees only boxed zeros.
           simp only [heapRcDec, heapRcDecAux, Option.bind_eq_bind] at hdec
           cases hl1 : h1.lookup? a with
@@ -452,16 +455,17 @@ theorem reset_dec_sim {h hL hL' : Heap} {x tok : Val}
             subst ho'
             have hlen := Nat.lt_of_le_of_lt (Nat.zero_le _) (eraseCell_length_lt hl1)
             obtain ⟨g, hg⟩ : ∃ g, h1.cells.length = g + 1 := ⟨h1.cells.length - 1, by omega⟩
-            simp only [Option.bind_some, o0, hrc', Nat.lt_irrefl, ite_false, hg,
+            simp only [Option.bind_some, o0, hp, Bool.false_eq_true, hrc', Nat.lt_irrefl, ite_false, hg,
               decList_imm0] at hdec
             cases hdec
             -- Ingest side: `heapRcDec` on the un-released heap.
-            have hcomm := decList_eraseCell a _ _ _ _ _ hw0 hr hl1
+            have hcomm := decList_eraseCell a _ _ _ _ _ hw0 hp hr hl1
             rw [eraseCell_writeCell_self] at hcomm
             have hlen2 := eraseCell_length_lt hlook
             obtain ⟨f, hf⟩ : ∃ f, h.cells.length = f + 1 := ⟨h.cells.length - 1, by omega⟩
             have hcomm' := heapRcDecList_fuel _ hcomm f (by omega)
-            simp only [heapRcDec, heapRcDecAux, hlook, Option.bind_eq_bind, Option.bind_some, hrc',
+            simp only [heapRcDec, heapRcDecAux, hlook, Option.bind_eq_bind, Option.bind_some, hp,
+              Bool.false_eq_true, hrc',
               Nat.lt_irrefl, ite_false, hf, hcomm']
       · rename_i hrc
         cases hd : heapRcDec h (.ptr a) 1 with

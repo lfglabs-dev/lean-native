@@ -116,9 +116,9 @@ theorem model2_rename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf model2 
     simp only [progOf, model2, ↓reduceIte] at hc ⊢
     obtain ⟨a, w, v, o, rfl, hl, hr, hi, hq⟩ := hc
     obtain ⟨b, v', hab, hv, rfl⟩ := setter_args hV
-    obtain ⟨o', hl', h1, h2, h3, h4⟩ := lookup_rel H hab hl
+    obtain ⟨o', hl', h1, h2, h3, h4, h5⟩ := lookup_rel H hab hl
     refine ⟨b, w, v', o', rfl, hl', h1 ▸ hr, (valsRel_length h4) ▸ hi, ρ, aext_refl ρ, .unit, _, hq, rfl, ?_⟩
-    exact heapRel_write H hab (by simp [hr]) ⟨h1, h2, h3, valsRel_set hv _ h4⟩
+    exact heapRel_write H hab (by simp [HeapObj.minRc, hr, Heap.lookup?_one hl hr]) ⟨h1, h2, h3, valsRel_set hv _ h4, h5⟩
   · simp only [progOf, model2_off hf] at hc ⊢
     exact model'_rename n₀ m fn args args' hR hO ρ Q hc H hV
 
@@ -129,9 +129,10 @@ theorem model2_dead (m : Module) : ExtDead (progOf model2 m) := by
     simp only [progOf, model2, ↓reduceIte] at hc ⊢
     obtain ⟨a, w, v, o, rfl, hl, hr, hi, hq⟩ := hc
     obtain ⟨b, v', hab, hv, rfl⟩ := setter_args hV
-    obtain ⟨o', hl', h1, h2, h3, h4⟩ := H.look a b o hab hl
+    obtain ⟨o', hl', h1, h2, h3, h4, h5⟩ := H.look a b o hab hl
     exact ⟨b, w, v', o', rfl, hl', h1 ▸ hr, (valsRel_length h4) ▸ hi, ρ, aext_refl ρ, .unit, _, hq, rfl,
-      drel_write H hab (H.owns hab (by simp [Heap.isLive, hl])) (by simp [hr]) ⟨h1, h2, h3, valsRel_set hv _ h4⟩⟩
+      drel_write H hab (H.owns hab (by simp [Heap.isLive, hl]))
+        (by simp [HeapObj.minRc, hr, Heap.lookup?_one hl hr]) ⟨h1, h2, h3, valsRel_set hv _ h4, h5⟩⟩
   · simp only [progOf, model2_off hf] at hc ⊢
     exact model'_dead m fn args args' hR hO ρ Q hc H hV
 

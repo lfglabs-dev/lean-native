@@ -390,7 +390,7 @@ PROOF_GAP_LEDGER = [
         'current_level': 'L2',
         'target_level': 'L3',
         'blocking_tcb': 'runtime',
-        'summary': '8-byte HeapMemS and ParsedObjRuntime cover modeled lean_set_st_header, lean_alloc_ctor and the single-threaded lean_dec_ref fast path under a fresh-block contract. C forwarders delegate to libleanshared at link time.',
+        'summary': '8-byte HeapMemS and ParsedObjRuntime cover modeled lean_set_st_header, lean_alloc_ctor and the lean_dec_ref fast path for single-threaded and persistent objects, under a fresh-block contract. C forwarders delegate to libleanshared at link time.',
         'closure_criteria': 'Connect the restricted interpreter to LLVM execution and the linked libleanshared allocator and RC implementations, including recursive multi-field lean_del_object.',
     },
     {

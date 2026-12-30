@@ -20,7 +20,7 @@ open LeanNative.Proofs.Lowering.RcSplit LeanNative.Proofs.Passes.HeapRename
 
 /-- `heapRcDec_preserves` for properties that only survive rc-only writes. -/
 theorem heapRcDec_preservesW (P : Heap → Prop)
-    (hw : ∀ h b o k, h.lookup? b = some o → 1 ≤ k → P h → P (h.writeCell b { o with rc := k }))
+    (hw : ∀ h b o k, h.lookup? b = some o → o.minRc ≤ k → P h → P (h.writeCell b { o with rc := k }))
     (he : ∀ h b o, h.lookup? b = some o → P h → P (h.eraseCell b)) (f : Nat) :
     (∀ h v n r, heapRcDecAux f h v n = some r → P h → P r) ∧
     (∀ vs h r, heapRcDecList f h vs = some r → P h → P r) := by
@@ -52,10 +52,13 @@ theorem heapRcDec_preservesW (P : Heap → Prop)
           | none => simp [hl] at H
           | some o =>
             simp only [hl, Option.bind_some] at H
+            by_cases hp' : o.pers = true
+            · rw [if_pos hp'] at H; cases H; exact hp
+            rw [if_neg hp'] at H
             split at H
             · simp at H
             · split at H
-              · rename_i hlt; cases H; exact hw _ _ _ _ hl (by omega) hp
+              · rename_i hlt; cases H; exact hw _ _ _ _ hl (by simp [HeapObj.minRc, hp']; omega) hp
               · simp at H
     exact ⟨hA, hL 0 hA⟩
   | succ f ih =>
@@ -74,10 +77,13 @@ theorem heapRcDec_preservesW (P : Heap → Prop)
           | none => simp [hl] at H
           | some o =>
             simp only [hl, Option.bind_some] at H
+            by_cases hp' : o.pers = true
+            · rw [if_pos hp'] at H; cases H; exact hp
+            rw [if_neg hp'] at H
             split at H
             · simp at H
             · split at H
-              · rename_i hlt; cases H; exact hw _ _ _ _ hl (by omega) hp
+              · rename_i hlt; cases H; exact hw _ _ _ _ hl (by simp [HeapObj.minRc, hp']; omega) hp
               · exact ih.2 _ _ _ H (he _ _ _ hl hp)
     exact ⟨hA, hL (f + 1) hA⟩
 

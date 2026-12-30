@@ -188,11 +188,11 @@ theorem incStep_uses (x : VarId) (n : Nat) (k : Code) (y : VarId) :
 
 /-! ## The heap in which the count was never raised -/
 
-/-- `h1` is `h2` with one more reference to `v`. -/
+/-- `h1` is `h2` with one more reference to `v`. A cell marked persistent counts none. -/
 def Owed (v : Val) (h1 h2 : Heap) : Prop :=
   match v with
   | .ptr a => h1.nextAddr = h2.nextAddr ∧ (∀ b, b ≠ a → h1.lookup? b = h2.lookup? b) ∧
-      (∃ o, h2.lookup? a = some o ∧ h1.lookup? a = some { o with rc := o.rc + 1 }) ∧
+      (∃ o, h2.lookup? a = some o ∧ h1.lookup? a = some { o with rc := o.rc + if o.pers then 0 else 1 }) ∧
       CellsPos h1 ∧ KeysNodup h1
   | _ => h1 = h2
 
@@ -246,30 +246,41 @@ theorem owed_inc {v w : Val} {h1 h2 h1' : Heap} (O : Owed v h1 h2) {n : Nat}
         dsimp only at hi ⊢
         by_cases hb : b = a
         · subst hb
-          simp only [h1a, h2a, Option.some.injEq] at hi ⊢
-          subst hi
+          have hle := Heap.lookup?_minRc h2a
+          simp only [h1a, h2a] at hi ⊢
+          by_cases hpo : o.pers = true
+          · rw [if_pos hpo] at hi ⊢
+            cases hi; exact ⟨h2, rfl, hn, hne, ⟨o, h2a, h1a⟩, hp, hk⟩
+          rw [if_neg hpo] at hi ⊢
+          cases hi
+          have hr : (o.rc + if o.pers then 0 else 1) = o.rc + 1 := by rw [if_neg hpo]
           refine ⟨_, rfl, hn, fun c hc => ?_, ⟨{ o with rc := o.rc + n }, ?_, ?_⟩, ?_, ?_⟩
           · rw [lookup_writeCell_ne _ _ (Ne.symm hc), lookup_writeCell_ne _ _ (Ne.symm hc)]; exact hne c hc
-          · exact lookup_writeCell_self _ _ _ (by dsimp only; omega)
-          · rw [lookup_writeCell_self _ _ _ (by dsimp only; omega)]
+          · exact lookup_writeCell_self _ _ _ (Nat.le_trans (m := o.rc) hle (Nat.le_add_right _ _))
+          · rw [lookup_writeCell_self _ _ _ (by exact Nat.le_trans (m := o.rc) hle (by show o.rc ≤ (o.rc + if o.pers then 0 else 1) + n; omega))]
             simp only [Option.some.injEq, HeapObj.mk.injEq, and_self, and_true]; omega
-          · exact cellsPos_writeCell hp b (by dsimp only; omega)
+          · exact cellsPos_writeCell hp b (Nat.le_trans (m := o.rc) hle (by show o.rc ≤ (o.rc + if o.pers then 0 else 1) + n; omega))
           · exact keysNodup_writeCell hk b _
         · rw [← hne b hb]
           split at hi
           · cases hi
           · rename_i ob hob
+            have hle := Heap.lookup?_minRc hob
+            by_cases hpo : ob.pers = true
+            · rw [if_pos hpo] at hi
+              cases hi; exact ⟨h2, by simp only [hpo, ↓reduceIte], hn, hne, ⟨o, h2a, h1a⟩, hp, hk⟩
+            rw [if_neg hpo] at hi
             cases hi
-            simp only [Option.some.injEq, exists_eq_left']
+            simp only [if_neg hpo, Option.some.injEq, exists_eq_left']
             refine ⟨hn, fun c hc => ?_, ⟨o, ?_, ?_⟩, ?_, ?_⟩
             · by_cases hcb : b = c
               · subst hcb
-                rw [lookup_writeCell_self _ _ _ (by dsimp only; omega),
-                  lookup_writeCell_self _ _ _ (by dsimp only; omega)]
+                rw [lookup_writeCell_self _ _ _ (by exact Nat.le_trans (m := ob.rc) hle (Nat.le_add_right _ _)),
+                  lookup_writeCell_self _ _ _ (by exact Nat.le_trans (m := ob.rc) hle (Nat.le_add_right _ _))]
               · rw [lookup_writeCell_ne _ _ hcb, lookup_writeCell_ne _ _ hcb]; exact hne c hc
             · rw [lookup_writeCell_ne _ _ hb]; exact h2a
             · rw [lookup_writeCell_ne _ _ hb]; exact h1a
-            · exact cellsPos_writeCell hp b (by dsimp only; omega)
+            · exact cellsPos_writeCell hp b (Nat.le_trans (m := ob.rc) hle (Nat.le_add_right _ _))
             · exact keysNodup_writeCell hk b _
       | word _ _ | imm _ | unit => cases hi; exact ⟨h2, rfl, hn, hne, ⟨o, h2a, h1a⟩, hp, hk⟩
   | word _ _ | imm _ | unit =>
@@ -284,10 +295,15 @@ theorem owed_of_inc {v : Val} {h h1 : Heap} (hp : CellsPos h) (hk : KeysNodup h)
     split at hi
     · cases hi
     · rename_i o ho
-      cases hi
+      have hle := Heap.lookup?_minRc ho
+      by_cases hpo : o.pers = true
+      · rw [if_pos hpo] at hi; cases hi
+        exact ⟨rfl, fun _ _ => rfl, ⟨o, ho, by rw [if_pos hpo]; exact ho⟩, hp, hk⟩
+      rw [if_neg hpo] at hi; cases hi
       refine ⟨rfl, fun b hb => lookup_writeCell_ne _ _ (Ne.symm hb), ⟨o, ho, ?_⟩, ?_, ?_⟩
-      · exact lookup_writeCell_self _ _ _ (by dsimp only; omega)
-      · exact cellsPos_writeCell hp a (by dsimp only; omega)
+      · rw [if_neg hpo]
+        exact lookup_writeCell_self _ _ _ (Nat.le_trans (m := o.rc) hle (Nat.le_add_right _ _))
+      · exact cellsPos_writeCell hp a (Nat.le_trans (m := o.rc) hle (Nat.le_add_right _ _))
       · exact keysNodup_writeCell hk a _
   | word _ _ | imm _ | unit => simpa [heapRcInc, Owed, eq_comm] using hi
 
@@ -309,13 +325,20 @@ theorem owed_dec {n₀ : Nat} {ρ : AMap} {v : Val} {h1 h2 h' : Heap} (O : Owed 
     unfold heapRcDec at hd
     rw [show (1 : Nat) = 0 + 1 from rfl, heapRcDecAux.eq_def] at hd
     simp only [h1a, Option.bind_eq_bind, Option.bind_some] at hd
-    rw [ite_eq_right (by omega), ite_eq_left (by omega)] at hd
+    by_cases hpo : o.pers = true
+    · rw [if_pos hpo] at hd; cases hd
+      refine heapRel_lookup_congr H (fun b => ?_) hn hp hk
+      by_cases hb : b = a
+      · subst hb; rw [h1a, h2a, if_pos hpo]; rfl
+      · exact hne b hb
+    rw [if_neg hpo, if_neg hpo, ite_eq_right (by omega), ite_eq_left (by omega)] at hd
     cases hd
-    refine heapRel_lookup_congr H (fun b => ?_) hn (cellsPos_writeCell hp a (by dsimp only; omega))
+    have hle : o.minRc ≤ o.rc + 1 - (0 + 1) := Heap.lookup?_minRc h2a
+    refine heapRel_lookup_congr H (fun b => ?_) hn (cellsPos_writeCell hp a hle)
       (keysNodup_writeCell hk a _)
     by_cases hb : a = b
     · subst hb
-      rw [lookup_writeCell_self _ _ _ (by dsimp only; omega), h2a]
+      rw [lookup_writeCell_self _ _ _ (by exact hle), h2a]
       simp
     · rw [lookup_writeCell_ne _ _ hb]; exact hne b (Ne.symm hb)
   | word _ _ | imm _ | unit =>

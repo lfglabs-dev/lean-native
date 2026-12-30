@@ -130,7 +130,7 @@ theorem plain_run (x : Nat) : OmniEval (progOf rt (program (plain x))) [] [] {} 
     (exactOut (.imm x) { nextAddr := 1 }) := by
   refine .letLit (.letOp rfl rfl (.letLit (.letLit ?_)))
   refine .callExtern (Qmid := exactOut (.ptr 0) {
-    cells := [(0, ⟨1, fnSymTag "id", [], []⟩)],
+    cells := [(0, ⟨1, fnSymTag "id", [], [], false⟩)],
     nextAddr := 1 }) rfl rfl ⟨_, rfl, rfl, rfl⟩ ?_
   rintro _ _ ⟨rfl,rfl⟩
   refine .callExtern (Qmid := exactOut (.imm x) { nextAddr := 1 }) rfl rfl ⟨_, rfl, rfl, rfl⟩ ?_
@@ -140,7 +140,7 @@ theorem plain_run (x : Nat) : OmniEval (progOf rt (program (plain x))) [] [] {} 
 def payload (w : BitVec 64) := ScalarTy.i64.clamp (ScalarTy.i64.clamp w)
 def answer (w : BitVec 64) := Val.imm (ScalarTy.i32.clamp (ScalarTy.i32.clamp (ScalarTy.i64.clamp w))).toNat
 def scratch (w : BitVec 64) (objs : List Val) : Heap :=
-  { cells := [(1, ⟨1, fnSymTag "first", objs, []⟩), (0, ⟨1, 0, [], layoutScalars [(.i64,payload w)]⟩)], nextAddr := 2 }
+  { cells := [(1, ⟨1, fnSymTag "first", objs, [], false⟩), (0, ⟨1, 0, [], layoutScalars [(.i64,payload w)], false⟩)], nextAddr := 2 }
 
 theorem captured_run (x : Nat) (w : BitVec 64) :
     OmniEval (progOf rt (program (captured x w))) [] [] {} (captured x w)
@@ -183,7 +183,7 @@ theorem closed_refines {m n : Module} {c d : Code} {v : Val} {h : Heap}
 theorem closure_alloc_dead_elim_refines (x : Nat) :
     RefinesOn (progOf rt (program (dead x))) (progOf rt (program (literal x))) closed
       (dead x) (literal x) := by
-  let g : Heap := { cells := [(0, ⟨1, fnSymTag "id", [], []⟩)], nextAddr := 1 }
+  let g : Heap := { cells := [(0, ⟨1, fnSymTag "id", [], [], false⟩)], nextAddr := 1 }
   apply closed_refines (v := .imm x) (h := g)
   · refine .letLit (.letOp rfl rfl (.letLit (.letLit (.callExtern (Qmid := exactOut (.ptr 0) g)
       rfl rfl ⟨_,rfl,rfl,rfl⟩ ?_))))
@@ -318,7 +318,7 @@ def erased : Code := .letLit 6 .obj (.imm 0) (.ret 6)
 theorem closure_unbox_drop_live_result_mutant_not_refines :
     ¬ RefinesOn (progOf rt (program live)) (progOf rt (program erased))
       closed live erased := by
-  let g : Heap := { cells := [(0, ⟨1, fnSymTag "id", [], []⟩)], nextAddr := 1 }
+  let g : Heap := { cells := [(0, ⟨1, fnSymTag "id", [], [], false⟩)], nextAddr := 1 }
   have src : OmniEval (progOf rt (program live)) [] [] {} live (exactOut (.ptr 0) g) := by
     refine .letOp rfl rfl (.letLit (.letLit (.callExtern (Qmid := exactOut (.ptr 0) g)
       rfl rfl ⟨_,rfl,rfl,rfl⟩ ?_)))
@@ -341,7 +341,7 @@ theorem closure_unbox_rc_overdrop_mutant_not_refines :
   intro ref
   have ev := ref [] [] {} (fun _ _ => True) ⟨rfl,rfl,rfl⟩ (fun _ _ _ _ _ _ => trivial)
     (.alloc rfl rfl rfl (.rcInc rfl rfl (.rcDec (h' := {
-      cells := [(0, ⟨1, 0, [], []⟩)], nextAddr := 1 }) rfl
+      cells := [(0, ⟨1, 0, [], [], false⟩)], nextAddr := 1 }) rfl
       (by simp [heapRcDec, heapRcDecAux, Heap.writeCell, Heap.lookup?, layoutScalars])
       (.ret rfl rfl trivial))))
   cases ev with | alloc a b c k =>

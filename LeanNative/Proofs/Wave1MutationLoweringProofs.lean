@@ -486,7 +486,7 @@ theorem rtCtorSet_contract : exclusiveObjSetContract rtCtorSet := by
     · next hCond =>
       obtain ⟨hRc, hIdx, hWf⟩ := hCond
       cases hSome
-      exact ⟨o, ⟨hLook, hRc, hIdx, hWf⟩, exclusiveWrite_writeCell _ _ _ (by simp [hRc])⟩
+      exact ⟨o, ⟨hLook, hRc, hIdx, hWf⟩, exclusiveWrite_writeCell _ _ _ (by simpa [hRc] using Heap.lookup?_minRc hLook)⟩
     · simp at hSome
   · simp at hSome
 
@@ -511,7 +511,7 @@ theorem scalarSetBySlot_contract : exclusiveScalarSetContract scalarSetBySlot :=
             · next hTy =>
               subst hTy
               cases hSome
-              exact ⟨o, ⟨hLook, hRc, old, hAt⟩, exclusiveWrite_writeCell _ _ _ (by simp [hRc])⟩
+              exact ⟨o, ⟨hLook, hRc, old, hAt⟩, exclusiveWrite_writeCell _ _ _ (by simpa [hRc] using Heap.lookup?_minRc hLook)⟩
             · simp at hSome
           · simp at hSome
         · rw [slotByteOff_of_ge o.scalars idx (by omega)] at hBound
@@ -537,7 +537,7 @@ theorem rtCtorSetTag_contract : exclusiveTagSetContract rtCtorSetTag := by
     split at hSome
     · next hRc =>
       cases hSome
-      exact ⟨o, hLook, hRc, exclusiveWrite_writeCell _ _ _ (by simp [hRc])⟩
+      exact ⟨o, hLook, hRc, exclusiveWrite_writeCell _ _ _ (by simpa [hRc] using Heap.lookup?_minRc hLook)⟩
     · simp at hSome
   · simp at hSome
 

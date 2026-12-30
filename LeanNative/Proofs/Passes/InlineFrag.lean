@@ -197,13 +197,13 @@ theorem evalLit_wf (h : Heap) (l : Lit) : valWellFormed h (evalLit l) = true := 
   cases l <;> rfl
 
 /-- Writing a live cell (`rc ≥ 1`) at `a` keeps every other cell. -/
-theorem writeCell_grows {h : Heap} {a : Addr} {o : HeapObj} (ho : 1 ≤ o.rc) :
+theorem writeCell_grows {h : Heap} {a : Addr} {o : HeapObj} (ho : o.minRc ≤ o.rc) :
     Grows h (h.writeCell a o) := fun c hl => by
   by_cases e : a = c
   · subst e; simp [Heap.isLive, lookup_writeCell_self _ _ _ ho]
   · simp only [Heap.isLive] at hl ⊢; rw [lookup_writeCell_ne _ _ e]; exact hl
 
-theorem writeCell_closed {h : Heap} {a : Addr} {o : HeapObj} (ho : 1 ≤ o.rc) (hC : HeapClosed h)
+theorem writeCell_closed {h : Heap} {a : Addr} {o : HeapObj} (ho : o.minRc ≤ o.rc) (hC : HeapClosed h)
     (hobjs : ∀ v ∈ o.objs, valWellFormed h v = true) : HeapClosed (h.writeCell a o) := by
   intro c o' hl v hv
   refine wf_grow (writeCell_grows ho) ?_
@@ -219,7 +219,8 @@ theorem heapAlloc_inv {h h' : Heap} {tag : Nat} {objs : List Val} {scs : List (S
   · simp only [hw, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
       Prod.mk.injEq] at hA
     obtain ⟨rfl, rfl⟩ := hA
-    have ho : 1 ≤ ({ rc := 1, tag := tag, objs := objs, scalars := scs } : HeapObj).rc := Nat.le_refl 1
+    have ho : HeapObj.minRc { rc := 1, tag := tag, objs := objs, scalars := scs } ≤
+        ({ rc := 1, tag := tag, objs := objs, scalars := scs } : HeapObj).rc := HeapObj.minRc_new
     refine ⟨writeCell_grows ho, writeCell_closed ho hC (fun u hu => List.all_eq_true.mp hw u hu), ?_⟩
     show ((h.writeCell h.nextAddr _).lookup? h.nextAddr).isSome = true
     rw [lookup_writeCell_self _ _ _ ho]; rfl
@@ -240,9 +241,11 @@ theorem heapRcInc_inv {h h' : Heap} {v : Val} {n : Nat} (hI : heapRcInc h v n = 
       split at hI
       · cases hI
       · rename_i o hl
+        split at hI
+        · cases hI; exact ⟨grows_refl h, hC⟩
         cases hI
-        have ho : 1 ≤ ({ o with rc := o.rc + n } : HeapObj).rc := by
-          have := lookup_rc_pos hl; simp only; omega
+        have ho : ({ o with rc := o.rc + n } : HeapObj).minRc ≤ ({ o with rc := o.rc + n } : HeapObj).rc :=
+          Nat.le_trans (m := o.rc) (by have := Heap.lookup?_minRc hl; exact this) (Nat.le_add_right o.rc n)
         exact ⟨writeCell_grows ho, writeCell_closed ho hC (fun u hu => hC a o hl u hu)⟩
 
 /-- On a closed heap a primitive operation on well-formed arguments returns a well-formed value. -/

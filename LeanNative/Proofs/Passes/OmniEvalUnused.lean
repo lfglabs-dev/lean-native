@@ -53,7 +53,7 @@ theorem envRel_some_iff {D : List VarId} {e1 e2 : VarEnv} :
 theorem lookRel_some (h : Heap) : LookRel some h h := by
   intro a b o hab hl
   cases hab
-  exact ⟨o, hl, rfl, rfl, rfl, valsRel_some_refl o.objs⟩
+  exact ⟨o, hl, rfl, rfl, rfl, valsRel_some_refl o.objs, rfl⟩
 
 theorem envEqExcept_mono {D1 D2 : List VarId} {e1 e2 : VarEnv}
     (hsub : ∀ x ∈ D1, x ∈ D2) (h : EnvEqExcept D1 e1 e2) : EnvEqExcept D2 e1 e2 :=

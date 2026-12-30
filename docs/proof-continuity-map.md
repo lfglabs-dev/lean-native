@@ -1122,7 +1122,7 @@ The premise check does not count what stands inside these definitions as an assu
 - `LeanNative.Proofs.Lowering.ObjRel.HeapMem`: The bytes in memory represent the cells of the heap.
 - `LeanNative.Proofs.Lowering.ObjRel.HeapMemS`: The same, with room around each cell and the 8-byte header.
 - `LeanNative.Proofs.Passes.HeapRename.HeapWF`: Every cell lies below the next free address.
-- `LeanNative.Proofs.Passes.HeapRename.CellsPos`: Every cell has a positive reference count.
+- `LeanNative.Proofs.Passes.HeapRename.CellsPos`: Every cell has a reference count of at least 1, and of at least 2 if it has the mark `pers`.
 - `LeanNative.Proofs.Passes.Own.HeapShaped`: Every cell has the shape of its constructor.
 - `LeanNative.Proofs.Passes.Own.ownAdm`: The state is one that the ownership rules allow.
 - `LeanNative.Proofs.Passes.Own.callAdm`: A call state is one that the ownership rules allow.

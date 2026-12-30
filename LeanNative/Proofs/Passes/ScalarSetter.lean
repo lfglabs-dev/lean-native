@@ -23,7 +23,7 @@ theorem bytes_snoc (pre : Fields) (s : ScalarTy) (w : BitVec 64) :
   | cons f _ ih => cases f; simp [bytes, ih, Nat.add_assoc]
 
 def fresh (h : Heap) (tag : Nat) (os : List Val) (fs : Fields) : Heap :=
-  { (h.writeCell h.nextAddr ⟨1, tag, os, fs⟩) with nextAddr := h.nextAddr + 1 }
+  { (h.writeCell h.nextAddr ⟨1, tag, os, fs, false⟩) with nextAddr := h.nextAddr + 1 }
 
 /-- On a fresh object, a successful aligned setter must consume a word of the field
     type and return unit with exactly that field replaced. Offsets count from the first
@@ -46,8 +46,8 @@ def model : ExtOracle := fun fn args h Q =>
     (os : List Val) (pre post : Fields) (old : BitVec 64),
     args = [.ptr a, .word .i32 off, .word s w] ∧ shim s = some fn ∧
     off.toNat = 8 * os.length + bytes pre ∧ off.toNat % s.byteSize = 0 ∧
-    h.lookup? a = some ⟨1, tag, os, layoutScalars (pre ++ (s,old)::post)⟩ ∧
-    Q .unit (h.writeCell a ⟨1, tag, os, layoutScalars (pre ++ (s,s.clamp w)::post)⟩)
+    h.lookup? a = some ⟨1, tag, os, layoutScalars (pre ++ (s,old)::post), false⟩ ∧
+    Q .unit (h.writeCell a ⟨1, tag, os, layoutScalars (pre ++ (s,s.clamp w)::post), false⟩)
 
 theorem bytes_append (l r : Fields) : bytes (l ++ r) = bytes l + bytes r := by
   induction l with
@@ -100,7 +100,7 @@ theorem split_unique {pre pre' post post' : Fields} {x y : ScalarTy × BitVec 64
   exact ⟨hp, (prefix_unique (by rw [bytes_slotBytes, bytes_slotBytes, hs]) he).2⟩
 
 theorem write_fresh (h : Heap) (tag : Nat) (os : List Val) (fs gs : Fields) :
-    (fresh h tag os fs).writeCell h.nextAddr ⟨1, tag, os, gs⟩ = fresh h tag os gs := by
+    (fresh h tag os fs).writeCell h.nextAddr ⟨1, tag, os, gs, false⟩ = fresh h tag os gs := by
   simp [fresh, Heap.writeCell, List.filter_filter, Bool.and_self]
 
 theorem model_spec : SetterSpec model := by
@@ -147,11 +147,11 @@ theorem model_extRename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf model
     | cons v vs =>
       obtain ⟨⟨b, hab, rfl⟩, ht⟩ := hv
       exact ⟨b, hab, congrArg _ (valsRel_noPtr (by simp [NoPtr]) ht)⟩
-  obtain ⟨⟨rc, tg, objs, fs⟩, hl', hr⟩ := lookup_rel H hab hl
+  obtain ⟨⟨rc, tg, objs, fs, p⟩, hl', hr⟩ := lookup_rel H hab hl
   simp only [ObjRel] at hr
-  obtain ⟨rfl, rfl, rfl, hvs⟩ := hr
+  obtain ⟨rfl, rfl, rfl, hvs, rfl⟩ := hr
   refine ⟨b, off, s, w, tg, objs, pre, post, old, rfl, hs, by rw [valsRel_length hvs]; exact hb, hal, hl',
     ρ, aext_refl ρ, .unit, _, hQ, rfl, ?_⟩
-  exact heapRel_write H hab (Nat.le_refl 1) ⟨rfl, rfl, rfl, hvs⟩
+  exact heapRel_write H hab (HeapObj.minRc_new) ⟨rfl, rfl, rfl, hvs, rfl⟩
 
 end LeanNative.Proofs.Passes.ScalarSetter

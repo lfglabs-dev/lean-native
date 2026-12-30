@@ -168,7 +168,7 @@ theorem IsObject.same {L : Layout} {o : HeapObj} {p : U64} {n : Nat} {m m' : Fla
   · rw [← same_read 8 s (by omega)]; exact ar.capacity
   · rw [← same_read 8 s (by omega)]; exact ar.slots i hi
 
-theorem live_write {h : Heap} {b c : Addr} {o : HeapObj} (ho : 1 ≤ o.rc) (hb : Live h b) :
+theorem live_write {h : Heap} {b c : Addr} {o : HeapObj} (ho : o.minRc ≤ o.rc) (hb : Live h b) :
     Live (h.writeCell b o) c ↔ Live h c := by
   unfold Live
   rw [lookup_write _ _ _ _ ho]
@@ -286,7 +286,7 @@ theorem holds_after {site : Nat} (hold : Holds W h fp v (slot call a) mem) (ho :
       have e8 : (W.place out + BitVec.ofNat 64 8 : U64).toNat = 0 := by rw [← rdx]; exact congrArg BitVec.toNat e
       rw [inside out 8 lo (by omega)] at e8
       omega
-    · rw [lookup_write _ _ _ _ (show 1 ≤ (arrayCell 1 (multiplesOf3 xs)).rc from Nat.le_refl 1)] at hc
+    · rw [lookup_write _ _ _ _ (show (arrayCell 1 (multiplesOf3 xs)).minRc ≤ (arrayCell 1 (multiplesOf3 xs)).rc from Nat.le_refl 1)] at hc
       by_cases e : c = out
       · subst e
         rw [ite_eq_left rfl] at hc

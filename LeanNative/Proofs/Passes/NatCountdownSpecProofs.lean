@@ -764,7 +764,7 @@ theorem unguarded_not_modRefines : ¬ ModRefines model admitted ref (singleton u
   obtain ⟨d,hd,_,hr⟩ := r "count" (sample (source exampleTail)) rfl
   change some (sample unguarded) = some d at hd
   cases hd
-  let heap : Heap := { nextAddr := 1, cells := [(0,⟨2,0,[],[]⟩)] }
+  let heap : Heap := { nextAddr := 1, cells := [(0,⟨2,0,[],[],false⟩)] }
   have heapConf : HeapConf heap := by
     intro p hp v hv
     cases List.mem_singleton.mp hp

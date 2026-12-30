@@ -33,6 +33,7 @@
 | **Zero-rollback pre-mutation guard** | `RefinesOn.guard_intro` (`Equiv.lean`) | Because `evalGuard cond env h : Option Bool` is pure and read-only, when `(evalGuard cond env h).isSome = true` on `Admitted` inputs, `.guard cond fast ref` falls back to `ref` on `false` with zero state rollback and hands `evalGuard cond env h = some true` to the `fast` refinement obligation. |
 | **Dangling-child-safe Perceus `reuse`** | `heapReuse` (`HeapAndPrim.lean`) & `lean_native_rt_reuse_or_alloc_ctor` | Drops `o.objs` from `h.eraseCell a` *before* checking `objs.all (valWellFormed hDropped)` and the same bytes and `usize` slots (`layoutScalars`) when `rc == 1` (C reuses `slot` in place when it is exclusive, has as many object fields and the rounded block sizes agree; where only these agree, LNIR0 gives the result a new address, which may stand for the same block), and delegates shared `rc > 1` slots to `heapRcDec` + `heapAlloc`. |
 | **Verified-only `LLVMAst` lowering** | `lowerModuleChecked_parse_pp` (`IngestAndLoweringProofs.lean`) | Every `LLVMModule` accepted by `lowerModuleChecked` uses globally fresh SSA definitions, demand-driven reachable JP worklists, strict operand/return/PHI type checks, and inverts `LLVMAst.PP.ppModule` identically via `LLVMAst.parseModule` (`0` string fallback). |
+| **Persistent objects** | `HeapObj.pers`, `HeapObj.minRc` (`HeapAndPrim.lean`), `Heap.PersClosed`, `Heap.markPersistent` (`Persistent.lean`) | A cell with the mark `pers` stands for an object with `m_rc = 0`. `heapRcInc` and `heapRcDec` leave it as it is, and it is live only with `rc ≥ 2`, so it is never exclusive. The number in `rc` has no meaning. Without marks LNIR0 is as before (`old_run_iff`). A run leaves each marked cell as it was, if the declared functions do (`OmniEval.frame`). |
 | **Two-way closed runtime ABI** | `emitRtCall`, `allRuntimeShimAbis_noDup`, `validateRuntimeShimCall_sound` | Every built-in and user `lean_native_rt_*` call emitted by `LLVMLower` passes `validateRuntimeShimCall` against a duplicate-free 39-shim registry enforced in 1-to-1 bijection with `runtime/lean_native_rt.c` by `scripts/check_runtime_abi_sync.py`. |
 
 ## 3. Reachable Concrete Positive Traces
@@ -55,6 +56,7 @@
 
 ### Counterexample / Mutant-Refuted
 - `forcedTrueGuardMutant_not_refines`: proves `¬ RefinesOn {} {} AdmittedTwoWords divRefCode forcedTrueGuardMutant` on concrete witness `(a = 10, b = 2)`.
+- `Persistent.not_in_place`, `not_freed`, `counting_dec_refused`, `counting_dec_frees`, `shallow_mark_refused`: a marked cell is neither updated in place nor freed, and a `dec` that counts it and a marking that stops at the first object are refuted.
 - `validateRuntimeShimCall_rejects_bad_arity_and_ret`: proves wrong-arity `[.ptr 0]` and wrong-return `.int .i64` calls to `lean_native_rt_nat_add` fail closed (`= false`).
 
 ### Unchecked (Caller Obligations & TCB — listed in [`TRUSTED.md`](../TRUSTED.md))
