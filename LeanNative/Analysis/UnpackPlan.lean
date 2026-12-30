@@ -161,7 +161,7 @@ def search (m : Module) : Nat → List Worker → List String → (done : List (
     if done.any (·.1 == w.name) then continue
     match workerDecl P m w with
     | .ok _ => done := (w.name, true) :: done
-    | .error .stop => 
+    | .error .stop =>
       return search m rounds (workers.filter (·.fn != w.fn)) (wanted.filter (· != w.fn)) (without w.fn done)
     | .error (.shape f ps t) => return miss f ps t done
   for d in m.decls do
@@ -311,7 +311,7 @@ def settle (later : Module → Module) (m : Module) : Nat → List String → Pl
         let old := later m
         let new := later m'
         let bad := (P.workers.map (·.fn)).eraseDups.filter fun f =>
-          !(gain old new m' P f && stackKept { P with workers := P.workers.filter (·.fn == f) } m')
+          !(gain old new m' P f && stackKept { P with workers := P.workers.filter (·.fn == f) } m m')
         if bad.isEmpty then P else settle later m n (wanted.filter fun f => !bad.contains f)
 
 /-- `later` are the stages that run on the result. -/

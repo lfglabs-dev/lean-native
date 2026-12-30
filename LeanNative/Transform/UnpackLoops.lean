@@ -1,4 +1,6 @@
 import LeanNative.Analysis.ObjTypes
+import LeanNative.Transform.InlineGuard
+import LeanNative.Transform.ParCheck
 
 /-!
 # Loops whose state travels in registers (`LeanNative.Transform.UnpackLoops`)
@@ -594,9 +596,12 @@ def workerDecl (P : Plan) (m : Module) (w : Worker) : Out Decl := do
   let (body, _) ← emit P m.decls fuel n s e [] K d.body
   return { name := w.name, params, retTy := w.retTy.getD d.retTy, body, recursive := true }
 
-/-- A worker's name is new: no function has it, and no call mentions it. -/
+/-- A worker's name is new: no function, no function or constant from outside and no part of the runtime has it, and
+    no call or address mentions it. -/
 def free (m : Module) (name : String) : Bool :=
-  m.decls.all fun d => d.name != name && !d.body.callees.contains name
+  (m.decls.all fun d => d.name != name && !d.body.callees.contains name) &&
+  !m.externSigs.any (·.1 == name) && !m.constReads.any (·.1 == name) &&
+  !name.startsWith "lean_native_rt_" && !m.decls.any fun d => (ThreadRules.takenAddrs d.body).contains name
 
 def build (P : Plan) (m : Module) : Option Module := do
   if !(P.workers.all fun w => free m w.name) then none else
@@ -605,28 +610,35 @@ def build (P : Plan) (m : Module) : Option Module := do
   let ws ← (P.workers.mapM (workerDecl P m)).toOption
   return { m with decls := m.decls.map (newDecl P m) ++ ws }
 
-/-- The names of `g` that calls inside `g` lead to from `seen`, with `seen`. -/
-def leadsTo (m : Module) (g : List String) : Nat → List String → List String
+/-- Who calls whom. -/
+def callsOf (m : Module) : List (String × String) := m.decls.flatMap fun d => d.body.callees.map (d.name, ·)
+
+/-- The names that `calls` lead to from `seen`, with `seen`. -/
+def leadsTo (calls : List (String × String)) : Nat → List String → List String
   | 0, seen => seen
   | n + 1, seen =>
-    let more := g.filter fun y => !seen.contains y && seen.any fun x => (m.findDecl? x).any (·.body.callees.contains y)
-    if more.isEmpty then seen else leadsTo m g n (more ++ seen)
+    let more := (calls.filter fun (a, b) => seen.contains a && !seen.contains b).map (·.2)
+    if more.isEmpty then seen else leadsTo calls n (more ++ seen)
 
-/-- Whether no two functions of `g` lead to each other. A function may still call itself. -/
-def onlySelfCycles (m : Module) (g : List String) : Bool :=
-  g.all fun x => (leadsTo m g g.length [x]).all fun y => x == y || !(leadsTo m g g.length [y]).contains x
+/-- Whether no call of another function leads back to `f`. `f` may still call itself. -/
+def onlySelfCycle (calls : List (String × String)) (f : String) : Bool :=
+  !(leadsTo calls calls.length ((calls.filter fun (a, b) => a == f && b != f).map (·.2))).contains f
 
-/-- **A loop keeps its constant stack.** The lowering writes `musttail` before a self call only (`LLVMLower.markFn`). Two
-    workers that call each other in turn would need stack for every round, where the old loop needed none. -/
-def stackKept (P : Plan) (m' : Module) : Bool :=
-  P.workers.all fun w => onlySelfCycles m' (w.fn :: (P.workers.filter (·.fn == w.fn)).map (·.name))
+/-- **A loop keeps its constant stack.** The lowering writes `musttail` before a self call only (`LLVMLower.markFn`).
+    Workers that lead to each other, also through other functions, would need stack for every round where the old loop
+    needed none. Inlining adds no path between two functions, so this holds after the later stages too. The inliner
+    works on a whole module or not at all, and it can turn two functions that call each other into one self call: if
+    it takes the old module, it must take the new one. -/
+def stackKept (P : Plan) (m m' : Module) : Bool :=
+  let calls := callsOf m'
+  P.workers.all (fun w => onlySelfCycle calls w.name) && (!InlineGuard.inlineForwardOK m || InlineGuard.inlineForwardOK m')
 
 /-- The pass. `plan` is untrusted. The code before and after must pass `ObjTypes.typed`, or the module stays as it is:
     the check shows that the runtime's setter is handed nothing but objects. `stackKept` is about the stack, of which
     the theorems do not speak. -/
 def runModule (plan : Module → Plan) (m : Module) : Module :=
   match build (plan m) m with
-  | some m' => if Analysis.ObjTypes.typed m && Analysis.ObjTypes.typed m' && stackKept (plan m) m' then m' else m
+  | some m' => if Analysis.ObjTypes.typed m && Analysis.ObjTypes.typed m' && stackKept (plan m) m m' then m' else m
   | none => m
 
 end LeanNative.Transform.UnpackLoops

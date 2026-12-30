@@ -545,8 +545,9 @@ theorem build_ok {P : Plan} {m m' : Module} (h : build P m = some m') : Built P 
   have hall := mapM_get hws
   have hfr : ∀ w ∈ P.workers, ∀ d ∈ m.decls, d.name ≠ w.name ∧ w.name ∉ d.body.callees := by
     intro w hw d hd
-    have := List.all_eq_true.mp (List.all_eq_true.mp hfree w hw) d hd
-    simpa using this
+    have hf := List.all_eq_true.mp hfree w hw
+    simp only [free, Bool.and_eq_true] at hf
+    simpa using List.all_eq_true.mp hf.1.1.1.1 d hd
   have hwn : ∀ {fn}, (∀ w ∈ P.workers, w.name ≠ fn) → ws.find? (·.name == fn) = none := by
     intro fn hfn
     rw [List.find?_eq_none]

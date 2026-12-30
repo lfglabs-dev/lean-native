@@ -102,18 +102,21 @@ def tagged (next : Nat → Nat) : LeanNative.IR.LNIR0.Module :=
 /-- The number of workers that the search finds, and whether the loop keeps its constant stack with them. -/
 def searched (m : LeanNative.IR.LNIR0.Module) : Option (Nat × Bool) :=
   let P := search m 200 [] ["go"]
-  (build P m).map fun m' => (P.workers.length, stackKept P m')
+  (build P m).map fun m' => (P.workers.length, stackKept P m m')
 
-/-- The calls among the functions of the module after the whole pipeline, each with whether it is a `musttail` call. -/
-def inner (m : LeanNative.IR.LNIR0.Module) : Option (List (String × String × Bool)) := do
-  let ll ← lowerModuleChecked (LeanNative.Transform.optimizeAll m)
+/-- The calls among the functions of the module after `passes`, each with whether it is a `musttail` call. -/
+def inner (passes : LeanNative.IR.LNIR0.Module → LeanNative.IR.LNIR0.Module) (m : LeanNative.IR.LNIR0.Module) :
+    Option (List (String × String × Bool)) := do
+  let ll ← lowerModuleChecked (passes m)
   return ll.fns.flatMap fun f => (f.blocks.flatMap (·.body)).filterMap fun
-    | .call _ _ g _ _ _ _ must => if g == f.name || (g.splitOn "go").length > 1 then some (f.name, g, must) else none
+    | .call _ _ g _ _ _ _ must => if ll.fns.any (·.name == g) then some (f.name, g, must) else none
     | _ => none
 
-/-- Every call in `go` or a worker of it is a self call that takes no stack, or starts a worker that never comes back. -/
-def constantStack (m : LeanNative.IR.LNIR0.Module) : Bool :=
-  (inner m).any fun cs => cs.all fun (f, g, must) => if f == g then must else !cs.any fun (a, b, _) => a == g && b == f
+/-- Every call after `passes` is a self call that takes no stack, or never comes back. -/
+def constantStack (m : LeanNative.IR.LNIR0.Module) (passes := LeanNative.Transform.optimizeAll) : Bool :=
+  (inner passes m).any fun cs =>
+    let calls := cs.map fun (f, g, _) => (f, g)
+    cs.all fun (f, g, must) => if f == g then must else !(leadsTo calls calls.length [g]).contains f
 
 -- One tag for ever, and a tag that settles after the first round: unpacked.
 #guard searched (tagged fun _ => 0) == some (1, true)
@@ -127,6 +130,47 @@ def constantStack (m : LeanNative.IR.LNIR0.Module) : Bool :=
     (runModule (fun _ => P) m).decls.map (·.name) == ["go", "run"] &&
     (LeanNative.Transform.unpackLoops m).decls.map (·.name) == ["go", "run"]
 #guard [fun _ => 0, fun _ => 1, fun t => 1 - t, fun t => (t + 1) % 3].all fun next => constantStack (tagged next)
+
+/-- `n` literals that nobody reads. The search inlines only small functions; the later stages inline larger ones. -/
+def padded (n : Nat) (k : Code) : Code := (List.range n).foldr (fun i c => .letLit (100 + i) (.scalar .i64) (.word .i64 i) c) k
+
+/-- As `tagged`, but the way from the tag 0 to the tag 1 leads through another function, except in the last round.
+    With `deep`, that function calls a third one, and the search does not inline it. -/
+def through (n : Nat) (deep : Bool := false) : LeanNative.IR.LNIR0.Module :=
+  let i64 := LeanNative.IR.LNIRType.scalar .i64
+  let arm t (last next : Code) : Alt Code := .ctorAlt t [] [] <| .letOp 1 i64 (.projScalar 0 .i64) [0] <| .rcDec 0 1 <|
+    .cases 1 [.litAlt (.word .i64 0) (.ret 1), .litAlt (.word .i64 1) last] (some <|
+      .letLit 2 i64 (.word .i64 1) <| .letOp 3 i64 (.sub .i64) [1, 2] next)
+  let again t x : Code := .alloc 4 t [] [(x, .i64)] <| .call 5 i64 "go" [4] <| .ret 5
+  let zero : Code := .letLit 3 i64 (.word .i64 0) (again 0 3)
+  { loopModule with decls := loopModule.decls.map (fun d => if d.name == "go" then
+      { d with body := .cases 0 [arm 0 zero (.call 5 i64 "hop" [3] (.ret 5)), arm 1 zero (again 0 3)] none } else d) ++
+      [{ name := "hop", params := [{ id := 0, ty := i64 }], retTy := i64, body := padded n (if deep then .call 1 i64 "same" [0] (again 1 1) else again 1 0) },
+        { name := "same", params := [{ id := 0, ty := i64 }], retTy := i64, body := .ret 0 }] }
+
+-- The later stages inline `hop`, and the old loop takes no stack. Workers would lead to each other through `hop`.
+#guard [through 0, through 61, through 0 true].all fun m =>
+  let P := { search m 200 [] ["go"] with wanted := [] }
+  P.workers.length ≥ 2 && (build P m).any (!stackKept P m ·) &&
+    (runModule (fun _ => P) m).decls.map (·.name) == ["go", "run", "hop", "same"] &&
+    constantStack m LeanNative.Transform.optimizeModuleCore && constantStack m
+
+-- The inliner refuses a module with two functions of one name; `stackKept` must then refuse too, since it took the old one.
+#guard let P := { search loopModule 200 [] ["go"] with wanted := [] }
+  (build P loopModule).any fun m' => stackKept P loopModule m' && !stackKept P loopModule { m' with decls := m'.decls ++ m'.decls }
+end
+
+/-! A worker's name must be new. If something outside the module or the runtime has it, or code takes its address, the stage makes no worker:
+the address would lead to the wrong function. -/
+section
+open LeanNative.IR.LNIR0 LeanNative.Transform.UnpackLoops LeanNative.Proofs.Passes.UnpackLoopsPass
+
+def address : Decl := { name := "address", params := [], retTy := .obj, body := .letOp 0 .obj (.fnAddr "go.w") [] (.ret 0) }
+
+#guard (build loopPlan loopModule).isSome
+#guard [{ loopModule with externSigs := [("go.w", [.obj], .obj)] }, { loopModule with constReads := [("go.w", "lean_object*", "x")] },
+  { loopModule with decls := loopModule.decls ++ [address] }].all fun m => (build loopPlan m).isNone
+#guard (build { loopPlan with workers := loopPlan.workers.map ({ · with name := "lean_native_rt_unbox" }) } loopModule).isNone
 end
 
 /-- `dir/Main.lean` as stock Lean compiles and links it: `h.path out`. -/
