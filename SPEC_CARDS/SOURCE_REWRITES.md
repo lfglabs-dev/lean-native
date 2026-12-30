@@ -10,7 +10,7 @@ For each function `f` that the receipt lists as installed:
 
 1. `@f = @f._fused`, for all arguments.
 2. A build with rewrites prints the same, in the same order, and ends whenever the build without them ends.
-3. By the count of `Silent.moreWork?`, `f._fused` calls nothing more often than `f`, and `f` reads nothing that takes work and that Lean computes once for the program.
+3. By the count of `Silent.moreWork?`, `f._fused` calls nothing more often than `f`, and `f` reads nothing that takes work and that Lean computes once for the program, but for constants of the source that `f._fused` reads too.
 
 A function for which one of these can not be shown keeps its code, and the receipt says why. If a source is not of the kind that `wanted` takes, `Lean.Elab.runFrontend` elaborates it as before.
 
@@ -19,7 +19,7 @@ A function for which one of these can not be shown keeps its code, and the recei
 | Clause | Support |
 | :--- | :--- |
 | 1 | **Proved (`kernel-checked`)**, a new theorem in the environment of the program, with no axiom but `propext`, `Classical.choice` and `Quot.sound` |
-| 2 | **Unchecked (TCB)**: `Silent` accepts only code that is known to have no effect and to end; `f._fused` has the calling convention of `f`, and Lean knows the same about the values of both |
+| 2 | **Unchecked (TCB)**: `Silent` accepts only code that is known to have no effect and to end; `f._fused` has the calling convention of `f`, and Lean knows the same about the values of both; `wanted` leaves out sources that can see which values are one object in memory |
 | 3 | **Unchecked (TCB)**: a count over the compiled code of both, not a bound on time |
 
 There is no theorem with a fixed name, so nothing to register in `AxiomAudit.lean`: `define?` runs `collectAxioms` on each equation.
@@ -28,7 +28,7 @@ There is no theorem with a fixed name, so nothing to register in `AxiomAudit.lea
 
 - **Positive trace:** `(a.map (· + 1)).foldl (· + ·) 0` is installed, and the caller `run` calls `f._fused` (first case of `SourceRewriteTests`).
 - **Mutant refuted:** the kernel rejects a joined loop with its stages in the wrong order (`FoldFusionTests`).
-- **Refused:** a trace, a panic, a loop without end, code from the caller, `Nat.powMod`, a table that Lean computes once, a producer that two folds share, a function that compiled code calls already.
+- **Refused:** a trace, a panic, a loop without end, code from the caller, `Nat.powMod`, a table that Lean computes once, a producer that two folds share, a source with `withPtrEq` or `withIsExclusive`, a function that compiled code calls already.
 
 ## Outside scope
 

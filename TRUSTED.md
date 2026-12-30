@@ -346,7 +346,7 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 304 lines
+`LeanNative/Driver/Silent.lean`, 313 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
@@ -367,8 +367,14 @@ the runtime.
   - A value of a type for which `isData` holds runs no code of its own.
   - The code of a function of the program is that of its definition. So `wanted` (`LeanNative/Driver/SourceRewrite.lean`) takes
     only sources that import nothing but `Init` and `Std`, have none of its words anywhere, such as `implemented_by`,
-    `csimp`, `extern`, `macro`, `dbg`, `unsafe` and `markLinear`, that say `inline` in attributes only, whose attributes are all in `plainAttributes`, and that set no option of the compiler. All
+    `csimp`, `extern`, `macro`, `dbg`, `unsafe`, `markLinear`, `Ptr` and `Exclusive`, that say `inline` in attributes only, whose attributes are all in `plainAttributes`, and that set no option of the compiler. All
     others go to `Lean.Elab.runFrontend`.
+  - A program sees only through these words which values are one object in memory, or how many were made (`withPtrEq`, `withPtrAddr`,
+    `withIsExclusive`, `ptrEq` of references, heartbeats): `f._fused` can return one object where `f` returns two that are equal. The
+    other functions of `Init` and `Std` 4.37.1 that reach such an operation only choose which of two equal values they keep (a search
+    through their definitions).
+  - Lean 4.37.1 lets a function with `@[export]` take all its arguments. `takes` in the same file sets this mark while it compiles an
+    identity `f._takes`, and removes it again, so that `f._fused` takes an array that `f` took.
   - The compiled code that Lean stores for a function shows which parameters its callers have to compute (`getMonoDecl?`), and
     which it borrows, what it returns, what it calls, and what is a constant that is computed once (`impureExt`, `getFunctionSummary?`). `define?` refuses a function that
     Lean copies into its callers or their loops: by an attribute, or because an instance goes in or out.

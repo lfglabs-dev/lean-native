@@ -133,6 +133,11 @@ run_cmd Elab.Command.liftCoreM do
       "theorem gg : @g = @g' := rfl\nattribute [local csimp] gg in\ndef h := g\n", "attribute [implemented_by other] f in\ndef h := f\n",
       -- effects in code that says it has none, and a term that copies `f` although it is `noinline`
       "def g (x : Nat) := dbgTrace \"g\" fun _ => x\n", "def g (a : Array Nat) := a.markLinear\n", "def g (a : Array Nat) := inline (f a)\n",
+      -- a caller that sees whether two values are one object, or how many objects were made
+      "def g (a b : Nat × Nat) := withPtrEq a b (fun _ => !(panic! \"distinct\" : Bool)) (by intro; rfl)\n",
+      "def g (a : Nat × Nat) := withPtrAddr a (fun _ => 0) (by intros; rfl)\n",
+      "def g (a : Nat × Nat) := withIsExclusive a (fun b => if b then 0 else (panic! \"shared\" : Nat)) rfl\n",
+      "def g (a b : IO.Ref Nat) : IO Bool := a.ptrEq b\n", "def g : IO Nat := IO.getNumHeartbeats\n",
       "macro \"mark\" : command => `(attribute [inline] f)\n", "@[export lean_nat_add] def g (a b : Nat) := a * b\n"] do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
   -- a constant that is computed when the program starts, also if the source says so later; and lists that hide it
@@ -226,7 +231,15 @@ run_cmd Elab.Command.liftCoreM do
     (.keeps "more", "@[noinline] def small (n : Nat) := (Array.range n).size\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := small n; (a.map (· + k)).foldl Nat.add (small n)\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
     (.keeps "more", "@[noinline] def f._heavy (n : Nat) := (Array.range n).size\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := f._heavy n; (a.map (· + k)).foldl Nat.add (f._heavy n)\n" ++
-      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", "")]
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- a function of the toolchain that takes long with a big argument
+    (.keeps "Array.range", "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := let k := (Array.range n).size; (a.map (· + k)).foldl Nat.add (Array.range n).size\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    -- a constant of the source that both read is no reason, but one that Lean made of the same term is
+    (.installs, costly ++ "def tab : List Nat := (List.range 1000).map costly\n@[noinline] def f (n : Nat) : Nat := (tab.filter (· > n)).foldl Nat.add n\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size\n", ""),
+    (.keeps "computed once", costly ++ "def tab : List Nat := (List.range 1000).map costly\n@[noinline] def helper (_ : Nat) := (List.range 1000).map costly\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := (tab.filter (· > a.size)).foldl Nat.add 0 + (helper a.size).foldl Nat.add 0\n", "")]
 
 -- the new function has to borrow the same arguments, and Lean has to know the same about the values that it returns
 @[noinline] def borrows (a : Array Nat) : Nat := a.size
@@ -241,8 +254,19 @@ run_cmd Elab.Command.liftCoreM do
 run_cmd Elab.Command.liftCoreM do
   let src := fold ++ "@[noinline] def loud (a : Array Nat) : Nat := a[7]!\n@[noinline] def other (n : Nat) : Bool := #[true][n]!\n" ++
     "@[noinline] def run (n : Nat) (a : Array Nat) : Nat := let k := loud a; let s := f a; if other n then s else k + s\n"
-  let order (rewrite : Bool) := do return (← build src (rewrite := rewrite)).2.1.map (·.filter [`loud, `other].contains)
-  unless (← order false) == [[`other, `loud]] && (← order true) == [[`other, `loud]] do throwError "{← order false}, {← order true}"
+  let order (calls : List (List Name)) := calls.map (·.filter [`loud, `other].contains)
+  let (entries, new, _) ← build src
+  let (_, old, _) ← build src (rewrite := false)
+  unless entries.size == 1 && entries.all installed && order old == [[`other, `loud]] && order new == order old do throwError "{entries}, {old}, {new}"
+
+-- the identity that takes its argument: Lean's compiler gives its parameter away, and nobody sees the attribute that makes it so
+run_cmd Elab.Command.liftCoreM <| IO.FS.withTempDir fun dir => do
+  IO.FS.writeFile (dir / "P.lean") (fold ++ run)
+  BuildExe.withElaboratedFile (dir / "P.lean").toString `Main (rewrites := some (← IO.mkRef [])) do
+    let id := SourceRewrite.takesName `f
+    for n in [id, id ++ `_redArg] do
+      let some d ← Compiler.LCNF.getImpureSignature? n | throwError "no {n}"
+      if d.params.any (·.borrow) || (getExportNameFor? (← getEnv) n).isSome then throwError "{n} borrows or is exported"
 
 run_cmd Elab.Command.liftCoreM do
   -- an error before the last command is an error
