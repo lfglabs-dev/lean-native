@@ -115,8 +115,13 @@ run_cmd Elab.Command.liftCoreM <| check [
   -- what is computed once to get the operator or the function of a producer stays one computation
   (.keeps "done once", "@[noinline] def heavy (a : Array Nat) : Nat := dbgTrace \"c8\" fun _ => a.size\n@[noinline] def combine (k s x : Nat) := s + x + k\n" ++
     "@[noinline] def f (a : Array Nat) : Nat := (a.map Nat.succ).foldl (combine (heavy a)) 0\n" ++ run ++ "#eval f #[1, 2, 3]\n", "c8"),
-  (.keeps "done once", "@[noinline] def heavy (a : Array Nat) : Nat := a.foldl Nat.add 0\ndef g (n : Nat) (a : Array Nat) := a.map (Nat.add n)\n" ++
-    "@[noinline] def f (a : Array Nat) : Nat := (g (heavy a) a).foldl Nat.add 0\n" ++ run, "")]
+  -- the argument of an applied function comes before its body, and what an instance does is no value
+  (.output, "@[noinline] def heavy (a : List Nat) : Nat := dbgTrace \"heavy\" fun _ => a.length\n@[noinline] def first (n : Nat) : Nat := dbgTrace \"first\" fun _ => n\n" ++
+    "@[noinline] def f (a : List Nat) : Nat := ((fun k => (List.range (first a.length + k)).map Nat.succ) (heavy a)).foldl Nat.add 0\n#eval f [1, 2, 3]\n", "heavy\nfirst"),
+  (.output, "@[noinline, nospecialize] def helper {p : Prop} (d : Decidable p) (a : Array Nat) : Array Nat :=\n" ++
+    "  (if a.size == 999999 then (@ite _ p d #[1] #[2]) else a).map (· + 1)\n" ++
+    "@[noinline] def f (n : Nat) (a : Array Nat) : Nat :=\n  (helper (@Nat.decidableBallLT n (fun _ _ => True) (fun k _ => dbgTrace s!\"BALL:{k}\" fun () => .isTrue trivial)) a).foldl (· + ·) 0\n" ++
+    "#eval f 3 #[10, 20]\n", "BALL:2")]
 
 -- a source that can give a function other code than its definition, or that has metaprograms, is left to stock Lean
 run_cmd Elab.Command.liftCoreM do
@@ -126,6 +131,13 @@ run_cmd Elab.Command.liftCoreM do
       "theorem gg : @g = @g' := rfl\nattribute [local csimp] gg in\ndef h := g\n", "attribute [implemented_by other] f in\ndef h := f\n",
       "macro \"mark\" : command => `(attribute [inline] f)\n", "@[export lean_nat_add] def g (a b : Nat) := a * b\n"] do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
+  -- a constant that is computed when the program starts, also if the source says so later; and lists that hide it
+  for src in ["@[init g, noinline] def h : Nat := 0\n", "attribute [init g] f\n", "attribute [inline, init g] f\n", "attribute\n  [init g] f\n",
+      "attribute /- ] -/ [init g] f\n", "@[inline /- ] -/, init g] def h : Nat := 0\n", "@[builtin_init g] def h : Nat := 0\n", "@[«init» g] def h : Nat := 0\n",
+      "@[computed_field] def h : Nat := 0\n"] do
+    if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
+  for src in ["@[simp, inline] def h : Nat := 0\n", "attribute [local instance, -simp] h\n", "@[specialize 1] def h : Nat := 0\n"] do
+    unless ← SourceRewrite.wanted (fold ++ src ++ run) do throwError "not wanted: {src}"
   for head in ["import Lean\n", "import Init\nimport Lean.Elab.Command\n", "import Mine\n"] do
     if ← SourceRewrite.wanted (head ++ fold) then throwError "wanted: {head}"
   if ← SourceRewrite.wanted "def f (a : Array Nat) : Nat := a.size\n" then throwError "wanted without a fold"

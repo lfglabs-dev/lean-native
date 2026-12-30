@@ -52,16 +52,14 @@ def moved : List Name := [``Array.map, ``Array.filter, ``Array.filterMap, ``List
   ``ite, ``instDecidableEqBool, ``Option.elim]
 
 /-- Define `f._fused`, prove `f = f._fused` and register the equation; `none` if there is no producer to join in `f`. Throws if it
-cannot be done. `toolchain` is filled at the first function with a fold. -/
-def define? (toolchain : IO.Ref (Option Bool)) (f : Name) : CoreM (Option Entry) := checked do
+cannot be done. -/
+def define? (f : Name) : CoreM (Option Entry) := checked do
   let env ← getEnv
   let some (.defnInfo info) := env.find? f | return none
-  if info.safety != .safe || f == `main || (privateToUserName f).isInternalDetail || isNoncomputable env f then return none
+  if info.safety != .safe || f == `main || (privateToUserName f).isInternalDetail || isNoncomputable env f || hasInitAttr env f then return none
   -- cheap: most functions have no fold
   unless info.value.getUsedConstants.any fun c => FoldFusion.sequences.any (·.fold == c) do return none
   if ← isRecursiveDefinition f then return none
-  if (← toolchain.get).isNone then toolchain.set (some (← Silent.onlyToolchain env))
-  unless (← toolchain.get) == some true do return none
   let helper c := !Silent.toolchain env c
   MetaM.run' <| lambdaTelescope info.value fun xs body => do
     let r ← FoldFusion.rewrite { helper, quiet? := Silent.quiet? moved, still? := Silent.still? moved } body
@@ -88,31 +86,49 @@ def define? (toolchain : IO.Ref (Option Bool)) (f : Name) : CoreM (Option Entry)
     return some { fn := f, folds := r.found, left := r.left }
 
 /-- Try the rewrite of `f` within limits of its own. After a failure the environment and the messages are as before. -/
-def attempt (toolchain : IO.Ref (Option Bool)) (f : Name) : CoreM (Option Entry) := do
+def attempt (f : Name) : CoreM (Option Entry) := do
   let before ← get
   let failed (why : String) : CoreM (Option Entry) := do
     set before
     return some { fn := f, refused := some why }
   tryCatchRuntimeEx
     (withCurrHeartbeats <| withTheReader Core.Context ({ · with maxHeartbeats := 50000 * 1000 }) do
-      let e ← define? toolchain f
+      let e ← define? f
       if (← Core.getMessageLog).hasErrors && !before.messages.hasErrors then failed "the new definition does not compile"
       else
         if e.all (·.refused.isSome) then set before
         return e)
     fun e => do failed (← e.toMessageData.toString)
 
-/-- Words with which a source can give a function other code than its definition, also later, or hide that it does. -/
+/-- Words with which a source can give a function other code than its definition, or hide that it does. -/
 def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro"]
+
+/-- The attributes that leave a function the code of its definition. Others do not, such as `init`, which computes a constant when the
+program starts, or are not known here. -/
+def plainAttributes : List String := ["inline", "always_inline", "noinline", "inline_if_reduce", "specialize", "nospecialize", "simp", "ext",
+  "grind", "reducible", "irreducible", "semireducible", "instance", "instance_reducible", "default_instance", "match_pattern",
+  "inherit_doc", "deprecated", "coe", "refl", "symm", "congr", "elab_as_elim", "class", "never_extract"]
 
 def mentions (text word : String) : Bool := (text.splitOn word).length > 1
 
-/-- Only a source of this kind is elaborated here: it imports nothing but `Init` and `Std`, so it has no metaprograms, it has a
-fold, and none of `compilerWords` stands anywhere in it, not even in a comment. -/
+/-- Is each list of attributes in the source, `@[…]` or `attribute […]`, one of `plainAttributes`? Anything unclear is a no, also in
+a comment. -/
+def onlyPlainAttributes (src : String) : Bool :=
+  let later := (src.splitOn "attribute").drop 1 |>.map (·.trimAsciiStart.toString)
+  let lists := (src.splitOn "@[").drop 1 ++ later.map (·.drop 1 |>.toString)
+  later.all (·.startsWith "[") && lists.all fun text =>
+    let list := (text.splitOn "]").head!
+    list != text && (list.splitOn ",").all fun item =>
+      let words := (item.split Char.isWhitespace).toList.map (·.toString) |>.filter fun w => !["", "local", "scoped"].contains w
+      words.head?.any fun w => plainAttributes.contains ((w.dropPrefix "-").toString)
+
+/-- Only a source of this kind is elaborated here: it has a fold, it imports nothing but `Init` and `Std`, and it says nothing to
+the compiler about the code of a function. `elaborate` looks at the imported files too. -/
 def wanted (src : String) : IO Bool := do
-  unless mentions src "foldl" && !compilerWords.any (mentions src) do return false
+  unless mentions src "foldl" && !compilerWords.any (mentions src) && onlyPlainAttributes src do return false
   let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext src "")
-  return (headerToImports header).all fun i => i.module.getRoot == `Init || i.module.getRoot == `Std
+  return (headerToImports header).all fun i => ofLibrary i.module
+where ofLibrary (m : Name) := m.getRoot == `Init || m.getRoot == `Std
 
 structure State where
   /-- the last function that the compiler has seen -/
@@ -120,15 +136,15 @@ structure State where
   entries : Array Entry := #[]
 
 /-- After a command: look at the functions that it defines. -/
-def afterCommand (toolchain : IO.Ref (Option Bool)) : StateT State Command.CommandElabM Unit := do
+def afterCommand : StateT State Command.CommandElabM Unit := do
   let env ← getEnv
   let last := (← get).last
   let fresh := (IR.declMapExt.getEntries env).takeWhile (some ·.name != last) |>.map (·.name) |>.reverse
   for f in fresh do
-    if let some e ← Command.liftCoreM (attempt toolchain f) then
-      -- `where` and `mutual`: the other functions of the command are compiled already
+    if let some e ← Command.liftCoreM (attempt f) then
+      -- `where` and `mutual`, or a command that does not say `foldl`: these functions are compiled already
       let early := fresh.any fun g => g != f && ((env.find? g).bind (·.value?)).any (·.getUsedConstants.contains f)
-      let e := if early && e.refused.isNone then { e with left := "code of the same command calls the old definition" :: e.left } else e
+      let e := if early && e.refused.isNone then { e with left := "code that was compiled before calls the old definition" :: e.left } else e
       modify fun s => { s with entries := s.entries.push e }
   let env ← getEnv
   modify fun s => { s with last := (IR.declMapExt.getEntries env).head?.map (·.name) }
@@ -137,16 +153,18 @@ def report (messages : MessageLog) : IO Unit := do
   for m in messages.toList do unless m.isSilent do IO.print (← m.toString)
 
 /-- `Lean.Elab.runFrontend` with rewrites, and the entries of the receipt; no environment if the source has errors. -/
-def elaborate (src filePath : String) (modName : Name) (opts : Options) : IO (Option Environment × Array Entry) := do
+def elaborate (src filePath : String) (modName : Name) (options : Options) : IO (Option Environment × Array Entry) := do
   let input := Parser.mkInputContext src filePath
   let (header, parser, messages) ← Parser.parseHeader input
   -- as `runFrontend` does. The second changes the variables that the compiler makes, and with them the order in which it
   -- releases objects
-  let opts := Elab.async.setIfNotSet (Lean.internal.cmdlineSnapshots.setIfNotSet opts true) true
+  let opts := Elab.async.setIfNotSet (Lean.internal.cmdlineSnapshots.setIfNotSet options true) true
   let (env, messages) ← processHeader header opts messages input (mainModule := modName)
+  -- the library itself, in which no module defines commands, and not a project with the same names
+  unless (← Silent.onlyToolchain env) && env.header.moduleNames.all wanted.ofLibrary do
+    return (← Lean.Elab.runFrontend src options filePath modName, #[])
   let mut front : Frontend.State := { commandState := Command.mkState env {} opts, parserState := parser, cmdPos := parser.pos }
   let mut state : State := {}
-  let toolchain ← IO.mkRef none
   -- the commands whose messages are not printed yet; other threads can still be at work on them
   let mut running : Array Command.State := #[{ front.commandState with messages }]
   let mut failed := messages.hasErrors
@@ -173,7 +191,7 @@ def elaborate (src filePath : String) (modName : Name) (opts : Options) : IO (Op
     running := #[]
     -- a file of the module system hides its definitions from later code
     unless env.header.isModule || failed do
-      let (((), s), next) ← ((Frontend.runCommandElabM ((afterCommand toolchain).run state)) { inputCtx := input }).run front
+      let (((), s), next) ← ((Frontend.runCommandElabM (afterCommand.run state)) { inputCtx := input }).run front
       state := s
       front := { next with commandState := { next.commandState with messages := {}, snapshotTasks := #[] } }
   if failed && state.entries.any (·.refused.isNone) then
