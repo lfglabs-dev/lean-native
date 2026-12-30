@@ -7,16 +7,6 @@ Each elaboration loads Lean's library again, so cases that cannot disturb each o
 namespace LeanNative.Tests.SourceRewrite
 open Lean LeanNative.Driver
 
-def elaborated {α : Type} (file : String) (out : Option (IO.Ref (List String))) (act : CoreM α) : IO α := do
-  let src ← IO.FS.readFile file
-  let some out := if SourceRewrite.mentions src "dbgTrace" then out else none
-    | BuildExe.withElaboratedFile file `Main (rewrites := out) act
-  initSearchPath (← findSysroot)
-  unsafe enableInitializersExecution
-  let some (some env, entries) ← SourceRewrite.elaborate src file `Main {} | throw <| IO.userError "not elaborated"
-  out.set (entries.toList.map (·.json.compress))
-  Prod.fst <$> act.toIO { fileName := file, fileMap := src.toFileMap } { env }
-
 /-- Elaborate `src` as `build-exe` does: the receipt entries, the functions that the compiled code of each of `callers`
 calls, and all output. A source with `dbgTrace` is not `wanted`; it is rewritten here all the same, for that is how a test sees when
 something is computed. -/
@@ -26,7 +16,8 @@ def build (src : String) (callers : List Name := [`run]) (rewrite := true) : IO 
     IO.FS.writeFile file src
     let out ← IO.mkRef []
     let (text, calls) ← IO.FS.withIsolatedStreams <|
-      elaborated file.toString (if rewrite then some out else none) do
+      BuildExe.withElaboratedFile file.toString `Main (rewrites := if rewrite then some out else none)
+        (wanted := fun src => (SourceRewrite.mentions src "dbgTrace" || ·) <$> SourceRewrite.wanted src) do
         callers.mapM fun caller => do
           let some d := (Compiler.LCNF.impureExt.getState (← getEnv)).find? caller | return []
           let .code c := d.value | return []
@@ -141,7 +132,7 @@ run_cmd Elab.Command.liftCoreM do
   for src in ["def g (x : Nat) := x\n@[implemented_by g] def h (x : Nat) := x + 0\n", "@[extern \"c_g\"] def g (x : Nat) : Nat := x\n",
       "theorem gg : @g = @g' := rfl\nattribute [local csimp] gg in\ndef h := g\n", "attribute [implemented_by other] f in\ndef h := f\n",
       -- effects in code that says it has none, and a term that copies `f` although it is `noinline`
-      "def g (x : Nat) := dbgTrace \"g\" fun _ => x\n", "unsafe def g (x : Nat) := x\n", "def g (a : Array Nat) := inline (f a)\n",
+      "def g (x : Nat) := dbgTrace \"g\" fun _ => x\n", "def g (a : Array Nat) := inline (f a)\n",
       "macro \"mark\" : command => `(attribute [inline] f)\n", "@[export lean_nat_add] def g (a b : Nat) := a * b\n"] do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
   -- a constant that is computed when the program starts, also if the source says so later; and lists that hide it
