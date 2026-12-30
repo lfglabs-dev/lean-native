@@ -216,6 +216,10 @@ def values (n : Name) : CoreM (List (LetValue .impure)) := do
   let .code c := d.value | return []
   return (← (c.forM fun | .let l _ => modify (l.value :: ·) | _ => pure () : StateT (List (LetValue .impure)) CoreM Unit).run []).2.reverse
 
+/-- Is `n` a constant of the source that can hold no function? -/
+def isValue (n : Name) : CoreM Bool := do
+  match (← getEnv).find? n with | some c => (isData c.type).run' | none => return false
+
 open Compiler.LCNF in
 /-- Collect what is computed once for the program and read by `n` or a function that it can call. What a constant of the source reads
 belongs to that constant, unless this can hold a function, which is called later. -/
@@ -226,8 +230,7 @@ partial def once (n : Name) : StateT (NameSet × List Name) CoreM Unit := do
     match v with
     | .fap g #[] _ => unless toolchain (← getEnv) g || (← get).1.contains g do
       modify fun (seen, found) => (seen, found ++ [g])
-      let closed ← match (← getEnv).find? g with | some c => (isData c.type).run' | none => pure false
-      if closed then modify fun (seen, found) => (seen.insert g, found) else once g
+      if ← isValue g then modify fun (seen, found) => (seen.insert g, found) else once g
     | .fap g _ _ | .pap g _ _ => once g
     | _ => pure ()
 
@@ -312,13 +315,12 @@ partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting
 end
 
 /-- Why a call of `new` can take more work than one of `f`. Either `f` reads something that takes work and that Lean computes once for the
-program: this can be a part of what a rule moves. A constant of the source is no part of it, but `new` has to read it too. Or `new` calls
-something more often, on the longest or the shortest way through the code, or in all branches together. -/
+program: this can be a part of what a rule moves. A constant of the source that can hold no function is no part of it, but `new` has to read
+it too. Or `new` calls something more often, on the longest or the shortest way through the code, or in all branches together. -/
 def moreWork? (f new : Name) : CoreM (Option String) := do
-  let env ← getEnv
   let after := (← (once new).run ({}, [])).2.2
   for n in (← (once f).run ({}, [])).2.2 do
-    unless env.contains n && after.contains n do
+    unless after.contains n && (← isValue n) do
       if ← (takesWork f n).run' {} then return some s!"{n} is computed once for the whole program"
   for choose in [max, min, (· + ·)] do
     let old ← (callsOf f).run' { root := f, choose }

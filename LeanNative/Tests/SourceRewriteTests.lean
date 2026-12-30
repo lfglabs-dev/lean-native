@@ -251,6 +251,9 @@ run_cmd Elab.Command.liftCoreM do
     -- a constant that holds a function: what this one reads is no part of the constant
     (.keeps "computed once", costly ++ "@[noinline] def helper (n : Nat) := n + costly 1000\n@[noinline] def box : Nat × (Nat → Nat) := (7, helper)\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := (a.map fun x => box.2 x).foldl (fun s _ => s + 1) box.1\n", ""),
+    -- also if its own first value takes the work, and not a term that Lean takes out of it
+    (.keeps "box is computed once", costly ++ "@[noinline] def mk (n : Nat) : Nat × (Nat → Nat) := let k := costly n; (k, fun x => x + k)\n@[noinline] def seed : Nat × Nat := (991, 9)\n" ++
+      "@[noinline] def box := match seed with | (a, b) => mk (a + b)\n@[noinline] def run (a : Array Nat) : Nat := (a.map fun x => box.2 x).foldl Nat.add box.1\n", ""),
     -- each constant reads the two before it: looked at once each, not once for each way to it
     (.installs, "@[noinline] def mix (a b : Nat) := (a + b) % 10000\ndef c0 := (List.range 1000).length\ndef c1 := mix c0 1\n" ++
       String.join ((List.range 40).map fun i => s!"def c{i + 2} := mix c{i + 1} c{i}\n") ++
