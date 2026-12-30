@@ -207,6 +207,59 @@ def pieces (o n : LeanNative.IR.VarId) : List (Code → Code) :=
   let ms := (pieces 3 200).flatMap fun p => (pieces 5 210).map fun q => after (.scalar .i64) (.ret 1) p q
   let kept := ms.filter (constantStack · LeanNative.Transform.optimizeModuleCore)
   kept.all constantStack && kept.any fun m => (LeanNative.Transform.unpackLoops m).decls.length > 2
+
+/-! A literal between a self call and the return costs no instruction, so the call is still a `musttail` call. A count of the
+calls whose result is not returned at once would take such a call for one that needs stack already, and would miss that it
+needs some only in the new code. -/
+
+/-- `loopModule` where `run` calls itself, with `k` after that call, and starts the loop in its last round. -/
+def recursiveRun (k : Code → Code) : LeanNative.IR.LNIR0.Module :=
+  let i64 := LeanNative.IR.LNIRType.scalar .i64
+  let body : Code := .cases 0 [.litAlt (.word .i64 0) <| .alloc 1 0 [] [(0, .i64)] <| .call 2 i64 "go" [1] <| .ret 2] <| some <|
+    .letLit 2 i64 (.word .i64 1) <| .letOp 3 i64 (.sub .i64) [0, 2] <| .call 5 i64 "run" [3] <| k <| .ret 5
+  { loopModule with decls := loopModule.decls.map fun d => if d.name == "run" then { d with recursive := true, body := body } else d }
+
+/-- What stands after the self call in `temporaries`. -/
+def twoObjects (k : Code) : Code :=
+  .alloc 6 0 [] [(5, .i64)] <| .letLit 7 (.scalar .i32) (.word .i32 42) <| .alloc 8 0 [6] [(7, .i32)] <|
+  .letOp 9 (.scalar .i32) (.projScalar 8 .i32) [8] <| .rcDec 8 1 k
+
+/-- A loop with three kinds of round: one that the search unpacks, one with `twoObjects`, and one with a shared end. -/
+def threeKinds : LeanNative.IR.LNIR0.Module :=
+  let i64 := LeanNative.IR.LNIRType.scalar .i64
+  let again (k : Code → Code) : Code := .call 5 i64 "go" [0] <| k <| .ret 5
+  let down : Code := .letOp 1 i64 (.projScalar 0 .i64) [0] <| .rcDec 0 1 <| .cases 1 [.litAlt (.word .i64 0) (.ret 1)] <| some <|
+    .letLit 2 i64 (.word .i64 1) <| .letOp 3 i64 (.sub .i64) [1, 2] <| .alloc 4 0 [] [(3, .i64)] <| .call 5 i64 "go" [4] <| .ret 5
+  let shared : Code := .jp 10 [] (again id) <| .letOp 11 i64 (.projScalar 0 .i64) [0] <|
+    .cases 11 [.litAlt (.word .i64 0) (.jmp 10 [])] (some (.jmp 10 []))
+  { loopModule with decls := (loopModule.decls.filter (·.name == "go")).map fun d =>
+      { d with body := .cases 0 [.ctorAlt 0 [] [] down, .ctorAlt 1 [] [] (again twoObjects), .ctorAlt 2 [] [] shared] none } }
+
+#guard [recursiveRun twoObjects, threeKinds].all fun m =>
+  let P := search m 200 [] ["go"]
+  let later := LeanNative.Transform.optimizeModuleCore
+  LeanNative.Analysis.ObjTypes.typed m && constantStack m later &&
+    (build P m).any (fun m' => !P.workers.isEmpty && stackKept P m m' && !(losesStack (later m) (later m')).isEmpty &&
+      !constantStack m' later) &&
+    (LeanNative.Transform.unpackLoops m).decls.map (·.name) == m.decls.map (·.name) && constantStack m
+
+-- One piece or two after the self call of `run`, 81 callers: none loses its constant stack.
+#guard
+  let ms := (pieces 5 200).flatMap fun p => (pieces 5 210).map fun q => recursiveRun (p ∘ q)
+  let kept := ms.filter (constantStack · LeanNative.Transform.optimizeModuleCore)
+  kept.length > 9 && kept.all constantStack
+
+-- A function that needs stack in any case. The loop is unpacked beside it. If the function starts the loop, the loop stays:
+-- the search does not tell a call that surely needs stack from one that may.
+#guard
+  let i64 := LeanNative.IR.LNIRType.scalar .i64
+  let grows (k : Code) : Code := .call 8 i64 "run" [3] <| .letOp 9 i64 (.add .i64) [5, 8] <| .alloc 10 0 [] [(9, .i64)] <| .rcDec 10 1 k
+  let body : Code := .cases 0 [.litAlt (.word .i64 0) (.ret 0)] <| some <| .letLit 2 i64 (.word .i64 1) <|
+    .letOp 3 i64 (.sub .i64) [0, 2] <| .call 5 i64 "deep" [3] <| .letOp 6 i64 (.add .i64) [5, 2] (.ret 6)
+  let beside : Decl := { name := "deep", params := [{ id := 0, ty := i64 }], retTy := i64, body := body, recursive := true }
+  let names (m : LeanNative.IR.LNIR0.Module) := (LeanNative.Transform.unpackLoops m).decls.map (·.name)
+  names { loopModule with decls := loopModule.decls ++ [beside] } == ["go", "run", "deep", "go._unpacked0"] &&
+    names (recursiveRun grows) == ["go", "run"]
 end
 
 /-! A worker's name must be new. If something outside the module or the runtime has it, or code takes its address, the stage makes no worker:

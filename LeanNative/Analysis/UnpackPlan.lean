@@ -287,8 +287,9 @@ def gain (old new m : Module) (P : Plan) (f : String) : Bool :=
 
 /-! ## Whether a loop keeps its constant stack
 
-The lowering writes `musttail` before a self call whose result is returned at once, and before no other call. The later
-stages can remove all code after a call, in the old function and not in the worker, so we look at what they leave. -/
+The lowering writes `musttail` before a self call whose result is returned at once. It does so too if only code without an
+LLVM instruction stands between, such as a literal, so a call that is not of the first form may or may not need stack. The
+later stages can remove all code after a call, in the old function and not in the new one, so we look at what they leave. -/
 
 mutual
 def endsAlts : List (Alt Code) → List (String × Bool)
@@ -307,23 +308,15 @@ def ends : Code → List (String × Bool)
   | .jmp .. | .ret _ | .unreachable => []
 end
 
-/-- The calls that lead back to their own function, for every function that has some: how many are self calls whose result
-    is returned at once, and how many are others. An address that is taken counts as a call of the second kind. -/
-def recursion (m : Module) : List (String × Nat × Nat) :=
-  let all := m.decls.map fun d => (d.name, ends d.body ++ (ThreadRules.takenAddrs d.body).map (·, false))
-  let edges := (all.flatMap fun (f, cs) => cs.map fun c => (f, c.1)).eraseDups
-  all.filterMap fun (f, cs) =>
-    let back := cs.filter fun c => (leadsTo edges edges.length [c.1]).contains f
-    let good := (back.filter fun c => c.1 == f && c.2).length
-    if back.isEmpty then none else some (f, good, back.length - good)
-
-/-- The functions of `new` that may need stack for a round where those of `old` needed none. A function with only good
-    recursive calls is fine. Another one must be in `old`, with no more bad ones and no fewer good ones; so a worker has
-    none that is bad. `old` and `new` are the modules after the later stages. -/
+/-- The functions of `new` that may need stack for a round where those of `old` needed none: `new` changes or adds them, and
+    one of their calls leads back to them and is not a self call whose result is returned at once. An address that is taken
+    counts as such a call. A cycle without these functions is in `old` too, call for call: on a cycle through several
+    functions each has such a call, so all of them are as before. `old` and `new` are the modules after the later stages. -/
 def losesStack (old new : Module) : List String :=
-  let before := recursion old
-  (recursion new).filterMap fun (f, good, bad) =>
-    if bad == 0 || (before.lookup f).any fun (g, b) => g ≤ good && bad ≤ b then none else some f
+  let all := new.decls.map fun d => (d, ends d.body ++ (ThreadRules.takenAddrs d.body).map (·, false))
+  let edges := (all.flatMap fun (d, cs) => cs.map fun c => (d.name, c.1)).eraseDups
+  (all.filter fun (d, cs) => !old.decls.contains d &&
+    cs.any fun (g, atOnce) => !(g == d.name && atOnce) && (leadsTo edges edges.length [g]).contains d.name).map (·.1.name)
 
 /-- The plan without the workers that nobody reaches. The old code of a loop starts a worker only where no other function
     does: its first round then runs in the old code. -/
@@ -352,11 +345,11 @@ def settle (later : Module → Module) (m : Module) : Nat → List String → Pl
         let new := later m'
         let lost := losesStack old new
         let loops := (P.workers.map (·.fn)).eraseDups
-        -- the loops that are at fault themselves; if there are none, those that such a function starts; then all
+        -- the loops that are at fault themselves; if there are none, those that such a function leads to; then all
         let own := loops.filter fun f => lost.contains f || P.workers.any (fun w => w.fn == f && lost.contains w.name) ||
           !(gain old new m' P f && stackKept { P with workers := P.workers.filter (·.fn == f) } m m')
-        let started := loops.filter fun f => P.workers.any fun w => w.fn == f && lost.any fun g =>
-          (m'.findDecl? g).any (·.body.callees.contains w.name)
+        let from' := leadsTo (callsOf m') m'.decls.length lost
+        let started := loops.filter fun f => P.workers.any fun w => w.fn == f && from'.contains w.name
         if own.isEmpty && lost.isEmpty then P else
           let bad := if !own.isEmpty then own else if !started.isEmpty then started else loops
           settle later m n (wanted.filter fun f => !bad.contains f)
