@@ -1,4 +1,5 @@
 import LeanNative.Transform.CongruenceDag
+import LeanNative.Proofs.Passes.WordAlgRules
 import LeanNative.Proofs.Passes.Tnum64Proofs
 import LeanNative.Proofs.Passes.ModularDivMbaRules
 
@@ -53,6 +54,19 @@ theorem withFallback_sound {α ω : Type} (g : CertifiedGate α ω) (R : α → 
 def WordWf (w : IntWidth) : VeIRWord → Prop
   | .poison => True
   | .bits w' b => w' = w ∧ clampWidth w b = b
+
+/-- Embed `VeIR` integer width into `LNIR0.ScalarTy` so `CongruenceDagProofs` shares
+`WordAlgRules.wop_*_clamp_sound` directly with `WordPeephole`. -/
+def widthToScalarTy : IntWidth → LeanNative.IR.ScalarTy
+  | .i1 => .i1
+  | .i8 => .i8
+  | .i16 => .i16
+  | .i32 => .i32
+  | .i64 | .i128 | .i256 | .i512 => .i64
+
+theorem clampWidth_eq_scalarClamp (w : IntWidth) (x : BitVec 64) :
+    clampWidth w x = (widthToScalarTy w).clamp x := by
+  cases w <;> rfl
 
 theorem evalOp_wf {env : Nat → VeIRWord} {w : IntWidth} {op : DagOp} {x y : VeIRWord}
     (hx : WordWf w x) : WordWf w (evalOp env w op x y) := by
@@ -359,7 +373,7 @@ theorem shift_bits {ctx : List CtxFact} (hctx : ∀ c ∈ ctx, c.Holds env dag) 
   | bits w b => intro ⟨hw, hb⟩ _ hl; subst hw; exact ⟨b, rfl, hb, hl _ _ rfl⟩
 
 theorem mul_one_clamp (w : IntWidth) (b : BitVec 64) (hb : clampWidth w b = b) :
-    clampWidth w (b * clampWidth w 1) = b := by
+    clampWidth w (b * clampWidth w 1#64) = b := by
   cases w <;> simp [clampWidth, maskWidth] at hb ⊢ <;> exact hb
 
 theorem shl_zero_bits (w : IntWidth) (b : BitVec 64) (hb : clampWidth w b = b) :
@@ -435,34 +449,42 @@ theorem mul_assoc_clamp (w : IntWidth) (b c1 c0 : BitVec 64) (_hb : clampWidth w
     (c0.toNat % ((maskWidth w).toNat + 1))
     (maskWidth_toNat_add_one_dvd w)
 
-theorem assocConst_clamp (w : IntWidth) (aop : AssocConstOp) (b c1 c2 : BitVec 64)
-    (hb : clampWidth w b = b) :
-    evalOp (fun _ => .poison) w aop.dagOp
-        (evalOp (fun _ => .poison) w aop.dagOp (.bits w b) (.bits w (clampWidth w c1)))
+theorem assocConst_clamp (w : IntWidth) (aop : WordAlg.WOp) {dop : DagOp}
+    {comb : BitVec 64 → BitVec 64 → BitVec 64}
+    (hdop : wopDagOp? aop = some dop)
+    (hcomb : aop.assocCombineMasked? (maskWidth w) = some comb)
+    (b c1 c2 : BitVec 64) (hb : clampWidth w b = b) :
+    evalOp (fun _ => .poison) w dop
+        (evalOp (fun _ => .poison) w dop (.bits w b) (.bits w (clampWidth w c1)))
         (.bits w (clampWidth w c2)) =
-      evalOp (fun _ => .poison) w aop.dagOp
-        (.bits w b) (.bits w (clampWidth w (aop.combine w c1 c2))) := by
-  cases aop with
-  | add =>
-    simp only [AssocConstOp.dagOp, AssocConstOp.combine, evalOp, evalBin]
+      evalOp (fun _ => .poison) w dop
+        (.bits w b) (.bits w (clampWidth w (comb c1 c2))) := by
+  cases aop <;> simp [wopDagOp?, WordAlg.WOp.assocCombineMasked?] at hdop hcomb
+  case add =>
+    subst hdop hcomb
+    simp only [evalOp, evalBin]
     exact congrArg (VeIRWord.bits w) (add_assoc_clamp w b c1 c2 hb)
-  | mul =>
-    simp only [AssocConstOp.dagOp, AssocConstOp.combine, evalOp, evalBin]
+  case mul =>
+    subst hdop hcomb
+    simp only [evalOp, evalBin]
     exact congrArg (VeIRWord.bits w) (mul_assoc_clamp w b c1 c2 hb)
-  | band =>
-    simp only [AssocConstOp.dagOp, AssocConstOp.combine, evalOp, evalBin, clampWidth]
+  case band =>
+    subst hdop hcomb
+    simp only [evalOp, evalBin, clampWidth]
     congr 1; apply BitVec.eq_of_getLsbD_eq; intro i _
     simp only [BitVec.getLsbD_and]
     cases b.getLsbD i <;> cases c1.getLsbD i <;> cases c2.getLsbD i <;>
       cases (maskWidth w).getLsbD i <;> rfl
-  | bor =>
-    simp only [AssocConstOp.dagOp, AssocConstOp.combine, evalOp, evalBin, clampWidth]
+  case bor =>
+    subst hdop hcomb
+    simp only [evalOp, evalBin, clampWidth]
     congr 1; apply BitVec.eq_of_getLsbD_eq; intro i _
     simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
     cases b.getLsbD i <;> cases c1.getLsbD i <;> cases c2.getLsbD i <;>
       cases (maskWidth w).getLsbD i <;> rfl
-  | bxor =>
-    simp only [AssocConstOp.dagOp, AssocConstOp.combine, evalOp, evalBin, clampWidth]
+  case bxor =>
+    subst hdop hcomb
+    simp only [evalOp, evalBin, clampWidth]
     congr 1; apply BitVec.eq_of_getLsbD_eq; intro i _
     simp only [BitVec.getLsbD_and, BitVec.getLsbD_xor]
     cases b.getLsbD i <;> cases c1.getLsbD i <;> cases c2.getLsbD i <;>
@@ -533,25 +555,50 @@ theorem checkDagStep_sound {ctx : List CtxFact} {facts : Array Fact} {s : DagSte
     · exact evalOp_refines (hpm.resolve_left (by simp)) r1 r2
   | rightId rop a =>
     simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
-    cases h; unfold FactHolds; rename_i _ op x z ha hc; obtain ⟨rfl, hz⟩ := hc
+    cases h; unfold FactHolds
+    rename_i _ dop hdop _ u hu _ op x z ha hc
+    obtain ⟨rfl, hz⟩ := hc
     rw [evalDag_node ha, evalDag_const hz]
     have hwx := wf x; revert hwx
-    cases rop <;> cases evalDag env dag x with
-    | poison => simp [RightIdOp.dagOp, polarityRel, evalOp, evalBin, evalShl, evalLshr]
+    cases evalDag env dag x with
+    | poison =>
+      intro _
+      cases rop <;> simp [wopDagOp?, WordAlg.WOp.rightUnit?] at hdop hu <;>
+        subst hdop hu <;> simp [polarityRel, evalOp, evalBin, evalShl, evalLshr]
     | bits w' b' =>
-      intro ⟨rfl, hb⟩
-      first
-      | (simp_all [RightIdOp.dagOp, RightIdOp.unit, polarityRel, evalOp, evalBin, clampWidth]; done)
-      | (simp only [RightIdOp.dagOp, RightIdOp.unit, polarityRel, evalOp, evalBin]; rw [mul_one_clamp _ _ hb]; done)
-      | (simp only [RightIdOp.dagOp, RightIdOp.unit, polarityRel, evalOp]; exact shl_zero_bits _ _ hb)
-      | (simp only [RightIdOp.dagOp, RightIdOp.unit, polarityRel, evalOp]; exact lshr_zero_bits _ _ hb)
+      rintro ⟨rfl, hb⟩
+      have hbS : (widthToScalarTy dag.width).clamp b' = b' := by
+        rw [← clampWidth_eq_scalarClamp]; exact hb
+      have hunit := LeanNative.Proofs.Passes.WordAlgRules.wop_rightUnit_clamp_sound
+        (widthToScalarTy dag.width) rop hu hbS
+      cases rop <;> simp [wopDagOp?, WordAlg.WOp.rightUnit?] at hdop hu <;> subst hdop hu
+      · simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hunit
+      · simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hunit
+      · simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hunit
+      · simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hunit
+      · simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hunit
+      · simp only [polarityRel, evalOp]; exact shl_zero_bits _ _ hb
+      · simp only [polarityRel, evalOp]; exact lshr_zero_bits _ _ hb
   | idem iop a =>
     simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
-    cases h; unfold FactHolds; rename_i _ op x y ha hc; obtain ⟨rfl, rfl⟩ := hc
+    cases h; unfold FactHolds
+    rename_i _ dop hdop _ op x y ha hc
+    obtain ⟨hself, rfl, rfl⟩ := hc
     rw [evalDag_node ha]
     have hwx := wf x; revert hwx
-    cases iop <;> cases evalDag env dag x <;>
-      simp_all [IdemOp.dagOp, polarityRel, evalOp, evalBin, WordWf]
+    cases evalDag env dag x with
+    | poison =>
+      intro _
+      cases iop <;> simp [wopDagOp?, WordAlg.WOp.selfLaw?] at hdop hself <;>
+        subst hdop <;> simp [polarityRel, evalOp, evalBin]
+    | bits w' b' =>
+      rintro ⟨rfl, hb⟩
+      have hbS : (widthToScalarTy dag.width).clamp b' = b' := by
+        rw [← clampWidth_eq_scalarClamp]; exact hb
+      have hidem := LeanNative.Proofs.Passes.WordAlgRules.wop_selfLaw_copy_sound
+        (widthToScalarTy dag.width) iop hself hbS
+      cases iop <;> simp [wopDagOp?, WordAlg.WOp.selfLaw?] at hdop hself <;> subst hdop <;>
+        simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hidem
   | erase eop p a b =>
     cases eop with
     | xorSelf =>
@@ -600,22 +647,24 @@ theorem checkDagStep_sound {ctx : List CtxFact} {facts : Array Fact} {s : DagSte
   | assocConst aop a b =>
     simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
     cases h; unfold FactHolds
-    rename_i _ op1 s c2 ha _ op2 x c1 hs _ v1 hc1 _ v2 hc2 _ op3 x' k hb hc
+    rename_i _ dop hdop _ comb hcomb _ op1 s c2 ha _ op2 x c1 hs _ v1 hc1 _ v2 hc2 _ op3 x' k hb hc
     obtain ⟨rfl, rfl, rfl, rfl, hk⟩ := hc
     rw [evalDag_node hb, evalDag_node ha, evalDag_node hs, evalDag_const hc1, evalDag_const hc2,
       evalDag_const hk]
-    have hnv : ∀ i, aop.dagOp ≠ .var i := by intro i; cases aop <;> simp [AssocConstOp.dagOp]
+    have hnv : ∀ i, op3 ≠ DagOp.var i := by
+      intro i; cases aop <;> simp [wopDagOp?] at hdop <;> subst hdop <;> simp
     have hwx := wf x'; revert hwx
     cases evalDag env dag x' with
     | poison =>
-      intro _; cases aop <;> simp [AssocConstOp.dagOp, polarityRel, evalOp, evalBin]
+      intro _; cases aop <;> simp [wopDagOp?, WordAlg.WOp.assocCombineMasked?] at hdop hcomb <;>
+        subst hdop <;> simp [polarityRel, evalOp, evalBin]
     | bits w' b' =>
       rintro ⟨rfl, hb'⟩
       simp only [polarityRel]
       rw [evalOp_indep_env (env2 := fun _ => .poison) hnv,
         evalOp_indep_env (env1 := env) (env2 := fun _ => .poison) hnv (.bits dag.width b'),
         evalOp_indep_env (env1 := env) (env2 := fun _ => .poison) hnv (.bits dag.width b')]
-      exact assocConst_clamp dag.width aop b' v1 v2 hb'
+      exact assocConst_clamp dag.width aop hdop hcomb b' v1 v2 hb'
   | guarded gop a b =>
     cases gop with
     | freezeNonPoison =>
@@ -884,5 +933,18 @@ theorem shift_mask_elim_needs_shiftLt :
       evalDag (fun i => if i = 0 then .bits .i64 1 else .bits .i64 64) shiftDag 6 ≠
         evalDag (fun i => if i = 0 then .bits .i64 1 else .bits .i64 64) shiftDag 10 := by
   decide
+
+/-- `DagStep.xor_zero` (`x ^ 0 ⟶ x`, unlocked by unifying `CongruenceDag.rightId` on `WordAlg.WOp`):
+exact across all `VeIRWord` environments (including `.poison ^ 0 = .poison`). -/
+def xorZeroDag : Dag where
+  width := .i64
+  nodes := #[⟨.var 0, 0, 0⟩, ⟨.const 0, 0, 0⟩, ⟨.bxor, 0, 1⟩]
+
+theorem xor_zero_exact (env : Nat → VeIRWord) :
+    (dagRewriteGate xorZeroDag [] .eqExact 4).withFallback 2 [.xor_zero 2] 0 = 0 ∧
+      evalDag env xorZeroDag 2 = evalDag env xorZeroDag 0 :=
+  ⟨by decide,
+    checkDagTrace_sound (steps := [.xor_zero 2]) (p := .eqExact) (ctx := [])
+      (by simp) (by decide)⟩
 
 end LeanNative.Proofs.Passes.CongruenceDagProofs

@@ -251,12 +251,21 @@ private theorem getD_oddDiv_ne_litThenOp {wenv : WordEnv} {s : ScalarTy} {isNe :
 theorem rewriteOp_litThenOp {wenv : WordEnv} {op : PrimOp} {args : List VarId} {l : Lit}
     {o : PrimOp} {a : VarId} (h : rewriteOp wenv op args = .litThenOp l o a) :
     a ∈ args ∧ ∃ s bv, l = .word s bv := by
-  unfold rewriteOp at h
-  repeat' (first | split at h | (simp only [RewrittenStep.litThenOp.injEq] at h))
-  all_goals first
-    | exact absurd h getD_oddDiv_ne_litThenOp
-    | (cases h; done)
-    | (obtain ⟨rfl, rfl, rfl⟩ := h; simp)
+  cases op <;> (try (dsimp only [rewriteOp, LeanNative.Transform.WordAlg.classify] at h; cases h))
+  all_goals
+    rcases args with _ | ⟨a0, _ | ⟨b0, _ | ⟨c0, _ | _⟩⟩⟩ <;>
+      (try (dsimp only [rewriteOp, LeanNative.Transform.WordAlg.classify] at h; cases h))
+  all_goals
+    simp only [WordAlgRules.rewriteOp_add, WordAlgRules.rewriteOp_sub, WordAlgRules.rewriteOp_mul,
+      WordAlgRules.rewriteOp_udiv, WordAlgRules.rewriteOp_urem, WordAlgRules.rewriteOp_band,
+      WordAlgRules.rewriteOp_bor, WordAlgRules.rewriteOp_bxor, WordAlgRules.rewriteOp_shl,
+      WordAlgRules.rewriteOp_lshr, WordAlgRules.rewriteOp_not, WordAlgRules.rewriteOp_neg,
+      WordAlgRules.rewriteOp_select, WordAlgRules.rewriteOp_eq, WordAlgRules.rewriteOp_ne] at h
+    repeat' (first | split at h | (simp only [RewrittenStep.litThenOp.injEq] at h))
+    all_goals first
+      | exact absurd h getD_oddDiv_ne_litThenOp
+      | (cases h; done)
+      | (obtain ⟨rfl, rfl, rfl⟩ := h; simp)
 
 -- Fresh-temporary counters only grow.
 mutual

@@ -5,7 +5,12 @@ import LeanNative.Dataflow.Lower
 import LeanNative.Dataflow.Progressive
 import LeanNative.Dataflow.TiledMatmul
 import LeanNative.Dataflow.GPUBridge
+import LeanNative.Dataflow.SegmentScan
+import LeanNative.Dataflow.DomainPrune
+import LeanNative.Dataflow.F2Affine
+import LeanNative.Dataflow.TreeCatamorphism
 import LeanNative.IR.LCNFIngest
+import LeanNative.Transform.WordAlg
 import LeanNative.Transform.CopyForward
 import LeanNative.Transform.UnboxScalarArray
 import LeanNative.Transform.BitpackArray
