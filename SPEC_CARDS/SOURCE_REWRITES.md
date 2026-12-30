@@ -1,0 +1,35 @@
+# Rewrites of a program's own definitions
+
+**Scope:** `build-exe --backend=hybrid` may let later code of a program call `f._fused` in place of its function `f`. `--no-rewrites` turns this off.
+
+**Files:** `LeanNative/Driver/SourceRewrite.lean`, `LeanNative/Driver/Silent.lean`, `LeanNative/Driver/FoldFusion.lean`. Tests: `LeanNative/Tests/SourceRewriteTests.lean`, `LeanNative/Tests/FoldFusionTests.lean`.
+
+## Contract
+
+For each function `f` that the receipt lists as installed:
+
+1. `@f = @f._fused`, for all arguments.
+2. A build with rewrites prints the same, in the same order, and ends whenever the build without them ends.
+3. By the count of `Silent.moreWork?`, `f._fused` calls nothing more often than `f`, and `f` reads nothing that takes work and that Lean computes once for the program.
+
+A function for which one of these can not be shown keeps its code, and the receipt says why. If a source is not of the kind that `wanted` takes, `Lean.Elab.runFrontend` elaborates it as before.
+
+## What supports each clause
+
+| Clause | Support |
+| :--- | :--- |
+| 1 | **Proved (`kernel-checked`)**, a new theorem in the environment of the program, with no axiom but `propext`, `Classical.choice` and `Quot.sound` |
+| 2 | **Unchecked (TCB)**: `Silent` accepts only code that is known to have no effect and to end; `f._fused` has the calling convention of `f`, and Lean knows the same about the values of both |
+| 3 | **Unchecked (TCB)**: a count over the compiled code of both, not a bound on time |
+
+There is no theorem with a fixed name, so nothing to register in `AxiomAudit.lean`: `define?` runs `collectAxioms` on each equation.
+
+## Witnesses
+
+- **Positive trace:** `(a.map (· + 1)).foldl (· + ·) 0` is installed, and the caller `run` calls `f._fused` (first case of `SourceRewriteTests`).
+- **Mutant refuted:** the kernel rejects a joined loop with its stages in the wrong order (`FoldFusionTests`).
+- **Refused:** a trace, a panic, a loop without end, code from the caller, `Nat.powMod`, a table that Lean computes once, a producer that two folds share, a function that compiled code calls already.
+
+## Outside scope
+
+Memory and stack; the time that a call takes; `--from-olean` and `--backend=lnir`; whatever stops a program when memory runs out.

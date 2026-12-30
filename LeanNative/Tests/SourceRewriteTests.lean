@@ -132,7 +132,7 @@ run_cmd Elab.Command.liftCoreM do
   for src in ["def g (x : Nat) := x\n@[implemented_by g] def h (x : Nat) := x + 0\n", "@[extern \"c_g\"] def g (x : Nat) : Nat := x\n",
       "theorem gg : @g = @g' := rfl\nattribute [local csimp] gg in\ndef h := g\n", "attribute [implemented_by other] f in\ndef h := f\n",
       -- effects in code that says it has none, and a term that copies `f` although it is `noinline`
-      "def g (x : Nat) := dbgTrace \"g\" fun _ => x\n", "def g (a : Array Nat) := inline (f a)\n",
+      "def g (x : Nat) := dbgTrace \"g\" fun _ => x\n", "def g (a : Array Nat) := a.markLinear\n", "def g (a : Array Nat) := inline (f a)\n",
       "macro \"mark\" : command => `(attribute [inline] f)\n", "@[export lean_nat_add] def g (a b : Nat) := a * b\n"] do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
   -- a constant that is computed when the program starts, also if the source says so later; and lists that hide it
@@ -163,6 +163,8 @@ run_cmd Elab.Command.liftCoreM do
     (.keeps "panicCore", count "def g (x : Nat) : Nat := if x == 0 then outOfBounds else x\n", ""),
     -- an exponent that is too big stops the program
     (.keeps "Nat.shiftLeft", count "def g (x : Nat) : Nat := Nat.shiftLeft 1 x\n", ""),
+    (.keeps "Nat.powMod", count "def g (x : Nat) : Nat := Nat.powMod 2 x 0\n", ""),
+    (.keeps "Nat.shiftRight", count "def g (x : Nat) : Nat := x >>> x\n", ""),
     (.keeps "Nat.pow", count "def g (x : Nat) : Nat := (1 : BitVec x).toNat\n", ""),
     (.installs, count "def g (x : Nat) : Nat := if x < 2 then x else g (x / 2)\n", ""),
     (.installs, count "def g : Nat → Nat\n  | 0 => 1\n  | n + 1 => g n * 2\n", ""),
@@ -211,19 +213,36 @@ run_cmd Elab.Command.liftCoreM do
     (.keeps "computed once", costly ++ "@[noinline] def run (a : Array Nat) : Nat := ((List.range 1000).map fun x => costly x + 0 * a.size).foldl Nat.add a.size\n", ""),
     -- the same, but Lean names it after the function that has it first
     (.keeps "computed once", costly ++ "@[noinline] def helper (_ : Nat) := (List.range 1000).map costly\ndef first (n : Nat) := (helper n).length\n" ++ table "run", ""),
+    -- another branch still reads the constant, or calls as much anyway
+    (.keeps "computed once", costly ++ "@[noinline] def helper (_ : Nat) := (List.range 1000).map costly\n@[noinline] def run (a : Array Nat) : Nat :=\n" ++
+      "  if a.size % 3 == 0 then a.foldl (fun s x => s + costly x + x + x + x) 0 else if a.size % 3 == 1 then (helper a.size).foldl Nat.add 0 else (helper a.size).length\n", ""),
+    (.keeps "more", costly ++ "@[noinline] def run (a : Array Nat) : Nat :=\n  if a.size % 3 == 0 then a.foldl (fun s x => s + costly x + costly (x + 1) + x + x) 0\n" ++
+      "  else if a.size % 3 == 1 then (a.map costly).foldl Nat.add 0 + (a.map costly).foldl Nat.max 0 else 0\n", ""),
     -- what Lean's compiler shares within one call: a producer of two folds, and a value that is the first of the fold too
     (.keeps "more", costly ++ "@[noinline] def run (a : Array Nat) : Nat := (a.map costly).foldl Nat.add 0 + (a.map costly).foldl Nat.max 0\n", ""),
     (.keeps "more", costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := costly n; (a.map (· + k)).foldl Nat.add (costly n)\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- names of the source that look like what is counted, or like a part of `f`
+    (.keeps "more", "@[noinline] def small (n : Nat) := (Array.range n).size\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := small n; (a.map (· + k)).foldl Nat.add (small n)\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    (.keeps "more", "@[noinline] def f._heavy (n : Nat) := (Array.range n).size\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := f._heavy n; (a.map (· + k)).foldl Nat.add (f._heavy n)\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", "")]
 
--- the new function must not take an argument that `f` only borrows, or return values that `f` never does
+-- the new function has to borrow the same arguments, and Lean has to know the same about the values that it returns
 @[noinline] def borrows (a : Array Nat) : Nat := a.size
 @[noinline] def takes (a : Array Nat) : Array Nat := a.push 1
 @[noinline] def never (a : Array Nat) : Option Nat := if a.size > 3 then none else none
 @[noinline] def perhaps (a : Array Nat) : Option Nat := a[0]?
 run_cmd Elab.Command.liftCoreM do
-  for (f, new, same) in [(``takes, ``borrows, true), (``borrows, ``borrows, true), (``borrows, ``takes, false), (``perhaps, ``never, true), (``never, ``perhaps, false)] do
+  for (f, new, same) in [(``takes, ``borrows, false), (``borrows, ``borrows, true), (``borrows, ``takes, false), (``perhaps, ``never, false), (``never, ``perhaps, false)] do
     unless (← Silent.sameToCallers f new) == same do throwError "{f}, {new}"
+
+-- `f` uses its array up, so Lean computes `k` in `run` before the test; also with the new function, which would only borrow it
+run_cmd Elab.Command.liftCoreM do
+  let src := fold ++ "@[noinline] def loud (a : Array Nat) : Nat := a[7]!\n@[noinline] def other (n : Nat) : Bool := #[true][n]!\n" ++
+    "@[noinline] def run (n : Nat) (a : Array Nat) : Nat := let k := loud a; let s := f a; if other n then s else k + s\n"
+  let order (rewrite : Bool) := do return (← build src (rewrite := rewrite)).2.1.map (·.filter [`loud, `other].contains)
+  unless (← order false) == [[`other, `loud]] && (← order true) == [[`other, `loud]] do throwError "{← order false}, {← order true}"
 
 run_cmd Elab.Command.liftCoreM do
   -- an error before the last command is an error
