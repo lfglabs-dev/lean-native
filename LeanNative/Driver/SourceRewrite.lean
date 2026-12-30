@@ -82,7 +82,6 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
       return ← keep "it is copied into its callers"
     -- not only what the rules move: Lean can compute the rest of the function at another time too
     if let some why ← Silent.still? moved body then return ← keep why
-    if let some what ← Silent.onceForAll? f then return ← keep s!"{what} is computed once for the whole program"
     let fused := fusedName f
     let us := info.levelParams.map mkLevelParam
     -- the proof is about `w.new`, and the new definition is that by unfolding
@@ -95,6 +94,8 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
       Compiler.nospecializeAttr.setTag g
       compileDecls #[g]
     unless ← Silent.sameArguments f fused do return ← keep "its callers would compute other arguments"
+    unless ← Silent.sameToCallers f fused do return ← keep "Lean would know less about it in its callers"
+    if let some why ← Silent.moreWork? BucketTable.once f fused then return ← keep why
     let mut pf ← mkEqTrans (← mkEqTrans t.proof r.proof) w.proof
     for x in xs.reverse do pf ← mkAppM ``funext #[← mkLambdaFVars #[x] pf]
     let thm := theoremName f
@@ -105,8 +106,9 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
     Compiler.CSimp.add thm .global
     return some { fn := f, rules := found, left }
 
-/-- Try the rewrite of `f` within limits of its own. After a failure the environment and the messages are as before. -/
-def attempt (f : Name) : CoreM (Option Entry) := do
+/-- Try the rewrite of `f` within limits of its own. After a failure the environment and the messages are as before. `early`: there is
+compiled code already that calls `f`. -/
+def attempt (f : Name) (early : Bool) : CoreM (Option Entry) := do
   let before ← get
   let failed (why : String) : CoreM (Option Entry) := do
     set before
@@ -115,13 +117,16 @@ def attempt (f : Name) : CoreM (Option Entry) := do
     (withCurrHeartbeats <| withTheReader Core.Context ({ · with maxHeartbeats := 50000 * 1000 }) do
       let e ← define? f
       if (← Core.getMessageLog).hasErrors && !before.messages.hasErrors then failed "the new definition does not compile"
+      -- a later caller would have calls of both, and could compute twice what it computes once now
+      else if early && e.any (·.refused.isNone) then failed "code that was compiled before calls it"
       else
         if e.all (·.refused.isSome) then set before
         return e)
     fun e => do failed (← e.toMessageData.toString)
 
-/-- Words with which a source can give a function other code than its definition, or hide that it does. -/
-def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro"]
+/-- Words with which a source can give a function other code than its definition, or hide that it does; and those for effects in code
+that says it has none, which Lean's compiler moves about in the callers of a function by what it knows of that. -/
+def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro", "dbg", "unsafe"]
 
 /-- A command without any of these words defines no function for a rule: the folds, `Nat.repeat`, and the outer loops of a table. -/
 def loopWords : List String := ["fold", "repeat", "range", "ofFn"]
@@ -146,6 +151,12 @@ def onlyPlainAttributes (src : String) : Bool :=
       let words := (item.split Char.isWhitespace).toList.map (·.toString) |>.filter fun w => !["", "local", "scoped"].contains w
       words.head?.any fun w => plainAttributes.contains ((w.dropPrefix "-").toString)
 
+/-- Does the source say `inline` in lists of attributes only? In a term it copies a function that is marked `noinline`. -/
+def noInlineTerm (src : String) : Bool :=
+  let count (text : String) := (text.splitOn "inline").length - 1
+  let lists := (src.splitOn "@[").drop 1 ++ ((src.splitOn "attribute").drop 1)
+  count src == (lists.map fun text => count (text.splitOn "]").head!).sum
+
 /-- Does the source leave the options of the compiler as they are? -/
 def noCompilerOption (src : String) : Bool := (src.splitOn "set_option").drop 1 |>.all fun text =>
   let name := (text.trimAsciiStart.takeWhile (!·.isWhitespace)).toString
@@ -154,7 +165,7 @@ def noCompilerOption (src : String) : Bool := (src.splitOn "set_option").drop 1 
 /-- Only a source of this kind is elaborated here: it has a loop, it imports nothing but `Init` and `Std`, and it says nothing to
 the compiler about the code of a function. `elaborate` looks at the imported files too. -/
 def wanted (src : String) : IO Bool := do
-  unless loopWords.any (mentions src) && !compilerWords.any (mentions src) && onlyPlainAttributes src && noCompilerOption src do return false
+  unless loopWords.any (mentions src) && !compilerWords.any (mentions src) && onlyPlainAttributes src && noInlineTerm src && noCompilerOption src do return false
   let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext src "")
   return (headerToImports header).all fun i => ofLibrary i.module
 where ofLibrary (m : Name) := m.getRoot == `Init || m.getRoot == `Std
@@ -170,10 +181,9 @@ def afterCommand : StateT State Command.CommandElabM Unit := do
   let last := (← get).last
   let fresh := (IR.declMapExt.getEntries env).takeWhile (some ·.name != last) |>.map (·.name) |>.reverse
   for f in fresh do
-    if let some e ← Command.liftCoreM (attempt f) then
-      -- `where` and `mutual`, or a command that does not say `foldl`: these functions are compiled already
-      let early := fresh.any fun g => g != f && ((env.find? g).bind (·.value?)).any (·.getUsedConstants.contains f)
-      let e := if early && e.refused.isNone then { e with left := "code that was compiled before calls the old definition" :: e.left } else e
+    -- `where` and `mutual`, or a command that does not say `foldl`
+    let early := fresh.any fun g => g != f && ((env.find? g).bind (·.value?)).any (·.getUsedConstants.contains f)
+    if let some e ← Command.liftCoreM (attempt f early) then
       modify fun s => { s with entries := s.entries.push e }
   let env ← getEnv
   modify fun s => { s with last := (IR.declMapExt.getEntries env).head?.map (·.name) }

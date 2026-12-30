@@ -299,9 +299,10 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
   ).toIO ctx { env := env }
 
 /-- Elaborate `filePath`, which may also import modules from `dirs`, and execute `act` inside `CoreM`. With `rewrites`
-    the proved rewrites of `SourceRewrite` are installed, and the receipt entries are left there. -/
+    the proved rewrites of `SourceRewrite` are installed, and the receipt entries are left there. Only a test sets `wanted`. -/
 def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `Main)
-    (act : Lean.CoreM α) (dirs : Lean.SearchPath := []) (rewrites : Option (IO.Ref (List String)) := none) : IO α := do
+    (act : Lean.CoreM α) (dirs : Lean.SearchPath := []) (rewrites : Option (IO.Ref (List String)) := none)
+    (wanted : String → IO Bool := SourceRewrite.wanted) : IO α := do
   let sysroot ← resolveLeanSysroot
   let extra ← oleanSearchDirs
   Lean.initSearchPath sysroot (dirs ++ extra)
@@ -315,7 +316,7 @@ def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `
     out.set (entries.toList.map (·.json.compress))
     return some env?
   let env? ← keepingFolder do
-    if rewrites.isSome && (← SourceRewrite.wanted src) then
+    if rewrites.isSome && (← wanted src) then
       if let some env? ← frontend rewrites then return env?
     return (← frontend none).join
   let some env := env? | throw <| IO.userError s!"[lean-native] elaboration failed for {filePath}"
