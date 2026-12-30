@@ -113,7 +113,7 @@ theorem flagged_runs (prog : LCNFImpure.LProg) (x : Lean.FVarId) :
     (.ret hx (by decide) ⟨rfl, rfl⟩)))), by simp [LCNFImpure.InFragment, LCNFImpure.inFragAux, flagged, LCNFImpure.tokFree]⟩
 
 /-- Refuted mutant: on the ordinary object at 2 the flag is wrong, and there is no run. A rule without the premise would
-    give one that leaks, while `ingest` emits an `rcDec` that frees. -/
+    give one that leaves the count as it is, while `ingest` emits an `rcInc` and three `rcDec` that count. -/
 theorem flag_on_ordinary_stuck (prog : LCNFImpure.LProg) (x : Lean.FVarId) (Q : Val → Heap → Prop) :
     ¬ LCNFImpure.LCNFEval prog [(x, .ptr 2)] [] h₁ (flagged x) Q := by
   intro hE

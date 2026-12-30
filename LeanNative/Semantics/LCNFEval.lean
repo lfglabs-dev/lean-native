@@ -440,8 +440,10 @@ inductive LCNFEval (prog : LProg) :
       LCNFEval prog ρ jps h' k Q →
       LCNFEval prog ρ jps h (.dec y 1 false false (some n) k) Q
   /-- `EmitC` emits nothing here, whatever the value is. The flag is a claim of the LCNF compiler: the value is that of a
-      constant, which the module initializer has marked. The rule asks for what is claimed, since `ingest` emits an ordinary
-      `rcInc`, which does nothing only for a persistent object. So a run with a wrong flag has no rule; C leaks there. -/
+      constant, which the module initializer has marked. The rule asks for what is claimed. On an object that is counted the
+      flag is wrong, and the run has no rule. The C of `EmitC` is then wrong: without the `dec` the object leaks, and without
+      the `inc` its count is too small, so it can be freed while it is still used. `ingest` ignores the flag and emits an
+      ordinary `rcInc` or `rcDec`, which counts such an object and does nothing to a persistent one. -/
   | incPersistent {ρ jps h y n chk v k Q} :
       ρ.lookup? y = some v →
       valPersistent h v = true →
