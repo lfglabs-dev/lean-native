@@ -84,6 +84,15 @@ private def leaving (exit : Code) : LNIR0.Decl :=
       | c => c }
 #guard backToTests (leaving (.call 10 (.scalar .i64) "g" [1] (.ret 10))) == some true
 #guard backToTests (leaving (.alloc 10 1 [0] [] (.ret 1))) == some true
+-- `f x acc = if x == 0 then acc else f (g (f1 x 2) 1) x.toUInt64`
+private def shrinking (f1 g : String) : LNIR0.Decl :=
+  { RangeSpecWitness.countdown id with
+    body :=
+      .letLit 2 .obj (.imm 0) <| .call 3 (.scalar .i8) "lean_native_rt_nat_dec_eq" [0, 2] <|
+      .cases 3 [.litAlt (.word .i8 1) (.ret 1), .litAlt (.word .i8 0) <|
+        .letLit 4 .obj (.imm 1) <| .letLit 6 .obj (.imm 2) <| .call 5 .obj f1 [0, 6] <| .call 7 .obj g [5, 4] <|
+        .call 8 (.scalar .i64) "lean_native_rt_uint64_of_nat" [0] <|
+        .call 9 (.scalar .i64) "f" [7, 8] (.ret 9)] none }
 -- A value can take any number of join points to the next round.
 private def chained (n : Nat) : LNIR0.Decl :=
   let step (i : Nat) (k : Code) : Code :=
@@ -95,13 +104,17 @@ private def chained (n : Nat) : LNIR0.Decl :=
         .letLit 4 .obj (.imm 1) <| .call 5 .obj "lean_native_rt_nat_sub" [0, 4] <|
         (List.range (n + 1)).foldr (fun i k => step i k) (.jmp n [5])] none }
 #guard (let d := chained 12; (RangePlan.scan "f" {} d.body).again (RangePlan.round "f" [] d.body) d.params)
+-- Arithmetic after the subtraction, and a shift.
+#guard backToTests (shrinking "lean_native_rt_nat_sub" "lean_native_rt_nat_add") == some true
+#guard backToTests (shrinking "lean_native_rt_nat_shiftr" "lean_native_rt_nat_add") == some true
+#guard backToTests (shrinking "lean_native_rt_nat_add" "lean_native_rt_nat_add") == some false
 -- An inner loop that allocates is work of a round only if it leads to the next round.
 private def inner (exit : Code) : Code :=
   .jp 0 [⟨10, "x", .scalar .i64, false⟩]
     (.cases 10 [.litAlt (.word .i64 0) exit] (some (.alloc 11 1 [0] [] (.jmp 0 [1])))) (.jmp 0 [1])
 #guard !(RangePlan.round "f" [] (leaving (inner (.ret 10))).body).work
 #guard (RangePlan.round "f" [] (inner (.call 9 (.scalar .i64) "f" [0, 10] (.ret 9)))).work
--- With other work in each round it would not end anyway, and the way back would only cost time. (These two loops only show
+-- With other work in its rounds a countdown from above `2 ^ 63` does not end in either form. (These two loops only show
 -- what the planner takes: the first does not end, the second divides by 1.)
 #guard backToTests (allocLoop "lean_native_rt_nat_sub") == some false
 -- One division can be enough, so there it does go back.

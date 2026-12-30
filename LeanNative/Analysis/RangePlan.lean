@@ -23,9 +23,16 @@ structure Scan where
   joins  : List (JoinPointId × List Param) := []
   /-- `(d, x, i)`: `d` is field `i` of `x`. -/
   projs  : List (VarId × VarId × Nat) := []
-  /-- Results that can be much smaller than an operand, and if one step can be enough for that: `/` and `%`, not `-`. -/
+  /-- Results that can be much smaller than an operand, and if one step mostly is enough for that: `/`, `%` and `shrinks`,
+      not `-`. -/
   drops  : List (VarId × Bool) := []
+  /-- Results of arithmetic on `Nat`, with the operands. -/
+  sums   : List (VarId × List VarId) := []
   deriving Inhabited
+
+/-- Other shims on `Nat` with a result that can be much smaller than an operand. -/
+def shrinks : List String :=
+  ["shiftr", "land", "lxor", "gcd", "log2"].map ("lean_native_rt_nat_" ++ ·)
 
 def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List VarId) : Scan :=
   if (arith? f).isSome || (cmp? f).isSome then
@@ -34,11 +41,14 @@ def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List V
       subs := match arith? f, args with | some .sub, [a, b] => (b, a) :: s.subs | _, _ => s.subs
       cmps := if (cmp? f).isSome then args ++ s.cmps else s.cmps
       drops := match arith? f with | some .sub => (d, false) :: s.drops | some .div | some .mod => (d, true) :: s.drops | _ => s.drops
+      sums := if (arith? f).isSome then (d, args) :: s.sums else s.sums
       divs := match arith? f, args with | some .mod, [_, b] | some .div, [_, b] => b :: s.divs | _, _ => s.divs }
   else if (ofNat.lookup f).isSome then
     { s with nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats }
   else if (toNat.lookup f).isSome || (sizes.lookup f).isSome then s
-  else { s with opaq := if ty == .obj then d :: s.opaq else s.opaq }
+  else { s with
+    opaq := if ty == .obj then d :: s.opaq else s.opaq
+    drops := if shrinks.contains f then (d, true) :: s.drops else s.drops }
 
 mutual
 def scan (fn : String) (s : Scan) : Code → Scan
@@ -217,7 +227,7 @@ structure Round where
 
 /-- Arithmetic, a comparison, a conversion or a size: no other work for a round. -/
 def cheap (f : String) : Bool :=
-  isOp f || (toNat.lookup f).isSome || (sizes.lookup f).isSome
+  isOp f || (toNat.lookup f).isSome || (sizes.lookup f).isSome || shrinks.contains f
 
 def Round.or (a b : Round) : Round :=
   ⟨a.back || b.back, a.applies || b.applies, a.allocs || b.allocs, max a.calls b.calls, a.store || b.store,
@@ -260,15 +270,19 @@ def roundOpt (fn : String) (js : List (JoinPointId × Round)) : Option Code → 
 end
 
 /-- Is it of use to test again after a round `r` of the slow arm? Only if a parameter gets a value that can have become
-    small: one that is itself the result of `/`, `%` or `-`. Other calls that can make a value small are not looked at, nor
-    is a sum with such a result. With `-` it mostly takes many rounds. A countdown from above `2 ^ 63` still has `2 ^ 63`
-    rounds left when it gets into the fast loop, so it ends only if LLVM finds a closed form for that, which it does not if
-    a round does other work. What the function does after its last round does not count. The way back to the tests is not free: it puts the fast loop into an outer loop, and on x86-64
-    `lower_bound`, `matmul` and `max_subarray` were slower with it. -/
+    small. If a round does no other work, that is each value computed by arithmetic from a result of `-`, `/`, `%` or
+    `shrinks`. If it does, only such a result itself, and not that of `-`: with `-` it mostly takes many rounds. A countdown
+    from above `2 ^ 63` still has `2 ^ 63` rounds left when it gets into the fast loop, so it ends only if LLVM finds a closed
+    form for that, which it does not if a round does other work. What the function does after its last round does not count.
+    Results of other functions and values read from memory are not looked at. The way back to the tests is not free: it puts
+    the fast loop into an outer loop, and on x86-64 `lower_bound`, `matmul` and `max_subarray` were slower with it. -/
 def Scan.again (s : Scan) (r : Round) (ps : List Param) : Bool :=
-  -- Each turn that finds something finds a value, so this many follow a value through any chain of join points.
-  let turns := s.joins.foldl (fun n (_, ps) => n + ps.length) 1
-  let next := Nat.repeat (flow s ps) turns (ps.filterMap fun p => if p.ty == .obj then some p.id else none)
+  let operands (w : List VarId) := s.sums.foldl (fun w (d, xs) =>
+    if w.contains d then xs.foldl (fun w x => if w.contains x then w else x :: w) w else w) w
+  let once (w : List VarId) := flow s ps (if r.work then w else operands w)
+  -- Each turn but the last finds a new value, so this many follow a value through any chain.
+  let turns := s.joins.foldl (fun n (_, ps) => n + ps.length) (s.sums.length + ps.length + 1)
+  let next := Nat.repeat once turns (ps.filterMap fun p => if p.ty == .obj then some p.id else none)
   s.drops.any fun (x, quick) => next.contains x && (quick || !r.work)
 
 /-- Each list of tests inside the loop that is tried has at most this many: `plans` cuts it in `start`, through which
