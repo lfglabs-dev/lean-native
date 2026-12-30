@@ -102,8 +102,8 @@ def program():
     return data
 
 
-TREE = 'c52925340fc6a5f211cbbfaaadb536519de6bbc893335c6703f4f078b698005f'
-MACHINE_TREE = '4226298903957a26f050dc32d6ca4743dc565473fdda89cb5fc2a1dae1dd500d'
+TREE = '561ffffb09b3bc47a8c259f6d090793a4ae27ee22d51b4f3679fc7f5a53b0ccb'
+MACHINE_TREE = 'b9d286b197800295bf4f8f1a44c44a5015d4e3fd5c361686b3eda085acafc65b'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -554,7 +554,6 @@ TRUSTED_FILES = (
     'LeanNative/IR/LCNFIngest.lean',
     'LeanNative/Driver/BuildExe.lean',
     'LeanNative/Driver/ReplaceGate.lean',
-    'LeanNative/Driver/Silent.lean',
 )
 # The same for the entries below `## Not trusted`.
 NOT_TRUSTED_FILES = (
@@ -569,7 +568,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '574b106c5b2db46d1b5d935665f3840deb72b9b2b59629ad3aa1c8c4e396bf4b'
+TRUSTED_TEXT = '8b59a9516525f18b8e040fbc6206d0993a61649e9b6156be5851cd19a07da93b'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -911,6 +910,8 @@ def report(artifact_receipt: dict | None = None):
         ('fold-scalar-init', 'FoldScalarInit.runModule'),
         ('scalar-join-args', 'ScalarJoinArgs.factorModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
+        ('unbox-scalar-array', 'UnboxScalarArray.runModule'),
+        ('bitpack-array', 'BitpackArray.runModule'),
         ('copy-forward', 'CopyForward.runModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
         ('perceus-reuse', 'PerceusReuse.runModule'),

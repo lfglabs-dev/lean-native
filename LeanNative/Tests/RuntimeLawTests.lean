@@ -3,11 +3,13 @@ import LeanNative.Tests.StockCodegenPrograms
 import LeanNative.Analysis.ObjTypes
 import LeanNative.Transform.FoldScalarInit
 import LeanNative.Transform.RangeSpec
+import LeanNative.Transform.UnboxScalarArray
+import LeanNative.Transform.BitpackArray
 import LeanNative.Transform.UnpackLoops
 
 /-! The laws that the theorems assume of C functions, tested against the compiled runtime.
 
-`ExtRenameOn`, `ExtDeadOn`, `ExtNorm`, `ObjExt`, `SetterSpec` and `RangeShimSpec` are premises of
+`ExtRenameOn`, `ExtDeadOn`, `ExtNorm`, `ObjExt`, `SetterSpec`, `RangeShimSpec` and `ArrayShimSpec` are premises of
 `PipelineUp.optimizeModule_refinesUp` about functions written in C, and with `ObjSetterSpec` of
 `UnpackLoopsPass.optimizeAll_refinesUp`. `NatShimSpec` is a premise of the theorem about the pass `NatCountdownSpec`, which
 the pipeline does not run. `Frame` is what the LNIR0 rules, and the laws `inc`, `dec` and
@@ -446,7 +448,7 @@ def function (decls : Std.HashMap String (Array Name)) (f : String) : MetaM Fn :
 /-! ## The laws -/
 
 inductive Law where
-  | rename | dead | norm | objExt | setter | objSetter | delShallow | natShim | rangeShim
+  | rename | dead | norm | objExt | setter | objSetter | delShallow | natShim | rangeShim | arrayShim
   /-- `Frame`, for the objects with the persistent mark: they stay as they are. -/
   | frame
   /-- No law: the memory of the test's allocator is as it left it. -/
@@ -457,7 +459,7 @@ inductive Law where
 
 def laws : List (Law × String) := [(.rename, "Rename"), (.dead, "Dead"), (.norm, "Norm"), (.objExt, "ObjExt"),
   (.setter, "Setter"), (.objSetter, "ObjSetter"), (.delShallow, "DelShallow"), (.natShim, "NatShim"),
-  (.rangeShim, "RangeShim"), (.frame, "Frame"), (.memory, "memory"), (.stops, "stops")]
+  (.rangeShim, "RangeShim"), (.arrayShim, "ArrayShim"), (.frame, "Frame"), (.memory, "memory"), (.stops, "stops")]
 
 /-- What a law says of a call: the result, and that the heap is as before. -/
 inductive Want where
@@ -589,12 +591,17 @@ def delShallow (f : String) (args : List V) : Option (List String × List String
 where words (s : String) := (s.splitOn " ").filter (· != "")
 
 /-- The functions that each law on values names. -/
+def arrayShimSyms : List String :=
+  (LeanNative.Transform.UnboxScalarArray.arraySyms ++
+    LeanNative.Transform.BitpackArray.bitpackSyms).eraseDups
+
 def speaks : Law → String → Bool
   | .setter, f => LeanNative.Transform.FoldScalarInit.shims.contains f
   | .objSetter, f => f == LeanNative.Transform.UnpackLoops.setter
   | .delShallow, f => f == "lean_native_rt_del_object"
   | .natShim, f => (natShim f [.nat 'X' 0, .nat 'X' 0]).isSome
   | .rangeShim, f => LeanNative.Transform.RangeSpec.shims.contains f
+  | .arrayShim, f => arrayShimSyms.contains f
   | .frame, f => ["inc", "dec", "inc_ref", "dec_ref", "is_exclusive_obj"].any (f == "lean_native_rt_" ++ ·)
   | _, _ => false
 
@@ -686,6 +693,138 @@ def ofAddress (f : String) (d : Done) : Option (List String) := do
   if f == "lean_native_rt_unbox_uint32" then return [s!"w{half % 2 ^ 32}"]
   none
 
+/-- `ArrayShimSpec`: checks each of the 11 array shims against its heap/result postcondition on a completed run `d`. -/
+def arrayShimCheck (f : String) (args : List V) : Option (Done → List Why) := do
+  let isArrHdr (s : String) : Bool := s.startsWith "(a"
+  let all (l : List (Bool × Why)) : List Why := l.filterMap fun (ok, w) => if ok then none else some w
+  let unchanged (d : Done) :=
+    all [(d.same && d.changes.isEmpty, .heap), (d.made == "0", .allocation), (d.intact, .memory)]
+  let isArrBody (len : Nat) (wantElems : List String) (toks : List String) : Bool :=
+    match toks with
+    | hdr :: "1" :: lenS :: capS :: rest =>
+      isArrHdr hdr && lenS == s!"{len}" && capS.toNat?.any (· ≥ len) && rest == wantElems ++ [")"]
+    | _ => false
+  if f == "lean_native_rt_mk_empty_array_with_capacity" then
+    let [a] := args | none
+    let cap ← small a
+    return fun d =>
+      let resOk := match d.result with
+        | [hdr, "1", "0", capS, ")"] => isArrHdr hdr && capS == s!"{cap}"
+        | _ => false
+      all [(resOk, .result), (d.heap.isEmpty && d.same && d.changes.isEmpty, .heap),
+        (d.live == "1" && d.lost == "0" && d.made == "1", .allocation), (d.intact, .memory)]
+  else if f == "lean_native_rt_mk_array" then
+    let [a, b] := args | none
+    let len ← small a
+    let v ← small b
+    return fun d =>
+      all [(isArrBody len (List.replicate len s!"i{v}") d.result, .result),
+        (d.heap.isEmpty && d.same && d.changes.isEmpty, .heap),
+        (d.live == "1" && d.lost == "0" && d.made == "1", .allocation), (d.intact, .memory)]
+  else if f == "lean_native_rt_array_push" then
+    let [.arr 'X' _ elems, b] := args | none
+    let ns ← elems.mapM small
+    let v ← small b
+    let len' := ns.length + 1
+    let wantElems := (ns ++ [v]).map (s!"i{·}")
+    return fun d =>
+      if d.result == ["#0"] then
+        let heapOk := match d.heap with
+          | "#0" :: body => isArrBody len' wantElems body
+          | _ => false
+        all [(heapOk, .heap), (d.live == "0" && d.lost == "0" && d.made == "0", .allocation), (d.intact, .memory)]
+      else if isArrBody len' wantElems d.result then
+        all [(d.heap == ["#0", "freed"] && d.changes == ["#0-"], .heap),
+          (d.live == "1" && d.lost == "0" && d.made == "1", .allocation), (d.intact, .memory)]
+      else
+        all [(false, .result), (d.intact, .memory)]
+  else if f == "lean_native_rt_array_fget_borrowed" || f == "lean_native_rt_array_fget" then
+    let [.arr _ _ elems, idxV] := args | none
+    let idx ← small idxV
+    guard (idx < elems.length)
+    let v ← small elems[idx]!
+    return fun d => all [(d.result == [s!"i{v}"], .result)] ++ unchanged d
+  else if f == "lean_native_rt_array_uget_borrowed" || f == "lean_native_rt_array_uget" then
+    let [.arr _ _ elems, .word idx] := args | none
+    let ns ← elems.mapM small
+    guard (idx < ns.length)
+    return fun d => all [(d.result == [s!"i{ns[idx]!}"], .result)] ++ unchanged d
+  else if f == "lean_native_rt_array_fset" then
+    let [.arr mode spare elems, idxV, valV] := args | none
+    guard (mode == 'X' || mode == 'S' || mode == 'P')
+    let idx ← small idxV
+    guard (idx < elems.length)
+    let v ← small valV
+    let len := elems.length
+    let cap := len + spare
+    -- Render original `#0` slots, post-`fset` slots, post-call heap kid entries, and freed kid changes (`#k-`).
+    let rec renderFset : List V → Nat → Nat →
+        Option (List String × List String × List String × List String)
+      | [], _, _ => some ([], [], [], [])
+      | e :: es, j, nextId =>
+        if let some m := small e then do
+          let (origSl, resSl, kd, fr) ← renderFset es (j + 1) nextId
+          let rTok := if j == idx then s!"i{v}" else s!"i{m}"
+          some (s!"i{m}" :: origSl, rTok :: resSl, kd, fr)
+        else match e with
+          | .ctor 'X' t [] bs => do
+            guard (mode == 'X' || mode == 'S')
+            let (origSl, resSl, kd, fr) ← renderFset es (j + 1) (nextId + 1)
+            let dHex := if bs.isEmpty then "-" else hex bs
+            let rTok := if j == idx then s!"i{v}" else s!"#{nextId}"
+            if mode == 'X' && j == idx then
+              some (s!"#{nextId}" :: origSl, rTok :: resSl,
+                [s!"#{nextId}", "freed"] ++ kd, s!"#{nextId}-" :: fr)
+            else
+              let kRc := if mode == 'S' && j != idx then "2" else "1"
+              some (s!"#{nextId}" :: origSl, rTok :: resSl,
+                [s!"#{nextId}", s!"(c{t}", kRc, "0", dHex, ")"] ++ kd, fr)
+          | _ => none
+    let (origSlots, resSlots, kidToks, freedChanges) ← renderFset elems 0 1
+    if mode == 'X' then
+      return fun d =>
+        let heapOk := match d.heap with
+          | "#0" :: hdr :: "1" :: lenS :: capS :: rest =>
+            isArrHdr hdr && lenS == s!"{len}" && capS == s!"{cap}" &&
+              rest == resSlots ++ [")"] ++ kidToks
+          | _ => false
+        let freedOk := freedChanges.all (d.changes.contains ·)
+        all [(d.result == ["#0"], .result), (heapOk && freedOk, .heap),
+          (d.live == "0" && d.lost == "0" && d.made == "0", .allocation), (d.intact, .memory)]
+    else
+      let origRc := if mode == 'S' then "1" else "0"
+      return fun d =>
+        let heapOk := match d.heap with
+          | "#0" :: hdr :: rcS :: lenS :: capS :: rest =>
+            isArrHdr hdr && rcS == origRc && lenS == s!"{len}" && capS == s!"{cap}" &&
+              rest == origSlots ++ [")"] ++ kidToks
+          | _ => false
+        all [(isArrBody len resSlots d.result, .result), (heapOk, .heap),
+          (d.live == "1" && d.lost == "0" && d.made == "1", .allocation), (d.intact, .memory)]
+  else if f == "lean_native_rt_array_uset" then
+    let [.arr 'X' spare elems, .word idx, valV] := args | none
+    let ns ← elems.mapM small
+    guard (idx < ns.length)
+    let v ← small valV
+    let len := ns.length
+    let cap := len + spare
+    let wantElems := (ns.set idx v).map (s!"i{·}") ++ [")"]
+    return fun d =>
+      let heapOk := match d.heap with
+        | "#0" :: hdr :: "1" :: lenS :: capS :: rest =>
+          isArrHdr hdr && lenS == s!"{len}" && capS == s!"{cap}" && rest == wantElems
+        | _ => false
+      all [(d.result == ["#0"], .result), (heapOk, .heap),
+        (d.live == "0" && d.lost == "0" && d.made == "0", .allocation), (d.intact, .memory)]
+  else if f == "lean_native_rt_array_size" then
+    let [.arr _ _ elems] := args | none
+    return fun d => all [(d.result == [s!"w{elems.length}"], .result)] ++ unchanged d
+  else if f == "lean_native_rt_array_get_size" then
+    let [.arr _ _ elems] := args | none
+    return fun d => all [(d.result == [s!"i{elems.length}"], .result)] ++ unchanged d
+  else
+    none
+
 /-- Does the law hold for this call, as far as the three runs show? If not, in what way? -/
 def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict := Id.run do
   let [a, b, c] := runs | return some [.stop]
@@ -734,6 +873,7 @@ def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict :
           (d.intact, .memory)]
   | .natShim => wanted (natShim f.law args)
   | .rangeShim => wanted (rangeShim f.law args)
+  | .arrayShim => (arrayShimCheck f.law args).bind each
   | .frame => if done.all (·.kept.isNone) then none else each fun d =>
       -- The law `exclusive` of `RtLawsOn`: LNIR0 calls no marked cell exclusive.
       let shared := f.law != "lean_native_rt_is_exclusive_obj" || d.result == ["w0"]
@@ -769,6 +909,10 @@ exclusive constructor while every heap-allocated child cell survives live with u
 NatShim, RangeShim: the result, and the heap as before (also for the sizes, where the law leaves it open). A call without
 a result breaks NatShim, and RangeShim for `is_scalar`, `unbox` and `box`. For the other functions RangeShim says
 something only of a call with a result, so there a stop does not count.
+ArrayShim: the 11 array shims of `ArrayShimSpec` (`mk_empty_array_with_capacity`, `mk_array`, `array_push` across both
+spare-capacity in-place append and zero-capacity relocation freeing `#0`, `array_fget`, `array_fget_borrowed`,
+`array_uget`, `array_uget_borrowed`, `array_fset` across all-immediate and mixed arrays, `array_uset`, `array_size`
+returning a `usize` word, and `array_get_size`).
 The heap as before: each byte of each cell of the input, header, padding and unused capacity included, no field left
 out; and the call asked for no cell, not even one that is free again at its end. The digits of a big number are not in
 its cell but in memory that GMP takes with `malloc`. They are compared too, except space behind the last digit in use.
@@ -827,7 +971,7 @@ def faults : List (String × String × List (Law × List Why)) := [
   ("is_scalar_rc", "is_scalar", [(.natShim, [.heap]), (.rangeShim, [.heap]), (.frame, [.heap])]),
   ("is_scalar_other", "is_scalar", [(.natShim, [.heap]), (.rangeShim, [.heap])]),
   ("obj_tag", "obj_tag", [(.memory, [.memory])]),
-  ("array_get_size", "array_get_size", [(.rangeShim, [.heap]), (.frame, [.heap])]),
+  ("array_get_size", "array_get_size", [(.rangeShim, [.heap]), (.arrayShim, [.heap]), (.frame, [.heap])]),
   ("ctor_set_uint16", "ctor_set_uint16", [(.setter, [.heap])]),
   ("ctor_set_uint16_wide", "ctor_set_uint16", [(.setter, [.heap])]),
   ("ctor_set_uint16_temp", "ctor_set_uint16", [(.setter, [.allocation])]),
@@ -842,7 +986,7 @@ def faults : List (String × String × List (Law × List Why)) := [
   ("string_hash", "string_hash", [(.rename, [.result]), (.dead, [.result])]),
   ("apply_2", "apply_2", [(.rename, [.result, .heap])]),
   ("array_pop", "array_pop", [(.rename, [.heap]), (.dead, [.heap])]),
-  ("mk_array", "mk_array", [(.dead, [.result]), (.objExt, [.object])]),
+  ("mk_array", "mk_array", [(.dead, [.result]), (.objExt, [.object]), (.arrayShim, [.result])]),
   ("string_length", "string_length", [(.dead, [.stop])]),
   ("uint32_complement", "uint32_complement", [(.stops, [.message])]),
   ("uint32_complement_free", "uint32_complement", [(.memory, [.memory])]),
@@ -853,7 +997,8 @@ def faults : List (String × String × List (Law × List Why)) := [
   ("unbox_uint32", "unbox_uint32", [(.rename, [.address]), (.dead, [.stop])]),
   ("unbox_uint32_rc", "unbox_uint32", [(.rename, [.address, .heap]), (.dead, [.address, .heap]), (.frame, [.heap])]),
   ("nat_log2", "nat_log2", [(.objExt, [.object])]),
-  ("del_object_dec", "del_object", [(.delShallow, [.heap])])]
+  ("del_object_dec", "del_object", [(.delShallow, [.heap])]),
+  ("array_uset", "array_uset", [(.arrayShim, [.heap])])]
 
 /-- `unbox` and `unbox_uint32` of a pointer return half its address, or the lower half of that. `ExtRenameOn A` and
     `ExtDeadOn A` are false for an `A` that holds one of them. `RangeShimSpec` lets `unbox` return any word there.
@@ -964,8 +1109,35 @@ def execute (h : Harness) (fs : Array Fn) : IO (Array (List Outcome)) := do
 
 /-- Functions that a law names, or that the compiler can call, and that are neither tested nor excluded. -/
 def untested (compiler : List String) : List String :=
-  (compiler ++ (LeanNative.Transform.RangeSpec.shims ++ LeanNative.Transform.FoldScalarInit.shims).map (·.drop 15 |>.toString)).filter
+  (compiler ++ (LeanNative.Transform.RangeSpec.shims ++ LeanNative.Transform.FoldScalarInit.shims ++
+      arrayShimSyms).map (·.drop 15 |>.toString)).filter
     fun f => !names.contains f && !excluded.any (·.1 == f)
+
+/-- Deterministic all-immediate and mixed-array cases appended after PRNG sampling so `ArrayShimSpec`
+    exercises non-empty `AllImm` arrays, zero-spare-capacity `array_push` relocation, in-place
+    `array_push`, and mixed pointer+immediate `array_fset` without perturbing PRNG draws. -/
+def extraArrayCases (symbol : String) : Array (List V) :=
+  let a0 := V.arr 'X' 0 [imm 11, imm 42]
+  let a2 := V.arr 'X' 2 [imm 11, imm 42]
+  let aS := V.arr 'S' 1 [imm 11, imm 42]
+  let aP := V.arr 'P' 1 [imm 11, imm 42]
+  let aMix := V.arr 'X' 1 [.ctor 'X' 2 [] [7, 0, 0, 0, 0, 0, 0, 0], imm 42]
+  let aMixS := V.arr 'S' 1 [.ctor 'X' 2 [] [7, 0, 0, 0, 0, 0, 0, 0], imm 42]
+  match symbol with
+  | "lean_native_rt_array_push" =>
+    #[[.arr 'X' 0 [], imm 7], [a0, imm 99], [a2, imm 99]]
+  | "lean_native_rt_array_fget_borrowed" | "lean_native_rt_array_fget" =>
+    #[[a0, imm 1], [aS, imm 0], [aP, imm 1]]
+  | "lean_native_rt_array_uget_borrowed" | "lean_native_rt_array_uget" =>
+    #[[a0, .word 0], [a0, .word 1], [aS, .word 0], [aP, .word 1]]
+  | "lean_native_rt_array_fset" =>
+    #[[a0, imm 1, imm 99], [aMix, imm 1, imm 99], [aMix, imm 0, imm 99],
+      [aS, imm 1, imm 99], [aP, imm 0, imm 99], [aMixS, imm 1, imm 99], [aMixS, imm 0, imm 99]]
+  | "lean_native_rt_array_uset" =>
+    #[[a0, .word 0, imm 88], [a0, .word 1, imm 99], [a2, .word 0, imm 77], [a2, .word 1, imm 66]]
+  | "lean_native_rt_array_size" | "lean_native_rt_array_get_size" =>
+    #[[a0], [aS], [aP]]
+  | _ => #[]
 
 run_cmd Elab.Command.liftTermElabM do
   if System.Platform.isOSX then
@@ -981,6 +1153,7 @@ run_cmd Elab.Command.liftTermElabM do
   for f in names do
     try real := real.push (← function decls f) catch e => unknown := unknown.push e.toMessageData
   unless unknown.isEmpty do throwError "no cases for {unknown.size} functions: {MessageData.joinSep unknown.toList "\n"}"
+  real := real.map fun fn => { fn with cases := fn.cases ++ extraArrayCases fn.symbol }
   let bad := faults.toArray.map fun (bad, f, _) =>
     { (real.find? (·.symbol == "lean_native_rt_" ++ f)).get! with symbol := "bad_" ++ bad }
   let fs := real ++ bad

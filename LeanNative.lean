@@ -7,6 +7,8 @@ import LeanNative.Dataflow.TiledMatmul
 import LeanNative.Dataflow.GPUBridge
 import LeanNative.IR.LCNFIngest
 import LeanNative.Transform.CopyForward
+import LeanNative.Transform.UnboxScalarArray
+import LeanNative.Transform.BitpackArray
 import LeanNative.Transform.SinkBoxDrop
 import LeanNative.Transform.Pipeline
 import LeanNative.Transform.Decision.Pipeline

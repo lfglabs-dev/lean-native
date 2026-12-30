@@ -89,6 +89,8 @@ theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitt
     (hInit : PassSound ext Adm WF FoldScalarInit.runModule)
     (hJoin : PassSound ext Adm WF ScalarJoinArgs.factorModule)
     (hUnbox : PassSound ext Adm WF UnboxScalarTuple.runModule)
+    (hUnboxArr : PassSound ext Adm WF UnboxScalarArray.runModule)
+    (hBitpack : PassSound ext Adm WF BitpackArray.runModule)
     (hPerceus : PassSound ext Adm WF PerceusReuse.runModule)
     (hKWay : PassSound ext Adm WF KWayLoopReassoc.runModule)
     (hSimd : PassSound ext Adm WF SimdLoopSpecialize.runModule)
@@ -102,12 +104,14 @@ theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitt
   refine (ModRefines.foldl defaultPasses ?_ m hm).2
   intro p hp
   simp only [defaultPasses, List.mem_cons, List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact hInline
   · exact hCopy
   · exact hInit
   · exact hJoin
   · exact hUnbox
+  · exact hUnboxArr
+  · exact hBitpack
   · exact hCopy
   · exact hUnbox
   · exact hPerceus

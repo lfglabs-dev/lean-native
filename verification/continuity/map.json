@@ -827,7 +827,7 @@
       "file": "LeanNative/Transform/Decision/Pipeline.lean",
       "symbol": "optimizeWith"
      },
-     "note": "fourteen stages"
+     "note": "sixteen stages"
     }
    ],
    "checkers": [
@@ -3134,6 +3134,10 @@
    "by": "runtime law",
    "states": "The four runtime setters `lean_native_rt_ctor_set_uint8`, `16`, `32` and `64`: a store at an aligned offset of a fresh object takes a word of exactly the type of the field, changes that one field only and returns unit."
   },
+  "array-shim": {
+   "by": "runtime law",
+   "states": "The eleven runtime shims on arrays of immediate scalars (`mk_empty_array_with_capacity`, `mk_array`, `array_push`, `array_fget`, `array_fget_borrowed`, `array_fset`, `array_uget`, `array_uget_borrowed`, `array_uset`, `array_size` and `array_get_size`) allocate, read, write and report sizes as `ArrayShimSpec` states."
+  },
   "obj-setter": {
    "by": "runtime law",
    "states": "`ObjSetterSpec`, the contract of `lean_native_rt_ctor_set`: on a live constructor object (tag below 244) with one reference and at most 255 fields, with an index in range, it stores the object in that field, changes no count and nothing else, and returns unit. The stored pointer need not be live. For a pointer to a live object that is not the object itself, this follows from `shim-agree`, `extern-det` and `extern-serial` (`SetterContract.setter_of_oset`); for the other pointers it does not (`SetterContract.setter_adds`)."
@@ -4681,6 +4685,12 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext"
     },
     {
+     "law": "array-shim",
+     "name": "hArr",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext"
+    },
+    {
      "law": "range-shim",
      "name": "range",
      "in": "",
@@ -4718,7 +4728,7 @@
     }
    ],
    "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext LeanNative.Proofs.Passes.PipelineUp.startAdm m (LeanNative.Transform.optimizeModule m).fst",
-   "statement": "c5b1dc552d5eb8278c2071241eb1401164ef669c2951c697e1c98d5ead12fc9a"
+   "statement": "9e157189622d798465d1f4a5ec9784dfc8cc8f34aad1ea5f2e173b48b031864f"
   },
   "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own": {
    "file": "LeanNative/Proofs/Passes/InlComp.lean",
@@ -5108,6 +5118,12 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext"
     },
     {
+     "law": "array-shim",
+     "name": "hArr",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext"
+    },
+    {
      "law": "inline-premise",
      "name": "hInline",
      "in": "",
@@ -5157,7 +5173,7 @@
     }
    ],
    "gives": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext (fun f ps r e h => LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm AdmI f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) m (LeanNative.Transform.optimizeModule m).fst",
-   "statement": "bd2895f5904d38b093ec4582d783b2252e3364779804697098fd2dff5b053b1c"
+   "statement": "28bf3c5358ba803ee574a0ac7fee8cd64e625ff02e38b83472e980c98ed8c296"
   },
   "LeanNative.Proofs.Passes.PipelineUp.projModule_run": {
    "file": "LeanNative/Proofs/Passes/PipelineUp.lean",
@@ -9245,6 +9261,12 @@
      "law": "setter"
     },
     {
+     "law": "array-shim",
+     "name": "hArr",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext"
+    },
+    {
      "name": "range",
      "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
      "in": "",
@@ -9282,7 +9304,7 @@
     }
    ],
    "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext (LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm) m (LeanNative.Transform.optimizeModule m).fst",
-   "statement": "81ca367c7e826d90695e7e330bd0034a6eabfff2e8e113148ffe78e69c175a01"
+   "statement": "d4937e60f011dba1c63f82d4b6233e7d70c5ec77be44fa59ef9d3b91c2476d76"
   },
   "LeanNative.Proofs.Passes.PipelineHeld.printModule_run": {
    "file": "LeanNative/Proofs/Passes/PipelineHeld.lean",
@@ -9331,6 +9353,12 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
+    },
+    {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
     },
     {
      "name": "range",
@@ -9437,6 +9465,12 @@
      "law": "setter"
     },
     {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
+    },
+    {
      "name": "range",
      "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
@@ -9541,6 +9575,12 @@
      "law": "setter"
     },
     {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
+    },
+    {
      "name": "range",
      "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
@@ -9643,6 +9683,12 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
+    },
+    {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
     },
     {
      "name": "range",
@@ -9765,6 +9811,12 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
+    },
+    {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
     },
     {
      "name": "range",
@@ -9893,6 +9945,12 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
+    },
+    {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
     },
     {
      "name": "range",
@@ -10053,6 +10111,12 @@
      "law": "setter"
     },
     {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
+    },
+    {
      "name": "range",
      "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
@@ -10207,6 +10271,12 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
+    },
+    {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
     },
     {
      "name": "range",
@@ -10419,6 +10489,12 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
+    },
+    {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
     },
     {
      "name": "range",
@@ -11136,6 +11212,12 @@
      "law": "setter"
     },
     {
+     "name": "hArr",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "",
+     "law": "array-shim"
+    },
+    {
      "name": "range",
      "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
      "in": "",
@@ -11173,7 +11255,7 @@
     }
    ],
    "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext LeanNative.Proofs.Passes.PipelineUp.startAdm m (LeanNative.Transform.optimizeAll m)",
-   "statement": "056e97a1f22c9ba1cd0502460eca39c0d769f15e521ef72fe8b0bade18d956ed"
+   "statement": "b6f5942c49229e2e13b800e6cab7fd61a02498a5ddccbe456ec63129ad015213"
   },
   "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom": {
    "file": "LeanNative/Proofs/Passes/UnpackWitness.lean",
@@ -11216,6 +11298,12 @@
      "law": "setter"
     },
     {
+     "name": "hArr",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "",
+     "law": "array-shim"
+    },
+    {
      "name": "range",
      "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
      "in": "",
@@ -11253,7 +11341,7 @@
     }
    ],
    "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext (LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm) m (LeanNative.Transform.optimizeAll m)",
-   "statement": "bd836c2d93d154d870f5b09fb6ea2a30342d90755302bb94ad9bbb12994110dd"
+   "statement": "ac9ec66e98a76243853c8d9787208ef1add278e7d8748fe8aadf3df84aa8c1f6"
   },
   "LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build": {
    "file": "LeanNative/Proofs/Passes/UnpackWitness.lean",
@@ -11423,6 +11511,12 @@
      "law": "setter"
     },
     {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
+    },
+    {
      "name": "range",
      "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
@@ -11531,6 +11625,12 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
+    },
+    {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
     },
     {
      "name": "range",
@@ -11803,6 +11903,12 @@
      "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
      "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
      "law": "setter"
+    },
+    {
+     "name": "array",
+     "type": "LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "array-shim"
     },
     {
      "name": "range",
@@ -12690,6 +12796,18 @@
    "laws": [
     "setter",
     "init-ok"
+   ]
+  },
+  {
+   "id": "runtime-arrays",
+   "statement": "The runtime shims on arrays of immediate scalars allocate, read, write and report sizes as `ArrayShimSpec` states.",
+   "where": "`opt`: `unbox-scalar-array` and `bitpack-array`.",
+   "if_false": "Wrong result, without a message, where a local array of immediate scalars is forwarded, coalesced or packed into a 64-bit word.",
+   "today": "The shims in `lean.h` and `lean_native_rt.c` are short wrappers over `lean_array_*`. `ArrayShim.arrayModel_spec` and `UnboxScalarArrayProofs.cFsetMixedExt_spec` prove consistency of the eleven clauses across relocated `array_push` and mixed-array `array_fset`, `RuntimeLawTests.lean` tests the `ArrayShim` column (with planted fault `bad_array_uset`) on the compiled C functions, and `Wave10RepIsoTests` tests compiled executables.",
+   "close": "Parse the bitcode of these shims and prove `ArrayShimSpec` in `execFn`, as for `box` and `unbox`.",
+   "effort": "M",
+   "laws": [
+    "array-shim"
    ]
   },
   {
