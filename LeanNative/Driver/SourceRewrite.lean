@@ -1,4 +1,4 @@
-import LeanNative.Driver.FoldFusion
+import LeanNative.Driver.BucketTable
 import LeanNative.Driver.Silent
 
 /-! # Proved rewrites of a program's definitions, while the program is elaborated
@@ -23,18 +23,16 @@ def theoremName (f : Name) : Name := .num (f ++ `_fused_eq) 1
 /-- What became of one function. -/
 structure Entry where
   fn : Name
-  /-- per joined fold, its producers from the last to the first -/
-  folds : List (List FoldFusion.Stage) := []
-  /-- why other folds or producers of the function were left -/
+  /-- the rules that were used, in order, each with what it found -/
+  rules : List (String × List String) := []
+  /-- why other places of the function were left -/
   left : List String := []
   /-- nothing: later code uses the new definition -/
   refused : Option String := none
 
 def Entry.json (e : Entry) : Json :=
-  let stage : FoldFusion.Stage → Json
-    | .map => "map" | .filter => "filter" | .filterMap => "filterMap"
-  .mkObj <| [("function", toJson (toString e.fn)), ("rule", "fold-fusion"),
-    ("folds", .arr (e.folds.map fun f => .arr (f.map stage).toArray).toArray),
+  .mkObj <| [("function", toJson (toString e.fn)),
+    ("rules", .arr (e.rules.map fun (rule, parts) => .mkObj [("rule", toJson rule), ("parts", toJson parts)]).toArray),
     ("installed", toJson e.refused.isNone)] ++
     (if e.left.isEmpty then [] else [("left", toJson e.left)]) ++
     match e.refused with
@@ -47,9 +45,12 @@ def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 `Elab.async` its refusal would only be logged. -/
 def checked {α : Type} (act : CoreM α) : CoreM α := withOptions (fun _ => {}) act
 
-/-- The constants that a joined loop drops or adds, besides the functions of the program. -/
-def moved : List Name := [``Array.map, ``Array.filter, ``Array.filterMap, ``List.map, ``List.filter, ``List.filterMap,
+/-- The constants that a new loop drops or adds, besides the functions of the program. -/
+def moved : List Name := BucketTable.added ++ [``Array.map, ``Array.filter, ``Array.filterMap, ``List.map, ``List.filter, ``List.filterMap,
   ``ite, ``instDecidableEqBool, ``Option.elim]
+
+/-- The loops at which the rules start. -/
+def starts : List Name := [``Array.foldl, ``List.foldl, ``Array.range, ``List.range, ``Array.ofFn]
 
 /-- Define `f._fused`, prove `f = f._fused` and register the equation; `none` if there is no producer to join in `f`. Throws if it
 cannot be done. `toolchain` is filled at the first function with a fold. -/
@@ -57,16 +58,22 @@ def define? (toolchain : IO.Ref (Option Bool)) (f : Name) : CoreM (Option Entry)
   let env ← getEnv
   let some (.defnInfo info) := env.find? f | return none
   if info.safety != .safe || f == `main || (privateToUserName f).isInternalDetail || isNoncomputable env f then return none
-  -- cheap: most functions have no fold
-  unless info.value.getUsedConstants.any fun c => FoldFusion.sequences.any (·.fold == c) do return none
+  -- cheap: most functions have no loop of a kind that a rule knows
+  unless info.value.getUsedConstants.any starts.contains do return none
   if ← isRecursiveDefinition f then return none
   if (← toolchain.get).isNone then toolchain.set (some (← Silent.onlyToolchain env))
   unless (← toolchain.get) == some true do return none
-  let helper c := !Silent.toolchain env c
+  -- a function with a rewrite of its own is called, not opened: its new loop would be lost
+  let helper c := !Silent.toolchain env c && !((Compiler.CSimp.ext.getState env).map.contains c)
   MetaM.run' <| lambdaTelescope info.value fun xs body => do
-    let r ← FoldFusion.rewrite { helper, quiet? := Silent.quiet? moved, still? := Silent.still? moved } body
-    if r.found.isEmpty then
-      return if r.left.isEmpty then none else some { fn := f, refused := some ("; ".intercalate r.left) }
+    let rules := { helper, quiet? := Silent.quiet? moved, still? := Silent.still? moved }
+    -- first the tables: a fold over a table would take its outer loop away
+    let t ← BucketTable.rewrite rules body
+    let r ← FoldFusion.rewrite rules t.new
+    let found := t.found ++ r.found
+    let left := t.left ++ r.left
+    if found.isEmpty then
+      return if left.isEmpty then none else some { fn := f, refused := some ("; ".intercalate left) }
     let fused := fusedName f
     let us := info.levelParams.map mkLevelParam
     addDecl <| .defnDecl { info with
@@ -77,7 +84,7 @@ def define? (toolchain : IO.Ref (Option Bool)) (f : Name) : CoreM (Option Entry)
     if let some which := Compiler.specializeAttr.getParam? env f then
       setEnv (← ofExcept (Compiler.specializeAttr.setParam (← getEnv) fused which))
     compileDecls #[fused]
-    let mut pf := r.proof
+    let mut pf ← mkEqTrans t.proof r.proof
     for x in xs.reverse do pf ← mkAppM ``funext #[← mkLambdaFVars #[x] pf]
     let thm := theoremName f
     addDecl <| .thmDecl {
@@ -85,7 +92,7 @@ def define? (toolchain : IO.Ref (Option Bool)) (f : Name) : CoreM (Option Entry)
     for a in ← collectAxioms thm do
       unless allowedAxioms.contains a do throwError "the equation rests on the axiom {a}"
     Compiler.CSimp.add thm .global
-    return some { fn := f, folds := r.found, left := r.left }
+    return some { fn := f, rules := found, left }
 
 /-- Try the rewrite of `f` within limits of its own. After a failure the environment and the messages are as before. -/
 def attempt (toolchain : IO.Ref (Option Bool)) (f : Name) : CoreM (Option Entry) := do
@@ -107,10 +114,13 @@ def compilerWords : List String := ["csimp", "implemented_by", "extern", "export
 
 def mentions (text word : String) : Bool := (text.splitOn word).length > 1
 
+/-- A command without any of these words defines no function for a rule: `foldl`, and the outer loops of a table. -/
+def loopWords : List String := ["foldl", "range", "ofFn"]
+
 /-- Only a source of this kind is elaborated here: it imports nothing but `Init` and `Std`, so it has no metaprograms, it has a
-fold, and none of `compilerWords` stands anywhere in it, not even in a comment. -/
+loop, and none of `compilerWords` stands anywhere in it, not even in a comment. -/
 def wanted (src : String) : IO Bool := do
-  unless mentions src "foldl" && !compilerWords.any (mentions src) do return false
+  unless loopWords.any (mentions src) && !compilerWords.any (mentions src) do return false
   let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext src "")
   return (headerToImports header).all fun i => i.module.getRoot == `Init || i.module.getRoot == `Std
 
@@ -162,7 +172,7 @@ def elaborate (src filePath : String) (modName : Name) (opts : Options) : IO (Op
       { front with parserState := parsed, cmdPos := front.parserState.pos, commands := front.commands.push stx }
     done := Parser.isTerminalCommand stx
     running := running.push { next.commandState with messages := syntaxErrors ++ next.commandState.messages }
-    let folds := mentions (String.Pos.Raw.extract src front.parserState.pos next.parserState.pos) "foldl"
+    let folds := loopWords.any (mentions (String.Pos.Raw.extract src front.parserState.pos next.parserState.pos))
     front := { next with commandState := { next.commandState with messages := {}, snapshotTasks := #[] } }
     unless done || folds do continue
     for command in running do

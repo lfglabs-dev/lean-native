@@ -74,5 +74,6 @@ import LeanNative.Tests.Wave6RangeCountdownTests
 import LeanNative.Tests.Wave7FbipUnboxTests
 import LeanNative.Tests.Wave8SimdSelectTests
 import LeanNative.Tests.FoldFusionTests
+import LeanNative.Tests.BucketTableTests
 import LeanNative.Tests.SourceRewriteTests
 import LeanNative.Tests.Wave9CoverageTests

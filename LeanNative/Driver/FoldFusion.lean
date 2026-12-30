@@ -21,6 +21,9 @@ inductive Stage where
   | map | filter | filterMap
   deriving BEq, Repr
 
+def Stage.text : Stage → String
+  | .map => "map" | .filter => "filter" | .filterMap => "filterMap"
+
 /-- Producers and folds of one sequence type. `take` gives (stage, function, source) of a producer. -/
 structure Sequence where
   fold : Name
@@ -153,14 +156,18 @@ def join (stage : Stage) (g op elem acc : Expr) : MetaM Expr :=
         mkAppM ``Option.elim #[gx, r, some]
     mkLambdaFVars #[r, x] body
 
+/-- A rewrite of one term, by any rule. -/
 structure Hit where
-  stages : List Stage
+  rule : String := "fold-fusion"
+  /-- what the receipt says about it: for a joined fold its producers from the last to the first -/
+  parts : List String
   new : Expr
   proof : Expr
 
 /-- What a search has found, and why it left something as it was. -/
 structure Log where
-  found : List (List Stage) := []
+  /-- the rules that were used, with the parts of their `Hit` -/
+  found : List (String × List String) := []
   left : List String := []
 
 /-- Join the producers that the fold `e` reads, up to the first that has to stay. -/
@@ -206,7 +213,7 @@ def fuse? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
     src := a
     stages := stages ++ [stage]
   if stages.isEmpty then return none
-  return some { stages, new := ← whole op src, proof }
+  return some { parts := stages.map Stage.text, new := ← whole op src, proof }
 
 /-- How deep `let`s are followed. -/
 def depth : Nat := 200
@@ -228,23 +235,23 @@ def inlineProducers (rules : Rules) (e : Expr) (fuel : Nat := depth) : MetaM Exp
 
 mutual
 
-/-- Join the folds in `e`, which are added to `log`, and prove `e = new`. -/
-def joinIn (rules : Rules) (log : IO.Ref Log) (e : Expr) (fuel : Nat := depth) : MetaM (Expr × Expr) := do
+/-- Use `hit?` everywhere in `e`, add what it did to `log`, and prove `e = new`. -/
+def joinIn (hit? : IO.Ref Log → Expr → MetaM (Option Hit)) (log : IO.Ref Log) (e : Expr) (fuel : Nat := depth) : MetaM (Expr × Expr) := do
   let fuel + 1 := fuel | return (e, ← mkEqRefl e)
   let pre (e : Expr) : SimpM Simp.Step := do
     if e.hasLooseBVars then return .continue
     if e.isLet then
       let before ← log.get
       try
-        let (new, proof) ← (withNewMCtxDepth (withConfig (fun _ => {}) (joinLet rules log e fuel)) : MetaM _)
+        let (new, proof) ← (withNewMCtxDepth (withConfig (fun _ => {}) (joinLet hit? log e fuel)) : MetaM _)
         return .done { expr := new, proof? := some proof }
       catch err =>
         log.set { before with left := s!"a let: {← err.toMessageData.toString}" :: before.left }
         return .continue
-    match ← (withNewMCtxDepth (withConfig (fun _ => {}) (fuse? rules log e)) : MetaM _) with
+    match ← (withNewMCtxDepth (withConfig (fun _ => {}) (hit? log e)) : MetaM _) with
     | none => return .continue
     | some h =>
-      log.modify fun l => { l with found := h.stages :: l.found }
+      log.modify fun l => { l with found := (h.rule, h.parts) :: l.found }
       -- on into the elements, which can have folds of their own
       return .visit { expr := h.new, proof? := some h.proof }
   -- the simplifier only visits the subterms and assembles the congruence proof
@@ -255,13 +262,13 @@ def joinIn (rules : Rules) (log : IO.Ref Log) (e : Expr) (fuel : Nat := depth) :
   return (r.expr, ← r.getProof)
 
 /-- The same in both parts of a `let`, which the simplifier leaves alone. -/
-def joinLet (rules : Rules) (log : IO.Ref Log) (e : Expr) (fuel : Nat) : MetaM (Expr × Expr) := do
+def joinLet (hit? : IO.Ref Log → Expr → MetaM (Option Hit)) (log : IO.Ref Log) (e : Expr) (fuel : Nat) : MetaM (Expr × Expr) := do
   let fuel + 1 := fuel | return (e, ← mkEqRefl e)
-  let .letE n t v b nondep := e | joinIn rules log e fuel
-  let (v', pv) ← joinIn rules log v fuel
+  let .letE n t v b nondep := e | joinIn hit? log e fuel
+  let (v', pv) ← joinIn hit? log v fuel
   -- the rest does not see the value, or the joined value would have to be put into its types
   let (b', pb) ← withLocalDeclD n t fun x => do
-    let (b', pb) ← joinIn rules log (b.instantiate1 x) fuel
+    let (b', pb) ← joinIn hit? log (b.instantiate1 x) fuel
     return (← mkLambdaFVars #[x] b', ← mkLambdaFVars #[x] pb)
   let new := .letE n t v' b'.bindingBody! nondep
   let first ← mkCongrArg (.lam n t b .default) pv
@@ -269,16 +276,20 @@ def joinLet (rules : Rules) (log : IO.Ref Log) (e : Expr) (fuel : Nat) : MetaM (
 
 end
 
-/-- What became of a body: the stages of each joined fold, why others were left, the new body and a proof of `body = new`. -/
+/-- What became of a body: the rewrites, why other places were left, the new body and a proof of `body = new`. -/
 structure Result extends Log where
   new : Expr
   proof : Expr
 
-/-- Join every fold in `body`. Nothing was joined if `found` is empty. -/
-def rewrite (rules : Rules) (body : Expr) : MetaM Result := do
+/-- Use `hit?` everywhere in `body`. Nothing was done if `found` is empty. -/
+def everywhere (hit? : IO.Ref Log → Expr → MetaM (Option Hit)) (body : Expr) (start : Expr := body) : MetaM Result := do
   let log ← IO.mkRef {}
-  let (new, proof) ← joinIn rules log (← inlineProducers rules body)
+  let (new, proof) ← joinIn hit? log start
   let { found, left } ← log.get
   return { found := found.reverse, left := left.reverse.eraseDups, new, proof := ← mkExpectedTypeHint proof (← mkEq body new) }
+
+/-- Join every fold in `body`. -/
+def rewrite (rules : Rules) (body : Expr) : MetaM Result := do
+  everywhere (fuse? rules) body (← inlineProducers rules body)
 
 end LeanNative.Driver.FoldFusion
