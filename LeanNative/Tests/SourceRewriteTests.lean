@@ -7,15 +7,26 @@ Each elaboration loads Lean's library again, so cases that cannot disturb each o
 namespace LeanNative.Tests.SourceRewrite
 open Lean LeanNative.Driver
 
+def elaborated {α : Type} (file : String) (out : Option (IO.Ref (List String))) (act : CoreM α) : IO α := do
+  let src ← IO.FS.readFile file
+  let some out := if SourceRewrite.mentions src "dbgTrace" then out else none
+    | BuildExe.withElaboratedFile file `Main (rewrites := out) act
+  initSearchPath (← findSysroot)
+  unsafe enableInitializersExecution
+  let some (some env, entries) ← SourceRewrite.elaborate src file `Main {} | throw <| IO.userError "not elaborated"
+  out.set (entries.toList.map (·.json.compress))
+  Prod.fst <$> act.toIO { fileName := file, fileMap := src.toFileMap } { env }
+
 /-- Elaborate `src` as `build-exe` does: the receipt entries, the functions that the compiled code of each of `callers`
-calls, and all output. -/
+calls, and all output. A source with `dbgTrace` is not `wanted`; it is rewritten here all the same, for that is how a test sees when
+something is computed. -/
 def build (src : String) (callers : List Name := [`run]) (rewrite := true) : IO (Array Json × List (List Name) × String) :=
   IO.FS.withTempDir fun dir => do
     let file := dir / "P.lean"
     IO.FS.writeFile file src
     let out ← IO.mkRef []
     let (text, calls) ← IO.FS.withIsolatedStreams <|
-      BuildExe.withElaboratedFile file.toString `Main (rewrites := if rewrite then some out else none) do
+      elaborated file.toString (if rewrite then some out else none) do
         callers.mapM fun caller => do
           let some d := (Compiler.LCNF.impureExt.getState (← getEnv)).find? caller | return []
           let .code c := d.value | return []
@@ -129,6 +140,8 @@ run_cmd Elab.Command.liftCoreM do
   unless ← SourceRewrite.wanted ("import Std.Data.HashMap\n" ++ fold) do throwError "not wanted"
   for src in ["def g (x : Nat) := x\n@[implemented_by g] def h (x : Nat) := x + 0\n", "@[extern \"c_g\"] def g (x : Nat) : Nat := x\n",
       "theorem gg : @g = @g' := rfl\nattribute [local csimp] gg in\ndef h := g\n", "attribute [implemented_by other] f in\ndef h := f\n",
+      -- effects in code that says it has none, and a term that copies `f` although it is `noinline`
+      "def g (x : Nat) := dbgTrace \"g\" fun _ => x\n", "unsafe def g (x : Nat) := x\n", "def g (a : Array Nat) := inline (f a)\n",
       "macro \"mark\" : command => `(attribute [inline] f)\n", "@[export lean_nat_add] def g (a b : Nat) := a * b\n"] do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
   -- a constant that is computed when the program starts, also if the source says so later; and lists that hide it
@@ -157,6 +170,9 @@ run_cmd Elab.Command.liftCoreM do
     (.keeps "implemented_by", count "def g (x : Nat) : Nat := Id.run do\n  let mut y := x\n  while y == 0 do y := 0\n  return y\n", ""),
     (.keeps "may not end", count "def g (x : Nat) : Nat := if x == 0 then g x else x\npartial_fixpoint\n", ""),
     (.keeps "panicCore", count "def g (x : Nat) : Nat := if x == 0 then outOfBounds else x\n", ""),
+    -- an exponent that is too big stops the program
+    (.keeps "Nat.shiftLeft", count "def g (x : Nat) : Nat := Nat.shiftLeft 1 x\n", ""),
+    (.keeps "Nat.pow", count "def g (x : Nat) : Nat := (1 : BitVec x).toNat\n", ""),
     (.installs, count "def g (x : Nat) : Nat := if x < 2 then x else g (x / 2)\n", ""),
     (.installs, count "def g : Nat → Nat\n  | 0 => 1\n  | n + 1 => g n * 2\n", ""),
     -- names of arrays, helpers and `let`s
@@ -172,7 +188,7 @@ run_cmd Elab.Command.liftCoreM do
       "  let x := (a.map (· + 1)).foldl (· + ·) 0\n  ⟨x, .up rfl⟩\n@[noinline] def run (a : Array Nat) := (f a).1\n", ""),
     (.keeps "(kernel)", "@[noinline] def f (a : Array Nat) : { n : Nat // n = (a.map (· + 1)).foldl (· + ·) 0 } :=\n" ++
       "  let x := (a.map (· + 1)).foldl (· + ·) 0\n  ⟨x, rfl⟩\n@[noinline] def run (a : Array Nat) := (f a).1\n", ""),
-    (.says "compiled before", "def run (a : Array Nat) : Nat := g a + 1\n" ++
+    (.keeps "compiled before", "def run (a : Array Nat) : Nat := g a + 1\n" ++
       "where @[noinline] g (a : Array Nat) : Nat := (a.map (· + 1)).foldl (· + ·) 0\n", "")]
 
 -- what the callers of `f` compute, and what Lean computes once for the whole program
@@ -181,6 +197,7 @@ run_cmd Elab.Command.liftCoreM do
   let sum := "sum (use : Bool) (k : Nat) (a : Array Nat) := if use then (a.map Nat.succ).foldl Nat.add k else 0\n"
   let costly := "@[noinline] def costly (x : Nat) := (List.range x).foldl Nat.add 0\n"
   let caller := "@[noinline] def run (a : Array Nat) : Nat := g (heavy a) a\n#eval run #[1, 2, 3]\n"
+  let table (f : String) := s!"@[noinline] def {f} (a : Array Nat) : Nat := (helper a.size).foldl Nat.add a.size\n"
   check [
     -- Lean drops the argument when it copies `sum` into `run`
     (.keeps "copied", heavy ++ "@[inline] def " ++ sum ++ "@[noinline] def run (a : Array Nat) : Nat := sum false (heavy a) a\n#eval run #[1]\n", ""),
@@ -200,7 +217,19 @@ run_cmd Elab.Command.liftCoreM do
     (.keeps "computed once", costly ++ "@[noinline] def helper (_ : Nat) := (List.range 1000).map costly\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := (helper a.size).foldl Nat.add a.size\n", ""),
     (.keeps "computed once", costly ++ "@[noinline] def run (a : Array Nat) : Nat := ((List.range 1000).map fun x => (costly x, a).1).foldl Nat.add a.size\n", ""),
-    (.keeps "computed once", costly ++ "@[noinline] def run (a : Array Nat) : Nat := ((List.range 1000).map fun x => costly x + 0 * a.size).foldl Nat.add a.size\n", "")]
+    (.keeps "computed once", costly ++ "@[noinline] def run (a : Array Nat) : Nat := ((List.range 1000).map fun x => costly x + 0 * a.size).foldl Nat.add a.size\n", ""),
+    -- the same, but Lean names it after the function that has it first
+    (.keeps "computed once", costly ++ "@[noinline] def helper (_ : Nat) := (List.range 1000).map costly\ndef first (n : Nat) := (helper n).length\n" ++ table "run", ""),
+    -- what Lean's compiler shares within one call: a producer of two folds, and a value that is the first of the fold too
+    (.keeps "more", costly ++ "@[noinline] def run (a : Array Nat) : Nat := (a.map costly).foldl Nat.add 0 + (a.map costly).foldl Nat.max 0\n", ""),
+    (.keeps "more", costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := costly n; (a.map (· + k)).foldl Nat.add (costly n)\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", "")]
+
+-- an argument that `f` only borrows must not be taken by the new function
+@[noinline] def borrows (a : Array Nat) : Nat := a.size
+@[noinline] def takes (a : Array Nat) : Array Nat := a.push 1
+run_cmd Elab.Command.liftCoreM do
+  unless (← Silent.lends ``takes ``borrows) && (← Silent.lends ``borrows ``borrows) && !(← Silent.lends ``borrows ``takes) do throwError "lends"
 
 run_cmd Elab.Command.liftCoreM do
   -- an error before the last command is an error

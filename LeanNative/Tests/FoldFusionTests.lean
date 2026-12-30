@@ -55,6 +55,9 @@ def test (b c a : Array Nat) : Nat := (when (inferInstance : Decidable (b = c)) 
 @[reducible] def zero (a : Array Nat) : OfNat Nat 0 := ⟨a.foldl max 0⟩
 def literal (a : Array Nat) : Nat := (add (@OfNat.ofNat Nat (nat_lit 0) (id (zero a))) a).foldl (· + ·) 0
 def inOperator (a : Array Nat) : Nat := (a.map (· + 1)).foldl (combine (@OfNat.ofNat Nat (nat_lit 0) (OfNat.mk (a.foldl max 0)))) 0
+/-- The width is not known, so `2 ^ n` is computed for the number, and again for each use. -/
+def shift (n : Nat) (k : BitVec n) (a : Array Nat) : Array Nat := a.map (· + k.toNat)
+def width (n : Nat) (a : Array Nat) : Nat := (shift n 1 a).foldl (· + ·) 0
 /-- Lean's compiler would copy the test and the instance into the loop. -/
 def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x
 def equal (b c a : Array Nat) : Nat := (pick (b = c) a).foldl (· + ·) 0
@@ -95,7 +98,7 @@ run_meta
       (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [[.map]]), (``named, [[.map]]),
       (``plain, [[.map, .filter]]), (``work, [[.map]]), (``redex, [[.map]]), (``test, []),
       (``partly, [[.map]]), (``operator, []), (``context, []), (``constant, [[.map]]), (``bare, []),
-      (``literal, [[.map]]), (``inOperator, []), (``equal, [[.map]]), (``pair, [[.map]]), (``named', [[.map]]), (``matched, [[.map]]), (``bound, [[.map]])] do
+      (``literal, [[.map]]), (``width, [[.map]]), (``inOperator, []), (``equal, [[.map]]), (``pair, [[.map]]), (``named', [[.map]]), (``matched, [[.map]]), (``bound, [[.map]])] do
     let got ← joined f
     unless got == want do throwError "{f}: {repr got}"
 
@@ -116,7 +119,7 @@ def outside (f heavy : Name) : MetaM Unit := checked do
       return true
     if (← inside.get) || !new.getUsedConstants.contains heavy then throwError "{f}: {heavy} is not before the loop in {new}"
 run_meta
-  for (f, heavy) in [(``work, ``Array.foldl), (``partly, ``Array.foldl), (``redex, ``Array.foldl), (``literal, ``zero),
+  for (f, heavy) in [(``work, ``Array.foldl), (``partly, ``Array.foldl), (``redex, ``Array.foldl), (``literal, ``zero), (``width, ``BitVec.instOfNat),
     (``equal, ``Decidable.decide), (``pair, ``offsetOf), (``named', ``Decidable.decide), (``matched, ``Decidable.decide), (``bound, ``Decidable.decide)] do outside f heavy
 
 /-- A mapped element is computed once, also where the operator reads it twice. -/

@@ -158,6 +158,8 @@ Checked by:
 - `checked` in `LeanNative/Driver/SourceRewrite.lean`, for each rewrite. Checker proved: no. Lean's kernel checks `f = f._fused` at once, whatever options the source sets, and `define?` allows the three standard axioms only
 - `reach?` in `LeanNative/Driver/Silent.lean`, for each function that is moved. Checker proved: no. All code that it can run is known to be silent and to end
 - `isData` in `LeanNative/Driver/Silent.lean`, for each element and variable of a function that is moved. Checker proved: no. Refuses values that may hold code of the caller
+- `sameArguments` in `LeanNative/Driver/Silent.lean`, for each new definition. Checker proved: no. The compiled code of both functions uses the same parameters; `lends` compares which ones they borrow
+- `moreWork?` in `LeanNative/Driver/Silent.lean`, for each new definition. Checker proved: no. Counts the calls in the compiled code of both functions; it does not know how often a loop runs
 
 Not covered:
 
