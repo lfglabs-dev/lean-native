@@ -168,18 +168,21 @@ def onceForAll? (f : Name) : CoreM (Option Name) := do
     let some (_, c) ← compiled? n | continue
     let ((), calls) ← (c.forM fun
       | .let l _ => match l.value with
-        | .const g .. => modify (g :: ·)
+        | .const g _ as => do
+          -- a function that still waits for arguments does nothing yet
+          let waits := (← compiled? g).any fun (d, _) => as.size < d.params.size
+          modify ((g, waits) :: ·)
         | _ => pure ()
-      | _ => pure () : StateT (List Name) CoreM Unit).run []
+      | _ => pure () : StateT (List (Name × Bool)) CoreM Unit).run []
     -- the name that Lean gives to such a term
     let once (i : Nat) := n ++ (`_closed).appendIndexAfter i
     if (n matches .str ..) && n.getString!.startsWith "_closed_" then
-      if let some g := calls.find? fun g => !small env g && !((g matches .str ..) && g.getString!.startsWith "_closed_") then return some g
+      if let some (g, _) := calls.find? fun (g, waits) => !waits && !small env g && !((g matches .str ..) && g.getString!.startsWith "_closed_") then return some g
     let mut i := 0
     while (← getMonoDecl? (once i)).isSome do
       todo := once i :: todo
       i := i + 1
-    todo := calls ++ todo
+    todo := calls.map (·.1) ++ todo
   return none
 
 end LeanNative.Driver.Silent

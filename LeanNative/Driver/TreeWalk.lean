@@ -227,10 +227,13 @@ def walk? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
   unless e.hasFVar && !e.hasLevelParam do return none
   let some (f, n, t, law) ← rounds? e | return none
   let some s ← shape? (← inferType t) | return none
+  let env ← getEnv
+  -- by the structure of an argument
+  let recursive (f : Expr) := (f.constName?.bind env.find?).bind (·.value?) |>.any (·.getUsedConstants.any fun | .str _ s => s == "brecOn" | _ => false)
   let fn? ← withLocalDeclD `t s.type fun x => do
-    opened rules (fun b => b.isApp && b.appArg! == x && b.getAppFn.isConst && !b.appFn!.containsFVar x.fvarId!) (lets := #[]) (e := (mkApp f x).headBeta) fun lets b => do
+    opened rules (fun b => b.isApp && b.appArg! == x && recursive b.getAppFn && !b.appFn!.containsFVar x.fvarId!) (lets := #[]) (e := (mkApp f x).headBeta) fun lets b => do
       let c := b.getAppFn.constName!
-      return if lets.isEmpty && !Silent.toolchain (← getEnv) c && (← isRecursiveDefinition c) then some b.appFn! else none
+      return if lets.isEmpty && !Silent.toolchain env c then some b.appFn! else none
   let some fn := fn? | return none
   let refuse (why : String) : MetaM (Option Hit) := do
     log.modify fun l => { l with left := s!"{fn.getAppFn}: {why}" :: l.left }

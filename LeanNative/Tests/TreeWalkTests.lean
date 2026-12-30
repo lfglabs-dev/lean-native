@@ -1,0 +1,142 @@
+import LeanNative.Tests.SourceRewriteTests
+
+/-! # `Driver.TreeWalk`: which rounds over a tree become one walk, and which look like it but must stay -/
+
+namespace LeanNative.Tests.TreeWalk
+open Lean LeanNative.Driver SourceRewrite
+
+def trees : String := "
+inductive T where
+  | leaf (v : UInt32)
+  | node (l r : T)
+  | mark (k : Nat) (t : T) (b : Bool)
+deriving Repr
+def T.build : Nat → UInt32 → T
+  | 0, i => .leaf (i * 7)
+  | n + 1, i => if n % 3 == 1 then .mark n (T.build n (i + 1)) (i % 2 == 0) else .node (T.build n (2 * i)) (T.build n (2 * i + 1))
+inductive L (α : Type) where
+  | nil
+  | cons (x : α) (t : L α)
+deriving Repr
+def L.of {α : Type} : List α → L α
+  | [] => .nil
+  | x :: l => .cons x (.of l)
+"
+
+/-- Rounds over a tree, written in different ways. -/
+def forms : String := "
+def pass : T → T
+  | .leaf v => .leaf (v * 3 + 1)
+  | .node l r => .node (pass r) (pass l)
+  | .mark k t b => .mark (k + 1) (pass t) (!b)
+def add (k : UInt32) : T → T
+  | .leaf v => .leaf (v + k)
+  | .node l r => .node (add k l) (add k r)
+  | .mark n t b => .mark n (add k t) b
+def turn : T → T
+  | .leaf v => if v % 2 == 0 then .leaf (v / 2) else .mark 0 (.leaf v) true
+  | .node l r => .node (turn r) (turn l)
+  | .mark k t b => .mark k (turn t) b
+def T.map (f : UInt32 → UInt32) : T → T
+  | .leaf v => .leaf (f v)
+  | .node l r => .node (l.map f) (r.map f)
+  | .mark n t b => .mark n (t.map f) b
+def L.up {α : Type} (f : α → α) : L α → L α
+  | .nil => .nil
+  | .cons x t => .cons (f x) (t.up f)
+def step (t : T) : T := pass t
+@[noinline] def y1 (t : T) : T := Nat.fold 8 (fun _ _ t => pass t) t
+@[noinline] def y2 (t : T) (n : Nat) (k : UInt32) : T := n.fold (fun _ _ t => add k t) t
+@[noinline] def y3 (t : T) : T := (List.range 5).foldl (fun t _ => turn t) t
+@[noinline] def y4 (t : T) (n : Nat) : T := (Array.range (n * 2)).foldl (fun t _ => t.map (fun x => x ^^^ 5)) (add 3 t)
+@[noinline] def y5 (t : T) : T := Nat.repeat pass 7 t
+@[noinline] def y6 (t : T) : T := (Nat.fold 3 (fun _ _ => step) t)
+@[noinline] def y7 (l : L Nat) (n : Nat) : L Nat := n.fold (fun _ _ l => l.up (· * 2 + 1)) l
+"
+
+/-- Programs of nearly the same form for which one walk is wrong, can be seen, or is no gain. -/
+def lookalikes : String := "
+def grow : T → T
+  | .leaf v => .node (.leaf v) (.leaf v)
+  | .node l r => .node (grow l) (grow r)
+  | .mark k t b => .mark k t b
+def twice : T → T
+  | .leaf v => .leaf v
+  | .node l r => .node (add 1 (twice l)) (twice r)
+  | .mark k t b => .mark k (twice t) b
+def dup : T → T
+  | .leaf v => .leaf (v + 1)
+  | .node l _ => .mark 1 (dup l) true
+  | .mark k t b => .mark k (dup t) b
+def mix : T → T
+  | .leaf v => .leaf v
+  | .node l r => .node (mix l) (mix r)
+  | .mark k t b => .mark (if b then k + 1 else k) (mix t) (k % 2 == 0)
+def size : T → Nat
+  | .leaf _ => 1
+  | .node l r => size l + size r
+  | .mark _ t _ => size t
+def weigh : T → T
+  | .leaf v => .leaf v
+  | .node l r => .node (weigh l) (weigh r)
+  | .mark k t b => .mark (k + size t) (weigh t) b
+def loud : T → T
+  | .leaf v => .leaf (dbgTrace \"leaf\" fun _ => v + 1)
+  | .node l r => .node (loud l) (loud r)
+  | .mark k t b => .mark k (loud t) b
+@[noinline] def heavy (t : T) : UInt32 := (size t).toUInt32
+@[noinline] def n1 (t : T) : T := Nat.fold 3 (fun _ _ t => grow t) t
+@[noinline] def n2 (t : T) : T := Nat.fold 2 (fun _ _ t => twice t) t
+@[noinline] def n3 (t : T) : T := Nat.fold 2 (fun _ _ t => dup t) t
+@[noinline] def n4 (t : T) : T := Nat.fold 3 (fun _ _ t => mix t) t
+@[noinline] def n5 (t : T) : T := Nat.fold 3 (fun _ _ t => weigh t) t
+@[noinline] def n6 (t : T) : T := Nat.fold 2 (fun _ _ t => loud t) t
+@[noinline] def n7 (t : T) (n : Nat) : T := n.fold (fun _ _ t => pass t) t
+@[noinline] def n8 (t : T) (n : Nat) : T := n.fold (fun i _ t => add i.toUInt32 t) t
+@[noinline] def n9 (t : T) (n : Nat) : T := n.fold (fun _ _ t => add (heavy t) t) t
+@[noinline] def n10 (t u : T) (n : Nat) : T := n.fold (fun _ _ t => add (heavy u) t) t
+@[noinline] def n11 (t : T) : T := Nat.fold 1 (fun _ _ t => pass t) t
+@[noinline] def n12 (f : UInt32 → UInt32) (t : T) : T := Nat.fold 3 (fun _ _ t => t.map f) t
+"
+
+/-- Run everything on trees of six depths. -/
+def runs : String := "
+#eval show IO Unit from do
+  for d in [0:6] do
+    let t := T.build d 1
+    IO.println (repr (y1 t, y2 t d 9, y3 t, y4 t d, y5 t, y6 t, y7 (.of (List.range d)) (d - 1)))
+    IO.println (repr (n1 t, n2 t, n3 t, n4 t, n5 t, n6 (T.build (d % 3) 2), n7 t d, n8 t d, n9 t d, n10 t t d, n11 t, n12 (· + 3) t))
+"
+
+def reasons : List (String × String) := [("n1", "does not call itself on each subterm"), ("n2", "does not call itself on each subterm"),
+  ("n3", "does not keep the constructor"), ("n4", "depend on each other"), ("n5", "depend on each other"), ("n6", "dbgTrace"),
+  ("n7", "not a small constant"), ("n10", "once per round"), ("n12", "from the caller")]
+
+run_cmd Elab.Command.liftCoreM do
+  let src := trees ++ forms ++ lookalikes ++ runs
+  let (entries, _, new) ← build src
+  let (_, _, old) ← build src (rewrite := false)
+  unless new == old && !new.isEmpty do throwError "with rewrites:\n{new}\nwithout:\n{old}"
+  let text (e : Json) (field : String) := (e.getObjValAs? String field).toOption.getD ""
+  for i in List.range 7 do
+    let some e := entries.find? (text · "function" == s!"y{i + 1}") | throwError "y{i + 1} was not recognized"
+    unless installed e && contains (toString e) "tree-walk" do throwError "{e}"
+  for e in entries do
+    if (text e "function").startsWith "n" && installed e then throwError "{e}"
+  for (f, why) in reasons do
+    unless entries.any fun e => text e "function" == f && contains (text e "reason") why do
+      throwError "{f}: not refused because of {why}: {entries.filter (text · "function" == f)}"
+
+/-- The refuted mutant: a walk that forgets that an odd number of rounds turns the tree around. -/
+inductive T | leaf (v : Nat) | node (l r : T)
+  deriving DecidableEq
+def flip : T → T
+  | .leaf v => .leaf (v + 1)
+  | .node l r => .node (flip r) (flip l)
+def wrong : T → T
+  | .leaf v => .leaf (v + 3)
+  | .node l r => .node (wrong l) (wrong r)
+def right (t : T) : T := Nat.fold 3 (fun _ _ t => flip t) t
+#guard wrong (.node (.leaf 0) (.leaf 1)) != right (.node (.leaf 0) (.leaf 1))
+
+end LeanNative.Tests.TreeWalk
