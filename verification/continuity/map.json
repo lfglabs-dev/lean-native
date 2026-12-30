@@ -903,7 +903,8 @@
     "The theorems whose name begins with `optimizeModule` start behind `unpackLoops`; those with `optimizeAll` start at the module that ingestion made. The theorems about the printed text that use the ownership check (`pipeline_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`) have no form that starts there.",
     "`unpackLoops` gives no record of what it did, so the file that `--opt-facts` writes does not name it. The command `lean-native optimize` runs it too.",
     "No theorem speaks of the stack that the code needs after `unpackLoops`. The lowering promises constant stack for self calls in tail position only (`LLVMLower.markFn`), so workers of one loop that call each other in turn would need stack in every round. The check `UnpackLoops.stackKept` in `runModule` refuses such a module; `UnpackLoopsTests` looks at the emitted calls.",
-    "The emission theorems that start before `unpackLoops` (`build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`) speak of `selected`, the choice of `--backend=hybrid`. They do not cover `--backend=lnir`, nor a build where `Par.unmark` changes the optimized module."
+    "The emission theorems that start before `unpackLoops` (`build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`) speak of `selected`, the choice of `--backend=hybrid`. They do not cover `--backend=lnir`, nor a build where `Par.unmark` changes the optimized module.",
+    "The ownership table has no row for `lean_native_rt_ctor_set`. A module in which `unpackLoops` builds an object with object fields again calls it, so it fails the ownership check, also if the module passed before the stage. Among the 24 programs of the measure none is lost by this."
    ],
    "tests": [
     {
@@ -3227,7 +3228,7 @@
    "states": "The program calls outside only functions of a set `A`, for which the laws on addresses are assumed. `optimizeModule_refinesUp` and the theorems with `_from` accept this for the module at entry or after the first two stages, the other theorems at entry only. This is a real condition: with all functions in `A` the laws are false. With `ext-rename` and `ext-dead`, `A` must leave out `get_stdout`, so a module that calls an excluded stream getter both at entry and after the first two stages does not pass. With the two `_from` laws `A` can contain it. It looks at names of calls, not at what a closure holds."
   },
   "unpack-lawful": {
-   "by": "nobody",
+   "by": "runtime law",
    "states": "`UnpackLawful A ext m`: the stage `unpackLoops` leaves the module as it is, or else `obj-setter` holds, `lean_native_rt_ctor_set` is in `A`, and the module calls outside only functions of `A` at entry. So where the stage changes a module, the laws on addresses are assumed for the setter too. `Measure.lean` evaluates the parts that a program decides; no build does."
   },
   "pipe-own-ok": {
@@ -12688,14 +12689,15 @@
   },
   {
    "id": "runtime-object-setter",
-   "statement": "The setter of object fields `lean_native_rt_ctor_set` stores exactly the one field, changes no count and returns unit, also when the stored pointer is no longer live.",
-   "where": "`opt`: `unpackLoops` fills with it the objects that it builds again.",
+   "statement": "The setter of object fields `lean_native_rt_ctor_set` stores exactly the one field, changes no count and returns unit, also when the stored pointer is no longer live. For a module that the stage changes, the two laws on addresses are assumed for it as well.",
+   "where": "`opt`: `unpackLoops` fills with it the objects that it builds again. The theorems of `ingest`, `heap` and `print` that start before this stage (`lcnf_build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`) assume it too, inside `unpack-lawful`.",
    "if_false": "Wrong result, without a message, in a module that the stage changes. No other module needs it.",
    "today": "`RuntimeLawTests.lean` tests it on the compiled function, with the limits of index, tag and number of fields, and finds planted faults.",
    "close": "Prove it over the LLVM text of the function, as `rt_llvm_ctor_set_get_uint64_roundtrip` does for the 64-bit scalar setter.",
    "effort": "S",
    "laws": [
-    "obj-setter"
+    "obj-setter",
+    "unpack-lawful"
    ]
   },
   {

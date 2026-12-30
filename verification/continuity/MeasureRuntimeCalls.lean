@@ -162,7 +162,9 @@ def ofFile (file : String) : CoreM (List Row) := do
   let inOpt := closeOver main opt
   let inRaw := closeOver main raw
   let allowed := fun f => !looksAtAddresses.contains f
-  let addresses := extCallsIn allowed raw || extCallsIn allowed (CopyForward.runModule (InlineGuard.runModule raw))
+  -- `UnpackLawful`, without the laws themselves.
+  let unpack := raw == ingested || (allowed UnpackLoops.setter && extCallsIn allowed ingested)
+  let addresses := unpack && (extCallsIn allowed raw || extCallsIn allowed (CopyForward.runModule (InlineGuard.runModule raw)))
   -- A worker that `unpackLoops` adds is no function of the source. It is measured as a part of each function that reaches it.
   let added := (raw.decls.map (·.name)).filter fun f => (ingested.findDecl? f).isNone
   for f in inOpt ++ inRaw do
