@@ -363,8 +363,9 @@ the runtime.
     `csimp`, `extern` and `macro`, and whose attributes are all in `plainAttributes`. All others go to `Lean.Elab.runFrontend`.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
-    `LeanNative/Driver/BucketTable.lean` all code of the loops that it replaces. Both leave work that belongs to a whole loop out of it,
-    the first in a `let` that Lean's compiler leaves before the loop.
+    `LeanNative/Driver/BucketTable.lean` all code of the loops that it replaces. Both keep work that is done once before a loop out
+    of it. `apart` makes a loop that reads such work a function with parameters for it, and Lean's compiler keeps that one out of
+    its callers, as `@[noinline, nospecialize]` asks.
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. Functions for debugging that show
   whether an object is shared, such as `dbgTraceIfShared`, can print something else in the operator of a fold.
 

@@ -3,7 +3,7 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 19 files with 7,486 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 18 files with 7,331 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
 ## In use by the product
@@ -38,21 +38,20 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | File | Files | Lines |
 |---|---:|---:|
 | `LeanNative/Backend/RuntimeAbi.lean` | 1 | 207 |
-| `LeanNative/Driver/BucketTable.lean` | 1 | 178 |
-| `LeanNative/Driver/FoldFusion.lean` | 1 | 355 |
+| `LeanNative/Driver/FoldFusion.lean` | 1 | 383 |
 | `LeanNative/Driver/KernelBase.lean` | 1 | 35 |
 | `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |
 | `LeanNative/Driver/KernelRoute.lean` | 1 | 220 |
 | `LeanNative/Driver/ParRecognise.lean` | 1 | 472 |
-| `LeanNative/Driver/SourceRewrite.lean` | 1 | 214 |
+| `LeanNative/Driver/SourceRewrite.lean` | 1 | 209 |
 | `LeanNative/IR/LNIR0.lean` | 1 | 407 |
 | `LeanNative/IR/ToolchainOrigin.lean` | 1 | 158 |
 | `LeanNative/Transform/Replace/Decode.lean` | 1 | 285 |
 | `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |
 | `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` | 1 | 93 |
 | `scripts/check_runtime_abi_sync.py` | 1 | 180 |
-| **Total** | **14** | **3,107** |
-| **Entries and named files** | **19** | **7,486** |
+| **Total** | **13** | **2,952** |
+| **Entries and named files** | **18** | **7,331** |
 
 ## Trusted without a size here
 These are not in this repository. They are far larger than everything above.

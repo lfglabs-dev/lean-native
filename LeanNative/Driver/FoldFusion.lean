@@ -11,7 +11,8 @@ producers may stand in helper functions or `let`s of the program.
 Nothing here is trusted for the equation: a wrong proposal is not a theorem, and the kernel refuses it. An equation says
 nothing about the order of work. The joined loop calls a function `g` of `map g` for one element at a time, between the calls
 of the operator, or not at all if the operator ignores the element. `Rules.quiet?` decides for which `g` nobody can see that. What
-was computed once stays one computation: `applied` puts it before the loop, and `settled` refuses a function that still has to be made. -/
+was computed once stays one computation: `applied` puts it before the loop, `apart` keeps Lean's compiler from moving it back, and
+`settled` refuses a function that still has to be made. -/
 
 namespace LeanNative.Driver.FoldFusion
 open Lean Meta
@@ -126,9 +127,11 @@ def atom (e : Expr) (fuel : Nat := 16) : StateT (Std.HashSet Expr) MetaM Bool :=
       match e.getAppFn with
       | .const c _ => do
         let env ← getEnv
-        let library (c : Name) := (env.getModuleIdxFor? c).isSome
-        if let (``OfNat.ofNat, #[_, n, i]) := e.getAppFnArgs then pure (n.isRawNatLit && i.getAppFn.constName?.any library)
-        else if library c && (← isClass? (← inferType e)).isSome && (← isRecord (← inferType e)) then e.getAppArgs.allM (atom · fuel)
+        -- an instance of the library, not any call that gives one, such as `id (heavy a)`
+        let made (c : Name) := (env.getModuleIdxFor? c).isSome && isInstanceCore env c
+        if let (``OfNat.ofNat, #[_, n, i]) := e.getAppFnArgs then
+          pure (n.isRawNatLit && i.getAppFn.constName?.any made) <&&> i.getAppArgs.allM (atom · fuel)
+        else if made c && (← isRecord (← inferType e)) then e.getAppArgs.allM (atom · fuel)
         else pure false
       | _ => pure false
   if ok then modify (·.insert e)
@@ -351,5 +354,41 @@ def everywhere (hit? : IO.Ref Log → Expr → MetaM (Option Hit)) (steps : IO.R
 def rewrite (rules : Rules) (body : Expr) : MetaM Result := do
   let steps ← IO.mkRef 0
   everywhere (fuse? rules) steps body (← inlineProducers rules steps body)
+
+/-- Loops of the library: the variables of a function given to one of them change from round to round. -/
+def loops : List Name := [``Array.foldl, ``List.foldl, ``Nat.fold, ``Array.map, ``List.map, ``Array.filter, ``List.filter, ``Array.filterMap,
+  ``List.filterMap, ``Array.ofFn]
+
+/-- Make a function of its own, named by `name`, out of each fold in `e` that reads a variable of `lets`, and give the names to `made`.
+What the loop reads are then parameters. Otherwise Lean's compiler can copy the value of a `let` into the loop, and does so for each that
+is an instance or a test, or that is built from one. Also the variables of a `match` or of `do` become `let`s in the compiler, so all count
+as such but those of the program's function and, if `round`, of the function `e`. The new term is `e` by unfolding. -/
+def apart (name : Nat → Name) (levels : List Name) (made : IO.Ref (Array Name)) (steps : IO.Ref Nat) (e : Expr)
+    (lets : Std.HashSet FVarId := {}) (round := false) (fuel : Nat := depth) : MetaM Expr := do
+  let fuel + 1 := fuel | throwError "the function is too large"
+  tick steps
+  let within e lets (round := false) := apart name levels made steps e lets round fuel
+  match e with
+  | .mdata _ b => within b lets
+  | .proj s i b => return .proj s i (← within b lets)
+  | .lam n t b i => withLocalDecl n i t fun x => do
+    mkLambdaFVars #[x] (← within (b.instantiate1 x) (if round then lets else lets.insert x.fvarId!) (round && b.isLambda))
+  | .letE n t v b nondep => do
+    let v ← within v lets
+    withLocalDeclD n t fun x => do
+      return .letE n t v ((← within (b.instantiate1 x) (lets.insert x.fvarId!)).abstract #[x]) nondep
+  | .app .. => do
+    let head := e.getAppFn
+    let round := loops.any head.isConstOf
+    let new := mkAppN (← if head.isLambda then within head lets else pure head) (← e.getAppArgs.mapM (within · lets round))
+    unless [``Array.foldl, ``List.foldl, ``Nat.fold].any head.isConstOf && new.hasAnyFVar lets.contains do return new
+    let vars ← (collectFVars {} new).addDependencies
+    let params := ((← getLCtx).sortFVarsByContextOrder vars.fvarIds).map mkFVar
+    let value ← instantiateMVars (← mkLambdaFVars params new)
+    let name := name (← made.get).size
+    addDecl <| .defnDecl { name, levelParams := levels, type := ← inferType value, value, hints := .abbrev, safety := .safe }
+    made.modify (·.push name)
+    return mkAppN (.const name (levels.map mkLevelParam)) params
+  | _ => return e
 
 end LeanNative.Driver.FoldFusion

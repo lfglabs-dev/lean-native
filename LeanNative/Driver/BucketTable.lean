@@ -19,7 +19,8 @@ def laws : String := carried% [BucketLaws.nat, BucketLaws.list, BucketLaws.array
   BucketLaws.uint8, BucketLaws.uint16, BucketLaws.uint32, BucketLaws.uint64]
 
 /-- The least number of buckets for a table. With fewer, the passes over the input can be faster: each is a loop without a write,
-which the C compiler turns into vector code. On ARM64 with the cheapest step, both take the same time at about 64. -/
+which the C compiler turns into vector code. With the cheapest step, both take the same time between 16 and 32
+buckets, and between 32 and 64 if all elements are in one bucket (ARM64). -/
 def fewest : Nat := 128
 
 /-- The functions that a table adds to those of the program. -/
