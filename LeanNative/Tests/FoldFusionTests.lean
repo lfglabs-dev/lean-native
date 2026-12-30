@@ -24,18 +24,25 @@ def part (a : Array Nat) : Nat := (a.map (· + 1)).foldl (· + ·) 0 1 3
 def partOfFilter (a : Array Nat) : Nat := (a.filter (· > 1) 1 3).foldl (· + ·) 0
 def twice (a : Array Nat) : Nat := let b := a.map (· + 1); b.foldl (· + ·) 0 * b.size
 def inLambda (a : Array Nat) : Nat := let b := a.map (· + 1); (a.map fun x => b.foldl (· + ·) x).size
+/-- `table` is computed once for the program, and Lean also takes the closed list out of `closed`. -/
+def table : List Nat := (List.range 100).map (· * 7)
+def shared (i : Nat) : Nat := table.foldl (· + ·) i
+def closed (i : Nat) : Nat := ((List.range 100).map (· * 7)).foldl (· + ·) i
+/-- The end of an array beside a zero, in a call that is no range. -/
+def noRange (a : Array Nat) : Nat := let b := a.map (· + 1); Nat.add 0 a.size + b.foldl (· + ·) 0
 def bare (a : Array Nat) : Nat := a.foldl (· + ·) 0
 
 /-- Under `Elab.async` a refusal of the kernel would only be logged. -/
 def checked {α : Type} (act : MetaM α) : MetaM α := withOptions (Elab.async.set · false) act
 
-def own (n : Name) : Bool := (`LeanNative.Tests.FoldFusion).isPrefixOf n
+def rules : Rules := { helper := (`LeanNative.Tests.FoldFusion).isPrefixOf }
 
 /-- The stages found in `f`, after the kernel has accepted the equation. -/
 def joined (f : Name) : MetaM (List (List Stage)) := checked do
   let d ← getConstInfoDefn f
   lambdaTelescope d.value fun xs body => do
-    let some (folds, new, proof) ← rewrite? own body | return []
+    let { found, new, proof, .. } ← rewrite rules body
+    if found.isEmpty then return []
     let type ← mkForallFVars xs (← mkEq body new)
     let env ← getEnv
     addDecl <| .thmDecl {
@@ -44,12 +51,12 @@ def joined (f : Name) : MetaM (List (List Stage)) := checked do
     -- no producer is left, or the fold still reads an intermediate array
     let left := new.getUsedConstants.filter [``Array.map, ``Array.filter, ``Array.filterMap, ``List.map, ``List.filter, ``List.filterMap, ``prepare].contains
     unless left.isEmpty do throwError "{f}: {left} left"
-    return folds
+    return found
 
 run_meta
   for (f, want) in [(``four, [[.map, .filter, .map]]), (``helper, [[.filterMap, .map]]), (``steps, [[.map, .filter]]),
       (``lists, [[.filter, .map]]), (``anyType, [[.filter, .map]]), (``rows, [[.map], [.map]]),
-      (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``bare, [])] do
+      (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [[.map]]), (``bare, [])] do
     let got ← joined f
     unless got == want do throwError "{f}: {repr got}"
 
@@ -58,13 +65,29 @@ def square (f : Nat → Nat) (a : Array Nat) : Nat := (a.map f).foldl (fun s x =
 run_meta
   let d ← getConstInfoDefn ``square
   lambdaTelescope d.value fun xs body => do
-    let some (_, new, _) ← rewrite? own body | throwError "not joined"
+    let { new, .. } ← rewrite rules body
     let count ← IO.mkRef (0 : Nat)
     new.forEach' fun e => do
       if e.isApp && e.appFn! == xs[0]! then count.modify (· + 1)
       return true
     let n ← count.get
     unless n == 1 do throwError "{n} calls of f in {new}"
+
+/-- The program's own instances do not get into the joined loop. -/
+@[instance_reducible, instance 2000] def loud (b : Bool) : Decidable (b = true) := dbgTrace "loud" fun _ => Bool.decEq b true
+def keepOdd (a : List Nat) : Nat := (a.filter fun x => Nat.beq (x % 2) 1).foldl Nat.add 0
+run_meta
+  let { new, found, .. } ← rewrite rules (← getConstInfoDefn ``keepOdd).value
+  unless found == [[.filter]] && !new.getUsedConstants.contains ``loud do throwError "{new}"
+attribute [-instance] loud
+
+-- shared subterms are visited once: as a tree this term has 2^64 leaves
+run_meta withLocalDeclD `x (mkConst ``Nat) fun x => do
+  let double (e : Expr) := (List.range 64).foldl (fun e _ => mkApp2 (mkConst ``Nat.add) e e) e
+  unless reads x.fvarId! (double x) == 2 && reads x.fvarId! (mkApp2 (mkConst ``Nat.add) x (double (mkNatLit 1))) == 1 do
+    throwError "wrong count"
+  withLocalDeclD `y (mkConst ``Nat) fun y => do
+    unless reads x.fvarId! (mkApp2 (mkConst ``Nat.add) x (double y)) == 1 do throwError "wrong count"
 
 /-- The refuted mutant: stages in the wrong order. Both sides have the type of an equation; only the proof fails. -/
 def mutant (f : Nat → Nat) (p : Nat → Bool) (a : Array Nat) : Nat := a.foldl (fun s x => if p x then s + f x else s) 0
@@ -73,7 +96,7 @@ def right (f : Nat → Nat) (p : Nat → Bool) (a : Array Nat) : Nat := ((a.map 
 run_meta checked do
   let d ← getConstInfoDefn ``right
   lambdaTelescope d.value fun xs body => do
-    let some (_, _, proof) ← rewrite? own body | throwError "not joined"
+    let { proof, .. } ← rewrite rules body
     let env ← getEnv
     let accepted ← try
         addDecl <| .thmDecl {
