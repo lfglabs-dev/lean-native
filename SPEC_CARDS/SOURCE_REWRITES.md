@@ -9,8 +9,8 @@
 For each function `f` that the receipt lists as installed:
 
 1. `@f = @f._fused`, for all arguments.
-2. A build with rewrites prints the same, in the same order, and ends whenever the build without them ends.
-3. By the count of `Silent.moreWork?`, `f._fused` calls nothing more often than `f`, and `f` reads nothing that takes work and that Lean computes once for the program, but for constants of the source that hold no function and that `f._fused` reads too. A range (`List.range`, `Array.range`, also as an array) is no work here, however long.
+2. A build with rewrites prints the same, in the same order, and ends exactly when the build without them ends.
+3. By the count of `Silent.moreWork?`, `f._fused` calls nothing more often than `f`, and `f` reads nothing that takes work and that Lean computes once for the program, but for constants of the source that hold no function and that `f._fused` reads too. A range (`List.range`, `Array.range`, also as an array) is no work here, however long. A dropped call can hide an added one from the count, so no function of the program that takes work is called in two of the functions that Lean's compiler makes of `f._fused`, nor one of the library, but for its C functions and for calls with a value that a loop changes in each round (`Silent.twice?`).
 
 A function for which one of these can not be shown keeps its code, and the receipt says why. If a source is not of the kind that `wanted` takes, `Lean.Elab.runFrontend` elaborates it as before.
 
@@ -28,7 +28,7 @@ There is no theorem with a fixed name, so nothing to register in `AxiomAudit.lea
 
 - **Positive trace:** `(a.map (· + 1)).foldl (· + ·) 0` is installed, and the caller `run` calls `f._fused` (first case of `SourceRewriteTests`).
 - **Mutant refuted:** the kernel rejects a joined loop with its stages in the wrong order (`FoldFusionTests`).
-- **Refused:** a trace, a panic, a loop without end, code from the caller, `Nat.powMod`, a table that Lean computes once, a producer that two folds share, a source with `withPtrEq` or `withIsExclusive`, a function that compiled code calls already.
+- **Refused:** a trace, a panic, a loop without end, code from the caller, `Nat.powMod`, a table that Lean computes once, a producer that two folds share, a relation made by code that panics, a source with `withPtrEq`, `withIsExclusive` or `initialize`, a function that compiled code calls already.
 
 ## Outside scope
 
