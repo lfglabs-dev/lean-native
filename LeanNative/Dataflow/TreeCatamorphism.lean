@@ -12,7 +12,7 @@ Hinze–Wu–Gibbons 2013):
 4. `zygo` vs `zygoSpec`: single-pass dependent zygomorphism collapsing `O(n log n)` / `O(n²)`
    repeated subtree summary traversals (`zygoSpec`) into a single `O(n)` bottom-up pass.
 5. Concrete instantiations: single-pass AVL height+balance (`heightAndBalanced`) and single-pass
-   subtree size + weighted path-length cost (`sizeAndWeightedDepth`), guarded by `CertifiedGate`.
+   subtree weight + weighted path-length cost (`weightAndDepthCost`), guarded by `CertifiedGate`.
 -/
 
 namespace LeanNative.Dataflow.TreeCata
@@ -216,24 +216,32 @@ def runFusedPair : StreamPair → UInt64 × UInt64
       (if p₁ x then op₁.eval a₁ (f₁.eval x) else a₁,
        if p₂ x then op₂.eval a₂ (f₂.eval x) else a₂)) (z₁, z₂)
 
-/-- Untrusted execution schedule for a `StreamPair`. -/
+/-- Untrusted execution schedule for a `StreamPair` (carrying explicit lane-identity words
+`(e₁, e₂)` inside `.fusedKWay` so `checkPairSchedule` binds them mechanically against the
+certified `CommMonoidLaw` witnesses before `execPairRaw` executes). -/
 inductive PairSchedule where
   | seq
   | fusedSinglePass
-  | fusedKWay (lanes : Nat)
+  | fusedKWay (lanes : Nat) (e₁ e₂ : UInt64)
   deriving DecidableEq, Repr
 
 /-- Legality check for `PairSchedule`: `.fusedSinglePass` holds unconditionally by banana-split,
-while `.fusedKWay k` (`k > 1`) requires `CommMonoidLaw` evidence on BOTH reducers and `k ≤ min 16 n`. -/
+while `.fusedKWay k e₁ e₂` (`k > 1`) requires `CommMonoidLaw` evidence on BOTH reducers whose
+certified identity words match `(e₁, e₂)` and `k ≤ min 16 n`. -/
 def checkPairSchedule (sp : StreamPair)
     (lookupComm : (op : ReduceOp) → Option {e // CommMonoidLaw op.eval e})
     (s : PairSchedule) : Bool :=
   match sp, s with
   | _, .seq => true
   | _, .fusedSinglePass => true
-  | .pairMapReduce n _ _ _ _ op₁ op₂, .fusedKWay k =>
-    1 ≤ k && k ≤ 16 && (k == 1 || (k ≤ n.toNat && (lookupComm op₁).isSome && (lookupComm op₂).isSome))
-  | .pairFilterMapReduce _ _ _ _ _ _ _ _ _, .fusedKWay k =>
+  | .pairMapReduce n _ _ _ _ op₁ op₂, .fusedKWay k e₁ e₂ =>
+    1 ≤ k && k ≤ 16 &&
+      (k == 1 ||
+        (k ≤ n.toNat &&
+          match lookupComm op₁, lookupComm op₂ with
+          | some w₁, some w₂ => w₁.val == e₁ && w₂.val == e₂
+          | _, _ => false))
+  | .pairFilterMapReduce _ _ _ _ _ _ _ _ _, .fusedKWay k _ _ =>
     k == 1
 
 def pairFusionGate (sp : StreamPair)
@@ -246,19 +254,19 @@ def checkedPairSchedule (sp : StreamPair)
     (cand : PairSchedule) : PairSchedule :=
   (pairFusionGate sp lookupComm).withFallback .fusedSinglePass () cand
 
-/-- Raw `PairSchedule` executor that does NOT re-check `lookupComm` inside `.fusedKWay k`, so
-`checkedPairSchedule_raw_sound` relies directly on `checkedPairSchedule` rejecting non-commutative
-or out-of-range `K`-way proposals. -/
-def execPairRaw (sp : StreamPair) (e₁ e₂ : UInt64) (s : PairSchedule) : UInt64 × UInt64 :=
+/-- Raw `PairSchedule` executor that does NOT re-check `lookupComm` inside `.fusedKWay k e₁ e₂`, so
+`checkedPairSchedule_raw_sound` relies directly on `checkedPairSchedule` rejecting non-commutative,
+mismatched-identity, or out-of-range `K`-way proposals. -/
+def execPairRaw (sp : StreamPair) (s : PairSchedule) : UInt64 × UInt64 :=
   match sp, s with
   | sp, .seq => evalStreamPair sp
   | sp, .fusedSinglePass => runFusedPair sp
-  | .pairMapReduce n z₁ z₂ f₁ f₂ op₁ op₂, .fusedKWay k =>
+  | .pairMapReduce n z₁ z₂ f₁ f₂ op₁ op₂, .fusedKWay k e₁ e₂ =>
     if k ≤ 1 then runFusedPair (.pairMapReduce n z₁ z₂ f₁ f₂ op₁ op₂)
     else
       kWayLanes (prodOp op₁.eval op₂.eval) (e₁, e₂) k n.toNat (z₁, z₂)
         (fun i => let x := UInt64.ofNat i; (f₁.eval x, f₂.eval x))
-  | .pairFilterMapReduce n z₁ z₂ p₁ p₂ f₁ f₂ op₁ op₂, .fusedKWay _ =>
+  | .pairFilterMapReduce n z₁ z₂ p₁ p₂ f₁ f₂ op₁ op₂, .fusedKWay _ _ _ =>
     runFusedPair (.pairFilterMapReduce n z₁ z₂ p₁ p₂ f₁ f₂ op₁ op₂)
 
 end LeanNative.Dataflow

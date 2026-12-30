@@ -168,22 +168,25 @@ inductive DivisorSchedule where
   | unsoundNoFixedPtGuard
   deriving DecidableEq, Repr
 
-def checkDivisorSchedule (op : ReduceOp)
-    (lookupComm : (o : ReduceOp) → Option {e // CommMonoidLaw o.eval e}) :
+def checkDivisorSchedule (op : ReduceOp) (e : UInt64)
+    (lookupComm : (o : ReduceOp) → Option {e0 // CommMonoidLaw o.eval e0}) :
     DivisorSchedule → Bool
   | .linearTrial => true
-  | .sqrtInvolutivePaired => (lookupComm op).isSome
+  | .sqrtInvolutivePaired =>
+    match lookupComm op with
+    | some w => w.val == e
+    | none => false
   | .unsoundNoFixedPtGuard => false
 
-def divisorScheduleGate (op : ReduceOp)
-    (lookupComm : (o : ReduceOp) → Option {e // CommMonoidLaw o.eval e}) :
+def divisorScheduleGate (op : ReduceOp) (e : UInt64)
+    (lookupComm : (o : ReduceOp) → Option {e0 // CommMonoidLaw o.eval e0}) :
     Transform.CertifiedGate DivisorSchedule Unit :=
-  ⟨0, fun _ => 0, fun _ _ cand => checkDivisorSchedule op lookupComm cand⟩
+  ⟨0, fun _ => 0, fun _ _ cand => checkDivisorSchedule op e lookupComm cand⟩
 
-def checkedDivisorSchedule (op : ReduceOp)
-    (lookupComm : (o : ReduceOp) → Option {e // CommMonoidLaw o.eval e})
+def checkedDivisorSchedule (op : ReduceOp) (e : UInt64)
+    (lookupComm : (o : ReduceOp) → Option {e0 // CommMonoidLaw o.eval e0})
     (cand : DivisorSchedule) : DivisorSchedule :=
-  (divisorScheduleGate op lookupComm).withFallback .linearTrial () cand
+  (divisorScheduleGate op e lookupComm).withFallback .linearTrial () cand
 
 /-- Raw schedule executor trusting `sched` without re-checking `lookupComm` or fixed-point guards. -/
 def execDivisorRaw (op : ReduceOp) (e : UInt64) (f : Nat → UInt64) (n : Nat)

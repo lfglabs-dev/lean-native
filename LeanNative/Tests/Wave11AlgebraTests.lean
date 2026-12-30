@@ -34,7 +34,8 @@ open LeanNative.Dataflow
 open LeanNative.Driver.BuildExe
 
 -- 1. Live `WordPeephole` multi-width Frobenius xorshift involution cancellation (`i8`, `i16`, `i32`, `i64`):
---    `y := x ⊕ (x ≪ k); z := y ⊕ (y ≪ k)` folds to `z = x` (`0` shifts/xors remaining after `optimizeModuleCore`)
+--    `y := x ⊕ (x ≪ k); z := y ⊕ (y ≪ k)` rewrites the final `.bxor` binding (`dst = 5`) to `.copy [0]`
+--    (leaving the 3 preceding single-use shift/XOR bindings dead for downstream LLVM DCE)
 --    whenever `2 * k ≥ s.bits`, and is strictly REFUSED when `2 * k < s.bits` (`k = 3` on `i8`, `k = 31` on `i64`).
 private def mkXorshiftTwiceDecl (name : String) (s : ScalarTy) (isRight : Bool) (k : Nat) : Decl :=
   let ty := LNIRType.scalar s
@@ -78,14 +79,15 @@ private def mkXorshiftTwiceDecl (name : String) (s : ScalarTy) (isRight : Bool) 
   let dag := LeanNative.Proofs.Passes.CongruenceDagProofs.xorZeroDag
   CongruenceDag.checkDagTrace dag [] [.xor_zero 2] .eqExact 2 0 == true
 
--- 3. `SegmentScan`: `O(n²) -> O(n)` Kadane signed maximum subarray (`TropMaxInt`), parallel `SegSummary`,
---    `canonicalFold` tree reduction, and `pairPrefixScan` bilinear prefix lifting.
+-- 3. `SegmentScan`: `O(n²) -> O(n)` Kadane signed maximum subarray (`TropMaxInt`), balanced tree
+--    `SegmentSchedule.parallelSummary 4`, `canonicalFold` tree reduction, and `pairPrefixScan` bilinear prefix lifting.
 #guard
   let xs : List Int := [-2, 1, -3, 4, -1, 2, 1, -5, 4]
   let allNeg : List Int := [-8, -3, -5]
   let tropXs := xs.map fun v => TropMaxInt.mk (some v)
   kadaneLinear xs == some 6 &&
   kadaneParallelSummary xs == some 6 &&
+  (execSegmentRaw (checkedSegmentSchedule (.parallelSummary 4)) tropXs).val == some 6 &&
   (canonicalFold SegSummary.combine SegSummary.empty 4 4 (tropXs.map SegSummary.singleton)).total.val == some 6 &&
   kadaneLinear allNeg == some (-3) &&
   kadaneLinear [] == none &&
@@ -127,24 +129,37 @@ private def mkXorshiftTwiceDecl (name : String) (s : ScalarTy) (isRight : Bool) 
   checkF2StreamPlan stream plan4 == true &&
   execF2StreamRaw stream (checkedF2StreamPlan stream plan4) 0x13579BDF2468ACE0#64 inputs ==
     stream.run 0x13579BDF2468ACE0#64 inputs &&
+  stream.jumpConst 19 0xCAFEBABEDEADBEEF#64 0x13579BDF2468ACE0#64 ==
+    stream.run 0x13579BDF2468ACE0#64 (List.replicate 19 0xCAFEBABEDEADBEEF#64) &&
   F2LinearStep.chainIsIdentity [.xorshiftLeft 37, .xorshiftLeft 37] == true &&
   F2LinearStep.chainIsIdentity [.xorshiftRight 41, .xorshiftRight 41] == true &&
   F2LinearStep.chainIsIdentity [.rotl 16, .rotl 16, .rotl 16, .rotl 16] == true &&
-  F2LinearStep.chainIsIdentity [.xorshiftLeft 16, .xorshiftLeft 16] == false
+  F2LinearStep.chainIsIdentity [.xorshiftLeft 16, .xorshiftLeft 16] == false &&
+  F2AffineStep.chainIsIdentity
+    [.xorConst 0x9E3779B97F4A7C15#64, .linear (.xorshiftLeft 37),
+     .linear (.xorshiftLeft 37), .xorConst 0x9E3779B97F4A7C15#64] == true
 
 -- 6. `TreeCatamorphism` & `StreamPair`: single-pass AVL balance & weighted depth zygomorphisms,
---    plus multi-consumer `StreamPair` 4-way product `K`-way superscalar execution.
+--    multi-consumer `StreamPair` 4-way product `K`-way superscalar execution, and mismatched-identity rejection.
 #guard
   let tBal : TreeCata.AlgTree Nat Unit :=
     .node () (.node () (.leaf 3) (.leaf 5)) (.node () (.leaf 7) (.leaf 11))
   let tSkew : TreeCata.AlgTree Nat Unit :=
     .node () (.node () (.node () (.leaf 1) (.leaf 2)) (.leaf 3)) (.leaf 4)
   let sp : StreamPair := .pairMapReduce 37 10 0 .square .index .u64Add .u64Xor
+  let spBadId : StreamPair := .pairMapReduce 2 0 0 .index .index .u64Add .u64Add
+  let spFilt : StreamPair :=
+    .pairFilterMapReduce 16 0 0 (fun x => x % 2 == 0) (fun x => x % 3 == 0) .square .index .u64Add .u64Xor
   TreeCata.heightAndBalanced tBal == (2, true) &&
   TreeCata.heightAndBalanced tSkew == (3, false) &&
   TreeCata.weightAndDepthCost tBal == (TreeCata.treeWeight tBal, TreeCata.weightedDepthSpec tBal) &&
-  execPairRaw sp 0 0 (checkedPairSchedule sp ReduceOp.commEvidence (.fusedKWay 4)) ==
-    evalStreamPair sp
+  execPairRaw sp (checkedPairSchedule sp ReduceOp.commEvidence (.fusedKWay 4 0 0)) ==
+    evalStreamPair sp &&
+  execPairRaw spBadId (.fusedKWay 2 1 1) == (4, 4) &&
+  execPairRaw spBadId (checkedPairSchedule spBadId ReduceOp.commEvidence (.fusedKWay 2 1 1)) ==
+    (1, 1) &&
+  execPairRaw spFilt (checkedPairSchedule spFilt ReduceOp.commEvidence (.fusedKWay 4 0 0)) ==
+    evalStreamPair spFilt
 
 -- 7. End-to-end native `buildExecutable (.hybrid)` probe verifying live `WordPeephole` Frobenius
 --    xorshift cancellation on ingested Lean `UInt64` and `UInt32` code + exact binary execution.
@@ -223,10 +238,15 @@ private def wave11AuditedRoots : List Name :=
   , ``LeanNative.Dataflow.F2Aff64.iter_eq_binPow
   , ``LeanNative.Dataflow.clmulFold_linear
   , ``LeanNative.Dataflow.F2Stream.run_closed
+  , ``LeanNative.Dataflow.F2Stream.jumpConst_sound
   , ``LeanNative.Dataflow.checkedF2StreamPlan_raw_sound
   , ``LeanNative.Dataflow.F2LinearStep.chainIsIdentity_sound
+  , ``LeanNative.Dataflow.F2LinearStep.ofMaskedLNIR64Xorshift_eval
+  , ``LeanNative.Dataflow.F2LinearStep.wordAlg_i64_frobenius_bridge
+  , ``LeanNative.Dataflow.F2AffineStep.chainIsIdentity_sound
   , ``LeanNative.Dataflow.fusePair_sound
   , ``LeanNative.Dataflow.checkedPairSchedule_raw_sound
+  , ``LeanNative.Dataflow.false_goal_pairKWay_mismatchedIdentity_refuted
   , ``LeanNative.Dataflow.TreeCata.cata_mapTree
   , ``LeanNative.Dataflow.TreeCata.cata_banana_split
   , ``LeanNative.Dataflow.TreeCata.cata_zygo

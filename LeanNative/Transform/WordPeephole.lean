@@ -247,51 +247,51 @@ def rewriteOddDivZeroCmp (wenv : WordEnv) (s : ScalarTy) (isNe : Bool) (a b : Va
 after unit/annihilator/power-of-two table checks in `WordAlg`. -/
 def rewriteRightConstStruct (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
     (a b : VarId) (cb : BitVec 64) (fb : RewrittenStep) : RewrittenStep :=
-  match wop with
-  | .add =>
+  match wop.rightConstKind with
+  | .assocAdd =>
     match lookupFact? wenv a, wop.assocCombineMasked? s.mask64 with
     | some (.addConst t x c), some comb =>
-      if s == t then .litThenFactOp s (s.clamp (comb c cb)) (.add s) x else fb
+      if s == t then .litThenFactOp s (s.clamp (comb c cb)) (wop.primOp s) x else fb
     | _, _ => fb
-  | .sub =>
+  | .cancelAddSub =>
     match lookupFact? wenv a with
     | some (.addConst t x c) => if s == t && c == cb then .op .copy [x] else fb
     | _ => fb
-  | .band =>
+  | .assocAndMask =>
     match lookupFact? wenv a, wop.assocCombineMasked? s.mask64 with
     | some (.andMask t x m), some comb =>
-      if s == t then .litThenFactOp s (s.clamp (comb m cb)) (.band s) x else fb
+      if s == t then .litThenFactOp s (s.clamp (comb m cb)) (wop.primOp s) x else fb
     | some (.xorPair t x y), _ =>
-      if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (.band s) [x, b]
-      else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (.band s) [y, b]
+      if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (wop.primOp s) [x, b]
+      else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (wop.primOp s) [y, b]
       else fb
     | some (.orPair t x y _), _ =>
-      if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (.band s) [x, b]
-      else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (.band s) [y, b]
+      if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (wop.primOp s) [x, b]
+      else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (wop.primOp s) [y, b]
       else fb
     | _, _ => fb
-  | _ => fb
+  | .none => fb
 
 /-- Multi-hop structural DAG rewrites when neither operand is constant (MBA carry-add, CSA add,
 `deltaSwap` involution, Frobenius `xorshift` involution, and 2-hop XOR cancellation). -/
 def rewriteNonConstStruct (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
     (a b : VarId) (fb : RewrittenStep) : RewrittenStep :=
-  match wop with
-  | .add =>
+  match wop.nonConstKind with
+  | .carrySaveAdd =>
     match lookupFact? wenv a, lookupFact? wenv b with
     | some (.orPair s1 x1 y1 _), some (.andPair s2 x2 y2 _) =>
       if s == s1 && s == s2 && ((x1 == x2 && y1 == y2) || (x1 == y2 && y1 == x2)) then
-        .op (.add s) [x1, y1]
+        .op (wop.primOp s) [x1, y1]
       else fb
     | some (.andPair s1 x1 y1 _), some (.orPair s2 x2 y2 _) =>
       if s == s1 && s == s2 && ((x1 == x2 && y1 == y2) || (x1 == y2 && y1 == x2)) then
-        .op (.add s) [x1, y1]
+        .op (wop.primOp s) [x1, y1]
       else fb
     | _, _ =>
       match matchCsaAdd? wenv s a b with
-      | some (x, y) => .op (.add s) [x, y]
+      | some (x, y) => .op (wop.primOp s) [x, y]
       | none => fb
-  | .bxor =>
+  | .involutionXor =>
     match matchDeltaSwapCancel? wenv s a b with
     | some x => .op .copy [x]
     | none =>
@@ -304,10 +304,25 @@ def rewriteNonConstStruct (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
           else if s == s' && x == b then .op .copy [y]
           else fb
         | _ => fb
-  | _ => fb
+  | .none => fb
+
+/-- Shared right-constant power-of-two strength-reduction helper falling back to
+`rewriteRightConstStruct` (eliminating duplicate power-of-two branches). -/
+def rewriteRightPow2OrStruct (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
+    (a b : VarId) (cb : BitVec 64) (fb : RewrittenStep) : RewrittenStep :=
+  match wop.pow2Strength? s 0 with
+  | some _ =>
+    match exactPow2Shift? s cb with
+    | some k =>
+      match wop.pow2Strength? s k with
+      | some (sop, litBv) => .litThenOp (.word s litBv) sop a
+      | none => rewriteRightConstStruct wenv s wop a b cb fb
+    | none => rewriteRightConstStruct wenv s wop a b cb fb
+  | none => rewriteRightConstStruct wenv s wop a b cb fb
 
 /-- Table-driven binary word rewrite powered by `WordAlg.WOp` laws (`selfLaw?`, `evalConst`,
-`tnumCover?`, `rightZeroAt?`, `rightUnit?`, `pow2Strength?`, `leftZeroAt?`, `leftUnit?`). -/
+`tnumCover?`, `rightZeroAt?`, `rightUnit?`, `pow2Strength?`, `leftZeroAt?`, `leftUnit?`,
+`leftPow2Strength?`, `rightConstKind`, `nonConstKind`, `binDispatch`). -/
 def rewriteBinCore (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
     (a b : VarId) (fb : RewrittenStep) : RewrittenStep :=
   let ta := lookupTnum wenv a s
@@ -320,13 +335,13 @@ def rewriteBinCore (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
     | some .copyLhs => .op .copy [a]
     | some .copyRhs => .op .copy [b]
     | none =>
-      match wop with
-      | .bor | .shl | .lshr => fb
-      | .band =>
+      match wop.binDispatch with
+      | .tnumOnly => fb
+      | .tnumAndMaskStruct =>
         match cb? with
-        | some cb => rewriteRightConstStruct wenv s .band a b cb fb
+        | some cb => rewriteRightConstStruct wenv s wop a b cb fb
         | none => fb
-      | _ =>
+      | .fullRingTable =>
         match ca?, cb? with
         | _, some cb =>
           match wop.rightZeroAt? with
@@ -336,41 +351,14 @@ def rewriteBinCore (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
               match wop.rightUnit? with
               | some u =>
                 if cb == u then .op .copy [a]
-                else
-                  match wop.pow2Strength? s 0 with
-                  | some _ =>
-                    match exactPow2Shift? s cb with
-                    | some k =>
-                      match wop.pow2Strength? s k with
-                      | some (sop, litBv) => .litThenOp (.word s litBv) sop a
-                      | none => rewriteRightConstStruct wenv s wop a b cb fb
-                    | none => rewriteRightConstStruct wenv s wop a b cb fb
-                  | none => rewriteRightConstStruct wenv s wop a b cb fb
-              | none =>
-                match wop.pow2Strength? s 0 with
-                | some _ =>
-                  match exactPow2Shift? s cb with
-                  | some k =>
-                    match wop.pow2Strength? s k with
-                    | some (sop, litBv) => .litThenOp (.word s litBv) sop a
-                    | none => rewriteRightConstStruct wenv s wop a b cb fb
-                  | none => rewriteRightConstStruct wenv s wop a b cb fb
-                | none => rewriteRightConstStruct wenv s wop a b cb fb
+                else rewriteRightPow2OrStruct wenv s wop a b cb fb
+              | none => rewriteRightPow2OrStruct wenv s wop a b cb fb
           | none =>
             match wop.rightUnit? with
             | some u =>
               if cb == u then .op .copy [a]
-              else
-                match wop.pow2Strength? s 0 with
-                | some _ =>
-                  match exactPow2Shift? s cb with
-                  | some k =>
-                    match wop.pow2Strength? s k with
-                    | some (sop, litBv) => .litThenOp (.word s litBv) sop a
-                    | none => rewriteRightConstStruct wenv s wop a b cb fb
-                  | none => rewriteRightConstStruct wenv s wop a b cb fb
-                | none => rewriteRightConstStruct wenv s wop a b cb fb
-            | none => rewriteRightConstStruct wenv s wop a b cb fb
+              else rewriteRightPow2OrStruct wenv s wop a b cb fb
+            | none => rewriteRightPow2OrStruct wenv s wop a b cb fb
         | some ca, none =>
           match wop.leftZeroAt? with
           | some z =>
@@ -380,12 +368,15 @@ def rewriteBinCore (wenv : WordEnv) (s : ScalarTy) (wop : WordAlg.WOp)
               | some u =>
                 if ca == u then .op .copy [b]
                 else
-                  match wop with
-                  | .mul =>
+                  match wop.leftPow2Strength? s 0 with
+                  | some _ =>
                     match exactPow2Shift? s ca with
-                    | some k => .litThenOp (.word s (BitVec.ofNat 64 k)) (.shl s) b
+                    | some k =>
+                      match wop.leftPow2Strength? s k with
+                      | some (sop, litBv) => .litThenOp (.word s litBv) sop b
+                      | none => fb
                     | none => fb
-                  | _ => fb
+                  | none => fb
               | none => fb
           | none =>
             match wop.leftUnit? with

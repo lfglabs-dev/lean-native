@@ -87,6 +87,16 @@ end SegSummary
 def segSummary (xs : List S) : SegSummary S :=
   (xs.map SegSummary.singleton).foldl SegSummary.combine SegSummary.empty
 
+/-- Balanced divide-and-conquer binary tree reduction of `SegSummary` up to `depth` split levels
+(`take (n / 2)` / `drop (n / 2)`, reducing leaf chunks with `segSummary`). -/
+def segSummaryTree : Nat → List S → SegSummary S
+  | 0, xs => segSummary xs
+  | d + 1, xs =>
+    if xs.length ≤ 1 then segSummary xs
+    else
+      let k := xs.length / 2
+      SegSummary.combine (segSummaryTree d (xs.take k)) (segSummaryTree d (xs.drop k))
+
 /-! ## 2. `O(n²) → O(n)` Upper-Triangular Pairwise Prefix Lifting -/
 
 /-- Sum `f a * g y` for fixed `a` across all `y ∈ ys`. -/
@@ -184,23 +194,23 @@ def kadaneQuadraticSpec (xs : List Int) : Option Int :=
 def kadaneLinear (xs : List Int) : Option Int :=
   (segmentScan (xs.map fun x => TropMaxInt.mk (some x))).val
 
-/-- Divide-and-conquer parallel `SegSummary` maximum subarray sum over `List Int`. -/
+/-- Divide-and-conquer balanced tree `SegSummary` maximum subarray sum over `List Int` (4 levels). -/
 def kadaneParallelSummary (xs : List Int) : Option Int :=
-  (segSummary (xs.map fun x => TropMaxInt.mk (some x))).total.val
+  (segSummaryTree 4 (xs.map fun x => TropMaxInt.mk (some x))).total.val
 
 /-! ## 4. CertifiedGate-Checked Segment-Lifting Schedule -/
 
 inductive SegmentSchedule where
   | quadraticNested
   | linearHornerScan
-  | parallelSummary
+  | parallelSummary (depth : Nat)
   | unsoundPrefixOnly
   deriving DecidableEq, Repr
 
 def checkSegmentSchedule : SegmentSchedule → Bool
   | .quadraticNested => true
   | .linearHornerScan => true
-  | .parallelSummary => true
+  | .parallelSummary _ => true
   | .unsoundPrefixOnly => false
 
 def segmentScheduleGate : Transform.CertifiedGate SegmentSchedule Unit :=
@@ -209,13 +219,14 @@ def segmentScheduleGate : Transform.CertifiedGate SegmentSchedule Unit :=
 def checkedSegmentSchedule (cand : SegmentSchedule) : SegmentSchedule :=
   segmentScheduleGate.withFallback .quadraticNested () cand
 
-/-- Raw schedule executor without re-checking legality (`.unsoundPrefixOnly` inspects only
-prefixes starting at index `0`, missing interior optimal subarrays). -/
+/-- Raw schedule executor without re-checking legality (`.parallelSummary d` executes balanced
+`d`-level divide-and-conquer `segSummaryTree`; `.unsoundPrefixOnly` inspects only prefixes
+starting at index `0`, missing interior optimal subarrays). -/
 def execSegmentRaw {S : Type} [Semiring S] (sched : SegmentSchedule) (xs : List S) : S :=
   match sched with
   | .quadraticNested => allSegmentsSpec xs
   | .linearHornerScan => segmentScan xs
-  | .parallelSummary => (segSummary xs).total
+  | .parallelSummary d => (segSummaryTree d xs).total
   | .unsoundPrefixOnly => nonEmptyPrefixesSpec xs
 
 end LeanNative.Dataflow

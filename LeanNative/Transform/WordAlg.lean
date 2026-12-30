@@ -11,8 +11,9 @@ Single shared source of truth for word-level algebraic operator laws across **bo
 consolidating `active_algebra_islands: 2 → 1` and eliminating monolithic per-`PrimOp` dispatch:
 1. `WOp`: unified 10-operator word-arithmetic/bitwise core (`add`, `sub`, `mul`, `udiv`, `urem`,
    `band`, `bor`, `bxor`, `shl`, `lshr`).
-2. Declarative algebraic law tables: `evalConst`, `rightUnit?`, `leftUnit?`, `rightAnnih?`,
-   `leftAnnih?`, `selfLaw?`, `assocCombineMasked?`, `pow2Strength?`, `tnumCover?`.
+2. Declarative algebraic law tables: `evalConst`, `rightUnit?`, `leftUnit?`, `rightZeroAt?`,
+   `leftZeroAt?`, `selfLaw?`, `assocCombineMasked?`, `pow2Strength?`, `leftPow2Strength?`,
+   `tnumCover?`, `rightConstKind`, `nonConstKind`, `binDispatch`.
 3. `UnaryInv` (`bitNot`, `arithNeg`), `Shape`, and `classify : PrimOp → Shape` (also driving
    `Eligible.WordPeephole.shape`).
 4. `validFrobeniusXorshift`: multi-width characteristic-2 Frobenius involution predicate
@@ -56,6 +57,28 @@ inductive TnumCover where
 inductive UnaryInv where
   | bitNot
   | arithNeg
+  deriving DecidableEq, Repr
+
+/-- Right-constant structural DAG rewrite family after unit/annihilator/power-of-two checks. -/
+inductive RightConstKind where
+  | assocAdd
+  | cancelAddSub
+  | assocAndMask
+  | none
+  deriving DecidableEq, Repr
+
+/-- Non-constant structural DAG rewrite family (carry-save addition vs characteristic-2 XOR involutions). -/
+inductive NonConstKind where
+  | carrySaveAdd
+  | involutionXor
+  | none
+  deriving DecidableEq, Repr
+
+/-- Binary law-table evaluation discipline after constant folding and `Tnum64` cover analysis. -/
+inductive BinDispatch where
+  | tnumOnly
+  | tnumAndMaskStruct
+  | fullRingTable
   deriving DecidableEq, Repr
 
 /-- Structural classification of `LNIR0.PrimOp` into shared `WordAlg` families. -/
@@ -141,6 +164,30 @@ def pow2Strength? (s : ScalarTy) (k : Nat) : WOp → Option (PrimOp × BitVec 64
   | .udiv => some (.lshr s, BitVec.ofNat 64 k)
   | .urem => some (.band s, s.clamp ((1#64 <<< BitVec.ofNat 64 k) - 1#64))
   | .add | .sub | .band | .bor | .bxor | .shl | .lshr => none
+
+/-- Commutative left power-of-two strength-reduction table for `2^k ⊙ x` (`1 ≤ k < s.bits`). -/
+def leftPow2Strength? (s : ScalarTy) (k : Nat) : WOp → Option (PrimOp × BitVec 64)
+  | .mul => some (.shl s, BitVec.ofNat 64 k)
+  | .add | .sub | .udiv | .urem | .band | .bor | .bxor | .shl | .lshr => none
+
+/-- Right-constant structural rewrite role of a `WOp`. -/
+def rightConstKind : WOp → RightConstKind
+  | .add => .assocAdd
+  | .sub => .cancelAddSub
+  | .band => .assocAndMask
+  | .mul | .udiv | .urem | .bor | .bxor | .shl | .lshr => .none
+
+/-- Non-constant structural DAG rewrite role of a `WOp`. -/
+def nonConstKind : WOp → NonConstKind
+  | .add => .carrySaveAdd
+  | .bxor => .involutionXor
+  | .sub | .mul | .udiv | .urem | .band | .bor | .shl | .lshr => .none
+
+/-- Binary rewrite dispatch tier after `tnumCover?`. -/
+def binDispatch : WOp → BinDispatch
+  | .bor | .shl | .lshr => .tnumOnly
+  | .band => .tnumAndMaskStruct
+  | .add | .sub | .mul | .udiv | .urem | .bxor => .fullRingTable
 
 /-- `Tnum64` KnownBits cover/saturation/unobserved-shift simplification table. -/
 def tnumCover? (s : ScalarTy) (ta tb : Tnum64) : WOp → Option TnumCover

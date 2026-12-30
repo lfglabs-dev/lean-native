@@ -198,6 +198,19 @@ end SemiringHelpers
 
 /-! ## 3. Kadane Instantiations, `CertifiedGate` Soundness & Two-Sided `FALSE_GOAL` Mutants -/
 
+/-- Balanced divide-and-conquer `segSummaryTree d` agrees with `segSummary` at every split depth `d`. -/
+theorem segSummaryTree_eq_segSummary {S : Type} [Semiring S]
+    (d : Nat) (xs : List S) :
+    segSummaryTree d xs = segSummary xs := by
+  induction d generalizing xs with
+  | zero => rfl
+  | succ d ih =>
+    unfold segSummaryTree
+    split
+    · rfl
+    · dsimp only
+      rw [ih, ih, ← segSummary_append, List.take_append_drop]
+
 /-- Parallel divide-and-conquer `ScheduleSoundness.canonicalFold` over `SegSummary` chunks
 computes the exact quadratic `allSegmentsSpec` for any tree depth `d` and worker budget `w`. -/
 theorem segSummary_canonicalFold_eq_allSegmentsSpec {S : Type} [Semiring S]
@@ -212,10 +225,12 @@ theorem kadaneLinear_sound (xs : List Int) :
     kadaneLinear xs = kadaneQuadraticSpec xs :=
   congrArg TropMaxInt.val (segmentScan_eq_allSegmentsSpec _)
 
-/-- Parallel divide-and-conquer `SegSummary` Kadane equals the quadratic `O(n²)` specification. -/
+/-- Balanced divide-and-conquer `segSummaryTree` Kadane equals the quadratic `O(n²)` specification. -/
 theorem kadaneParallelSummary_sound (xs : List Int) :
-    kadaneParallelSummary xs = kadaneQuadraticSpec xs :=
-  congrArg TropMaxInt.val (segSummary_total_eq_allSegmentsSpec _)
+    kadaneParallelSummary xs = kadaneQuadraticSpec xs := by
+  unfold kadaneParallelSummary kadaneQuadraticSpec
+  rw [segSummaryTree_eq_segSummary]
+  exact congrArg TropMaxInt.val (segSummary_total_eq_allSegmentsSpec _)
 
 /-- Load-bearing `CertifiedGate` theorem: `execSegmentRaw` does NOT re-check schedule legality,
 so `checkedSegmentSchedule` is required to reject `.unsoundPrefixOnly`. -/
@@ -225,23 +240,55 @@ theorem checkedSegmentSchedule_raw_sound {S : Type} [Semiring S]
   cases cand with
   | quadraticNested => rfl
   | linearHornerScan => exact segmentScan_eq_allSegmentsSpec xs
-  | parallelSummary => exact segSummary_total_eq_allSegmentsSpec xs
+  | parallelSummary d =>
+    change (segSummaryTree d xs).total = allSegmentsSpec xs
+    rw [segSummaryTree_eq_segSummary]
+    exact segSummary_total_eq_allSegmentsSpec xs
   | unsoundPrefixOnly => rfl
 
-/-- **`FALSE_GOAL` Refutation #1**: Without semiring distributivity (using `⊕ = +` and `⊗ = max`
-on `Nat`, where `max(a + b, c) ≠ max(a, c) + max(b, c)`), the Horner scan recurrence
-`(suf ⊗ x) ⊕ x` diverges from the quadratic all-segments sum on `[1, 2]` (`6 ≠ 5`). -/
+/-- Parameterized recursive non-empty-prefix sum over arbitrary `(add, zero, mul)` (same structure
+as `nonEmptyPrefixesSpec`, used to isolate the failure of distributivity cleanly). -/
+def nonEmptyPrefixesGen {α : Type} (add : α → α → α) (zero : α) (mul : α → α → α) :
+    List α → α
+  | [] => zero
+  | [x] => x
+  | x :: y :: ys => add x (mul x (nonEmptyPrefixesGen add zero mul (y :: ys)))
+
+/-- Parameterized recursive quadratic all-segments sum over arbitrary `(add, zero, mul)` (same
+structure as `allSegmentsSpec` for all input lengths). -/
+def allSegmentsGen {α : Type} (add : α → α → α) (zero : α) (mul : α → α → α) :
+    List α → α
+  | [] => zero
+  | x :: xs => add (nonEmptyPrefixesGen add zero mul (x :: xs)) (allSegmentsGen add zero mul xs)
+
+/-- Parameterized 2-register Horner scan over arbitrary `(add, zero, mul)` (same structure as
+`segmentScan` for all input lengths). -/
+def segmentScanGen {α : Type} (add : α → α → α) (zero : α) (mul : α → α → α) (xs : List α) : α :=
+  (xs.foldl (fun (suf, tot) x =>
+    let suf' := add (mul suf x) x
+    (suf', add tot suf')) (zero, zero)).2
+
+/-- **`FALSE_GOAL` Refutation #1 (Isolating Semiring Distributivity)**:
+Equip `Option Nat` with adjoined annihilating zero `none`, lifted addition `⊕` (`some a ⊕ some b =
+some (a + b)`), and lifted `max` multiplication `⊗` (`some a ⊗ some b = some (max a b)`, unit
+`some 0`, annihilator `none`). Every semiring axiom EXCEPT distributivity holds (`(Option Nat, ⊕,
+none)` is a commutative monoid, `(Option Nat, ⊗, some 0)` is a commutative monoid, and `none`
+annihilates `⊗`), so `segmentScanGen` agrees with `allSegmentsGen` on length `≤ 2` (`[some 1]`,
+`[some 1, some 2]`) yet diverges at length `3` (`[some 1, some 2, some 3]`: `some 12 ≠ some 14`)
+purely because `max (1 + 2) 3 ≠ max 1 3 + max 2 3`. -/
 theorem false_goal_nonDistributive_segmentScan_refuted :
-    let nonDistScan : List Nat → Nat := fun xs =>
-      (xs.foldl (fun (suf, tot) x =>
-        let suf' := max suf x + x
-        (suf', tot + suf')) (0, 0)).2
-    let nonDistSpec : List Nat → Nat :=
-      -- Segments of [1, 2] under (⊕ = +, ⊗ = max): [1] -> 1, [1,2] -> max 1 2 = 2, [2] -> 2; sum = 5
-      fun
-        | [a, b] => a + max a b + b
-        | _ => 0
-    nonDistScan [1, 2] ≠ nonDistSpec [1, 2] := by
+    let addOpt : Option Nat → Option Nat → Option Nat
+      | none, b => b
+      | a, none => a
+      | some a, some b => some (a + b)
+    let mulOpt : Option Nat → Option Nat → Option Nat
+      | none, _ => none
+      | _, none => none
+      | some a, some b => some (max a b)
+    segmentScanGen addOpt none mulOpt [some 1, some 2] =
+        allSegmentsGen addOpt none mulOpt [some 1, some 2] ∧
+      segmentScanGen addOpt none mulOpt [some 1, some 2, some 3] ≠
+        allSegmentsGen addOpt none mulOpt [some 1, some 2, some 3] := by
   decide
 
 /-- **`FALSE_GOAL` Refutation #2**: `execSegmentRaw .unsoundPrefixOnly` fails on signed arrays

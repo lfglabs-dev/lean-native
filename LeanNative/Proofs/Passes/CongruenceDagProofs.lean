@@ -1,4 +1,5 @@
 import LeanNative.Transform.CongruenceDag
+import LeanNative.Proofs.Passes.WordAlgRules
 import LeanNative.Proofs.Passes.Tnum64Proofs
 import LeanNative.Proofs.Passes.ModularDivMbaRules
 
@@ -49,10 +50,23 @@ theorem withFallback_sound {α ω : Type} (g : CertifiedGate α ω) (R : α → 
 
 /-! ## Evaluation invariants -/
 
-/-- Every DAG value is poison or a clamped word of the DAG's width. -/
+/--Every DAG value is poison or a clamped word of the DAG's width. -/
 def WordWf (w : IntWidth) : VeIRWord → Prop
   | .poison => True
   | .bits w' b => w' = w ∧ clampWidth w b = b
+
+/-- Embed `VeIR` integer width into `LNIR0.ScalarTy` so `CongruenceDagProofs` shares
+`WordAlgRules.wop_*_clamp_sound` directly with `WordPeephole`. -/
+def widthToScalarTy : IntWidth → LeanNative.IR.ScalarTy
+  | .i1 => .i1
+  | .i8 => .i8
+  | .i16 => .i16
+  | .i32 => .i32
+  | .i64 | .i128 | .i256 | .i512 => .i64
+
+theorem clampWidth_eq_scalarClamp (w : IntWidth) (x : BitVec 64) :
+    clampWidth w x = (widthToScalarTy w).clamp x := by
+  cases w <;> rfl
 
 theorem evalOp_wf {env : Nat → VeIRWord} {w : IntWidth} {op : DagOp} {x y : VeIRWord}
     (hx : WordWf w x) : WordWf w (evalOp env w op x y) := by
@@ -546,17 +560,25 @@ theorem checkDagStep_sound {ctx : List CtxFact} {facts : Array Fact} {s : DagSte
     obtain ⟨rfl, hz⟩ := hc
     rw [evalDag_node ha, evalDag_const hz]
     have hwx := wf x; revert hwx
-    cases rop <;> simp [wopDagOp?, WordAlg.WOp.rightUnit?] at hdop hu
-    all_goals subst hdop hu
-    all_goals cases evalDag env dag x with
-      | poison => simp [polarityRel, evalOp, evalBin, evalShl, evalLshr]
-      | bits w' b' =>
-        intro ⟨rfl, hb⟩
-        first
-        | (simp_all [polarityRel, evalOp, evalBin, clampWidth]; done)
-        | (simp only [polarityRel, evalOp, evalBin]; rw [mul_one_clamp _ _ hb]; done)
-        | (simp only [polarityRel, evalOp]; exact shl_zero_bits _ _ hb)
-        | (simp only [polarityRel, evalOp]; exact lshr_zero_bits _ _ hb)
+    cases evalDag env dag x with
+    | poison =>
+      intro _
+      cases rop <;> simp [wopDagOp?, WordAlg.WOp.rightUnit?] at hdop hu <;>
+        subst hdop hu <;> simp [polarityRel, evalOp, evalBin, evalShl, evalLshr]
+    | bits w' b' =>
+      rintro ⟨rfl, hb⟩
+      have hbS : (widthToScalarTy dag.width).clamp b' = b' := by
+        rw [← clampWidth_eq_scalarClamp]; exact hb
+      have hunit := LeanNative.Proofs.Passes.WordAlgRules.wop_rightUnit_clamp_sound
+        (widthToScalarTy dag.width) rop hu hbS
+      cases rop <;> simp [wopDagOp?, WordAlg.WOp.rightUnit?] at hdop hu <;> subst hdop hu
+      · simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hunit
+      · simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hunit
+      · simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hunit
+      · simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hunit
+      · simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hunit
+      · simp only [polarityRel, evalOp]; exact shl_zero_bits _ _ hb
+      · simp only [polarityRel, evalOp]; exact lshr_zero_bits _ _ hb
   | idem iop a =>
     simp only [checkDagStep] at h; repeat' (split at h <;> try (cases h; done))
     cases h; unfold FactHolds
@@ -564,10 +586,19 @@ theorem checkDagStep_sound {ctx : List CtxFact} {facts : Array Fact} {s : DagSte
     obtain ⟨hself, rfl, rfl⟩ := hc
     rw [evalDag_node ha]
     have hwx := wf x; revert hwx
-    cases iop <;> simp [wopDagOp?, WordAlg.WOp.selfLaw?] at hdop hself
-    all_goals subst hdop
-    all_goals cases evalDag env dag x <;>
-      simp_all [polarityRel, evalOp, evalBin, WordWf]
+    cases evalDag env dag x with
+    | poison =>
+      intro _
+      cases iop <;> simp [wopDagOp?, WordAlg.WOp.selfLaw?] at hdop hself <;>
+        subst hdop <;> simp [polarityRel, evalOp, evalBin]
+    | bits w' b' =>
+      rintro ⟨rfl, hb⟩
+      have hbS : (widthToScalarTy dag.width).clamp b' = b' := by
+        rw [← clampWidth_eq_scalarClamp]; exact hb
+      have hidem := LeanNative.Proofs.Passes.WordAlgRules.wop_selfLaw_copy_sound
+        (widthToScalarTy dag.width) iop hself hbS
+      cases iop <;> simp [wopDagOp?, WordAlg.WOp.selfLaw?] at hdop hself <;> subst hdop <;>
+        simpa [polarityRel, evalOp, evalBin, WordAlg.WOp.evalConst, clampWidth_eq_scalarClamp] using hidem
   | erase eop p a b =>
     cases eop with
     | xorSelf =>

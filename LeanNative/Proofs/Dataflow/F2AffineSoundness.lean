@@ -385,11 +385,48 @@ theorem run_closed (r : F2Stream) (s : F2Word) (xs : List F2Word) :
       rw [← BitMat64.comp_apply, h1, BitMat64.pow_succ_apply]
     rw [hcomp, bv64_xor_assoc]
 
+private theorem nat_repeat_step_comm {α : Type} (f : α → α) :
+    ∀ (k : Nat) (s : α), Nat.repeat f k (f s) = f (Nat.repeat f k s)
+  | 0, _ => rfl
+  | k + 1, s => congrArg f (nat_repeat_step_comm f k s)
+
+/-- `O(log k)` constant-input `F2Stream.jumpConst` via `F2Aff64.pow` equals `k` sequential steps. -/
+theorem jumpConst_sound (r : F2Stream) (k : Nat) (u s : F2Word) :
+    r.jumpConst k u s = r.run s (List.replicate k u) := by
+  unfold jumpConst
+  rw [← F2Aff64.iter_eq_binPow]
+  have hrep : ∀ (n : Nat) (acc : F2Word),
+      Nat.repeat (r.toAffine u).eval n acc = r.run acc (List.replicate n u) := by
+    intro n
+    induction n with
+    | zero => intro acc; rfl
+    | succ n ih =>
+      intro acc
+      simp only [Nat.repeat, List.replicate_succ, run, List.foldl_cons]
+      rw [← nat_repeat_step_comm (r.toAffine u).eval n acc, ih ((r.toAffine u).eval acc)]
+      rfl
+  exact hrep k s
+
 end F2Stream
 
 section StreamPlanSoundness
 
 attribute [local irreducible] BitMat64.ofFn BitMat64.col
+
+theorem splitExact?_some {α : Type} :
+    ∀ (k : Nat) (xs blk rest : List α),
+      splitExact? k xs = some (blk, rest) → blk.length = k ∧ blk ++ rest = xs
+  | 0, xs, blk, rest, h => by
+    simp only [splitExact?, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, rfl⟩
+  | _ + 1, [], _, _, h => by simp [splitExact?] at h
+  | k + 1, x :: xs, blk, rest, h => by
+    simp only [splitExact?, Option.map_eq_some_iff, Prod.exists, Prod.mk.injEq] at h
+    obtain ⟨pre, suf, hrec, hblk, hsuf⟩ := h
+    subst hblk hsuf
+    obtain ⟨hlen, happ⟩ := splitExact?_some k xs pre suf hrec
+    exact ⟨by simp [hlen], by simp [happ]⟩
 
 theorem checkF2Lanes_sound (r : F2Stream) :
     ∀ (lanes : List F2LaneOp) (blk : List F2Word),
@@ -411,30 +448,28 @@ private theorem execF2StreamRawAux_sound (r : F2Stream) (plan : F2StreamPlan)
   | 0, s, xs => rfl
   | fuel + 1, s, xs => by
     unfold execF2StreamRawAux
-    by_cases hcond : (plan.width == 0 || xs.length < plan.width) = true
-    · rw [ite_eq_left hcond]
-    · rw [ite_eq_right hcond]
-      have hok_orig := hok
-      simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or, Nat.not_lt] at hcond
-      obtain ⟨hw0, hlen⟩ := hcond
-      have hwbeq : (plan.width == 0) = false := beq_false_of_ne hw0
-      unfold checkF2StreamPlan at hok
-      rw [ite_eq_right (by rw [hwbeq]; decide)] at hok
-      simp only [Bool.and_eq_true] at hok
-      obtain ⟨⟨_, hjump⟩, hlanes⟩ := hok
-      dsimp only
-      rw [execF2StreamRawAux_sound r plan hok_orig]
-      have htake_len : (xs.take plan.width).length = plan.width :=
-        List.length_take_of_le hlen
-      have hlanes' : checkF2Lanes r.state plan.lanes (xs.take plan.width).length = true := by
-        rw [htake_len]; exact hlanes
-      have hclosed := F2Stream.run_closed r s (xs.take plan.width)
-      rw [htake_len] at hclosed
-      rw [F2LaneOp.checkAgainst_sound hjump s,
-          checkF2Lanes_sound r plan.lanes (xs.take plan.width) hlanes',
-          ← hclosed,
-          ← F2Stream.run_split r s (xs.take plan.width) (xs.drop plan.width),
-          List.take_append_drop]
+    by_cases hw0 : (plan.width == 0) = true
+    · rw [ite_eq_left hw0]
+    · rw [ite_eq_right hw0]
+      rcases hsp : splitExact? plan.width xs with _ | ⟨blk, rest⟩
+      · rfl
+      · dsimp only
+        have hok_orig := hok
+        unfold checkF2StreamPlan at hok
+        rw [ite_eq_right hw0] at hok
+        simp only [Bool.and_eq_true] at hok
+        obtain ⟨⟨_, hjump⟩, hlanes⟩ := hok
+        obtain ⟨hblen, hbent⟩ := splitExact?_some plan.width xs blk rest hsp
+        rw [execF2StreamRawAux_sound r plan hok_orig]
+        have hlanes' : checkF2Lanes r.state plan.lanes blk.length = true := by
+          rw [hblen]; exact hlanes
+        have hclosed := F2Stream.run_closed r s blk
+        rw [hblen] at hclosed
+        rw [F2LaneOp.checkAgainst_sound hjump s,
+            checkF2Lanes_sound r plan.lanes blk hlanes',
+            ← hclosed,
+            ← F2Stream.run_split r s blk rest,
+            hbent]
 
 /-- Load-bearing `CertifiedGate` theorem for `K`-block `F2Stream` folding: `execF2StreamRaw`
 does NOT re-check `plan.jump` or `plan.lanes`, so soundness relies directly on
@@ -551,7 +586,67 @@ theorem xorshiftRight_halfWidth_involution (k : Nat) (hk32 : 32 ≤ k) (hk64 : k
     exact BitVec.getLsbD_of_ge x (k + (k + i)) (by omega)
   rw [h2k, bv64_xor_zero, bv64_xor_assoc, bv64_xor_self, bv64_xor_zero]
 
+/-- Explicit 64-bit shift-semantics bridge between `LNIR0` masked shifts (`shiftWord &&& 63#64`,
+valid for ALL `2^64` shift words including oversized `shiftWord ≥ 64`) and `F2LinearStep.eval`. -/
+theorem ofMaskedLNIR64Xorshift_eval (isRight : Bool) (shiftWord x : F2Word) :
+    (ofMaskedLNIR64Xorshift isRight shiftWord).eval x =
+      if isRight then
+        x ^^^ (x >>> (shiftWord &&& LeanNative.IR.ScalarTy.i64.shiftMask64))
+      else
+        x ^^^ (x <<< (shiftWord &&& LeanNative.IR.ScalarTy.i64.shiftMask64)) := by
+  have hk : (shiftWord &&& LeanNative.IR.ScalarTy.i64.shiftMask64).toNat < 64 := by
+    simp only [LeanNative.IR.ScalarTy.shiftMask64, BitVec.toNat_and]
+    exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+  dsimp only [ofMaskedLNIR64Xorshift]
+  cases isRight <;>
+    simp only [Bool.false_eq_true, ↓reduceIte, eval, hk, BitVec.shiftLeft_eq', BitVec.ushiftRight_eq']
+
+/-- Bridge theorem connecting `WordAlg.validFrobeniusXorshift .i64 k = true` directly to
+2-step `F2LinearStep.evalChain` involution cancellation in both directions. -/
+theorem wordAlg_i64_frobenius_bridge (k : Nat)
+    (hv : LeanNative.Transform.WordAlg.validFrobeniusXorshift .i64 k = true) (x : F2Word) :
+    evalChain [.xorshiftLeft k, .xorshiftLeft k] x = x ∧
+      evalChain [.xorshiftRight k, .xorshiftRight k] x = x := by
+  unfold LeanNative.Transform.WordAlg.validFrobeniusXorshift at hv
+  simp only [LeanNative.IR.ScalarTy.bits, Bool.and_eq_true, decide_eq_true_eq] at hv
+  have hk64 : k < 64 := by
+    rcases hv with ⟨⟨_, h1⟩, _⟩
+    exact of_decide_eq_true h1
+  have hk2 : 64 ≤ 2 * k := by
+    rcases hv with ⟨_, h2⟩
+    exact of_decide_eq_true h2
+  exact ⟨xorshiftLeft_halfWidth_involution k (by omega) hk64 x,
+         xorshiftRight_halfWidth_involution k (by omega) hk64 x⟩
+
 end F2LinearStep
+
+namespace F2AffineStep
+
+attribute [local irreducible] BitMat64.ofFn BitMat64.col
+
+@[simp] theorem toAff_eval (st : F2AffineStep) (x : F2Word) :
+    st.toAff.eval x = st.eval x := by
+  cases st with
+  | linear lst => simp [toAff, eval, F2Aff64.eval]
+  | xorConst c => simp [toAff, eval, F2Aff64.eval, BitMat64.id_apply]
+
+theorem composeChain_eval (steps : List F2AffineStep) (x : F2Word) :
+    (composeChain steps).eval x = evalChain steps x := by
+  induction steps generalizing x with
+  | nil => simp [composeChain, evalChain]
+  | cons st sts ih =>
+    simp [composeChain, evalChain, F2Aff64.eval_comp, toAff_eval, ih]
+
+/-- Second `F2Aff64` consumer soundness: any multi-step `F2AffineStep` chain (mixing shifts,
+rotations, xorshifts, and `xorConst` round constants) that composes to `F2Aff64.id` simplifies
+to `x` for every 64-bit word `x`. -/
+theorem chainIsIdentity_sound {steps : List F2AffineStep}
+    (h : chainIsIdentity steps = true) (x : F2Word) :
+    evalChain steps x = x := by
+  simp only [chainIsIdentity, beq_iff_eq] at h
+  rw [← composeChain_eval, h, F2Aff64.eval_id]
+
+end F2AffineStep
 
 /-! ## Two-Sided `FALSE_GOAL` Refutation Mutants (Fast Kernel Proofs) -/
 
@@ -594,7 +689,7 @@ theorem false_goal_unchecked_f2StreamPlan_refuted :
       ⟨BitMat64.shlMat 1, BitMat64.id, 0#64⟩
       ⟨2, .matrix ((BitMat64.shlMat 1).pow 2), [.matrix BitMat64.id, .matrix (BitMat64.shlMat 1)]⟩
       0#64 [1#64, 0#64] = 1#64 := by
-    simp only [execF2StreamRaw, execF2StreamRawAux, List.length_cons, List.length_nil]
+    simp only [execF2StreamRaw, execF2StreamRawAux, splitExact?, List.length_cons, List.length_nil]
     change (((BitMat64.shlMat 1).pow 2).apply 0#64 ^^^
       (BitMat64.id.apply (0#64 ^^^ BitMat64.id.apply 1#64) ^^^
         ((BitMat64.shlMat 1).apply (0#64 ^^^ BitMat64.id.apply 0#64) ^^^ 0#64))) = 1#64

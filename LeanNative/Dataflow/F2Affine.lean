@@ -1,24 +1,28 @@
 import LeanNative.Dataflow.Recurrence
 import LeanNative.Certs.F2Simd
 import LeanNative.Transform.CertifiedGate
+import LeanNative.Transform.WordAlg
 
 /-!
-# Packed 64×64 `𝔽₂` Linear/Affine Operators & Carryless Quotient Folding (`LeanNative.Dataflow.F2Affine`)
+# Packed 64×64 `𝔽₂` Linear/Affine Operators & Carryless Folding (`LeanNative.Dataflow.F2Affine`)
 
-General `𝔽₂` linear-operator algebra over 64-bit machine words (`BitVec 64`):
+Certified `LeanNative.Dataflow` `𝔽₂` linear- and affine-operator library over 64-bit machine words (`BitVec 64`):
 1. `BitMat64`: materialized 64-column `64 × 64` bit-matrix over `𝔽₂` (`512` bytes), supporting
    `O(64)` column-XOR application, matrix composition (`comp`), `O(log k)` binary powering (`pow`
    via `monoidBinPow`), and canonical constructors for shifts, rotations, and xorshifts
    (`shlMat`, `lshrMat`, `rotlMat`, `xorshiftLeft`, `xorshiftRight`).
 2. `F2Aff64`: noncommutative affine endomorphisms `x ↦ A x ⊕ b` over `(BitVec 64, ^^^)` with
-   `O(log k)` affine state powering.
-3. `clmulFold`: hardware-aligned `pclmulqdq`/`pmull` carryless polynomial quotient folding
-   modulo `x^64 ⊕ R(x)`, certified equivalent to `A^m` in `64` basis checks via `checkF2LinearBasis`.
-4. **Consumer #1**: `F2Stream` + `F2StreamPlan` contiguous `K`-block (`K ∈ {4, 8}`) stream folder
-   collapsing serial recurrence dependencies `s' = A s ⊕ M u ⊕ b` into independent `A^{K-1-j}` /
-   `clmulFold` lane products guarded by a load-bearing `CertifiedGate`.
-5. **Consumer #2**: `F2LinearStep` SSA XOR-shift/rotate chain composer & involution recognizer
-   (shared with `WordAlg` to collapse multi-instruction `𝔽₂`-linear chains and cancel involutions).
+   `O(log k)` affine state powering (`F2Stream.jumpConst` constant-input jump-ahead and
+   `F2AffineStep` multi-step affine chain composition).
+3. `clmulFold`: hardware-aligned `pclmulqdq`/`pmull` 3-stage carryless fold, proved unconditionally
+   `F2WordLinear` in `x` (`clmulFold_linear`) and certified equivalent to any target `BitMat64`
+   `A^m` in `64` basis checks via `checkF2LinearBasis` (`F2LaneOp.checkAgainst_sound`).
+4. `F2Stream` + `F2StreamPlan`: contiguous `K`-block (`K ∈ {2, 4, 8}`) stream folder using `O(K)`
+   bounded block extraction (`splitExact?`, avoiding repeated suffix-length scans) and guarded by a
+   load-bearing `CertifiedGate`, plus `F2Stream.jumpConst` `O(log k)` affine jump-ahead.
+5. `F2LinearStep` & `F2AffineStep`: 64-bit linear/affine operator chain composers & identity
+   recognizers, accompanied by an explicit `LNIR0` 64-bit masked-shift semantics bridge
+   (`ofMaskedLNIR64Xorshift`) connecting `WordAlg.validFrobeniusXorshift .i64` to `F2LinearStep`.
 -/
 
 namespace LeanNative.Dataflow
@@ -138,10 +142,10 @@ def f2NatLift (f : F2Word → F2Word) (x : Nat) : Nat :=
 def F2WordLinear (f : F2Word → F2Word) : Prop :=
   f 0#64 = 0#64 ∧ ∀ x y : F2Word, f (x ^^^ y) = f x ^^^ f y
 
-/-- Three-stage carryless polynomial fold `(c(X) · x(X)) mod (X^64 ⊕ R(X))` using 64×64 `clmul64`
-(`pclmulqdq` / `pmull`). Exact for every degree-64 modulus with `deg(R) ≤ 32`, and unconditionally
-`F2WordLinear` in `x` for all `R, c : BitVec 64` (verified against any target `BitMat64` by
-64-basis `checkF2LinearBasis`). -/
+/-- Three-stage carryless fold using 64×64 `clmul64` (`pclmulqdq` / `pmull`). Unconditionally
+`F2WordLinear` in `x` for all `R, c : BitVec 64` (`clmulFold_linear`) and verified equivalent to
+any target `BitMat64` in 64 basis evaluations (`F2LaneOp.checkAgainst_sound`; motivated by Barrett
+reduction in `𝔽₂[X]/(X^64 ⊕ R(X))` for `deg(R) ≤ 32`). -/
 def clmulFold (R c x : F2Word) : F2Word :=
   let p1 := LeanNative.Certs.F2Simd.clmul64 c.toNat x.toNat
   let p1Lo := BitVec.ofNat 64 p1
@@ -177,6 +181,14 @@ def run (r : F2Stream) (s : F2Word) (xs : List F2Word) : F2Word :=
 def weighted (r : F2Stream) : List F2Word → F2Word
   | [] => 0#64
   | u :: us => (r.state.pow us.length).apply (r.inject u) ^^^ r.weighted us
+
+/-- View a single fixed-input transition `s ↦ A s ⊕ (b ⊕ M u)` as an `F2Aff64` endomorphism. -/
+def toAffine (r : F2Stream) (u : F2Word) : F2Aff64 :=
+  ⟨r.state, r.inject u⟩
+
+/-- `O(log k)` constant-input / autonomous stream jump-ahead via `F2Aff64.pow`. -/
+def jumpConst (r : F2Stream) (k : Nat) (u s : F2Word) : F2Word :=
+  ((r.toAffine u).pow k).eval s
 
 end F2Stream
 
@@ -243,26 +255,34 @@ def evalBlockLanes (r : F2Stream) : List F2LaneOp → List F2Word → F2Word
   | op :: ops, u :: us => op.eval (r.inject u) ^^^ evalBlockLanes r ops us
   | _, _ => 0#64
 
+/-- Split `xs` into `(prefix, suffix)` of exact length `k` in `O(k)` cons-cell steps (`none` when
+`xs.length < k`), avoiding repeated `O(|xs|)` suffix-length traversals in `execF2StreamRawAux`. -/
+def splitExact? {α : Type} : Nat → List α → Option (List α × List α)
+  | 0, xs => some ([], xs)
+  | k + 1, x :: xs => (splitExact? k xs).map fun (pre, suf) => (x :: pre, suf)
+  | _ + 1, [] => none
+
 /-- Fuel-bounded raw `K`-block stream executor: trusts `plan.jump` and `plan.lanes` directly on
 every full `plan.width`-word block without re-checking `checkF2StreamPlan`, processing any
-`< width` tail sequentially via `r.run`. -/
+`< width` tail sequentially via `r.run` in `O(n)` total list steps. -/
 def execF2StreamRawAux (r : F2Stream) (plan : F2StreamPlan) : Nat → F2Word → List F2Word → F2Word
   | 0, s, xs => r.run s xs
   | fuel + 1, s, xs =>
-    if plan.width == 0 || xs.length < plan.width then
+    if plan.width == 0 then
       r.run s xs
     else
-      let blk := xs.take plan.width
-      let rest := xs.drop plan.width
-      let s' := plan.jump.eval s ^^^ evalBlockLanes r plan.lanes blk
-      execF2StreamRawAux r plan fuel s' rest
+      match splitExact? plan.width xs with
+      | none => r.run s xs
+      | some (blk, rest) =>
+        let s' := plan.jump.eval s ^^^ evalBlockLanes r plan.lanes blk
+        execF2StreamRawAux r plan fuel s' rest
 
 def execF2StreamRaw (r : F2Stream) (plan : F2StreamPlan) (s : F2Word) (xs : List F2Word) : F2Word :=
   execF2StreamRawAux r plan xs.length s xs
 
-/-! ## Consumer #2: Composable `F2LinearStep` Chains & Involution Cancellation -/
+/-! ## Composable `F2LinearStep` & `F2AffineStep` Chains + `LNIR0` 64-Bit Masked-Shift Bridge -/
 
-/-- Elementary `𝔽₂`-linear 64-bit word operators recognized in SSA expression DAGs (`WordAlg`). -/
+/-- Elementary `𝔽₂`-linear 64-bit word operators (`shl`, `lshr`, `rotl`, `xorshift`). -/
 inductive F2LinearStep where
   | id
   | shl (k : Nat)
@@ -282,6 +302,13 @@ def eval : F2LinearStep → F2Word → F2Word
   | .rotl k, x => BitVec.rotateLeft x (k % 64)
   | .xorshiftLeft k, x => if k < 64 then x ^^^ (x <<< k) else x
   | .xorshiftRight k, x => if k < 64 then x ^^^ (x >>> k) else x
+
+/-- Explicit bridge from `LNIR0` `.i64` masked-shift xorshift (`shiftWord &&& 63#64`) into
+`F2LinearStep`, aligning oversized 64-bit shift operands (`shiftWord ≥ 64`) with `LNIR0`'s
+modulo-64 shift mask. -/
+def ofMaskedLNIR64Xorshift (isRight : Bool) (shiftWord : F2Word) : F2LinearStep :=
+  let k := (shiftWord &&& LeanNative.IR.ScalarTy.i64.shiftMask64).toNat
+  if isRight then .xorshiftRight k else .xorshiftLeft k
 
 /-- Denotation of one `F2LinearStep` as a `BitMat64`. -/
 def toMat (step : F2LinearStep) : BitMat64 :=
@@ -303,5 +330,35 @@ def chainIsIdentity (steps : List F2LinearStep) : Bool :=
   composeChain steps == BitMat64.id
 
 end F2LinearStep
+
+/-- Elementary `𝔽₂^64` affine word step (`F2LinearStep` or `xorConst c`), providing a second
+verified consumer of `F2Aff64` alongside `F2Stream.jumpConst`. -/
+inductive F2AffineStep where
+  | linear (st : F2LinearStep)
+  | xorConst (c : F2Word)
+  deriving DecidableEq, Repr
+
+namespace F2AffineStep
+
+def eval : F2AffineStep → F2Word → F2Word
+  | .linear st, x => st.eval x
+  | .xorConst c, x => x ^^^ c
+
+def toAff : F2AffineStep → F2Aff64
+  | .linear st => ⟨st.toMat, 0#64⟩
+  | .xorConst c => ⟨BitMat64.id, c⟩
+
+def evalChain : List F2AffineStep → F2Word → F2Word
+  | [], x => x
+  | st :: sts, x => evalChain sts (st.eval x)
+
+def composeChain : List F2AffineStep → F2Aff64
+  | [] => F2Aff64.id
+  | st :: sts => F2Aff64.comp (composeChain sts) st.toAff
+
+def chainIsIdentity (steps : List F2AffineStep) : Bool :=
+  composeChain steps == F2Aff64.id
+
+end F2AffineStep
 
 end LeanNative.Dataflow

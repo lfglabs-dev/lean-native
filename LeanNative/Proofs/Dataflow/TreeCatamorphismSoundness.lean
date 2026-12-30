@@ -220,23 +220,17 @@ theorem fusePair_sound (sp : StreamPair) : runFusedPair sp = evalStreamPair sp :
       (List.range n.toNat)
     simpa [List.filter_map, List.map_map, Function.comp_def] using h.symm
 
-/-- Load-bearing `CertifiedGate` theorem for multi-consumer `StreamPair.pairMapReduce` product `K`-way
-execution: `execPairRaw` does NOT re-check `lookupComm`, so soundness of
-`execPairRaw sp e₁ e₂ (checkedPairSchedule sp lookupComm cand)` relies directly on
-`checkedPairSchedule` rejecting `cand = .fusedKWay k` (`k > 1`) unless BOTH reducers carry
-`CommMonoidLaw` evidence matching `(e₁, e₂)`. -/
+/-- Unconditional load-bearing `CertifiedGate` theorem for multi-consumer `StreamPair`
+(`pairMapReduce` AND `pairFilterMapReduce`) execution: `execPairRaw` does NOT re-check `lookupComm`
+or identity agreement, so soundness of `execPairRaw sp (checkedPairSchedule sp lookupComm cand)`
+relies directly on `checkedPairSchedule` rejecting `.fusedKWay k e₁ e₂` (`k > 1`) unless BOTH
+reducers carry `CommMonoidLaw` witnesses whose certified identities equal `(e₁, e₂)`. -/
 theorem checkedPairSchedule_raw_sound
-    (n z₁ z₂ : UInt64) (f₁ f₂ : ScalarFn1) (op₁ op₂ : ReduceOp)
+    (sp : StreamPair)
     (lookupComm : (op : ReduceOp) → Option {e // CommMonoidLaw op.eval e})
-    (e₁ e₂ : UInt64)
-    (he₁ : ∀ w : {e // CommMonoidLaw op₁.eval e}, lookupComm op₁ = some w → w.val = e₁)
-    (he₂ : ∀ w : {e // CommMonoidLaw op₂.eval e}, lookupComm op₂ = some w → w.val = e₂)
     (cand : PairSchedule) :
-    let sp := StreamPair.pairMapReduce n z₁ z₂ f₁ f₂ op₁ op₂
-    execPairRaw sp e₁ e₂ (checkedPairSchedule sp lookupComm cand) = evalStreamPair sp := by
-  dsimp only
-  let sp := StreamPair.pairMapReduce n z₁ z₂ f₁ f₂ op₁ op₂
-  change execPairRaw sp e₁ e₂
+    execPairRaw sp (checkedPairSchedule sp lookupComm cand) = evalStreamPair sp := by
+  change execPairRaw sp
     ((if checkPairSchedule sp lookupComm cand then some cand else none).getD .fusedSinglePass) =
     evalStreamPair sp
   by_cases hok : checkPairSchedule sp lookupComm cand = true
@@ -245,39 +239,54 @@ theorem checkedPairSchedule_raw_sound
     cases cand with
     | seq => rfl
     | fusedSinglePass => exact fusePair_sound sp
-    | fusedKWay k =>
-      dsimp only [sp, execPairRaw]
-      by_cases hk1 : k ≤ 1
-      · rw [ite_eq_left hk1]; exact fusePair_sound sp
-      · rw [ite_eq_right hk1]
-        have hkpos : 0 < k := by omega
-        have hkneq : (k == 1) = false := by
-          cases hbeq : (k == 1)
-          · rfl
-          · exfalso; have := eq_of_beq hbeq; omega
-        simp only [sp, checkPairSchedule, hkneq, Bool.false_or, Bool.and_eq_true] at hok
-        rcases h1 : lookupComm op₁ with _ | w₁
-        · simp [h1] at hok
-        · rcases h2 : lookupComm op₂ with _ | w₂
-          · simp [h2] at hok
-          · have hw1 : w₁.val = e₁ := he₁ w₁ h1
-            have hw2 : w₂.val = e₂ := he₂ w₂ h2
-            subst hw1 hw2
-            rw [kWayLanes_sound (prodCommMonoidLaw w₁.property w₂.property) hkpos]
-            rw [← fusePair_sound sp]
-            simp only [sp, runFusedPair, foldWordsPair, List.foldl_map]
-            rfl
+    | fusedKWay k e₁ e₂ =>
+      cases sp with
+      | pairFilterMapReduce n z₁ z₂ p₁ p₂ f₁ f₂ op₁ op₂ =>
+        exact fusePair_sound (.pairFilterMapReduce n z₁ z₂ p₁ p₂ f₁ f₂ op₁ op₂)
+      | pairMapReduce n z₁ z₂ f₁ f₂ op₁ op₂ =>
+        dsimp only [execPairRaw]
+        by_cases hk1 : k ≤ 1
+        · rw [ite_eq_left hk1]; exact fusePair_sound _
+        · rw [ite_eq_right hk1]
+          have hkpos : 0 < k := by omega
+          have hkneq : (k == 1) = false := by
+            cases hbeq : (k == 1)
+            · rfl
+            · exfalso; have := eq_of_beq hbeq; omega
+          simp only [checkPairSchedule, hkneq, Bool.false_or, Bool.and_eq_true] at hok
+          rcases h1 : lookupComm op₁ with _ | w₁
+          · simp [h1] at hok
+          · rcases h2 : lookupComm op₂ with _ | w₂
+            · simp [h1, h2] at hok
+            · simp only [h1, h2, Bool.and_eq_true, beq_iff_eq] at hok
+              obtain ⟨⟨_, _⟩, _, hw1, hw2⟩ := hok
+              subst hw1 hw2
+              rw [kWayLanes_sound (prodCommMonoidLaw w₁.property w₂.property) hkpos]
+              rw [← fusePair_sound (.pairMapReduce n z₁ z₂ f₁ f₂ op₁ op₂)]
+              simp only [runFusedPair, foldWordsPair, List.foldl_map]
+              rfl
   · rw [ite_eq_right hok]
     exact fusePair_sound sp
 
-/-- **`FALSE_GOAL` Refutation #4**: Running `execPairRaw` with `.fusedKWay 2` on a `StreamPair`
+/-- **`FALSE_GOAL` Refutation #4**: Running `execPairRaw` with `.fusedKWay 2 0 0` on a `StreamPair`
 whose second reducer is non-commutative (`2 * a + x`) diverges from `evalStreamPair`, while
-`checkedPairSchedule` rejects `.fusedKWay 2` and falls back to single-pass `.fusedSinglePass`. -/
+`checkedPairSchedule` rejects `.fusedKWay 2 0 0` and falls back to `.fusedSinglePass`. -/
 theorem false_goal_pairKWay_nonComm_refuted :
     let nonCommOp : ReduceOp := .custom ⟨fun a x => 2 * a + x⟩
     let sp : StreamPair := .pairMapReduce 3 1 1 .index .index .u64Add nonCommOp
-    execPairRaw sp 0 0 (.fusedKWay 2) ≠ evalStreamPair sp ∧
-      execPairRaw sp 0 0 (checkedPairSchedule sp ReduceOp.commEvidence (.fusedKWay 2)) =
+    execPairRaw sp (.fusedKWay 2 0 0) ≠ evalStreamPair sp ∧
+      execPairRaw sp (checkedPairSchedule sp ReduceOp.commEvidence (.fusedKWay 2 0 0)) =
+        evalStreamPair sp := by
+  decide
+
+/-- **`FALSE_GOAL` Refutation #5**: Even when both reducers are commutative (`.u64Add`), supplying
+mismatched lane identities `(1, 1) ≠ (0, 0)` in `.fusedKWay 2 1 1` causes raw `execPairRaw` to
+compute `(4, 4) ≠ (1, 1)`, whereas `checkedPairSchedule` verifies witness-identity agreement and
+recovers the exact `(1, 1)` specification. -/
+theorem false_goal_pairKWay_mismatchedIdentity_refuted :
+    let sp : StreamPair := .pairMapReduce 2 0 0 .index .index .u64Add .u64Add
+    execPairRaw sp (.fusedKWay 2 1 1) ≠ evalStreamPair sp ∧
+      execPairRaw sp (checkedPairSchedule sp ReduceOp.commEvidence (.fusedKWay 2 1 1)) =
         evalStreamPair sp := by
   decide
 

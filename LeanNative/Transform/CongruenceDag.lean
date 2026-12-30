@@ -10,9 +10,10 @@ Hash-consed, topologically ordered (`arg < nodeId`) expression DAGs over poison-
 `VeIRWord`s, plus an `O(|E|)` checker for e-graph rewrite traces under Alive2's two
 polarities: `eqExact` (`src = tgt`) and `refines` (`src = .poison ∨ tgt = src`).
 
-Algebraic rewrite steps are consolidated into 6 closed, typed operator-family descriptors
-(`RightIdOp`, `IdemOp`, `EraseOp`, `AssocConstOp`, `GuardedOp`, `MbaOp`) rather than per-rule
-hardcoded constructors. Soundness is proved in `LeanNative.Proofs.Passes.CongruenceDagProofs`.
+Algebraic rewrite steps are consolidated into 6 closed, typed operator-family constructors
+sharing `WordAlg.WOp` descriptors (`rightId`, `idem`, `assocConst`) alongside poison-aware
+`EraseOp`, `GuardedOp`, and `MbaOp` rather than per-rule hardcoded constructors. Soundness is
+proved in `LeanNative.Proofs.Passes.CongruenceDagProofs`.
 -/
 
 namespace LeanNative.Transform.CongruenceDag

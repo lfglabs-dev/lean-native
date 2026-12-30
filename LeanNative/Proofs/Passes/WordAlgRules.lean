@@ -167,9 +167,10 @@ theorem rewriteOp_add (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
   simp only [rewriteOp, classify, rewriteBinAlg, WOp.selfLaw?, rewriteBinCore, lookupConst?]
   rcases (lookupTnum wenv a s).isConst? with _ | ca <;>
     rcases (lookupTnum wenv b s).isConst? with _ | cb <;>
-    (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.rightZeroAt?, WOp.rightUnit?,
-      WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, WOp.assocCombineMasked?,
-      rewriteRightConstStruct, rewriteNonConstStruct];
+    (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.binDispatch, WOp.rightZeroAt?, WOp.rightUnit?,
+      WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, WOp.leftPow2Strength?,
+      WOp.assocCombineMasked?, WOp.rightConstKind, WOp.nonConstKind, WOp.primOp,
+      rewriteRightPow2OrStruct, rewriteRightConstStruct, rewriteNonConstStruct];
      try rfl)
   · rcases lookupFact? wenv a with _ | fa <;> (try cases fa) <;>
       cases cb == 0#64 <;>
@@ -196,9 +197,10 @@ theorem rewriteOp_sub (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
   · simp only [rewriteBinCore, lookupConst?]
     rcases (lookupTnum wenv a s).isConst? with _ | ca <;>
       rcases (lookupTnum wenv b s).isConst? with _ | cb <;>
-      (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.rightZeroAt?, WOp.rightUnit?,
-        WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, rewriteRightConstStruct,
-        rewriteNonConstStruct];
+      (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.binDispatch, WOp.rightZeroAt?, WOp.rightUnit?,
+        WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, WOp.leftPow2Strength?,
+        WOp.rightConstKind, WOp.nonConstKind, WOp.primOp, rewriteRightPow2OrStruct,
+        rewriteRightConstStruct, rewriteNonConstStruct];
        try rfl)
 
 theorem rewriteOp_mul (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
@@ -221,9 +223,10 @@ theorem rewriteOp_mul (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
   simp only [rewriteOp, classify, rewriteBinAlg, WOp.selfLaw?, rewriteBinCore, lookupConst?]
   rcases (lookupTnum wenv a s).isConst? with _ | ca <;>
     rcases (lookupTnum wenv b s).isConst? with _ | cb <;>
-    (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.rightZeroAt?, WOp.rightUnit?,
-      WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, rewriteRightConstStruct,
-      rewriteNonConstStruct];
+    (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.binDispatch, WOp.rightZeroAt?, WOp.rightUnit?,
+      WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, WOp.leftPow2Strength?,
+      WOp.rightConstKind, WOp.nonConstKind, WOp.primOp, rewriteRightPow2OrStruct,
+      rewriteRightConstStruct, rewriteNonConstStruct];
      try rfl)
 
 theorem rewriteOp_udiv (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
@@ -240,9 +243,10 @@ theorem rewriteOp_udiv (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
   simp only [rewriteOp, classify, rewriteBinAlg, WOp.selfLaw?, rewriteBinCore, lookupConst?]
   rcases (lookupTnum wenv a s).isConst? with _ | ca <;>
     rcases (lookupTnum wenv b s).isConst? with _ | cb <;>
-    (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.rightZeroAt?, WOp.rightUnit?,
-      WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, rewriteRightConstStruct,
-      rewriteNonConstStruct];
+    (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.binDispatch, WOp.rightZeroAt?, WOp.rightUnit?,
+      WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, WOp.leftPow2Strength?,
+      WOp.rightConstKind, WOp.nonConstKind, WOp.primOp, rewriteRightPow2OrStruct,
+      rewriteRightConstStruct, rewriteNonConstStruct];
      try rfl)
 
 theorem rewriteOp_urem (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
@@ -261,9 +265,10 @@ theorem rewriteOp_urem (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
   simp only [rewriteOp, classify, rewriteBinAlg, WOp.selfLaw?, rewriteBinCore, lookupConst?]
   rcases (lookupTnum wenv a s).isConst? with _ | ca <;>
     rcases (lookupTnum wenv b s).isConst? with _ | cb <;>
-    (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.rightZeroAt?, WOp.rightUnit?,
-      WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, rewriteRightConstStruct,
-      rewriteNonConstStruct];
+    (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.binDispatch, WOp.rightZeroAt?, WOp.rightUnit?,
+      WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, WOp.leftPow2Strength?,
+      WOp.rightConstKind, WOp.nonConstKind, WOp.primOp, rewriteRightPow2OrStruct,
+      rewriteRightConstStruct, rewriteNonConstStruct];
      try rfl)
 
 theorem rewriteOp_band (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
@@ -298,7 +303,8 @@ theorem rewriteOp_band (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
   · simp only [rewriteBinCore]
     rcases (lookupTnum wenv a s).isConst? with _ | ca <;>
       rcases (lookupTnum wenv b s).isConst? with _ | cb <;>
-      (dsimp only [WOp.evalConst, WOp.tnumCover?, rewriteRightConstStruct, WOp.assocCombineMasked?];
+      (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.binDispatch, rewriteRightConstStruct,
+        WOp.rightConstKind, WOp.primOp, WOp.assocCombineMasked?];
        try (
          cases (lookupTnum wenv a s).andDisjoint (lookupTnum wenv b s) <;>
          cases (lookupTnum wenv a s).andCovers (lookupTnum wenv b s) <;>
@@ -328,7 +334,7 @@ theorem rewriteOp_bor (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
   · simp only [rewriteBinCore]
     rcases (lookupTnum wenv a s).isConst? with _ | ca <;>
       rcases (lookupTnum wenv b s).isConst? with _ | cb <;>
-      (dsimp only [WOp.evalConst, WOp.tnumCover?];
+      (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.binDispatch];
        try (
          cases (lookupTnum wenv a s).orSaturatesPair (lookupTnum wenv b s) s.mask64 <;>
          cases (lookupTnum wenv a s).orSubsumed (lookupTnum wenv b s) <;>
@@ -362,9 +368,10 @@ theorem rewriteOp_bxor (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
   · simp only [rewriteBinCore, lookupConst?]
     rcases (lookupTnum wenv a s).isConst? with _ | ca <;>
       rcases (lookupTnum wenv b s).isConst? with _ | cb <;>
-      (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.rightZeroAt?, WOp.rightUnit?,
-        WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, rewriteRightConstStruct,
-        rewriteNonConstStruct];
+      (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.binDispatch, WOp.rightZeroAt?, WOp.rightUnit?,
+        WOp.pow2Strength?, WOp.leftZeroAt?, WOp.leftUnit?, WOp.leftPow2Strength?,
+        WOp.rightConstKind, WOp.nonConstKind, WOp.primOp, rewriteRightPow2OrStruct,
+        rewriteRightConstStruct, rewriteNonConstStruct];
        try rfl)
 
 theorem rewriteOp_shl (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
@@ -377,7 +384,7 @@ theorem rewriteOp_shl (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
   simp only [rewriteOp, classify, rewriteBinAlg, WOp.selfLaw?, rewriteBinCore, lookupConst?]
   rcases (lookupTnum wenv a s).isConst? with _ | ca <;>
     rcases (lookupTnum wenv b s).isConst? with _ | cb <;>
-    (dsimp only [WOp.evalConst, WOp.tnumCover?];
+    (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.binDispatch];
      try (cases (lookupTnum wenv b s).unobservedUnderMask s.shiftMask64 <;> rfl))
 
 theorem rewriteOp_lshr (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
@@ -390,7 +397,7 @@ theorem rewriteOp_lshr (wenv : WordEnv) (s : ScalarTy) (a b : VarId) :
   simp only [rewriteOp, classify, rewriteBinAlg, WOp.selfLaw?, rewriteBinCore, lookupConst?]
   rcases (lookupTnum wenv a s).isConst? with _ | ca <;>
     rcases (lookupTnum wenv b s).isConst? with _ | cb <;>
-    (dsimp only [WOp.evalConst, WOp.tnumCover?];
+    (dsimp only [WOp.evalConst, WOp.tnumCover?, WOp.binDispatch];
      try (cases (lookupTnum wenv b s).unobservedUnderMask s.shiftMask64 <;> rfl))
 
 theorem rewriteOp_not (wenv : WordEnv) (s : ScalarTy) (a : VarId) :

@@ -3835,11 +3835,27 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.WordAlgRules.frobenius_xorshiftLeft_clamp_inv
   , ``LeanNative.Proofs.Passes.WordAlgRules.frobenius_xorshiftRight_clamp_inv
   , ``LeanNative.Proofs.Passes.WordAlgRules.false_goal_frobenius_subHalfWidth_i8_refuted
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_add
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_sub
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_mul
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_udiv
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_urem
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_band
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_bor
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_bxor
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_shl
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_lshr
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_not
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_neg
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_select
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_eq
+  , ``LeanNative.Proofs.Passes.WordAlgRules.rewriteOp_ne
   , ``LeanNative.Proofs.Passes.WordPeepholeRules.matchXorshiftCancel_sound
   , ``LeanNative.Proofs.Passes.CongruenceDagProofs.xor_zero_exact
   , ``LeanNative.Dataflow.SegSummary.monoidLaw
   , ``LeanNative.Dataflow.segSummary_append
   , ``LeanNative.Dataflow.segSummary_total_eq_allSegmentsSpec
+  , ``LeanNative.Dataflow.segSummaryTree_eq_segSummary
   , ``LeanNative.Dataflow.segmentScan_eq_allSegmentsSpec
   , ``LeanNative.Dataflow.pairPrefixScan_eq_upperPairsSpec
   , ``LeanNative.Dataflow.segSummary_canonicalFold_eq_allSegmentsSpec
@@ -3875,12 +3891,18 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Dataflow.clmulFold_linear
   , ``LeanNative.Dataflow.F2LaneOp.checkAgainst_sound
   , ``LeanNative.Dataflow.F2Stream.run_closed
+  , ``LeanNative.Dataflow.F2Stream.jumpConst_sound
+  , ``LeanNative.Dataflow.splitExact?_some
   , ``LeanNative.Dataflow.checkF2Lanes_sound
   , ``LeanNative.Dataflow.checkedF2StreamPlan_raw_sound
   , ``LeanNative.Dataflow.F2LinearStep.composeChain_apply
   , ``LeanNative.Dataflow.F2LinearStep.chainIsIdentity_sound
   , ``LeanNative.Dataflow.F2LinearStep.xorshiftLeft_halfWidth_involution
   , ``LeanNative.Dataflow.F2LinearStep.xorshiftRight_halfWidth_involution
+  , ``LeanNative.Dataflow.F2LinearStep.ofMaskedLNIR64Xorshift_eval
+  , ``LeanNative.Dataflow.F2LinearStep.wordAlg_i64_frobenius_bridge
+  , ``LeanNative.Dataflow.F2AffineStep.composeChain_eval
+  , ``LeanNative.Dataflow.F2AffineStep.chainIsIdentity_sound
   , ``LeanNative.Dataflow.false_goal_integer_mul_not_f2Linear_refuted
   , ``LeanNative.Dataflow.false_goal_f2Aff_nonCommutative_refuted
   , ``LeanNative.Dataflow.false_goal_unchecked_f2StreamPlan_refuted
@@ -3894,6 +3916,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Dataflow.fusePair_sound
   , ``LeanNative.Dataflow.checkedPairSchedule_raw_sound
   , ``LeanNative.Dataflow.false_goal_pairKWay_nonComm_refuted
+  , ``LeanNative.Dataflow.false_goal_pairKWay_mismatchedIdentity_refuted
   , ``LeanNative.Dataflow.TreeCata.cata_id
   , ``LeanNative.Dataflow.TreeCata.mapTree_id
   , ``LeanNative.Dataflow.TreeCata.mapTree_comp

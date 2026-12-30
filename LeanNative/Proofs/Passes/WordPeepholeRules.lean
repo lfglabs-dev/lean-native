@@ -532,7 +532,10 @@ theorem sub_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b
   split
   · rename_i hab; simp at hab; subst hab
     obtain rfl := sameVar ha hb
-    exact step_lit (by simp [BitVec.sub_self, ScalarTy.clamp])
+    exact step_lit (congrArg (Val.word s) (by
+      rw [show s.clamp (y - y) = (Transform.WordAlg.WOp.sub).evalConst s y y from rfl,
+          WordAlgRules.wop_selfLaw_zero_sound s .sub rfl y]
+      simp [ScalarTy.clamp]))
   · rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
       dsimp only
     · exact step_same hA (by simp [evalPrimOp])

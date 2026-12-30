@@ -546,18 +546,17 @@ theorem sigma0Sqrt_sound (n : Nat) :
     sigma0Sqrt n = sigma0Linear n :=
   divisorFoldSqrt_eq_divisorFoldLinear addCommLaw (fun _ => 1) n
 
-/-- Load-bearing `CertifiedGate` theorem: `execDivisorRaw` trusts `checkedDivisorSchedule` without
-re-checking `lookupComm` or square fixed-point guards. -/
-theorem checkedDivisorSchedule_raw_sound (op : ReduceOp)
-    (lookupComm : (o : ReduceOp) → Option {e // CommMonoidLaw o.eval e})
-    (e : UInt64)
-    (he : ∀ w : {e0 // CommMonoidLaw op.eval e0}, lookupComm op = some w → w.val = e)
+/-- Unconditional load-bearing `CertifiedGate` theorem: `execDivisorRaw` trusts
+`checkedDivisorSchedule` without re-checking `lookupComm`, identity agreement, or square
+fixed-point guards. -/
+theorem checkedDivisorSchedule_raw_sound (op : ReduceOp) (e : UInt64)
+    (lookupComm : (o : ReduceOp) → Option {e0 // CommMonoidLaw o.eval e0})
     (f : Nat → UInt64) (n : Nat) (cand : DivisorSchedule) :
-    execDivisorRaw op e f n (checkedDivisorSchedule op lookupComm cand) =
+    execDivisorRaw op e f n (checkedDivisorSchedule op e lookupComm cand) =
       divisorFoldLinear op.eval e f n := by
   change execDivisorRaw op e f n
-    ((if checkDivisorSchedule op lookupComm cand then some cand else none).getD .linearTrial) = _
-  by_cases hok : checkDivisorSchedule op lookupComm cand = true
+    ((if checkDivisorSchedule op e lookupComm cand then some cand else none).getD .linearTrial) = _
+  by_cases hok : checkDivisorSchedule op e lookupComm cand = true
   · rw [ite_eq_left hok]
     dsimp only [Option.getD]
     cases cand with
@@ -566,8 +565,8 @@ theorem checkedDivisorSchedule_raw_sound (op : ReduceOp)
       simp only [checkDivisorSchedule] at hok
       rcases hlk : lookupComm op with _ | w
       · simp [hlk] at hok
-      · have hw := he w hlk
-        subst hw
+      · simp only [hlk, beq_iff_eq] at hok
+        subst hok
         exact divisorFoldSqrt_eq_divisorFoldLinear w.property f n
     | unsoundNoFixedPtGuard =>
       simp [checkDivisorSchedule] at hok
@@ -588,7 +587,7 @@ theorem false_goal_divisorFold_doubleCounts_square_refuted :
     execDivisorRaw .u64Add 0 UInt64.ofNat 9 .unsoundNoFixedPtGuard ≠
       divisorFoldLinear ReduceOp.u64Add.eval 0 UInt64.ofNat 9 ∧
     execDivisorRaw .u64Add 0 UInt64.ofNat 9
-      (checkedDivisorSchedule .u64Add ReduceOp.commEvidence .unsoundNoFixedPtGuard) =
+      (checkedDivisorSchedule .u64Add 0 ReduceOp.commEvidence .unsoundNoFixedPtGuard) =
       divisorFoldLinear ReduceOp.u64Add.eval 0 UInt64.ofNat 9 := by
   decide
 
@@ -600,7 +599,7 @@ theorem false_goal_divisorFold_nonComm_refuted :
     execDivisorRaw nonCommOp 0 UInt64.ofNat 6 .sqrtInvolutivePaired ≠
       divisorFoldLinear nonCommOp.eval 0 UInt64.ofNat 6 ∧
     execDivisorRaw nonCommOp 0 UInt64.ofNat 6
-      (checkedDivisorSchedule nonCommOp ReduceOp.commEvidence .sqrtInvolutivePaired) =
+      (checkedDivisorSchedule nonCommOp 0 ReduceOp.commEvidence .sqrtInvolutivePaired) =
       divisorFoldLinear nonCommOp.eval 0 UInt64.ofNat 6 := by
   decide
 
