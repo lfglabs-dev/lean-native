@@ -39,7 +39,7 @@ theorem denoteAux_look (H : LookRel ρ hR hO) :
     simp only [denoteAux, Option.bind_eq_bind, Option.bind_eq_some_iff] at ht ⊢
     obtain ⟨o, hl, ts, hts, he⟩ := ht
     obtain ⟨o', ho', hrel⟩ := H a b o hab hl
-    exact ⟨o', ho', ts, denoteListAux_look H f hrel.2.2.2 hts, by rw [hrel.2.1, hrel.2.2.1]; exact he⟩
+    exact ⟨o', ho', ts, denoteListAux_look H f hrel.2.2.2.1 hts, by rw [hrel.2.1, hrel.2.2.1]; exact he⟩
 
 theorem denoteListAux_look (H : LookRel ρ hR hO) :
     ∀ (f : Nat) {vs ws : List Val} {ts : List ValTree}, ValsRel ρ vs ws →

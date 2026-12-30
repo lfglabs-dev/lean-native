@@ -59,7 +59,7 @@ def strictRt : Oracle := fun f args σ =>
     | [.ptr p] =>
       if p.toNat % 2 = 1 then rtOracleC f args σ
       else match ctorWord σ p with
-        | some w => if 1 ≤ hdrRc w ∧ hdrRc w + 1 < 2 ^ 31 then rtOracleC f args σ else none
+        | some w => if hdrRc w + 1 < 2 ^ 31 then rtOracleC f args σ else none
         | none => none
     | _ => none
   else if f = "lean_native_rt_dec" then
@@ -67,7 +67,7 @@ def strictRt : Oracle := fun f args σ =>
     | [.ptr p] =>
       if p.toNat % 2 = 1 then rtOracleC f args σ
       else match ctorWord σ p with
-        | some w => if 1 ≤ hdrRc w ∧ hdrRc w < 2 ^ 31 then (rtOracleC f args σ).map noted else none
+        | some w => if hdrRc w < 2 ^ 31 then (rtOracleC f args σ).map noted else none
         | none => none
     | _ => none
   else if f = "lean_native_rt_ctor_set" then
@@ -257,23 +257,16 @@ theorem strictRt_not_freeSSet : ¬ FreeSSetLaw strictRt := by
 
 /-! ## `inc` and `dec` -/
 
-/-- A live cell is a constructor with its fields and a positive count. -/
+/-- A live cell is a constructor with its fields and its count. -/
 theorem ctorWord_live {φ : AddrMap} {h : Heap} {σ : ByteMem} {n : Nat} {a : Addr} {o : HeapObj} (H : HeapMem φ h σ)
     (hR : strictAlloc σ (blocksOf φ h) n) (hl : h.lookup? a = some o) :
-    ∃ w, ctorWord σ (BitVec.ofNat 64 (φ a)) = some w ∧ hdrRc w = o.rc % 2 ^ 32 ∧ hdrOther w = o.objs.length ∧
-      1 ≤ o.rc := by
+    ∃ w, ctorWord σ (BitVec.ofNat 64 (φ a)) = some w ∧ hdrRc w = rcWord o ∧ hdrOther w = o.objs.length := by
   obtain ⟨ht, -⟩ := toNat_ptr H hl
   obtain ⟨h8, -, -, hk, htag⟩ := H.1 a o hl
   obtain ⟨w, hr, hrc, ho, hw⟩ := heapMem_hdr H hl
-  refine ⟨w, ?_, hrc, by omega, ?_⟩
-  · simp only [ctorWord, ht, hr, decode8_bytes8]
-    rw [if_pos ⟨strictAlloc_live hR a o hl, h8, by omega⟩]
-  · unfold Heap.lookup? at hl
-    split at hl
-    · split at hl
-      · rename_i h1; cases hl; exact h1
-      · cases hl
-    · cases hl
+  refine ⟨w, ?_, hrc, by omega⟩
+  simp only [ctorWord, ht, hr, decode8_bytes8]
+  rw [if_pos ⟨strictAlloc_live hR a o hl, h8, by omega⟩]
 
 theorem strictRt_odd {f : String} (hf : f = "lean_native_rt_inc" ∨ f = "lean_native_rt_dec") {p : BitVec 64}
     (hp : p.toNat % 2 = 1) (σ : ByteMem) : strictRt f [.ptr p] σ = rtOracleC f [.ptr p] σ := by
@@ -312,15 +305,19 @@ theorem strictRt_shimOwn : ShimOwn strictRt strictAlloc := by
     by_cases hptr : ∃ a, v = .ptr a
     · obtain ⟨a, rfl⟩ := hptr
       subst hp
-      obtain ⟨o, hl, rfl⟩ := heapRcInc_ptr_one hi
-      obtain ⟨w, hw, hrc, -, h1⟩ := ctorWord_live HS.1 hR hl
+      obtain ⟨o, hl, hor⟩ := heapRcInc_ptr_one hi
+      obtain ⟨w, hw, hrc, -⟩ := ctorWord_live HS.1 hR hl
       obtain ⟨ht, he⟩ := toNat_ptr HS.1 hl
-      have hlt : o.rc + 1 < 2 ^ 31 :=
-        hb a _ ((lookup_writeCell_iff h a a { o with rc := o.rc + 1 } _ (Nat.le_add_left 1 o.rc)).2 (.inl ⟨rfl, rfl⟩))
+      have hlt : hdrRc w + 1 < 2 ^ 31 := by
+        rcases hor with ⟨hpm, -⟩ | ⟨hpm, rfl⟩
+        · rw [hrc]; simp [rcWord, hpm]
+        · have : o.rc + 1 < 2 ^ 31 := hb a _ ((lookup_writeCell_iff h a a { o with rc := o.rc + 1 } _
+            (by simp [HeapObj.minRc, hpm])).2 (.inl ⟨rfl, rfl⟩)) hpm
+          rw [hrc, rcWord_of_not hpm]; omega
       have hodd : ¬ (BitVec.ofNat 64 (φ a)).toNat % 2 = 1 := by rw [ht]; omega
       rw [← ho]
       simp only [strictRt, String.reduceEq, ite_false, ite_true, if_neg hodd, hw]
-      rw [if_pos (by omega)]
+      rw [if_pos hlt]
     · rw [strictRt_odd (.inl rfl) (scalar_odd hp (fun a h => hptr ⟨a, h⟩))]; exact ho
   · obtain ⟨σ', ho, H', -⟩ := rtOracleC_all.1.2 φ h σ v lv h' n HS hR.1 hb hlen hv hd
     have hna : σ'.nextAlloc = σ.nextAlloc := rtOracle_rc_nextAlloc.2 σ lv _ (by rw [← rtOracleC_dec]; exact ho)
@@ -330,14 +327,18 @@ theorem strictRt_shimOwn : ShimOwn strictRt strictAlloc := by
     · obtain ⟨a, rfl⟩ := hptr
       subst hp
       obtain ⟨o, hl⟩ := heapRcDec_live hd
-      obtain ⟨w, hw, hrc, -, h1⟩ := ctorWord_live HS.1 hR hl
+      obtain ⟨w, hw, hrc, -⟩ := ctorWord_live HS.1 hR hl
       obtain ⟨ht, he⟩ := toNat_ptr HS.1 hl
-      have hlt := hb a o hl
+      have hlt : hdrRc w < 2 ^ 31 := by
+        cases hpm : o.pers
+        · have := hb a o hl hpm
+          rw [hrc, rcWord_of_not hpm]; omega
+        · rw [hrc]; simp [rcWord, hpm]
       have hodd : ¬ (BitVec.ofNat 64 (φ a)).toNat % 2 = 1 := by rw [ht]; omega
       refine ⟨noteAlloc σ', ?_, heapMemS_noteAlloc H' (strictAlloc_live hR'),
         by rw [noteAlloc_nextAlloc]; exact hR'.1, by rw [noteAlloc_nextAlloc]; exact hR'.2.1, hR'.2.2⟩
       simp only [strictRt, String.reduceEq, ite_false, ite_true, if_neg hodd, hw]
-      rw [if_pos (by omega), ho, Option.map_some, noted]
+      rw [if_pos hlt, ho, Option.map_some, noted]
     · exact ⟨σ', by rw [strictRt_odd (.inr rfl) (scalar_odd hp (fun a h => hptr ⟨a, h⟩))]; exact ho, H', hR'⟩
 
 /-! ## `ctor_get` and the scalar getters -/
@@ -345,7 +346,7 @@ theorem strictRt_shimOwn : ShimOwn strictRt strictAlloc := by
 theorem ctorAt_live {φ : AddrMap} {h : Heap} {σ : ByteMem} {n : Nat} {a : Addr} {o : HeapObj} (H : HeapMem φ h σ)
     (hR : strictAlloc σ (blocksOf φ h) n) (hl : h.lookup? a = some o) :
     ctorAt σ (BitVec.ofNat 64 (φ a)) = some o.objs.length := by
-  obtain ⟨w, hw, -, ho, -⟩ := ctorWord_live H hR hl
+  obtain ⟨w, hw, -, ho⟩ := ctorWord_live H hR hl
   rw [ctorAt, hw, Option.map_some, ho]
 
 theorem strictRt_shimProj : ShimProj strictRt strictAlloc := by
@@ -497,7 +498,7 @@ theorem strictRt_not_freeInc : ¬ FreeIncLaw strictRt := by
   obtain ⟨σ', h⟩ := H (fun _ => 16) (oneHeap (2 ^ 31 - 1)) (oneMem (2 ^ 31 - 1)) (.ptr 0) (.ptr 16#64) _
     (one_heapMemS _) ⟨16#64, rfl, rfl⟩ rfl
   have hw : ctorWord (oneMem (2 ^ 31 - 1)) 16#64 = some (hdrWord (2 ^ 31 - 1) 0 0 0) := by decide
-  have hc : ¬ (1 ≤ hdrRc (hdrWord (2 ^ 31 - 1) 0 0 0) ∧ hdrRc (hdrWord (2 ^ 31 - 1) 0 0 0) + 1 < 2 ^ 31) := by decide
+  have hc : ¬ hdrRc (hdrWord (2 ^ 31 - 1) 0 0 0) + 1 < 2 ^ 31 := by decide
   have hp : ¬ (16#64 : BitVec 64).toNat % 2 = 1 := by decide
   simp only [strictRt, String.reduceEq, ite_false, ite_true, if_neg hp, hw, if_neg hc] at h
   cases h
@@ -507,7 +508,7 @@ theorem strictRt_not_freeDecFrame : ¬ FreeDecFrame strictRt := by
   intro H
   have hd : heapRcDec (oneHeap 1) (.ptr 0) 1 = some { nextAddr := 1 } := by
     simp [heapRcDec, oneHeap, Heap.lookup?, heapRcDecAux, heapRcDecList, Heap.eraseCell]
-  have hb : RcBound (oneHeap 1) := fun a o ho => by obtain ⟨-, rfl⟩ := oneHeap_lookup ho; show 1 < 2 ^ 31; decide
+  have hb : RcBound (oneHeap 1) := fun a o ho _ => by obtain ⟨-, rfl⟩ := oneHeap_lookup ho; show 1 < 2 ^ 31; decide
   have hlen : (oneHeap 1).cells.length ≤ decFuel := by simp [oneHeap, decFuel]
   have hv : ValRel (fun _ => 16) (.ptr 0) (.ptr 16#64) := ⟨16#64, rfl, rfl⟩
   have hR : strictAlloc (oneMem 1) (blocksOf (fun _ => 16) (oneHeap 1)) 0 :=
@@ -516,7 +517,7 @@ theorem strictRt_not_freeDecFrame : ¬ FreeDecFrame strictRt := by
   have hf := H _ _ _ _ _ _ _ (one_heapMemS 1) hb hlen hv hd ho 8 8
     (fun a o ho => by obtain ⟨-, rfl⟩ := oneHeap_lookup ho; show rangesDisjoint 16 8 8 8 = true; decide)
   have hw : ctorWord (oneMem 1) 16#64 = some (hdrWord 1 0 0 0) := by decide
-  have hc : 1 ≤ hdrRc (hdrWord 1 0 0 0) ∧ hdrRc (hdrWord 1 0 0 0) < 2 ^ 31 := by decide
+  have hc : hdrRc (hdrWord 1 0 0 0) < 2 ^ 31 := by decide
   have hp : ¬ (16#64 : BitVec 64).toNat % 2 = 1 := by decide
   simp only [strictRt, String.reduceEq, ite_false, ite_true, if_neg hp, hw, if_pos hc, Option.map_eq_some_iff] at ho
   obtain ⟨r, -, hr⟩ := ho

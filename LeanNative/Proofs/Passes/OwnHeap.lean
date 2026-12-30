@@ -6,7 +6,7 @@ import LeanNative.Proofs.Passes.HeapRenameRc
 
 `RcInv h T`: every live cell's count covers the references to it from other cells plus the
 tokens in `T` (a list of owned values, with repetition):
-`pc a T + refs h a ≤ rcOf h a`.
+`pc a T + refs h a ≤ rcOf h a`. A cell with the persistent mark has no such bound; no operation frees or changes it.
 
 The hardest lemma of the ownership plan is that a decrement that spends tokens it owns keeps the
 invariant, through the whole cascade of frees (`heapRcDec_rcInv`).
@@ -36,9 +36,12 @@ def rcOf (h : Heap) (a : Addr) : Nat :=
   | some o => o.rc
   | none => 0
 
-/-- **RC faithfulness.** -/
+/-- `a` is a live cell with the persistent mark. -/
+def persAt (h : Heap) (a : Addr) : Bool := (h.lookup? a).any (·.pers)
+
+/-- **RC faithfulness.** The count of a marked cell counts nothing, so it bounds nothing. -/
 def RcInv (h : Heap) (T : List Val) : Prop :=
-  CellsPos h ∧ KeysNodup h ∧ ∀ a, pc a T + refs h a ≤ rcOf h a
+  CellsPos h ∧ KeysNodup h ∧ ∀ a, persAt h a = false → pc a T + refs h a ≤ rcOf h a
 
 /-! ## Counting -/
 
@@ -63,7 +66,7 @@ theorem pc_replicate (a : Addr) (v : Val) : ∀ n, pc a (List.replicate n v) = i
 
 theorem rcInv_sub {h : Heap} {T U : List Val} (hI : RcInv h T) (hs : ∀ a, pc a U ≤ pc a T) :
     RcInv h U :=
-  ⟨hI.1, hI.2.1, fun a => Nat.le_trans (Nat.add_le_add_right (hs a) _) (hI.2.2 a)⟩
+  ⟨hI.1, hI.2.1, fun a hp => Nat.le_trans (Nat.add_le_add_right (hs a) _) (hI.2.2 a hp)⟩
 
 theorem rcInv_append_left {h : Heap} {T U : List Val} (hI : RcInv h (T ++ U)) : RcInv h U :=
   rcInv_sub hI (fun a => by rw [pc_append]; omega)
@@ -114,7 +117,7 @@ theorem refs_write {h : Heap} (hn : KeysNodup h) {a : Addr} {o o' : HeapObj} (hl
   rw [refs_erase hn hl c]
   simp only [refs, Heap.writeCell, Heap.eraseCell, refsL, he]
 
-theorem rcOf_write_self (h : Heap) (a : Addr) {o : HeapObj} (ho : 1 ≤ o.rc) :
+theorem rcOf_write_self (h : Heap) (a : Addr) {o : HeapObj} (ho : o.minRc ≤ o.rc) :
     rcOf (h.writeCell a o) a = o.rc := by
   simp [rcOf, lookup_writeCell_self h a o ho]
 
@@ -130,6 +133,23 @@ theorem rcOf_erase_ne (h : Heap) {a c : Addr} (hc : a ≠ c) : rcOf (h.eraseCell
 
 theorem rcOf_lookup {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) : rcOf h a = o.rc := by
   simp [rcOf, hl]
+
+theorem persAt_lookup {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) :
+    persAt h a = o.pers := by simp [persAt, hl]
+
+theorem persAt_write_ne (h : Heap) {a c : Addr} (o : HeapObj) (hc : a ≠ c) :
+    persAt (h.writeCell a o) c = persAt h c := by
+  simp [persAt, lookup_writeCell_ne h o hc]
+
+theorem persAt_erase_ne (h : Heap) {a c : Addr} (hc : a ≠ c) : persAt (h.eraseCell a) c = persAt h c := by
+  simp [persAt, lookup_eraseCell_ne h hc]
+
+/-- A marked cell is live. -/
+theorem rcOf_pos_of_persAt {h : Heap} {a : Addr} (hp : persAt h a = true) : 0 < rcOf h a := by
+  unfold persAt at hp
+  cases hl : h.lookup? a with
+  | none => rw [hl] at hp; cases hp
+  | some o => rw [rcOf_lookup hl]; exact lookup_rc_pos hl
 
 /-! ## The hardest lemma: decrements keep RC faithfulness -/
 
@@ -168,8 +188,11 @@ theorem heapRcDecAux_rcInv_of (f : Nat)
       | none => simp [hl] at hD
       | some o =>
         simp only [hl, Option.bind_eq_bind, Option.bind_some] at hD
+        by_cases hp : o.pers = true
+        · simp only [hp, ↓reduceIte, Option.some.injEq] at hD; subst hD; exact rcInv_append_left hI
+        rw [if_neg hp] at hD
         obtain ⟨hP, hN, hC⟩ := hI
-        have hCa := hC a
+        have hCa := hC a (by rw [persAt_lookup hl]; simpa using hp)
         rw [pc_append, pc_replicate, rcOf_lookup hl] at hCa
         simp only [↓reduceIte] at hCa
         by_cases h1 : o.rc < k + 1
@@ -177,12 +200,12 @@ theorem heapRcDecAux_rcInv_of (f : Nat)
         · by_cases h2 : k + 1 < o.rc
           · simp only [h1, h2, ↓reduceIte, Option.some.injEq] at hD
             subst hD
-            refine ⟨cellsPos_writeCell hP a (by simp; omega), keysNodup_writeCell hN a _, fun c => ?_⟩
+            refine ⟨cellsPos_writeCell hP a (by simp [hp]; omega), keysNodup_writeCell hN a _, fun c hpc => ?_⟩
             rw [refs_write (o' := { o with rc := o.rc - (k + 1) }) hN hl rfl c]
             by_cases hc : a = c
-            · subst hc; rw [rcOf_write_self _ _ (by simp; omega)]; simp; omega
+            · subst hc; rw [rcOf_write_self _ _ (by simp [hp]; omega)]; simp; omega
             · rw [rcOf_write_ne _ _ hc]
-              have := hC c
+              have := hC c (by rwa [persAt_write_ne _ _ hc] at hpc)
               rw [pc_append, pc_replicate] at this
               simp only [Val.ptr.injEq, hc, ↓reduceIte] at this
               omega
@@ -191,7 +214,7 @@ theorem heapRcDecAux_rcInv_of (f : Nat)
             | zero => simp at hD
             | succ f' =>
               simp only at hD
-              refine hL f' rfl ⟨cellsPos_eraseCell hP a, keysNodup_eraseCell hN a, fun c => ?_⟩ hD
+              refine hL f' rfl ⟨cellsPos_eraseCell hP a, keysNodup_eraseCell hN a, fun c hpc => ?_⟩ hD
               have hr := refs_erase hN hl c
               rw [pc_append]
               by_cases hc : a = c
@@ -199,7 +222,7 @@ theorem heapRcDecAux_rcInv_of (f : Nat)
                 rw [rcOf_erase_self]
                 omega
               · rw [rcOf_erase_ne _ hc]
-                have := hC c
+                have := hC c (by rwa [persAt_erase_ne _ hc] at hpc)
                 rw [pc_append, pc_replicate] at this
                 simp only [Val.ptr.injEq, hc, ↓reduceIte] at this
                 omega
@@ -283,11 +306,16 @@ theorem sub_append_left (T U : List Val) : ∀ a, 0 < pc a T → 0 < pc a (U ++ 
 /-- Reachable cells are live and counted. -/
 theorem reachN_live {h : Heap} {T : List Val} (hI : RcInv h T) :
     ∀ k {a : Addr}, reachN k T h a → 0 < rcOf h a
-  | 0, a, hk => Nat.lt_of_lt_of_le hk (by have := hI.2.2 a; omega)
+  | 0, a, hk => by
+    cases hp : persAt h a
+    · exact Nat.lt_of_lt_of_le hk (by have := hI.2.2 a hp; omega)
+    · exact rcOf_pos_of_persAt hp
   | k + 1, a, hk => by
     rcases hk with hk | ⟨c, o, hl, hm, -⟩
     · exact reachN_live hI k hk
-    · have := refs_pos_of_cell hI.2.1 hl hm; have := hI.2.2 a; omega
+    · cases hp : persAt h a
+      · have := refs_pos_of_cell hI.2.1 hl hm; have := hI.2.2 a hp; omega
+      · exact rcOf_pos_of_persAt hp
 
 theorem reach_live {h : Heap} {T : List Val} (hI : RcInv h T) {a : Addr} (hr : Reach T h a) :
     ∃ o, h.lookup? a = some o := by
@@ -298,11 +326,12 @@ theorem reach_live {h : Heap} {T : List Val} (hI : RcInv h T) {a : Addr} (hr : R
   | none => rw [hl] at hpos; cases hpos
   | some o => exact ⟨o, rfl⟩
 
-/-- **Last link.** A cell whose count is exactly the `m` tokens being spent is unreachable from
+/-- **Last link.** An unmarked cell whose count is exactly the `m` tokens being spent is unreachable from
     the remaining tokens. -/
 theorem not_reach_of_exact {h : Heap} {a : Addr} {m : Nat} {T : List Val}
-    (hI : RcInv h (List.replicate m (.ptr a) ++ T)) (hrc : rcOf h a = m) : ¬ Reach T h a := by
-  have hC := hI.2.2 a
+    (hI : RcInv h (List.replicate m (.ptr a) ++ T)) (hp : persAt h a = false) (hrc : rcOf h a = m) :
+    ¬ Reach T h a := by
+  have hC := hI.2.2 a hp
   rw [pc_append, pc_replicate, hrc] at hC
   simp only [↓reduceIte] at hC
   rintro ⟨k, hk⟩
@@ -383,6 +412,10 @@ theorem heapRcDecAux_pres_of (f : Nat)
       | none => simp [hl] at hD
       | some o =>
         simp only [hl, Option.bind_eq_bind, Option.bind_some] at hD
+        by_cases hp : o.pers = true
+        · simp only [hp, ↓reduceIte, Option.some.injEq] at hD; subst hD; exact pres_refl hI0
+        simp only [hp, Bool.false_eq_true, ↓reduceIte] at hD
+        have hpa : persAt h a = false := by rw [persAt_lookup hl]; simpa using hp
         by_cases h1 : o.rc < k + 1
         · simp [h1] at hD
         · by_cases h2 : k + 1 < o.rc
@@ -392,7 +425,7 @@ theorem heapRcDecAux_pres_of (f : Nat)
             obtain ⟨oc, hoc⟩ := reach_live hI0 hc
             by_cases e : a = c
             · subst e; rw [hl] at hoc; cases hoc
-              exact ⟨o, _, hl, lookup_writeCell_self h a _ (by simp; omega), rfl, rfl, rfl⟩
+              exact ⟨o, _, hl, lookup_writeCell_self h a _ (by simp [hp]; omega), rfl, rfl, rfl⟩
             · exact ⟨oc, oc, hoc, by rw [lookup_writeCell_ne h _ e]; exact hoc, rfl, rfl, rfl⟩
           · simp only [h1, h2, ↓reduceIte] at hD
             cases f with
@@ -400,16 +433,19 @@ theorem heapRcDecAux_pres_of (f : Nat)
             | succ f' =>
               simp only at hD
               have hrc : rcOf h a = k + 1 := by rw [rcOf_lookup hl]; omega
-              have hna := not_reach_of_exact hI hrc
+              have hna := not_reach_of_exact hI hpa hrc
               have hP1 : Pres T h (h.eraseCell a) := fun c hc => by
                 have e : a ≠ c := fun e => hna (e ▸ hc)
                 obtain ⟨oc, hoc⟩ := reach_live hI0 hc
                 exact ⟨oc, oc, hoc, by rw [lookup_eraseCell_ne h e]; exact hoc, rfl, rfl, rfl⟩
               have hI1 : RcInv (h.eraseCell a) (o.objs ++ T) := by
                 obtain ⟨hP, hN, hC⟩ := hI
-                refine ⟨cellsPos_eraseCell hP a, keysNodup_eraseCell hN a, fun c => ?_⟩
+                refine ⟨cellsPos_eraseCell hP a, keysNodup_eraseCell hN a, fun c hpc => ?_⟩
                 have hr := refs_erase hN hl c
-                have hCc := hC c
+                have hCc := hC c (by
+                  by_cases hc : a = c
+                  · exact hc ▸ hpa
+                  · rwa [persAt_erase_ne _ hc] at hpc)
                 rw [pc_append, pc_replicate] at hCc
                 rw [pc_append]
                 by_cases hc : a = c
@@ -442,9 +478,10 @@ theorem fused_unreachable {h : Heap} {a : Addr} {o : HeapObj} {T : List Val}
     ¬ Reach T h a ∧ refs h a = 0 ∧ pc a T = 0 := by
   have hI' : RcInv h (List.replicate 1 (.ptr a) ++ T) := by simpa using hI
   have hrc : rcOf h a = 1 := by rw [rcOf_lookup hl, h1]
-  have hC := hI'.2.2 a
+  have hp : persAt h a = false := by rw [persAt_lookup hl]; exact Heap.lookup?_one hl h1
+  have hC := hI'.2.2 a hp
   rw [pc_append, pc_replicate, hrc] at hC
   simp only [↓reduceIte] at hC
-  exact ⟨not_reach_of_exact hI' hrc, by omega, by omega⟩
+  exact ⟨not_reach_of_exact hI' hp hrc, by omega, by omega⟩
 
 end LeanNative.Proofs.Passes.Own

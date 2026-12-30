@@ -16,7 +16,7 @@ open LeanNative.Semantics
 
 theorem objRel_mono {ρ ρ' : AMap} (he : AExt ρ ρ') {o o' : HeapObj} (h : ObjRel ρ o o') :
     ObjRel ρ' o o' :=
-  ⟨h.1, h.2.1, h.2.2.1, valsRel_mono he h.2.2.2⟩
+  ⟨h.1, h.2.1, h.2.2.1, valsRel_mono he h.2.2.2.1, h.2.2.2.2⟩
 
 theorem optObjRel_mono {ρ ρ' : AMap} (he : AExt ρ ρ') :
     ∀ {o o' : Option HeapObj}, OptObjRel ρ o o' → OptObjRel ρ' o o'
@@ -27,7 +27,7 @@ theorem optObjRel_mono {ρ ρ' : AMap} (he : AExt ρ ρ') :
 
 /-! ## Cell-list invariants -/
 
-theorem cellsPos_writeCell {h : Heap} (hp : CellsPos h) (a : Addr) {o : HeapObj} (ho : 1 ≤ o.rc) :
+theorem cellsPos_writeCell {h : Heap} (hp : CellsPos h) (a : Addr) {o : HeapObj} (ho : o.minRc ≤ o.rc) :
     CellsPos (h.writeCell a o) := by
   intro c hc
   simp only [Heap.writeCell, List.mem_cons, List.mem_filter] at hc
@@ -123,9 +123,9 @@ theorem all_wf_rel (H : HeapRel n₀ ρ hR hO) :
 /-! ## In-place writes and erasure -/
 
 theorem heapRel_write (H : HeapRel n₀ ρ hR hO) {a b : Addr} (hab : ρ a = some b) {o o' : HeapObj}
-    (ho : 1 ≤ o.rc) (hrel : ObjRel ρ o o') :
+    (ho : o.minRc ≤ o.rc) (hrel : ObjRel ρ o o') :
     HeapRel n₀ ρ (hR.writeCell a o) (hO.writeCell b o') := by
-  have ho' : 1 ≤ o'.rc := hrel.1 ▸ ho
+  have ho' : o'.minRc ≤ o'.rc := by rw [hrel.minRc_eq, hrel.1]; exact ho
   refine ⟨H.inj, H.fixes, H.n0R, H.n0O, H.bound, ?_, ?_, ?_, cellsPos_writeCell H.posR a ho,
     cellsPos_writeCell H.posO b ho', keysNodup_writeCell H.nodupR a o,
     keysNodup_writeCell H.nodupO b o'⟩
@@ -201,8 +201,8 @@ theorem heapAlloc_rel (H : HeapRel n₀ ρ hR hO) {tag : Nat} {objs objs' : List
     have hnO : ∀ a, ρ a ≠ some hO.nextAddr := fun a hc =>
       absurd (H.bound _ _ hc).2 (Nat.lt_irrefl _)
     refine ⟨_, _, ⟨rfl, rfl⟩, hext, ⟨hO.nextAddr, by simp [allocMap], rfl⟩, ?_⟩
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, cellsPos_writeCell H.posR _ (Nat.le_refl 1),
-      cellsPos_writeCell H.posO _ (Nat.le_refl 1), keysNodup_writeCell H.nodupR _ _,
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, cellsPos_writeCell H.posR _ (HeapObj.minRc_new),
+      cellsPos_writeCell H.posO _ (HeapObj.minRc_new), keysNodup_writeCell H.nodupR _ _,
       keysNodup_writeCell H.nodupO _ _⟩
     · intro a1 a2 b h1 h2
       simp only [allocMap] at h1 h2
@@ -259,8 +259,8 @@ theorem heapAlloc_rel (H : HeapRel n₀ ρ hR hO) {tag : Nat} {objs objs' : List
       by_cases e1 : a = hR.nextAddr
       · simp only [e1, ↓reduceIte, Option.some.injEq] at h1
         subst h1 e1
-        rw [lookup_writeCell_self _ _ _ (Nat.le_refl 1), lookup_writeCell_self _ _ _ (Nat.le_refl 1)]
-        exact ⟨rfl, rfl, rfl, valsRel_mono hext hobjs⟩
+        rw [lookup_writeCell_self _ _ _ (HeapObj.minRc_new), lookup_writeCell_self _ _ _ (HeapObj.minRc_new)]
+        exact ⟨rfl, rfl, rfl, valsRel_mono hext hobjs, rfl⟩
       · simp only [e1, ↓reduceIte] at h1
         have e2 : hO.nextAddr ≠ b := fun e => hnO a (e ▸ h1)
         rw [lookup_writeCell_ne _ _ (Ne.symm e1), lookup_writeCell_ne _ _ e2]

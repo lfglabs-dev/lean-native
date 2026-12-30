@@ -197,7 +197,9 @@ def coreRuntimeShimsMod : LLVMModule :=
             body := [.ptrtoint "addr" 0 (.reg "0") .i64, .trunc "odd" .i64 (.reg "addr") .i1],
             term := .condBr (.reg "odd") "done" "heap" },
           { label := "heap", body := [.load "rc" false (.int .i32) (.reg "0") 4,
-              .add "next" .none .i32 (.reg "rc") (.constInt .i32 1#32),
+              .icmp "persistent" .eq (.int .i32) (.reg "rc") (.constInt .i32 0#32)],
+            term := .condBr (.reg "persistent") "done" "counted" },
+          { label := "counted", body := [.add "next" .none .i32 (.reg "rc") (.constInt .i32 1#32),
               .store false (.int .i32) (.reg "next") (.reg "0") 4], term := .br "done" },
           { label := "done", term := .ret none }
         ] },
@@ -208,7 +210,9 @@ def coreRuntimeShimsMod : LLVMModule :=
             body := [.ptrtoint "addr" 0 (.reg "0") .i64, .trunc "odd" .i64 (.reg "addr") .i1],
             term := .condBr (.reg "odd") "done" "heap" },
           { label := "heap", body := [.load "rc" false (.int .i32) (.reg "0") 4,
-              .icmp "last" .eq (.int .i32) (.reg "rc") (.constInt .i32 1#32)],
+              .icmp "persistent" .eq (.int .i32) (.reg "rc") (.constInt .i32 0#32)],
+            term := .condBr (.reg "persistent") "done" "counted" },
+          { label := "counted", body := [.icmp "last" .eq (.int .i32) (.reg "rc") (.constInt .i32 1#32)],
             term := .condBr (.reg "last") "release" "shared" },
           { label := "shared", body := [.sub "next" .none .i32 (.reg "rc") (.constInt .i32 1#32),
               .store false (.int .i32) (.reg "next") (.reg "0") 4], term := .br "done" },
@@ -340,6 +344,9 @@ entry:
   br i1 %odd, label %done, label %heap
 heap:
   %rc = load i32, ptr %0, align 4
+  %persistent = icmp eq i32 %rc, 0
+  br i1 %persistent, label %done, label %counted
+counted:
   %next = add i32 %rc, 1
   store i32 %next, ptr %0, align 4
   br label %done
@@ -353,6 +360,9 @@ entry:
   br i1 %odd, label %done, label %heap
 heap:
   %rc = load i32, ptr %0, align 4
+  %persistent = icmp eq i32 %rc, 0
+  br i1 %persistent, label %done, label %counted
+counted:
   %last = icmp eq i32 %rc, 1
   br i1 %last, label %release, label %shared
 shared:

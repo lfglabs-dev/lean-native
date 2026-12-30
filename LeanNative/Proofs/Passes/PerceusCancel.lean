@@ -49,7 +49,7 @@ theorem eraseCell_writeCell (h : Heap) (a : Addr) (o : HeapObj) :
 /-- Writing a cell back with its own contents keeps every lookup. -/
 theorem heapRel_writeBack {n₀ : Nat} {σ : AMap} {h h2 : Heap} (H : HeapRel n₀ σ h h2)
     {a : Addr} {o : HeapObj} (ho : h.lookup? a = some o) : HeapRel n₀ σ (h.writeCell a o) h2 := by
-  have hpos := lookup_rc_pos ho
+  have hpos := lookup_minRc ho
   refine heapRel_congr_left H (fun a' => ?_) rfl (cellsPos_writeCell H.posR a hpos)
     (keysNodup_writeCell H.nodupR a o)
   by_cases ha' : a' = a
@@ -65,7 +65,7 @@ theorem evalPrimOp_ptr_lookup' (op : PrimOp) {h1 h : Heap} {a : Addr}
 
 theorem lookup_rcShift {h : Heap} {a : Addr} {o : HeapObj} (ho : h.lookup? a = some o) (N : Nat) :
     (h.writeCell a { o with rc := o.rc + N }).lookup? a = some { o with rc := o.rc + N } :=
-  lookup_writeCell_self _ _ _ (by have := lookup_rc_pos ho; simp only; omega)
+  lookup_writeCell_self _ _ _ (by have := lookup_minRc ho; simp only [HeapObj.minRc_with]; omega)
 
 theorem evalPrimOp_rcShift {op : PrimOp} (hne : op ≠ .isShared) {h : Heap} {a : Addr}
     {o : HeapObj} (ho : h.lookup? a = some o) (N : Nat) (args : List Val) :
@@ -96,7 +96,13 @@ theorem evalPrimOp_rcShift {op : PrimOp} (hne : op ≠ .isShared) {h : Heap} {a 
 
 /-! ## Decrement after increment -/
 
+/-- A decrement leaves a marked cell and the heap as they are. -/
+theorem heapRcDecAux_pers {h : Heap} {a : Addr} {o : HeapObj} (ho : h.lookup? a = some o)
+    (hp : o.pers = true) (F n : Nat) : heapRcDecAux F h (.ptr a) n = some h := by
+  cases n <;> simp [heapRcDecAux, valWellFormed, Heap.isLive, ho, hp]
+
 theorem heapRcDecAux_shift {h : Heap} {a : Addr} {o : HeapObj} (ho : h.lookup? a = some o)
+    (hp : o.pers = false)
     {N m : Nat} (hNm : N < m) (F : Nat) :
     heapRcDecAux F (h.writeCell a { o with rc := o.rc + N }) (.ptr a) m =
       heapRcDecAux F h (.ptr a) (m - N) := by
@@ -104,8 +110,8 @@ theorem heapRcDecAux_shift {h : Heap} {a : Addr} {o : HeapObj} (ho : h.lookup? a
   obtain ⟨m', rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
   obtain ⟨k, hk⟩ : ∃ k, m' + 1 - N = k + 1 := ⟨m' - N, by omega⟩
   rw [hk]
-  simp only [heapRcDecAux, lookup_rcShift ho N, ho,
-    Option.bind_eq_bind, Option.bind_some]
+  have hp' : ¬ o.pers = true := by simp [hp]
+  simp only [heapRcDecAux, lookup_rcShift ho N, ho, Option.bind_eq_bind, Option.bind_some, if_neg hp']
   by_cases h1 : o.rc + N < m' + 1
   · have h1' : o.rc < k + 1 := by omega
     simp only [h1, h1', ↓reduceIte]
@@ -119,11 +125,13 @@ theorem heapRcDecAux_shift {h : Heap} {a : Addr} {o : HeapObj} (ho : h.lookup? a
       simp only [h2, h2', ↓reduceIte, eraseCell_writeCell]
 
 theorem heapRcDecAux_back {h : Heap} {a : Addr} {o : HeapObj} (ho : h.lookup? a = some o)
+    (hp : o.pers = false)
     {N : Nat} (hN : N ≠ 0) (F : Nat) :
     heapRcDecAux F (h.writeCell a { o with rc := o.rc + N }) (.ptr a) N = some (h.writeCell a o) := by
   have hpos := lookup_rc_pos ho
   obtain ⟨N', rfl⟩ : ∃ N', N = N' + 1 := ⟨N - 1, by omega⟩
-  simp only [heapRcDecAux, lookup_rcShift ho (N' + 1),
+  have hp' : ¬ o.pers = true := by simp [hp]
+  simp only [heapRcDecAux, lookup_rcShift ho (N' + 1), if_neg hp',
     Option.bind_eq_bind, Option.bind_some, show ¬ o.rc + (N' + 1) < N' + 1 by omega,
     show N' + 1 < o.rc + (N' + 1) by omega, ↓reduceIte, PerceusRC.writeCell_writeCell,
     Nat.add_sub_cancel]
@@ -142,14 +150,20 @@ theorem heapRcInc_nonptr {v : Val} (hv : ∀ a, v ≠ .ptr a) {N : Nat} (hN : N 
   | ptr a => exact absurd rfl (hv a)
   | _ => simp only [heapRcInc, this, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hI; exact hI.symm
 
+/-- An increment of a pointer leaves a marked cell as it is and adds to the count of any other cell. -/
 theorem heapRcInc_ptr {a : Addr} {N : Nat} (hN : N ≠ 0) {h h1 : Heap}
     (hI : heapRcInc h (.ptr a) N = some h1) :
-    ∃ o, h.lookup? a = some o ∧ h1 = h.writeCell a { o with rc := o.rc + N } := by
+    ∃ o, h.lookup? a = some o ∧ ((o.pers = true ∧ h1 = h) ∨
+      (o.pers = false ∧ h1 = h.writeCell a { o with rc := o.rc + N })) := by
   have : (N == 0) = false := by simpa using hN
   simp only [heapRcInc, this, Bool.false_eq_true, ↓reduceIte] at hI
   cases ho : h.lookup? a with
   | none => simp [ho] at hI
-  | some o => simp only [ho, Option.some.injEq] at hI; exact ⟨o, rfl, hI.symm⟩
+  | some o =>
+    simp only [ho] at hI
+    split at hI
+    · rename_i hp; cases hI; exact ⟨o, rfl, .inl ⟨hp, rfl⟩⟩
+    · rename_i hp; cases hI; exact ⟨o, rfl, .inr ⟨by simpa using hp, rfl⟩⟩
 
 /-! ## Borrow cancellation on the optimized side -/
 
@@ -179,9 +193,12 @@ theorem cancel_eval {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {x 
           subst hc
           by_cases hp : ∃ a, w = .ptr a
           · obtain ⟨a, rfl⟩ := hp
-            obtain ⟨o, ho, rfl⟩ := heapRcInc_ptr hN hI
+            obtain ⟨o, ho, ⟨hp, rfl⟩ | ⟨hp, rfl⟩⟩ := heapRcInc_ptr hN hI
+            · rw [heapRcDec, heapRcDecAux_pers ho hp] at hD
+              cases hD
+              exact OmniEval.mono hk (fun _ _ hq => Or.inl hq)
             unfold heapRcDec at hD
-            rw [heapRcDecAux_back ho hN] at hD
+            rw [heapRcDecAux_back ho hp hN] at hD
             cases hD
             have H1 := heapRel_writeBack H0 ho
             have hR := omniEval_rename hX hk H1 hE (fun _ hm => absurd hm List.not_mem_nil) hJ
@@ -200,9 +217,11 @@ theorem cancel_eval {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {x 
             refine .rcDec hx ?_ (OmniEval.mono hk (fun _ _ hq => Or.inl hq))
             by_cases hp : ∃ a, w = .ptr a
             · obtain ⟨a, rfl⟩ := hp
-              obtain ⟨o, ho, rfl⟩ := heapRcInc_ptr hN hI
+              obtain ⟨o, ho, ⟨hp, rfl⟩ | ⟨hp, rfl⟩⟩ := heapRcInc_ptr hN hI
+              · rw [heapRcDec, heapRcDecAux_pers ho hp] at hD ⊢
+                exact hD
               unfold heapRcDec at hD
-              rw [heapRcDecAux_shift ho hlt] at hD
+              rw [heapRcDecAux_shift ho hp hlt] at hD
               exact heapRcDec_of_aux hD
             · have hw : ∀ a, w ≠ .ptr a := fun a e => hp ⟨a, e⟩
               obtain rfl := heapRcInc_nonptr hw hN hI
@@ -247,7 +266,8 @@ theorem cancel_eval {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {x 
           have hop' : evalPrimOp op argVals h = some v := by
             by_cases hp : ∃ a, w = .ptr a
             · obtain ⟨a, rfl⟩ := hp
-              obtain ⟨o, ho, rfl⟩ := heapRcInc_ptr hN hI
+              obtain ⟨o, ho, ⟨-, rfl⟩ | ⟨-, rfl⟩⟩ := heapRcInc_ptr hN hI
+              · exact hop
               rwa [evalPrimOp_rcShift (fun e => hd.2 (by subst e; rfl)) ho] at hop
             · obtain rfl := heapRcInc_nonptr (fun a e => hp ⟨a, e⟩) hN hI
               exact hop

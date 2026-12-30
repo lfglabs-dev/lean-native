@@ -30,6 +30,12 @@ def shared (i : Nat) : Nat := table.foldl (· + ·) i
 def closed (i : Nat) : Nat := ((List.range 100).map (· * 7)).foldl (· + ·) i
 /-- The end of an array beside a zero, in a call that is no range. -/
 def noRange (a : Array Nat) : Nat := let b := a.map (· + 1); Nat.add 0 a.size + b.foldl (· + ·) 0
+/-- The type of the array can have another name; a helper's argument that takes work is not moved into the loop. -/
+abbrev Named := Array Nat
+def named (a : Named) : Nat := (a.map (· + 1)).foldl (· + ·) 0
+def add (k : Nat) (a : Array Nat) : Array Nat := a.map (· + k)
+def plain (k : Nat) (a : Array Nat) : Nat := (add k (a.filter (· > 1))).foldl (· + ·) 0
+def work (a : Array Nat) : Nat := (add (a.foldl max 0) a).foldl (· + ·) 0
 def bare (a : Array Nat) : Nat := a.foldl (· + ·) 0
 
 /-- Under `Elab.async` a refusal of the kernel would only be logged. -/
@@ -56,7 +62,8 @@ def joined (f : Name) : MetaM (List (List Stage)) := checked do
 run_meta
   for (f, want) in [(``four, [[.map, .filter, .map]]), (``helper, [[.filterMap, .map]]), (``steps, [[.map, .filter]]),
       (``lists, [[.filter, .map]]), (``anyType, [[.filter, .map]]), (``rows, [[.map], [.map]]),
-      (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [[.map]]), (``bare, [])] do
+      (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [[.map]]), (``named, [[.map]]),
+      (``plain, [[.map, .filter]]), (``work, []), (``bare, [])] do
     let got ← joined f
     unless got == want do throwError "{f}: {repr got}"
 

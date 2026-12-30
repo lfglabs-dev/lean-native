@@ -384,7 +384,7 @@ theorem cellAvoid_alloc_fresh {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapR
       = some o := hl
   by_cases e : hR.nextAddr = c
   · subst e
-    rw [lookup_writeCell_self _ _ _ (Nat.le_refl 1)] at hl'
+    rw [lookup_writeCell_self _ _ _ (HeapObj.minRc_new)] at hl'
     cases hl'
     obtain ⟨b, hb⟩ := valsRel_dom hobjs _ hm
     exact Nat.lt_irrefl _ (H.bound _ _ hb).1
@@ -399,7 +399,7 @@ theorem cellAvoid_alloc_other {hR : Heap} {a : Addr} (hA : CellAvoid hR a) {tag 
   have hl' : (hR.writeCell N { rc := 1, tag := tag, objs := objs, scalars := scs }).lookup? c
       = some o := hl
   by_cases e : N = c
-  · subst e; rw [lookup_writeCell_self _ _ _ (Nat.le_refl 1)] at hl'; cases hl'; exact hobjs
+  · subst e; rw [lookup_writeCell_self _ _ _ (HeapObj.minRc_new)] at hl'; cases hl'; exact hobjs
   · rw [lookup_writeCell_ne _ _ e] at hl'; exact hA c o hl'
 
 theorem ptr_not_mem_of_valsRel_eraseA {ρ : AMap} {a : Addr} :

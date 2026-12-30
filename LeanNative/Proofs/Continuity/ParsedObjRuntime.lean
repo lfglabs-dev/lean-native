@@ -10,7 +10,7 @@ open LeanNative.Semantics LeanNative.IR LeanNative.Backend.ExtAttrs
 /-! A restricted ByteMem interpreter for the normalized object instruction sequences.
 It uses mathematical byte addresses, including in the unconditional setter frame clauses.
 The parsed LLVM IR models `<lean/lean.h>` inline `lean_alloc_ctor`, `lean_set_st_header`
-and the single-threaded `lean_dec_ref` fast path. The axiomatized fresh-block contract for
+and the single-threaded `lean_inc_ref` and `lean_dec_ref`, which leave a persistent object (`m_rc = 0`) alone. The axiomatized fresh-block contract for
 `@lean_alloc_object(i64)` is realized by a bump model. Packed updates preserve arbitrary
 concrete bytes at +4..+5, which LEAN_MIMALLOC leaves uninitialized. Cold release is modeled
 by a bounded child walk. `runtime/lean_native_rt.c` delegates to `libleanshared` at link time;
@@ -53,24 +53,26 @@ private def runObjectBody (blocks : List LLVMBlock) : Oracle :=
       .condBr (.reg "odd") "done" "heap"⟩ :: rest =>
     match rest with
     | [⟨"heap", [], [.load "rc" false (.int .i32) (.reg "0") 4 0,
-        .add "next" .none .i32 (.reg "rc") delta,
+        .icmp "persistent" .eq (.int .i32) (.reg "rc") zero], .condBr (.reg "persistent") "done" "counted"⟩,
+        ⟨"counted", [], [.add "next" .none .i32 (.reg "rc") delta,
         .store false (.int .i32) (.reg "next") (.reg "0") 4 0], .br "done"⟩,
         ⟨"done", [], [], .ret none⟩] =>
-      if delta != .constInt .i32 1#32 then fun _ _ _ => none else
+      if zero != .constInt .i32 0#32 || delta != .constInt .i32 1#32 then fun _ _ _ => none else
       fun _ args σ => match args with
       | [.ptr p] => if p.toNat % 2 = 1 then some ⟨none, σ⟩ else
         match decode8 (σ.readBytesAt p.toNat 8) with
-        | some r => some ⟨none, σ.writeBytesAt p.toNat (bytes8 (hdrWord (hdrRc r + 1) (hdrOther r) (hdrTag r) (hdrMid r)))⟩
+        | some r => if hdrRc r = 0 then some ⟨none, σ⟩ else some ⟨none, σ.writeBytesAt p.toNat (bytes8 (hdrWord (hdrRc r + 1) (hdrOther r) (hdrTag r) (hdrMid r)))⟩
         | none => none
       | _ => none
     | [⟨"heap", [], [.load "rc" false (.int .i32) (.reg "0") 4 0,
-        .icmp "last" .eq (.int .i32) (.reg "rc") limit],
+        .icmp "persistent" .eq (.int .i32) (.reg "rc") zero], .condBr (.reg "persistent") "done" "counted"⟩,
+        ⟨"counted", [], [.icmp "last" .eq (.int .i32) (.reg "rc") limit],
         .condBr (.reg "last") "release" "shared"⟩,
         ⟨"shared", [], [.sub "next" .none .i32 (.reg "rc") delta,
         .store false (.int .i32) (.reg "next") (.reg "0") 4 0], .br "done"⟩,
         ⟨"release", [], [.call none .void "lean_dec_ref_cold" [(.ptr 0, .reg "0")] .ccc none []], .br "done"⟩,
         ⟨"done", [], [], .ret none⟩] =>
-      if limit != .constInt .i32 1#32 || delta != limit then fun _ _ _ => none else
+      if zero != .constInt .i32 0#32 || limit != .constInt .i32 1#32 || delta != limit then fun _ _ _ => none else
       fun _ args σ => match args with
       | [.ptr p] => (memDecAux decFuel σ p).map fun m => ⟨none, m⟩
       | _ => none

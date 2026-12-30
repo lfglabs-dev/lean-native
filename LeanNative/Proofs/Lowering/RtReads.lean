@@ -146,6 +146,8 @@ theorem TagsKept.decAux : ∀ (F : Nat) {h1 h' : Heap} {v : Val} {n : Nat}, Tags
         simp only [heapRcDecAux, Option.bind_eq_bind, Option.bind_eq_some_iff] at e
         obtain ⟨o, ho, e⟩ := e
         split at e
+        · cases e; exact H
+        split at e
         · cases e
         · split at e <;> cases e
           exact H.write (H.cell a o ho).1 (.inr ⟨o, ho, rfl⟩)
@@ -161,6 +163,8 @@ theorem TagsKept.decAux : ∀ (F : Nat) {h1 h' : Heap} {v : Val} {n : Nat}, Tags
       | ptr a =>
         simp only [heapRcDecAux, Option.bind_eq_bind, Option.bind_eq_some_iff] at e
         obtain ⟨o, ho, e⟩ := e
+        split at e
+        · cases e; exact H
         split at e
         · cases e
         · split at e
@@ -185,8 +189,9 @@ theorem TagsKept.inc {n : Nat} (H : TagsKept h h1) (e : heapRcInc h1 v n = some 
       split at e
       · cases e
       · rename_i o ho
-        cases e
-        exact H.write (H.cell a o ho).1 (.inr ⟨o, ho, rfl⟩)
+        split at e <;> cases e
+        · exact H
+        · exact H.write (H.cell a o ho).1 (.inr ⟨o, ho, rfl⟩)
 
 theorem TagsKept.alloc {tag : Nat} {objs : List Val} {scs : List (ScalarTy × BitVec 64)} (H : TagsKept h h1)
     (e : heapAlloc h1 tag objs scs = some (v, h')) : TagsKept h h' ∧ (tag < 244 → KnownCtor h' v) := by
@@ -475,7 +480,7 @@ theorem reads_of_known {prog : ProgEnv} {ok : String → Bool} {env : VarEnv} {h
 /-- A function that returns the first field of its parameter 0, and a heap with an array (tag 246) of one element. -/
 def firstField : Code := .letOp 1 .obj (.projObj 0) [0] (.ret 1)
 
-def oneArray : Heap := ⟨[(0, ⟨1, 246, [.imm 7], []⟩)], 1⟩
+def oneArray : Heap := ⟨[(0, ⟨1, 246, [.imm 7], [], false⟩)], 1⟩
 
 /-- **No check of the code alone can accept `firstField`.** From `oneArray`, LNIR0 returns the element. In C,
 `lean_ctor_get(o, 0)` reads the size of the array. -/

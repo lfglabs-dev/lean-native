@@ -664,7 +664,7 @@
     }
    ],
    "not_covered": [
-    "A function whose own body, or whose reached part, does not pass the checks of the theorem. In the 24 programs of `benchmarks/ordinary/programs` that is 212 of 730 native functions: see the measure. For 33 the function's own body fails `declInFragB`; none fails `simFragW`. The other 179 pass both checks with their own body, but the part that they reach does not pass: for example because a reached function counts a reference to a persistent object or is refused by ingestion because of `unsafe`. Where a function calls a closure, it is covered only up to the two laws assumed for that call, `apply-results` and `apply-agree`. No build says which functions these are.",
+    "A function whose own body, or whose reached part, does not pass the checks of the theorem. In the 24 programs of `benchmarks/ordinary/programs` that is 50 of 730 native functions: see the measure. All 730 pass `declInFragB` and `simFragW` with their own body, but the part that these 50 reach does not pass: a reached function is refused by ingestion because of `unsafe`, or has a `let` of type `Float`. Where a function calls a closure, it is covered only up to the two laws assumed for that call, `apply-results` and `apply-agree`. No build says which functions these are.",
     "From LCNF to the text in a module that prints, with one theorem. `lcnf_part_emit_llvm_sim_fn_world` asks the conditions of ingestion only of the selected part, but uses the old laws of the runtime. `lcnf_pipeline_emit_llvm_sim_fn_from` uses the weaker laws, but asks the conditions of ingestion of the whole file. No theorem has both. In both, optimization and emission have premises about the whole module.",
     "Code that ingestion refuses because Lean marks it `unsafe` (`refusedUnsafe`): it stays on stock C, and `ingest_sound_closed_world` does not speak about a function that reaches it. Among it are unspecialized unsafe definitions of the toolchain and any specialized copies of the eight closed toolchain loop templates (`Init.While.repeatM.erased`, `Array.{foldlMUnsafe.fold, foldrMUnsafe.fold, forIn'Unsafe.loop, mapMUnsafe.map, anyMUnsafe.any}`, `ByteArray.{forInUnsafe.loop, foldlMUnsafe.fold}`) that `BuildExe.whileCopies` refuses. The specialized copies that `whileCopies` accepts are covered like any other function: `ProgInFragment` asks with the same `refusedUnsafe` whether the callee table names the copy. That such a copy means the same as the safe loop or combinator in the program is not proved (it rests on the toolchain's `@[implemented_by]` bridges and compiler, disclosed in `TRUSTED.md`); `whileCopies` checks where it comes from. For a loop that does not end the source has no evaluation, so no theorem says anything about it (`spin_no_run`).",
     "The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.",
@@ -992,7 +992,7 @@
     "`unpackLoops` gives no record of what it did, so the file that `--opt-facts` writes does not name it. The command `lean-native optimize` runs it too.",
     "No theorem speaks of the stack that the code needs after `unpackLoops`. The lowering promises constant stack for self calls in tail position only (`LLVMLower.markFn`), so workers that lead to each other, directly or through other functions, would need stack in every round. The check `UnpackLoops.stackKept` in `runModule` refuses such a module, and one that `InlineGuard` would no longer inline. Code that stays after a self call of a worker, and that the later stages remove in the old loop, has the same effect. `runModule` does not see it for a plan from elsewhere; `UnpackPlan.settle` looks at what the later stages leave (`losesStack`): each function must be as before, or each of its recursive calls must be a self call whose result is returned at once. It drops the other loops from the plan, also some that would be fine. `UnpackLoopsTests` looks at the emitted calls.",
     "The emission theorems that start before `unpackLoops` (`build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`) speak of `selected`, the choice of `--backend=hybrid`. They do not cover `--backend=lnir`, nor a build where `Par.unmark` changes the optimized module.",
-    "The ownership table has no row for `lean_native_rt_ctor_set`. A module in which `unpackLoops` builds an object with object fields again calls it, so it fails the ownership check, also if the module passed before the stage. Among the 24 programs of the measure none is lost by this."
+    "The ownership table has no row for `lean_native_rt_ctor_set`. A function that reaches code where `unpackLoops` builds an object with object fields again reaches a call of it, so it fails the ownership check, also if it passed before the stage. Other functions of the module are not affected. Among the 24 programs of the measure none is lost by this."
    ],
    "tests": [
     {
@@ -1631,7 +1631,7 @@
     {
      "name": "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts",
      "role": "general",
-     "note": "The same with the decided checks `countsOK` and `readsOK` in place of these two conditions, and with the laws `ExtRaises` and `ExtTags`. For functions that are given no persistent object."
+     "note": "The same with the decided checks `countsOK` and `readsOK` in place of these two conditions, and with the laws `ExtRaises` and `ExtTags`. A function may be given a persistent object if the cell in the model has the mark `pers`."
     },
     {
      "name": "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct",
@@ -1695,6 +1695,11 @@
      "note": "`pipeline_emit_llvm_rt_counts` applied to a function that appends two strings, takes a second reference and allocates, with the same model. The run may stop where the memory of the model is full."
     },
     {
+     "name": "LeanNative.Proofs.Continuity.RtWitness.say_emitted_counts",
+     "role": "instance",
+     "note": "`pipeline_emit_llvm_rt_counts` applied to the function of `say_emitted`, with the same model. The stream that it returns is a persistent object with the mark `pers`, and no object is excluded."
+    },
+    {
      "name": "LeanNative.Proofs.Continuity.unmaskedExclusiveMutantLL_parses",
      "role": "refutation"
     },
@@ -1720,7 +1725,8 @@
    "not_covered": [
     "The theorems that define the bytes (`HeapMem`) are about constructor objects with 8-byte fields. Arrays, strings, closures, big `Nat`s and tasks have no theorem about their bytes. The two theorems for calls of the runtime take the relation to the bytes as a parameter, and none is defined for the C runtime.",
     "The modelled runtime (`ParsedObjRuntime`) is a fixed text. It is not compared with the runtime bitcode of a build.",
-    "For functions that call the runtime: one that is given a persistent object, that calls a function which can return one (`get_stdout`, a constant), or that `countsOK` refuses, for example for a cycle with a positive cost. `pipeline_emit_llvm_rt_counts` does not apply to these, and `pipeline_emit_llvm_rt_from` then has the condition `Keeps` on the run.",
+    "For functions that call the runtime: one that reaches a persistent object whose cell does not have the mark `pers`, or that `countsOK` refuses, for example for a cycle with a positive cost, or for a call of a declared function without a bound. `pipeline_emit_llvm_rt_counts` does not apply to these, and `pipeline_emit_llvm_rt_from` then has the condition `Keeps` on the run.",
+    "A write to a persistent reference (`st_ref_put`, `st_ref_swap`, `st_ref_take`), such as one that an `initialize` made. C changes the object, and marks what it stores as shared between threads. The theorem that a run leaves each marked cell as it was (`OmniEval.frame`) has the premise that declared functions do so, and it is false for these three. No theorem in this map has that premise.",
     "Objects that are shared between threads.",
     "In a build the stage `unpackLoops` runs before `optimizeModule`, and the theorems whose name begins with `pipeline_` are about the module that this stage returns. `build_emit_llvm_rt_from` starts at the module that ingestion made. `pipeline_emit_llvm_rt_counts` and the theorems with `HeapMem` have no such form."
    ],
@@ -3609,7 +3615,7 @@
   },
   "rt-counts": {
    "by": "runtime law",
-   "states": "`lean_native_rt_inc` and `lean_native_rt_dec` change the count, and free cells, as LNIR0 does, if the heap after is in `Safe`. Without `Safe` false: C does not change the count of a persistent object, and a count that reaches 2^31 changes its meaning. False too if the last release runs code that the heap does not describe: the finalizer of an external object, or the runtime's code that ends a task or a promise. No premise names this case. That `Rel` admits no heap in which it can happen is a part of the assumption, and nothing here proves it."
+   "states": "`lean_native_rt_inc` and `lean_native_rt_dec` change the count, and free cells, as LNIR0 does, if the heap after is in `Safe`. A persistent object (`m_rc = 0`) stands for a cell with the mark `pers`, which neither C nor LNIR0 counts or frees. Without `Safe` false: a count that reaches 2^31 changes its meaning in C, and LNIR0 counts a cell without the mark, also if the object is persistent. False too if the last release runs code that the heap does not describe: the finalizer of an external object, or the runtime's code that ends a task or a promise. No premise names this case. That `Rel` admits no heap in which it can happen is a part of the assumption, and nothing here proves it."
   },
   "rt-read": {
    "by": "runtime law",
@@ -3621,7 +3627,7 @@
   },
   "rt-exclusive": {
    "by": "runtime law",
-   "states": "`lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. For a cell with count 0 LNIR0 has no answer, so the law says nothing about it. False for an object that is shared between threads and has the count 1, where C returns 0, and for a persistent object to which the heap gives the count 1. So `Rel` must admit neither. This law does not ask for `Safe`."
+   "states": "`lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. For a cell with count 0 LNIR0 has no answer, so the law says nothing about it. False for an object that is shared between threads and has the count 1, where C returns 0, and for a persistent object to which the heap gives the count 1 and no mark `pers`. So `Rel` must admit neither. A live cell with the mark never has the count 1. This law does not ask for `Safe`."
   },
   "rt-box": {
    "by": "runtime law",
@@ -3645,11 +3651,11 @@
   },
   "counts-room": {
    "by": "nobody",
-   "states": "The heap at entry has room for the counts. `P` is a set of addresses below the next free one that contains each persistent object, and no argument and no object outside `P` points into it. `w + 1` is below 2^31, and so is every count outside `P` plus the bound `w`; every count is below 2^31, and that of a persistent object is at least 2. So nothing is said about a function that is given a persistent object, as a string literal is."
+   "states": "The heap at entry has room for the counts. `P` is a set of addresses below the next free one that contains `Pers`, the persistent objects whose cells do not have the mark `pers`. No argument and no object outside `P` points into `P`. `w + 1` is below 2^31. For the cells without the mark: each count is below 2^31, also with the bound `w` added if the cell is outside `P`, and it is at least 2 in `Pers`. The count of a marked cell is not limited. So with `Pers` and `P` empty a function may be given persistent objects, if their cells have the mark (`RtWitness.say_emitted_counts`)."
   },
   "rt-raises": {
    "by": "runtime law",
-   "states": "`ExtRaises`: a declared function with the bound `w` in `grow`, called with arguments outside `P` in a heap where nothing outside `P` points into `P`: for each postcondition that `ext` admits, it also admits a stronger one under which the next free address does not go down; the cells in `P` are the same before and after (none is deleted, changed or added); each other cell has a count of at most `w + 1`, or at most `w` more than before; and neither the result nor another cell points into `P`. It says nothing about the other cells that are gone. Assumed. `ext` may admit other results as well. False for each `w` for a function that can return a persistent object: `get_stdout` and `get_stderr`, because the default streams are persistent, and the constants. No bound holds for all arguments of a function that copies a shared array, or fills one with an object."
+   "states": "`ExtRaises`: a declared function with the bound `w` in `grow`, called with arguments outside `P` in a heap where nothing outside `P` points into `P`: for each postcondition that `ext` admits, it also admits a stronger one under which the next free address does not go down; the cells in `P` are the same before and after (none is deleted, changed or added); each other cell has the mark `pers`, or a count of at most `w + 1`, or it had no mark before either and has at most `w` more than then; and neither the result nor another cell points into `P`. It says nothing about the other cells that are gone. Assumed. `ext` may admit other results as well. False for each `w` for a function that can return an object in `P`. So the objects that `get_stdout`, `get_stderr` and the constants return must not be in `P`: if they are persistent, their cells must have the mark. No bound holds for all arguments of a function that copies a shared array, or fills one with an object."
   },
   "rt-tags": {
    "by": "runtime law",
@@ -4978,6 +4984,12 @@
      "name": "a",
      "in": "LeanNative.Proofs.Passes.Own.RowLaw",
      "type": "LeanNative.Proofs.Passes.Own.CallPre r.snd.fst args h R"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.RcInv",
+     "type": "LeanNative.Proofs.Passes.Own.persAt h a = false"
     },
     {
      "law": "run",
@@ -10635,6 +10647,13 @@
    "gives": "∃ llText llEmit fnEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected \"say\" LeanNative.Proofs.Continuity.RtWitness.pairModule []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"say\") llEmit.fns = some fnEmit ∧ ∀ (xs ys : List (BitVec 8)) (c : BitVec 8), LeanNative.Proofs.Continuity.RunsTo llEmit LeanNative.Proofs.Continuity.RtWitness.oracle (LeanNative.Proofs.Continuity.RtModel.Full (LeanNative.Proofs.Continuity.rtTable LeanNative.Proofs.Continuity.RtWitness.table) LeanNative.Proofs.Continuity.RtWitness.meaning) fnEmit (LeanNative.Proofs.Continuity.RtWitness.llArgs c) (LeanNative.Proofs.Continuity.RtWitness.mem xs ys) [] (LeanNative.Proofs.Lowering.RtSim.Good (LeanNative.Proofs.Continuity.RtModel.Holds 2) LeanNative.IR.LNIRType.obj LeanNative.Proofs.Continuity.RtModel.at8 (LeanNative.Proofs.Continuity.RtWitness.heap xs ys) fun v h => LeanNative.Semantics.denote h v = some (LeanNative.Proofs.Continuity.RtWitness.pairResult xs ys))",
    "statement": "7faccde8729a6fc11e020dd3fc3103c21e4e1b97da67bc857bb981565b20a1ce"
   },
+  "LeanNative.Proofs.Continuity.RtWitness.say_emitted_counts": {
+   "file": "LeanNative/Proofs/Continuity/RtCountWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "∃ llText llEmit fnEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected \"say\" LeanNative.Proofs.Continuity.RtWitness.sayModule []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"say\") llEmit.fns = some fnEmit ∧ ∀ (xs ys : List (BitVec 8)) (c : BitVec 8), LeanNative.Proofs.Continuity.RunsTo llEmit LeanNative.Proofs.Continuity.RtWitness.oracle (LeanNative.Proofs.Continuity.RtModel.Full (LeanNative.Proofs.Continuity.rtTable LeanNative.Proofs.Continuity.RtWitness.table) LeanNative.Proofs.Continuity.RtWitness.meaning) fnEmit (LeanNative.Proofs.Continuity.RtWitness.llArgs c) (LeanNative.Proofs.Continuity.RtWitness.mem xs ys) [] (LeanNative.Proofs.Lowering.RtSim.Good (LeanNative.Proofs.Continuity.RtModel.Holds 2) LeanNative.IR.LNIRType.obj LeanNative.Proofs.Continuity.RtModel.at8 (LeanNative.Proofs.Continuity.RtWitness.heap xs ys) fun v h => LeanNative.Semantics.denote h v = some (LeanNative.Proofs.Continuity.RtWitness.result xs ys c))",
+   "statement": "e229ebfd5ade691f51f8c7f21ad684898aa1a4f89ec1c98f6143df9ac594cd47"
+  },
   "LeanNative.Proofs.Lowering.RtSim.param_read": {
    "file": "LeanNative/Proofs/Lowering/RtReads.lean",
    "package": "main",
@@ -12118,7 +12137,7 @@
   "LeanNative.Proofs.Lowering.ObjRel.HeapMem": {
    "says": "The bytes in memory represent the cells of the heap.",
    "package": "main",
-   "is": "fun φ h σ => (∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → φ a % 8 = 0 ∧ 0 < φ a ∧ φ a + LeanNative.Proofs.Lowering.ObjRel.objSize o < 2 ^ 63 ∧ o.objs.length < 2 ^ 8 ∧ o.tag < 244) ∧ (∀ (a b : LeanNative.IR.Addr) (oa ob : LeanNative.Semantics.HeapObj), h.lookup? a = some oa → h.lookup? b = some ob → a ≠ b → LeanNative.Backend.TargetIR.rangesDisjoint (φ a) (LeanNative.Proofs.Lowering.ObjRel.objSize oa) (φ b) (LeanNative.Proofs.Lowering.ObjRel.objSize ob) = true) ∧ (∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → ∃ w, σ.readBytesAt (φ a) 8 = LeanNative.Proofs.Lowering.ObjRel.bytes8 w ∧ LeanNative.Proofs.Lowering.ObjRel.hdrRc w = o.rc % 2 ^ 32 ∧ LeanNative.Proofs.Lowering.ObjRel.hdrOther w = o.objs.length % 2 ^ 8 ∧ LeanNative.Proofs.Lowering.ObjRel.hdrTag w = o.tag % 2 ^ 8 ∧ ∀ (i : Nat) (v : LeanNative.Semantics.Val), o.objs[i]? = some v → ∃ p, LeanNative.Proofs.Lowering.ObjRel.ValBits φ v p ∧ σ.readBytesAt (φ a + 8 + 8 * i) 8 = LeanNative.Proofs.Lowering.ObjRel.bytes8 p) ∧ ∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → φ a + LeanNative.Proofs.Lowering.ObjRel.objSize o ≤ σ.nextAlloc"
+   "is": "fun φ h σ => (∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → φ a % 8 = 0 ∧ 0 < φ a ∧ φ a + LeanNative.Proofs.Lowering.ObjRel.objSize o < 2 ^ 63 ∧ o.objs.length < 2 ^ 8 ∧ o.tag < 244) ∧ (∀ (a b : LeanNative.IR.Addr) (oa ob : LeanNative.Semantics.HeapObj), h.lookup? a = some oa → h.lookup? b = some ob → a ≠ b → LeanNative.Backend.TargetIR.rangesDisjoint (φ a) (LeanNative.Proofs.Lowering.ObjRel.objSize oa) (φ b) (LeanNative.Proofs.Lowering.ObjRel.objSize ob) = true) ∧ (∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → ∃ w, σ.readBytesAt (φ a) 8 = LeanNative.Proofs.Lowering.ObjRel.bytes8 w ∧ LeanNative.Proofs.Lowering.ObjRel.hdrRc w = LeanNative.Proofs.Lowering.ObjRel.rcWord o ∧ LeanNative.Proofs.Lowering.ObjRel.hdrOther w = o.objs.length % 2 ^ 8 ∧ LeanNative.Proofs.Lowering.ObjRel.hdrTag w = o.tag % 2 ^ 8 ∧ ∀ (i : Nat) (v : LeanNative.Semantics.Val), o.objs[i]? = some v → ∃ p, LeanNative.Proofs.Lowering.ObjRel.ValBits φ v p ∧ σ.readBytesAt (φ a + 8 + 8 * i) 8 = LeanNative.Proofs.Lowering.ObjRel.bytes8 p) ∧ ∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → φ a + LeanNative.Proofs.Lowering.ObjRel.objSize o ≤ σ.nextAlloc"
   },
   "LeanNative.Proofs.Lowering.ObjRel.HeapMemS": {
    "says": "The same, with room around each cell and the 8-byte header.",
@@ -12131,9 +12150,9 @@
    "is": "fun h => LeanNative.Proofs.Passes.HeapRename.CellsPos h ∧ LeanNative.Proofs.Passes.HeapRename.KeysNodup h ∧ (∀ (a : LeanNative.IR.Addr), h.isLive a = true → a < h.nextAddr) ∧ ∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → ∀ (b : LeanNative.IR.Addr), LeanNative.Semantics.Val.ptr b ∈ o.objs → b < h.nextAddr"
   },
   "LeanNative.Proofs.Passes.HeapRename.CellsPos": {
-   "says": "Every cell has a positive reference count.",
+   "says": "Every cell has a reference count of at least 1, and of at least 2 if it has the mark `pers`.",
    "package": "main",
-   "is": "fun h => ∀ (c : LeanNative.IR.Addr × LeanNative.Semantics.HeapObj), c ∈ h.cells → 1 ≤ c.snd.rc"
+   "is": "fun h => ∀ (c : LeanNative.IR.Addr × LeanNative.Semantics.HeapObj), c ∈ h.cells → c.snd.minRc ≤ c.snd.rc"
   },
   "LeanNative.Proofs.Passes.Own.HeapShaped": {
    "says": "Every cell has the shape of its constructor.",
@@ -12449,6 +12468,15 @@
    ]
   },
   {
+   "id": "persistent-flag",
+   "statement": "Where Lean's compiler sets the flag `persistent` on an `inc` or `dec`, the value is a persistent object or a boxed scalar, and the heap of the model has the mark `pers` on that object.",
+   "where": "`ingest` and `fold`: each function that has or reaches a flagged `inc` or `dec`. The assumption has no premise of its own. It is inside the premise that the source has a run, because the rules for flagged operations ask for a persistent value.",
+   "if_false": "The source has no run, so the theorem says nothing about the call. The C of `EmitC` leaves the operation out, which leaks the object or frees it too early. Our code counts as if the flag were not there; that is read in the code, not proved.",
+   "today": "Read in the toolchain, not proved and not tested: `ExplicitRC.withLetDecl` sets the flag for a variable that is bound to a constant, and `EmitC.emitMarkPersistent` marks the value of a constant when its module is initialized.",
+   "close": "Let `ingest` check that each flagged variable is bound to a constant, and state as a law that the read of a constant returns a marked value.",
+   "effort": "S for the check, M for the law"
+  },
+  {
    "id": "code-attributes",
    "statement": "`csimp` lemmas are used as they are stated (they are proved). An `implemented_by`, `extern` or `export` function equals the definition whose place it takes: no proof exists.",
    "where": "Inside `lcnf`. Most functions of `Nat`, `Array`, `String`, `ByteArray` in the core library.",
@@ -12478,7 +12506,7 @@
    "where": "`ingest`, `opt`, `cone`, `lower`, `heap`, `attrs`.",
    "if_false": "Nothing goes wrong by itself. The theorem does not apply, and the user is not told.",
    "today": "Evaluated in the kernel for `SipRound` and `inc64`. For other programs `Measure.lean` evaluates them, by compiled code and on request. `MeasureRuntimeCalls.lean` does it for `rtEmitOK`, `countsOK` and `readsOK`. Result for 24 programs: see the measure below.",
-   "close": "Two steps. Widen the fragment of `ingest`: the construct that blocks the most is the count of a persistent object, and the source semantics has no rule for it. Report the measure in `build-exe`; for this the definitions must move out of `Proofs/`.",
+   "close": "Two steps. Widen the fragment of `ingest`: what blocks the most now are functions left to stock C that native ones reach, because ingestion refuses them as `unsafe`. Report the measure in `build-exe`; for this the definitions must move out of `Proofs/`.",
    "effort": "M for the theorem, M for `build-exe`",
    "laws": [
     "part-closed",
@@ -13009,11 +13037,11 @@
   },
   {
    "id": "counts-agree",
-   "statement": "In the run of the optimized function no count reaches 2^31, and no persistent object loses its second reference in the model (`CountsAgree`). That LNIR0 and C count alike in such heaps is a part of `runtime-calls`.",
+   "statement": "In the run of the optimized function no count of a cell without the mark `pers` reaches 2^31, and no persistent object without the mark loses its second reference in the model (`CountsAgree`). That LNIR0 and C count alike in such heaps is a part of `runtime-calls`.",
    "where": "`heap`: functions that call the runtime.",
    "if_false": "The theorems say nothing about the run. C never frees a persistent object, and it keeps an object whose count has passed the limit. No wrong output from this is known.",
-   "today": "`countsOK` decides a bound, and `keeps_of_countsOK` proves the condition from it, if the heap at entry has room, no persistent object is reached, and the declared functions respect their bounds (`rt-raises`). Of the 77 functions reached from `main` in the optimized modules that pass `rtEmitOK`, 0 pass `countsOK` if no declared function has a bound, and 11 with bounds for 37 declared functions. **These bounds are read in the C code, not proved.** 56 of the 77 functions fail the bound search even when declared calls cost zero. The check conservatively rejects positive-cost cycles. `loop_leaves` exhibits a loop for which no initial headroom suffices.",
-   "close": "For loops that give back what they take: a check that also counts `rcDec`. For persistent objects and other loops: a semantics of LNIR0 in which a count can stop at a limit, or a bound from the size of the data.",
+   "today": "`countsOK` decides a bound, and `keeps_of_countsOK` proves the condition from it, if the heap at entry has room, each persistent object that is reached has the mark, and the declared functions respect their bounds (`rt-raises`). Of the 113 functions reached from `main` in the optimized modules that pass `rtEmitOK`, 0 pass `countsOK` if no declared function has a bound, and 18 with bounds for 37 declared functions. **These bounds are read in the C code, not proved.** 79 of the 113 functions fail the bound search even when declared calls cost zero. The check conservatively rejects positive-cost cycles. `loop_leaves` exhibits a loop for which no initial headroom suffices.",
+   "close": "For loops that give back what they take: a check that also counts `rcDec`. For other loops: a semantics of LNIR0 in which a count can stop at a limit, or a bound from the size of the data.",
    "effort": "L",
    "laws": [
     "rt-keeps",
@@ -13026,7 +13054,7 @@
    "statement": "Compiled code reads fields of constructor objects only, and reuses no other object. LNIR0 has one type for all objects, so its code does not say this.",
    "where": "`heap`: functions that call the runtime.",
    "if_false": "Wrong result or crash: the first word of an array would be read as an object.",
-   "today": "`readsOK` decides it where a `cases` or an allocation comes before the read. 19 of the 77 functions pass. For the others we expect it from the types of the Lean source, but no theorem shows it.",
+   "today": "`readsOK` decides it where a `cases` or an allocation comes before the read. 27 of the 113 functions pass. For the others we expect it from the types of the Lean source, but no theorem shows it.",
    "close": "Carry the types of the source, or the kind of each parameter, into LNIR0, or into a certificate that a checker reads.",
    "effort": "M",
    "laws": [
@@ -13053,7 +13081,7 @@
   "|---|---|---|",
   "| in the program | 801 | 9930 |",
   "| native | 730 | 8183 |",
-  "| native, and `ingest` applies | 518 | 5751 |",
+  "| native, and `ingest` applies | 680 | 7950 |",
   "| native, and `lower` applies (words only) | 12 | 51 |",
   "| native, and the condition of `opt` on the module (`callsLawful`) holds, with the old laws | 0 | 0 |",
   "| the same, with the laws of `optimizeModule_refinesUpFrom`, assumed also for `apply_*` and for compiled functions outside the module | 427 | 4984 |",
@@ -13085,12 +13113,12 @@
   "The check `inlineForwardOK` holds for all 24 programs (field `inlines`), so the first stage does inline there. The 12 functions of the line for `lower` are",
   "only two different ones: `isDigit`, and the helper `next` that 11 programs repeat. `lower` is now the narrow place: its theorem without objects",
   "covers no function with an array or a string.",
-  "Of the native functions, 697 (size 7215) have a body that is in the fragment of `ingest`. The other 33 (size 968) fail `declInFragB`;",
-  "none fails `simFragW`. The theorem also needs all that a function reaches, and 179 of the 697 reach code that does not pass the checks, for example a function that counts a reference to a persistent object.",
-  "The two pairs of numbers, own body and all that is reached, were 657 (5358) and 400 (3421) before `del`, the array loops and `unpackLoops`, 649 (5037) and 340 (2881) before both semantics had the scalar fields of a cell as bytes, 623 (4893) and 220 (2593) before the source semantics had a rule for the call of a closure, 606 (4085) and 182 (1710) before the theorem admitted the accepted copies of the `while` loop, 579 (3309) and 148 (1294) before the source semantics had a rule for `dec` with known fields, and 370 (2431) and 144 (1269) before the theorem admitted world parameters.",
+  "All 730 native functions (size 8183) have a body that is in the fragment of `ingest`: none fails `declInFragB`, and",
+  "none fails `simFragW`. The theorem also needs all that a function reaches, and 50 of the 730 reach code that does not pass the checks, for example a function that `ingest` refuses because of `unsafe`.",
+  "The two pairs of numbers, own body and all that is reached, were 697 (7215) and 518 (5751) before both semantics had persistent objects, 657 (5358) and 400 (3421) before `del`, the array loops and `unpackLoops`, 649 (5037) and 340 (2881) before both semantics had the scalar fields of a cell as bytes, 623 (4893) and 220 (2593) before the source semantics had a rule for the call of a closure, 606 (4085) and 182 (1710) before the theorem admitted the accepted copies of the `while` loop, 579 (3309) and 148 (1294) before the source semantics had a rule for `dec` with known fields, and 370 (2431) and 144 (1269) before the theorem admitted world parameters.",
   "The 120 functions that the rule for the call of a closure added all reach the call of a closure. For them the theorem rests on the laws `apply-results` and `apply-agree`, which are assumed for every closure.",
   "",
-  "What keeps the other 212 out of `ingest`, by construct. `MeasureIngestBlockers.lean` takes constructs out of the bodies and runs the checks of the fragment on the rest:",
+  "What keeps the other 50 out of `ingest`, by construct. `MeasureIngestBlockers.lean` takes constructs out of the bodies and runs the checks of the fragment on the rest:",
   "",
   "```sh",
   "lake env lean --run verification/continuity/MeasureIngestBlockers.lean benchmarks/ordinary/programs/*.lean",
@@ -13098,8 +13126,7 @@
   "",
   "| construct | own body needs a rule for it | size | the function or one that it reaches needs it | size | covered with a rule for it alone | size |",
   "|---|---|---|---|---|---|---|",
-  "| count of a persistent object | 33 | 968 | 179 | 2285 | 680 | 7950 |",
-  "| code that ingest refuses because of `unsafe` | 0 | 0 | 26 | 145 | 539 | 5862 |",
+  "| code that ingest refuses because of `unsafe` | 0 | 0 | 26 | 145 | 706 | 8095 |",
   "| another reason (all in `kmeans`, which has loops with a `let` of type `Float`) | | | 24 | 88 | | |",
   "",
   "A function can need several constructs, so the columns overlap. The last two columns are optimistic upper bounds, obtained by removing the listed restrictions of the fragment. They assume that lowering and validation also succeed for the newly admitted code, that all other conditions of the theorem hold for it, and that the extended theorem can be proved. The script does not check these assumptions.",
@@ -13107,9 +13134,8 @@
   "",
   "| new rules | covered | size |",
   "|---|---|---|",
-  "| none | 518 | 5751 |",
-  "| count of a persistent object | 680 | 7950 |",
-  "| count of a persistent object; refused `unsafe` code | 706 | 8095 |",
+  "| none | 680 | 7950 |",
+  "| refused `unsafe` code | 706 | 8095 |",
   "",
   "What blocks the 24 programs, counted over the functions in the direct-call closure of `main`: 473 in the source, 98 in the optimized modules. The conditions overlap, and no single repair frees a program.",
   "",
@@ -13129,7 +13155,7 @@
   "| 4 | `reuse` / constructor with more than one scalar byte / read of a wider scalar field | 4 / 10 / 9 |",
   "| 1 | `ingest`: callee without an entry / box / unbox of a Float | 11 / 5 / 4 |",
   "",
-  "This table comes from a script that is not in this directory, and no check compares it. It splits the conditions of the theorems by reading: for example, that a function uses the heap is judged by its syntax. It was made on 2026-12-27, before copies of the `while` loop became native and before the theorem of `ingest` admitted world parameters and closure calls, and was not made again. A world parameter, a constructor with more than one scalar byte and a read of a wider scalar field no longer block `ingest`, nor does `del`, nor a closure call with 1 to 16 objects that returns an object, and neither does a `dec` with known fields if it is not persistent and releases once, without the check for a tagged value, an object that is not a reset token. The numbers of functions in the optimized modules are therefore too low. `Measure.lean` shows one change in the first column: with `graph_bfs`, 8 programs now read a constant that `lean_obj_once` builds after the start.",
+  "This table comes from a script that is not in this directory, and no check compares it. It splits the conditions of the theorems by reading: for example, that a function uses the heap is judged by its syntax. It was made on 2026-12-27, before copies of the `while` loop became native and before the theorem of `ingest` admitted world parameters, closure calls and persistent objects, and was not made again. A world parameter, a constructor with more than one scalar byte and a read of a wider scalar field no longer block `ingest`, nor does `del`, nor a closure call with 1 to 16 objects that returns an object, nor does `inc` of a persistent object, and neither does a `dec` with known fields if it releases once, without the check for a tagged value, an object that is not a reset token. The numbers of functions in the optimized modules are therefore too low. `Measure.lean` shows one change in the first column: with `graph_bfs`, 8 programs now read a constant that `lean_obj_once` builds after the start.",
   "",
   "What is still missing:",
   "",

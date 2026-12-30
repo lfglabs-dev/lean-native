@@ -106,9 +106,9 @@ theorem wide_local {ext : ExtOracle} {n₀ : Nat} (hloc : ExtLocal n₀ ext) : E
     | [.ptr _, .ptr _, _], ⟨_, h, _⟩ => obtain ⟨_, _, h⟩ := h; cases h
     | [.ptr _, .imm _, _], ⟨_, h, _⟩ | [.ptr _, .unit, _], ⟨_, h, _⟩ => cases h
   · obtain ⟨b, v', hab, hv, rfl⟩ := setter_args hV
-    obtain ⟨o', hl', h1, h2, h3, h4⟩ := H.lookup hab hl
+    obtain ⟨o', hl', h1, h2, h3, h4, h5⟩ := H.lookup hab hl
     have hw := H.write hab (o := { o with objs := o.objs.set w.toNat v })
-      (o' := { o' with objs := o'.objs.set w.toNat v' }) (by simp [hr]) ⟨h1, h2, h3, valsRel_set hv _ h4⟩
+      (o' := { o' with objs := o'.objs.set w.toNat v' }) (by simp [HeapObj.minRc, hr, Heap.lookup?_one hl hr]) ⟨h1, h2, h3, valsRel_set hv _ h4, h5⟩
     exact .inr ⟨rfl, b, w, v', o', rfl, (isObjVal_rel hv).trans hn, hl', h1 ▸ hr, (valsRel_length h4) ▸ hi, ρ, .unit, _,
       aext_refl ρ, hq, rfl, hw.1⟩
 
