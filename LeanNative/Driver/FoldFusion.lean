@@ -1,4 +1,5 @@
 import Lean
+import Std.Data.HashMap
 
 /-! # Fusion of `map`, `filter` and `filterMap` into the fold that reads them
 
@@ -7,8 +8,9 @@ module defines `f._fused`, whose only loop is the fold, and proves `f = f._fused
 library, for all element types, functions and predicates, so the chain can have any length, the operator needs no law, and
 producers may stand in helper functions or `let`s of the program.
 
-Nothing here is trusted: a wrong proposal is not a theorem, and the kernel refuses it. What the equation does not cover is
-output from pure code (`dbg_trace`, panics), whose order would change; `quiet?` refuses such functions. -/
+Nothing here is trusted for the equation: a wrong proposal is not a theorem, and the kernel refuses it. An equation says
+nothing about the order of work. The joined loop calls a function `g` of `map g` for one element at a time, between the calls
+of the operator, or not at all if the operator ignores the element. `Rules.quiet?` decides for which `g` nobody can see that. -/
 
 namespace LeanNative.Driver.FoldFusion
 open Lean Meta
@@ -24,12 +26,24 @@ structure Sequence where
   take : Expr → Option (Stage × Expr × Expr)
   law : Stage → Name
 
-/-- `e` without its last two arguments, if they say "from 0 to the end of `a`", the argument before them. -/
+/-- What the caller decides. -/
+structure Rules where
+  /-- may the definition of this helper stand for its code? -/
+  helper : Name → Bool
+  /-- why someone could see when, or whether, this function of a producer is called; `none` if nobody can -/
+  quiet? : Expr → MetaM (Option String) := fun _ => return none
+
+/-- The functions with a range as their last two arguments, and the number of all arguments. -/
+def ranged : List (Name × Nat) := [(``Array.foldl, 7), (``Array.filter, 5), (``Array.filterMap, 6)]
+
+/-- A call of one of `ranged` without its range, if that is "from 0 to the end of `a`", the argument before it. -/
 def whole? (e : Expr) : Option Expr := do
-  let .app (.app e' start) stop := e | none
+  let .app (.app (.app h a) start) stop := e | none
+  let .const c _ := h.getAppFn | none
+  guard (ranged.contains (c, e.getAppNumArgs))
   guard (start.nat? == some 0 || start.rawNatLit? == some 0)
-  guard (stop.isAppOfArity ``Array.size 2 && stop.appArg! == e'.appArg!)
-  return e'
+  guard (stop.isAppOfArity ``Array.size 2 && stop.appArg! == a)
+  return .app h a
 
 def array : Sequence where
   fold := ``Array.foldl
@@ -57,16 +71,17 @@ def list : Sequence where
 
 def sequences : List Sequence := [array, list]
 
-/-- The producer behind `e`: below `mdata`, and in the body of a helper function of the program that is not recursive. -/
-def producer? (own : Name → Bool) (s : Sequence) (e : Expr) (fuel : Nat := 8) : MetaM (Option (Stage × Expr × Expr)) := do
+/-- The producer behind `e`: below `mdata`, and in the body of a helper function of the program that is not recursive. A
+constant without parameters is no helper: it is computed once for the whole program. -/
+def producer? (rules : Rules) (s : Sequence) (e : Expr) (fuel : Nat := 8) : MetaM (Option (Stage × Expr × Expr)) := do
   let e := e.consumeMData.headBeta
   if let some r := s.take e then return some r
   let .const c us := e.getAppFn | return none
   let fuel + 1 := fuel | return none
-  unless own c do return none
+  unless rules.helper c && e.isApp do return none
   let some (.defnInfo d) := (← getEnv).find? c | return none
   if d.safety != .safe || (← isRecursiveDefinition c) then return none
-  producer? own s ((d.value.instantiateLevelParams d.levelParams us).beta e.getAppArgs) fuel
+  producer? rules s ((d.value.instantiateLevelParams d.levelParams us).beta e.getAppArgs) fuel
 
 /-- The step of the joined loop. A mapped element gets a `let`, so it is computed once also if `op` reads it twice. -/
 def join (stage : Stage) (g op elem acc : Expr) : MetaM Expr :=
@@ -74,7 +89,9 @@ def join (stage : Stage) (g op elem acc : Expr) : MetaM Expr :=
     let gx := (mkApp g x).headBeta
     let body ← match stage with
       | .map => withLetDecl `y (← inferType gx) gx fun y => do mkLetFVars #[y] (mkApp2 op r y).headBeta
-      | .filter => mkAppOptM ``ite #[none, ← mkEq gx (mkConst ``true), none, (mkApp2 op r x).headBeta, r]
+      -- the instance of the library's theorem, not one that the program may have
+      | .filter => mkAppOptM ``ite #[none, ← mkEq gx (mkConst ``true), mkApp2 (mkConst ``instDecidableEqBool) gx (mkConst ``true),
+          (mkApp2 op r x).headBeta, r]
       | .filterMap =>
         let .app _ b ← whnfR (← inferType gx) | throwError "not an option"
         let some := ← withLocalDeclD `y b fun y => do mkLambdaFVars #[y] (mkApp2 op r y).headBeta
@@ -86,8 +103,13 @@ structure Hit where
   new : Expr
   proof : Expr
 
-/-- Join all producers that the fold `e` reads. -/
-def fuse? (own : Name → Bool) (e : Expr) : MetaM (Option Hit) := do
+/-- What a search has found, and why it left something as it was. -/
+structure Log where
+  found : List (List Stage) := []
+  left : List String := []
+
+/-- Join the producers that the fold `e` reads, up to the first that has to stay. -/
+def fuse? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := do
   let .const c _ := e.getAppFn | return none
   let some s := sequences.find? (·.fold == c) | return none
   -- a fold of a part of an array is left alone
@@ -103,7 +125,14 @@ def fuse? (own : Name → Bool) (e : Expr) : MetaM (Option Hit) := do
   let mut proof ← mkEqRefl e
   let mut stages := []
   while true do
-    let some (stage, g, a) ← producer? own s src | break
+    let some (stage, g, a) ← producer? rules s src | break
+    -- Lean computes a closed term once for all calls, the joined loop would do it each time
+    if e.hasFVar && !src.hasFVar then
+      log.modify fun l => { l with left := "a producer without a variable is computed only once" :: l.left }
+      break
+    if let some why ← rules.quiet? g then
+      log.modify fun l => { l with left := why :: l.left }
+      break
     let next ← join stage g op (← inferType a).appArg! acc
     let law ← mkConstWithFreshMVarLevels (s.law stage)
     let new ← whole next a
@@ -119,48 +148,65 @@ def fuse? (own : Name → Bool) (e : Expr) : MetaM (Option Hit) := do
   if stages.isEmpty then return none
   return some { stages, new := ← whole op src, proof }
 
-/-- How often the variable `x` is read. The end `x.size` of a fold over all of `x` does not count: it goes with the fold. -/
-def reads (x : FVarId) : Expr → Nat
-  | .fvar y => if x == y then 1 else 0
-  | .app f a => reads x f + if (whole? (.app f a)).isSome then 0 else reads x a
-  -- below a binder a value could be computed many times
-  | .lam _ t b _ | .forallE _ t b _ => 2 * (reads x t + reads x b)
-  | .letE _ t v b _ => reads x t + reads x v + reads x b
-  | .mdata _ b | .proj _ _ b => reads x b
-  | _ => 0
+/-- How often the variable `x` is read: 0, 1, or 2 for more. The end `x.size` of a range over all of `x` does not count, it goes
+with the range. Shared parts of `e` are visited once. -/
+def reads (x : FVarId) (e : Expr) : Nat := ((go e).run {}).1
+where
+  once (e : Expr) (count : StateM (Std.HashMap Expr Nat) Nat) : StateM (Std.HashMap Expr Nat) Nat := do
+    unless e.hasFVar do return 0
+    if let some n := (← get)[e]? then return n
+    let n := min (← count) 2
+    modify (·.insert e n)
+    return n
+  go : Expr → StateM (Std.HashMap Expr Nat) Nat
+    | .fvar y => return if x == y then 1 else 0
+    | .app f a => once (.app f a) do
+      let n ← go f
+      if (whole? (.app f a)).isSome then return n else return n + (← go a)
+    -- below a binder a value could be computed many times
+    | .lam n t b i => once (.lam n t b i) do return 2 * ((← go t) + (← go b))
+    | .forallE n t b i => once (.forallE n t b i) do return 2 * ((← go t) + (← go b))
+    | .letE n t v b i => once (.letE n t v b i) do return (← go t) + (← go v) + (← go b)
+    | .mdata _ b | .proj _ _ b => go b
+    | _ => return 0
 
 /-- How deep `let`s are followed. -/
 def depth : Nat := 200
 
 /-- Put the value of a `let` in its place if it is a producer that is read once. -/
-def inlineProducers (own : Name → Bool) (e : Expr) (fuel : Nat := depth) : MetaM Expr := do
+def inlineProducers (rules : Rules) (e : Expr) (fuel : Nat := depth) : MetaM Expr := do
   let fuel + 1 := fuel | return e
   match e with
-  | .mdata _ b => inlineProducers own b fuel
+  | .mdata _ b => inlineProducers rules b fuel
   | .letE n t v b nondep =>
-    let v ← inlineProducers own v fuel
-    let made ← sequences.anyM fun s => return (← producer? own s v).isSome
+    let v ← inlineProducers rules v fuel
+    let made ← sequences.anyM fun s => return (← producer? rules s v).isSome
     withLetDecl n t v (nondep := nondep) fun x => do
       let b' := b.instantiate1 x
-      if made && reads x.fvarId! b' == 1 then inlineProducers own (b.instantiate1 v) fuel
-      else mkLetFVars #[x] (← inlineProducers own b' fuel) (usedLetOnly := false) (generalizeNondepLet := false)
-  | .lam .. => lambdaTelescope e fun xs b => do mkLambdaFVars xs (← inlineProducers own b fuel)
+      if made && reads x.fvarId! b' == 1 then inlineProducers rules (b.instantiate1 v) fuel
+      else mkLetFVars #[x] (← inlineProducers rules b' fuel) (usedLetOnly := false) (generalizeNondepLet := false)
+  | .lam .. => lambdaTelescope e fun xs b => do mkLambdaFVars xs (← inlineProducers rules b fuel)
   | _ => return e
 
 mutual
 
-/-- Join the folds in `e`, which are added to `found`, and prove `e = new`. -/
-def joinIn (own : Name → Bool) (found : IO.Ref (List (List Stage))) (e : Expr) (fuel : Nat := depth) : MetaM (Expr × Expr) := do
+/-- Join the folds in `e`, which are added to `log`, and prove `e = new`. -/
+def joinIn (rules : Rules) (log : IO.Ref Log) (e : Expr) (fuel : Nat := depth) : MetaM (Expr × Expr) := do
   let fuel + 1 := fuel | return (e, ← mkEqRefl e)
   let pre (e : Expr) : SimpM Simp.Step := do
     if e.hasLooseBVars then return .continue
     if e.isLet then
-      let some (new, proof) ← (withNewMCtxDepth (withConfig (fun _ => {}) (observing? (joinLet own found e fuel))) : MetaM _) | return .continue
-      return .done { expr := new, proof? := some proof }
-    match ← (withNewMCtxDepth (withConfig (fun _ => {}) (fuse? own e)) : MetaM _) with
+      let before ← log.get
+      try
+        let (new, proof) ← (withNewMCtxDepth (withConfig (fun _ => {}) (joinLet rules log e fuel)) : MetaM _)
+        return .done { expr := new, proof? := some proof }
+      catch err =>
+        log.set { before with left := s!"a let: {← err.toMessageData.toString}" :: before.left }
+        return .continue
+    match ← (withNewMCtxDepth (withConfig (fun _ => {}) (fuse? rules log e)) : MetaM _) with
     | none => return .continue
     | some h =>
-      found.modify (h.stages :: ·)
+      log.modify fun l => { l with found := h.stages :: l.found }
       -- on into the elements, which can have folds of their own
       return .visit { expr := h.new, proof? := some h.proof }
   -- the simplifier only visits the subterms and assembles the congruence proof
@@ -171,13 +217,13 @@ def joinIn (own : Name → Bool) (found : IO.Ref (List (List Stage))) (e : Expr)
   return (r.expr, ← r.getProof)
 
 /-- The same in both parts of a `let`, which the simplifier leaves alone. -/
-def joinLet (own : Name → Bool) (found : IO.Ref (List (List Stage))) (e : Expr) (fuel : Nat) : MetaM (Expr × Expr) := do
+def joinLet (rules : Rules) (log : IO.Ref Log) (e : Expr) (fuel : Nat) : MetaM (Expr × Expr) := do
   let fuel + 1 := fuel | return (e, ← mkEqRefl e)
-  let .letE n t v b nondep := e | joinIn own found e fuel
-  let (v', pv) ← joinIn own found v fuel
+  let .letE n t v b nondep := e | joinIn rules log e fuel
+  let (v', pv) ← joinIn rules log v fuel
   -- the rest does not see the value, or the joined value would have to be put into its types
   let (b', pb) ← withLocalDeclD n t fun x => do
-    let (b', pb) ← joinIn own found (b.instantiate1 x) fuel
+    let (b', pb) ← joinIn rules log (b.instantiate1 x) fuel
     return (← mkLambdaFVars #[x] b', ← mkLambdaFVars #[x] pb)
   let new := .letE n t v' b'.bindingBody! nondep
   let first ← mkCongrArg (.lam n t b .default) pv
@@ -185,12 +231,16 @@ def joinLet (own : Name → Bool) (found : IO.Ref (List (List Stage))) (e : Expr
 
 end
 
-/-- Join every fold in `body`: the stages of each, the new body and a proof of `body = new body`. -/
-def rewrite? (own : Name → Bool) (body : Expr) : MetaM (Option (List (List Stage) × Expr × Expr)) := do
-  let found ← IO.mkRef []
-  let (new, proof) ← joinIn own found (← inlineProducers own body)
-  let hits ← found.get
-  if hits.isEmpty then return none
-  return some (hits.reverse, new, ← mkExpectedTypeHint proof (← mkEq body new))
+/-- What became of a body: the stages of each joined fold, why others were left, the new body and a proof of `body = new`. -/
+structure Result extends Log where
+  new : Expr
+  proof : Expr
+
+/-- Join every fold in `body`. Nothing was joined if `found` is empty. -/
+def rewrite (rules : Rules) (body : Expr) : MetaM Result := do
+  let log ← IO.mkRef {}
+  let (new, proof) ← joinIn rules log (← inlineProducers rules body)
+  let { found, left } ← log.get
+  return { found := found.reverse, left := left.reverse.eraseDups, new, proof := ← mkExpectedTypeHint proof (← mkEq body new) }
 
 end LeanNative.Driver.FoldFusion
