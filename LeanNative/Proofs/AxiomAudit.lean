@@ -2562,6 +2562,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.inFrag_fun
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_keeps_field
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_persistent_none
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_persistent_stuck
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_as_rcDec_stuck
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_ingest_lowered
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_frees
@@ -3818,6 +3819,8 @@ def pureKernelTheoremsPersistent : List Name :=
   , ``LeanNative.Proofs.Persistent.Witness.counting_dec_refused
   , ``LeanNative.Proofs.Persistent.Witness.counting_dec_frees
   , ``LeanNative.Proofs.Persistent.Witness.shallow_mark_refused
+  , ``LeanNative.Proofs.Persistent.Witness.open_heap_stays_open
+  , ``LeanNative.Proofs.Persistent.Witness.alloc_over_marked
   ]
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/

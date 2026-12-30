@@ -96,10 +96,22 @@ theorem del_keeps_field (prog : LProg) :
     LCNFEval prog [(fvX, .ptr 0)] [] delHeap delBody (fun v _ => v = .ptr 1) :=
   .oproj rfl rfl rfl rfl (.delPtr rfl rfl rfl (.ret rfl (by decide) rfl))
 
-/-- A persistent cell is never deleted: C would free memory that other references still use. -/
-theorem del_persistent_none :
-    heapDelShallow { cells := [(0, { rc := 2, tag := 0, objs := [], scalars := [], pers := true })], nextAddr := 1 }
-      (.ptr 0) = none := rfl
+/-- One persistent object. -/
+def persHeap : Heap :=
+  { cells := [(0, { rc := 2, tag := 0, objs := [], scalars := [], pers := true })], nextAddr := 1 }
+
+/-- The model gives the deletion of a persistent cell no result. **C does something else**: `lean_del_object` frees the memory
+without a look at the count, although other references may still use it. -/
+theorem del_persistent_none : heapDelShallow persHeap (.ptr 0) = none := rfl
+
+/-- So a source program that deletes a persistent object has no run, and the theorems about its runs say nothing of it. Lean's
+`ExpandResetReuse` writes `del` only where `isShared` was false, or for `box(0)`; that is read in its source, not proved. -/
+theorem del_persistent_stuck (prog : LProg) (Q : Val → Heap → Prop) :
+    ¬ LCNFEval prog [(fvX, .ptr 0)] [] persHeap (.del fvX (.return fvX)) Q := by
+  intro hE
+  cases hE with
+  | delPtr hv hl hp _ => cases hv; cases hl; cases hp
+  | delScalar hv _ => cases hv
 
 /-- The former `rcDec` translation also frees the field, so the same return is stuck. -/
 theorem del_as_rcDec_stuck (prog : ProgEnv) (Q : Val → Heap → Prop) :

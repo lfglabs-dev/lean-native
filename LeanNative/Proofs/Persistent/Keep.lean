@@ -7,6 +7,13 @@ import LeanNative.Semantics.Persistent
 `Frame h₀ h`: `h` has exactly the marked cells of `h₀`, each with the same contents. Every operation keeps it
 (`frame_opClosed`), so a run neither updates nor frees a persistent object, and makes none (`OmniEval.frame`,
 `LCNFEval.frame`). From this follows that what a persistent object points to stays persistent (`Frame.persClosed`).
+
+Two conditions of these theorems are assumed. The marked cells of the first heap lie below `nextAddr` (`PersBelow`); otherwise
+an allocation could take the address of one (`Witness.alloc_over_marked`). And the declared functions, in LCNF also the calls of
+closures, keep the frame (`CallKeeps`).
+
+The theorems speak of runs that exist. `del` of a marked cell has none (`LCNFEvalWit.del_persistent_stuck`), although
+`lean_del_object` frees the memory without a look at the count. So they do not say that a program never does this.
 -/
 
 namespace LeanNative.Proofs.Persistent
@@ -73,12 +80,13 @@ theorem Frame.marked {h₀ h : Heap} (H : Frame h₀ h) (a : Addr) : h.Marked a 
 theorem Frame.persClosed {h₀ h : Heap} (H : Frame h₀ h) (C : h₀.PersClosed) : h.PersClosed :=
   fun a o ho hp b hb => (H.marked b).2 (C a o ((H.same a o hp).2 ho) hp b hb)
 
-/-- **A run of LNIR0 leaves every persistent object as it was**, if the declared functions do. -/
+/-- **A run of LNIR0 leaves every persistent object as it was**, if the declared functions do and the marked cells lie below
+`nextAddr`. -/
 theorem OmniEval.frame {prog : ProgEnv} {env jps h c Q} (hb : PersBelow h) (hX : CallKeeps (Frame h) prog.extCall)
     (hr : OmniEval prog env jps h c Q) : OmniEval prog env jps h c fun v h' => Q v h' ∧ Frame h h' :=
   OmniEval.keeps (frame_opClosed h) hX hr (.refl hb)
 
-/-- The same for impure LCNF. -/
+/-- The same for impure LCNF. A run that would `del` a persistent object does not exist. -/
 theorem LCNFEval.frame {prog : LProg} {ρ jps h c Q} (hb : PersBelow h) (hX : CallKeeps (Frame h) prog.extCall)
     (hA : CallKeeps (Frame h) prog.applyCall) (hr : LCNFEval prog ρ jps h c Q) :
     LCNFEval prog ρ jps h c fun v h' => Q v h' ∧ Frame h h' :=
