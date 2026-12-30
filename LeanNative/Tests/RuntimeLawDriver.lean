@@ -634,6 +634,8 @@ lean_object *bad_array_pop_in_place(lean_object *a) {
 lean_object *bad_nat_log2(lean_object *a) { return (lean_object *)lean_unbox(lean_nat_log2(a)); }
 /* recursive decrement instead of shallow constructor cell deletion: frees live heap children too */
 void bad_del_object_dec(lean_object *a) { lean_dec(a); }
+/* writes to slot 0 instead of slot i */
+lean_object *bad_array_uset(lean_object *a, size_t i, lean_object *v) { return lean_array_uset(a, 0, v); }
 "#
 
 /-- Functions with another result than declared, and what `clang` must say. C defines no call of such a function

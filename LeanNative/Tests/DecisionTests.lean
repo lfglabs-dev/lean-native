@@ -487,11 +487,63 @@ def selectConvertPrograms : List Program := [
   leaves selectConvert selectCasesKept ["cases 6 unchanged"],
   leaves selectConvert [decl "f" [word 0] (.ret 0)] []]
 
+/-! ## unbox-scalar-array & bitpack-array -/
+
+def unboxArrayGood : List Decl := [decl "f" [{ id := 0, ty := .scalar .i32 }] (retTy := .obj) <|
+  .letLit 1 .obj (.imm 1) <| .letOp 2 .obj (.box .i32) [0] <|
+  .call 3 .obj "lean_native_rt_mk_empty_array_with_capacity" [1] <|
+  .call 4 .obj "lean_native_rt_array_push" [3, 2] <|
+  .letLit 5 .obj (.imm 0) <|
+  .call 6 .obj "lean_native_rt_array_fget_borrowed" [4, 5] <|
+  .rcDec 4 1 (.ret 6)]
+
+def unboxArrayPrograms : List Program := [
+  rewrites unboxScalarArray unboxArrayGood ["call 3 applied", "call 6 applied"],
+  leaves unboxScalarArray [decl "f" [] (retTy := .obj) <|
+    .letLit 1 .obj (.imm 1) <| .call 3 .obj "lean_native_rt_mk_empty_array_with_capacity" [1] (.ret 3)]
+    ["call 3 array-live"],
+  leaves unboxScalarArray [decl "f" [object 0] (retTy := .obj) <|
+    .letLit 1 .obj (.imm 0) <| .call 2 .obj "lean_native_rt_array_fget_borrowed" [0, 1] (.ret 2)]
+    ["call 2 slot-unknown"],
+  leaves unboxScalarArray [decl "f" [object 0, object 1] (retTy := .obj) <|
+    .call 2 .obj "lean_native_rt_array_fget_borrowed" [0, 1] (.ret 2)]
+    ["call 2 unexpected-signature"],
+  leaves unboxScalarArray [decl "f" [object 0] (.call 2 u64 "lean_native_rt_array_size" [0] (.ret 2)),
+    decl "lean_native_rt_array_size" [object 0] (.letLit 1 u64 (.word .i64 0) (.ret 1))]
+    ["call 2 shim-shadowed"]]
+
+def bitpackGood : List Decl := [decl "f" [word 0] (retTy := .obj) <|
+  .letLit 1 .obj (.imm 4) <| .letLit 2 .obj (.imm 0) <| .letLit 9 .obj (.imm 3) <|
+  .call 3 .obj "lean_native_rt_mk_array" [1, 2] <|
+  .call 4 .obj "lean_native_rt_array_uset" [3, 0, 9] <|
+  .call 5 .obj "lean_native_rt_array_uget_borrowed" [4, 0] <|
+  .rcDec 4 1 (.ret 5)]
+
+def bitpackPrograms : List Program := [
+  rewrites bitpackArray bitpackGood ["call 3 applied"],
+  leaves bitpackArray [decl "f" [] (retTy := .obj) <|
+    .letLit 1 .obj (.imm 4) <| .letLit 2 .obj (.imm 0) <|
+    .call 3 .obj "lean_native_rt_mk_array" [1, 2] (.ret 3)]
+    ["call 3 region-unsupported"],
+  leaves bitpackArray [decl "f" [] (retTy := .obj) <|
+    .letLit 1 .obj (.imm 65) <| .letLit 2 .obj (.imm 0) <|
+    .call 3 .obj "lean_native_rt_mk_array" [1, 2] (.rcDec 3 1 (.ret 2))]
+    ["call 3 exceeds-64-bits"],
+  leaves bitpackArray [decl "f" [object 0] (retTy := .obj) <|
+    .letLit 2 .obj (.imm 0) <|
+    .call 3 .obj "lean_native_rt_mk_array" [0, 2] (.rcDec 3 1 (.ret 2))]
+    ["call 3 non-constant-init"],
+  leaves bitpackArray [decl "f" [] (retTy := .obj) <|
+    .letLit 1 .obj (.imm 4) <| .letLit 2 .obj (.imm 0) <|
+    .call 3 .obj "lean_native_rt_mk_array" [1, 2] (.rcDec 3 1 (.ret 2)),
+    decl "lean_native_rt_mk_array" [object 0, object 1] (.ret 0) .obj]
+    ["call 3 shim-shadowed"]]
+
 /-! ## All programs, all reasons -/
 
 def programs : List Program := inlinePrograms ++ copyPrograms ++ foldPrograms ++ joinPrograms ++ unboxPrograms ++
-  perceusPrograms ++ kWayPrograms ++ simdSpecializePrograms ++ selectConvertPrograms ++
-  peepholePrograms ++ countdownPrograms ++ rangePrograms ++ signedDivPrograms
+  unboxArrayPrograms ++ bitpackPrograms ++ perceusPrograms ++ kWayPrograms ++ simdSpecializePrograms ++
+  selectConvertPrograms ++ peepholePrograms ++ countdownPrograms ++ rangePrograms ++ signedDivPrograms
 
 run_cmd
   for p in programs do

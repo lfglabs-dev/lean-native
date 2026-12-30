@@ -1,6 +1,7 @@
 import LeanNative.Semantics.HeapAndPrim
 import LeanNative.Semantics.OmniEval
 import LeanNative.Semantics.Equiv
+import LeanNative.Semantics.RepIso
 import LeanNative.Semantics.Wave1Specs
 import LeanNative.Semantics.LCNFEval
 import LeanNative.Proofs.Wave1ClosureLoweringProofs
@@ -22,6 +23,9 @@ import LeanNative.Proofs.Passes.KWayLoopReassocProofs
 import LeanNative.Proofs.Passes.SimdLoopSpecializeProofs
 import LeanNative.Proofs.Passes.SelectConvertProofs
 import LeanNative.Proofs.Passes.PassContract
+import LeanNative.Proofs.Passes.ArrayShim
+import LeanNative.Proofs.Passes.UnboxScalarArrayProofs
+import LeanNative.Proofs.Passes.BitpackArrayProofs
 import LeanNative.Proofs.Passes.SinkBoxDropProofs
 import LeanNative.Proofs.Passes.OwnReject2
 import LeanNative.Proofs.Passes.CongruenceDagProofs
