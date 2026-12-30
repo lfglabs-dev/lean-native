@@ -28,7 +28,7 @@ open LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.ExtOn
 open LeanNative.Proofs.Passes.ObsUp
 open LeanNative.Proofs.Passes.OptStep
-open LeanNative.Proofs.Passes.PipelineRefines (model' model'_norm model'_setter model'_range model'_objExt)
+open LeanNative.Proofs.Passes.PipelineRefines (model' model'_norm model'_setter model'_array model'_range model'_objExt)
 open LeanNative.Proofs.Passes.PipelineUp
 open LeanNative.Proofs.Passes.PipelineHeld
 
@@ -71,6 +71,7 @@ theorem mixed_laws : RuntimeLawsFrom (fun _ => true) printExt 2 mixedModule wher
   calls := .inl (extCallsIn_all _)
   norm := withHeld_norm model'_norm
   setter := withHeld_setter model'_setter
+  array := withHeld_array model'_array rfl rfl rfl
   range := withHeld_range model'_range rfl rfl rfl
   objects := withHeld_objExt (model'_objExt _)
 

@@ -3696,6 +3696,75 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.escaping_tuple_in_alloc_not_eliminated
   , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.escaping_tuple_runModule_unchanged
   , ``LeanNative.Proofs.Passes.Wave7FbipUnboxWitness.elim_escaping_tuple_not_modRefines
+  -- Wave 10: Certified Representation Isomorphisms (`RepIso`), `UnboxScalarArray`, & `BitpackArray`
+  , ``LeanNative.Semantics.RepIso.encode_injective
+  , ``LeanNative.Semantics.RepIso.no_overlap_drop_encode_valid
+  , ``LeanNative.Semantics.RepIso.no_overlap_drop_left_inv
+  , ``LeanNative.Semantics.StepSim.foldl_commutes
+  , ``LeanNative.Semantics.QuerySim.after_foldl
+  , ``LeanNative.Semantics.QuerySim.of_decode
+  , ``LeanNative.Semantics.refinesOn_of_repIso
+  , ``LeanNative.Semantics.equivOn_of_repIso
+  , ``LeanNative.Semantics.aliased_escape_breaks_rep_iso
+  , ``LeanNative.Semantics.leBytes_word_roundtrip
+  , ``LeanNative.Semantics.decodeScalarWords_encodeScalarWords
+  , ``LeanNative.Semantics.leBytes_get_sim
+  , ``LeanNative.Semantics.leBytes_set_sim
+  , ``LeanNative.Semantics.bitpackGet_bitpackSet_self
+  , ``LeanNative.Semantics.bitpackGet_bitpackSet_ne
+  , ``LeanNative.Semantics.bitpackDecode_bitpackEncode
+  , ``LeanNative.Semantics.bitpack_get_sim
+  , ``LeanNative.Semantics.bitpack_set_sim
+  , ``LeanNative.Semantics.bitpack_unmasked_write_corrupts_neighbor
+  , ``LeanNative.Semantics.bitSlicedSum8_lane_eq
+  , ``LeanNative.Semantics.eq2Mask64_lane_eq
+  , ``LeanNative.Semantics.eq3Mask64_lane_eq
+  , ``LeanNative.Semantics.lifeStepMask64_lane_eq
+  , ``LeanNative.Semantics.threePlane_sum8_collides_zero_and_eight
+  , ``LeanNative.Semantics.bitSlicedSum8_trace_witness
+  , ``LeanNative.Proofs.Passes.ArrayShim.spec_none
+  , ``LeanNative.Proofs.Passes.ArrayShim.spec_of_disjoint
+  , ``LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn
+  , ``LeanNative.Proofs.Passes.ArrayShim.arrayModel_spec
+  , ``LeanNative.Proofs.Passes.ArrayShim.arrayModel_extNorm
+  , ``LeanNative.Proofs.Passes.ArrayShim.arrayModel_extRename
+  , ``LeanNative.Proofs.Passes.ArrayShim.arrayModel_dead
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.coalesceOverwrite_sound
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.dropLocalChain_sound
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.rewrite_sim
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.unboxScalarArray_passSoundFrom
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.unboxScalarArray_passSound
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.unboxScalarArray_contract
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.unboxScalarArray_contractFrom
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.unboxScalarArray_up_contract
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.forwardSlot_leBytesIso_roundtrip
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.unboxScalarArray_passSound_arrayModel
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.witness_localVec2_eliminates_all_calls
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.witness_overwriteSlot_coalesces
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.buggySlot0_not_modRefines
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.emitDynamicRead_eval
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.emitConstRead_eval
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.emitDynamicWriteImm_eval
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.emitDynamicWriteBool_eval
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.emitConstWriteImmSSA_eval
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.emitConstWriteBool_eval
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.omniEval_rename_unpacked
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.packRegion_sound
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.rewrite_sim
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.bitpackArray_passSoundFrom
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.bitpackArray_passSound
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.bitpackArray_contractFrom
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.bitpackArray_contract
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.bitpackArray_up_contract
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.bitpackArray_passSound_arrayModel
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.witness_cyclic_bitpack_eliminates_all_calls
+  , ``LeanNative.Proofs.Passes.BitpackArrayProofs.buggyUnmaskedSet_not_modRefines
+  , ``LeanNative.Proofs.Passes.PipelineRefines.codeEqN_sound
+  , ``LeanNative.Proofs.Passes.PipelineRefines.arrayRep_eq_of_idle
+  , ``LeanNative.Transform.Decision.UnboxScalarArray.traceDecl_fst
+  , ``LeanNative.Transform.Decision.BitpackArray.traceDecl_fst
+  , ``LeanNative.Transform.Eligible.UnboxScalarArray.complete
+  , ``LeanNative.Transform.Eligible.BitpackArray.complete
   ]
 
 /-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law

@@ -10,6 +10,8 @@ import LeanNative.Transform.Eligible.SelectConvert
 import LeanNative.Transform.Eligible.SignedDivBranch
 import LeanNative.Transform.Eligible.SimdLoopSpecialize
 import LeanNative.Transform.Eligible.UnboxScalarTuple
+import LeanNative.Transform.Eligible.UnboxScalarArray
+import LeanNative.Transform.Eligible.BitpackArray
 import LeanNative.Transform.Eligible.WordPeephole
 
 /-!
@@ -68,6 +70,20 @@ def unboxScalarTuple : GatedPass := gated { name := "unbox-scalar-tuple", runMod
   (fun _ => UnboxScalarTuple.eligible) (fun _ => Transform.UnboxScalarTuple.runDecl)
   (fun _ => rfl) (fun _ => UnboxScalarTuple.complete)
 
+def unboxScalarArray : GatedPass := gated
+  { name := "unbox-scalar-array", runModule := Transform.UnboxScalarArray.runModule }
+  UnboxScalarArray.eligible
+  (fun m => Transform.UnboxScalarArray.runDecl (Transform.UnboxScalarArray.shimsClear m.decls))
+  (fun _ => rfl)
+  UnboxScalarArray.complete
+
+def bitpackArray : GatedPass := gated
+  { name := "bitpack-array", runModule := Transform.BitpackArray.runModule }
+  BitpackArray.eligible
+  (fun m => Transform.BitpackArray.runDecl (Transform.BitpackArray.shimsClear m.decls))
+  (fun _ => rfl)
+  BitpackArray.complete
+
 def perceusReuse : GatedPass := gated { name := "perceus-reuse", runModule := Transform.PerceusReuse.runModule }
   (fun _ => PerceusReuse.eligible) (fun _ d => Transform.PerceusReuse.runDecl (Transform.SinkBoxDrop.runDecl d))
   PerceusReuse.runModule_eq (fun _ => PerceusReuse.complete)
@@ -110,9 +126,10 @@ def signedDivBranch : GatedPass := gated { name := "signed-div-branch", runModul
 
 /-- The passes of `defaultPasses`, in their order. -/
 def gatedPasses : List GatedPass :=
-  [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple, copyForward
-  , unboxScalarTuple, perceusReuse, kWayLoopReassoc, simdLoopSpecialize, selectConvert
-  , wordPeephole, rangeSpec, signedDivBranch ]
+  [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple
+  , unboxScalarArray, bitpackArray, copyForward, unboxScalarTuple, perceusReuse
+  , kWayLoopReassoc, simdLoopSpecialize, selectConvert, wordPeephole, rangeSpec
+  , signedDivBranch ]
 
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
 theorem gatedPasses_eq : gatedPasses.map (·.pass) = defaultPasses := rfl

@@ -2,6 +2,8 @@ import LeanNative.IR.LNIR0
 import LeanNative.Transform.InlineGuard
 import LeanNative.Transform.ScalarJoinArgs
 import LeanNative.Transform.UnboxScalarTuple
+import LeanNative.Transform.UnboxScalarArray
+import LeanNative.Transform.BitpackArray
 import LeanNative.Transform.PerceusReuse
 import LeanNative.Transform.KWayLoopReassoc
 import LeanNative.Transform.SimdLoopSpecialize
@@ -51,13 +53,15 @@ def runPipeline (passes : List LNIRPass) (m : Module) : Module × List PassStepR
     let (next, recs) := runPassWithReceipts p cur
     (next, acc ++ recs)
 
-/-- Fourteen stages, each producing one receipt per declaration. -/
+/-- Sixteen stages, each producing one receipt per declaration. -/
 def defaultPasses : List LNIRPass :=
   [ { name := "inline-cases", runModule := InlineGuard.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }
   , { name := "fold-scalar-init", runModule := FoldScalarInit.runModule }
   , { name := "scalar-join-args", runModule := ScalarJoinArgs.factorModule }
   , { name := "unbox-scalar-tuple", runModule := UnboxScalarTuple.runModule }
+  , { name := "unbox-scalar-array", runModule := UnboxScalarArray.runModule }
+  , { name := "bitpack-array", runModule := BitpackArray.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }
   , { name := "unbox-scalar-tuple", runModule := UnboxScalarTuple.runModule }
   , { name := "perceus-reuse", runModule := PerceusReuse.runModule }

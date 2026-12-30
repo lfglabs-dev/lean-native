@@ -102,7 +102,7 @@ def program():
     return data
 
 
-TREE = '8e9ee95417cd758895d419369201fde61c2f68890253615de293bb3c6738bc99'
+TREE = '6ed32048e801d3d1dde2c6fa5ba25c2a0e00bc829a8a6559cb5f50ddd7580ba6'
 MACHINE_TREE = '4413067f247e4ef134a5c3effd515e6ebe1178956bcc10515eca6fd8b4a909b1'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -906,6 +906,8 @@ def report(artifact_receipt: dict | None = None):
         ('fold-scalar-init', 'FoldScalarInit.runModule'),
         ('scalar-join-args', 'ScalarJoinArgs.factorModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
+        ('unbox-scalar-array', 'UnboxScalarArray.runModule'),
+        ('bitpack-array', 'BitpackArray.runModule'),
         ('copy-forward', 'CopyForward.runModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
         ('perceus-reuse', 'PerceusReuse.runModule'),

@@ -196,6 +196,31 @@ theorem withHeld_setter (hS : ScalarSetter.SetterSpec ext) : ScalarSetter.Setter
   fun s fn h tag os pre post old off v Q hf hb ha hx =>
     hS s fn h tag os pre post old off v Q hf hb ha (withHeld_args hx).2
 
+theorem withHeld_array (hS : ArrayShim.ArrayShimSpec ext)
+    (h1 : held "lean_native_rt_array_fget_borrowed" = none)
+    (h2 : held "lean_native_rt_array_size" = none)
+    (h3 : held "lean_native_rt_array_get_size" = none) :
+    ArrayShim.ArrayShimSpec (withHeld held ext) where
+  mkEmpty cap h Q hx := (withHeld_args hx).1 ▸ hS.mkEmpty cap h Q (withHeld_args hx).2
+  mkArray len n h Q hx := (withHeld_args hx).1 ▸ hS.mkArray len n h Q (withHeld_args hx).2
+  pushImm a elems n h Q hl hx := (withHeld_args hx).1 ▸ hS.pushImm a elems n h Q hl (withHeld_args hx).2
+  fgetImm fn a rc elems idx v h Q hfn hl he hx :=
+    hS.fgetImm fn a rc elems idx v h Q hfn hl he (withHeld_args hx).2
+  ugetImm fn a rc elems idx h Q hfn hl ha hx :=
+    hS.ugetImm fn a rc elems idx h Q hfn hl ha (withHeld_args hx).2
+  fsetPost arrVal idx n h Q hx := (withHeld_args hx).1 ▸ hS.fsetPost arrVal idx n h Q (withHeld_args hx).2
+  fsetReplaceImm a e1 e2 j n2 h1' h2' Q hl1 hl2 hlen hiff hx :=
+    (withHeld_args hx).1 ▸ hS.fsetReplaceImm a e1 e2 j n2 h1' h2' Q hl1 hl2 hlen hiff (withHeld_args hx).2
+  usetExclImm a elems idx n h Q hl ha hx :=
+    hS.usetExclImm a elems idx n h Q hl ha (withHeld_args hx).2
+  arraySize a rc elems h Q hl hb hx := hS.arraySize a rc elems h Q hl hb (withHeld_args hx).2
+  arrayGetSize a rc elems h Q hl hb hx := hS.arrayGetSize a rc elems h Q hl hb (withHeld_args hx).2
+  pureQuery fn args h Q hfn hx := by
+    rcases hfn with rfl | rfl | rfl
+    · rw [withHeld_none h1] at hx ⊢; exact hS.pureQuery _ args h Q (.inl rfl) hx
+    · rw [withHeld_none h2] at hx ⊢; exact hS.pureQuery _ args h Q (.inr (.inl rfl)) hx
+    · rw [withHeld_none h3] at hx ⊢; exact hS.pureQuery _ args h Q (.inr (.inr rfl)) hx
+
 theorem withHeld_range (hS : RangeShimSpec ext) (h1 : held "lean_native_rt_is_scalar" = none)
     (h2 : held "lean_native_rt_unbox" = none) (h3 : held "lean_native_rt_box" = none) :
     RangeShimSpec (withHeld held ext) where
@@ -277,7 +302,7 @@ theorem printModule_refinesUp :
     ModRefinesUp printExt (startsFrom 2 startAdm) printModule (optimizeModule printModule).1 :=
   have hL := printExt_laws (fun _ => true)
   optimizeModule_refinesUpFrom hL.1 hL.2 (.inl (extCallsIn_all _)) (withHeld_norm model'_norm)
-    (withHeld_setter model'_setter)
+    (withHeld_setter model'_setter) (withHeld_array model'_array rfl rfl rfl)
     (withHeld_range model'_range rfl rfl rfl) (withHeld_objExt (model'_objExt _))
 
 /-- The two stream objects, and `x0`, the box of 5. -/

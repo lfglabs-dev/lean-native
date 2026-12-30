@@ -149,6 +149,15 @@ theorem strExt_objects (sigs) : ObjTypes.ObjExt sigs strExt := by
     rw [(alloc_eq ha).2.1]; rfl
   · rw [strExt_ne hn] at hc ⊢; exact model'_objExt sigs f s hs vs h Q hf hh hc
 
+theorem strExt_array : LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec strExt :=
+  LeanNative.Proofs.Passes.ArrayShim.spec_of_disjoint fun fn args h Q hMem hc => by
+    have hn : fn ≠ "lean_native_rt_string_append" := by
+      rintro rfl
+      exact absurd hMem (by decide)
+    rw [strExt_ne hn] at hc
+    unfold model' at hc
+    split at hc <;> first | exact hc.elim | exact absurd hMem (by decide)
+
 /-- **The laws of the optimizer hold**, for every module: all functions of `ext`, with `N = 2`. -/
 theorem ext_laws (m : Module) : RuntimeLawsFrom (fun _ => true) ext 2 m :=
   have hL := withHeld_laws (held := streams) streams_lt strExt_laws
@@ -157,6 +166,7 @@ theorem ext_laws (m : Module) : RuntimeLawsFrom (fun _ => true) ext 2 m :=
     calls := .inl (extCallsIn_all _)
     norm := withHeld_norm strExt_norm
     setter := withHeld_setter strExt_setter
+    array := withHeld_array strExt_array rfl rfl rfl
     range := withHeld_range strExt_range rfl rfl rfl
     objects := withHeld_objExt (strExt_objects _) }
 
