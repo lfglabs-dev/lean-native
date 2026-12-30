@@ -60,7 +60,7 @@ private def round2FoldingDecl : Decl :=
 --    into zero runtime `.call` nodes and zero `.box`/`.unbox` pairs when consumer unboxes `.i8`.
 private def cyclicBitpackUnboxedDecl : Decl :=
   { name := "cyclicBitpackUnboxed"
-    params := [{ id := 0, ty := .scalar .i64 }]
+    params := [{ id := 0, ty := .scalar .usize }]
     retTy := .scalar .i8
     body :=
       .letLit 1 .obj (.imm 8) <|
@@ -144,7 +144,101 @@ def localQuadRound (a b c d : UInt32) : UInt32 :=
   finally
     IO.FS.removeDirAll dir
 
--- 5. Pure-kernel axiom cone verification on Wave 10 root theorems
+-- 5. End-to-end `buildExecutable` + native binary execution tests across:
+--    (a) real ingested `USize` dynamic `Array.uget`/`Array.uset`/`Array.usize` packed by `BitpackArray`,
+--    (b) zero-capacity `Array.mkEmpty 0` + `.push` relocation (both dropped local and escaping),
+--    (c) mixed pointer+immediate `Array (Option UInt64)` overwrite safety.
+run_cmd do
+  let execSrc := "
+set_option compiler.extract_closed false in
+@[noinline] def dynBitpackProbe (i j : USize) (flag : UInt64) : UInt64 :=
+  if h1 : i < (16 : USize) then
+    if h2 : j < (16 : USize) then
+      let a0 : Array Bool := Array.replicate 16 false
+      let n0 : USize := a0.usize
+      have hi : i.toNat < a0.size := by
+        simpa [a0] using (USize.lt_iff_toNat_lt.mp h1)
+      have hj : j.toNat < a0.size := by
+        simpa [a0] using (USize.lt_iff_toNat_lt.mp h2)
+      let b : Bool := flag == 1
+      let a1 := a0.uset i true hi
+      let a2 := a1.uset j b (by simp [a1, hj])
+      let r1 := a2.uget i (by simp [a2, a1, hi])
+      let r2 := a2.uget j (by simp [a2, a1, hj])
+      n0.toUInt64 + a2.usize.toUInt64 - 16 + (if r1 then 100 else 0) + (if r2 then 10 else 0)
+    else 0
+  else 0
+
+set_option compiler.extract_closed false in
+@[noinline] def zeroCapDrop (x y : UInt32) : UInt32 :=
+  let a0 : Array UInt32 := Array.mkEmpty 0
+  let a1 := a0.push x
+  let a2 := a1.push y
+  a2[0]'(by simp [a2, a1, a0]) + a2[1]'(by simp [a2, a1, a0])
+
+set_option compiler.extract_closed false in
+@[noinline] def zeroCapEscape (x y : UInt32) : Array UInt32 × UInt32 :=
+  let a0 : Array UInt32 := Array.mkEmpty 0
+  let a1 := a0.push x
+  let a2 := a1.push y
+  (a2, a2[1]'(by simp [a2, a1, a0]))
+
+set_option compiler.extract_closed false in
+@[noinline] def mixedOptionOverwrite (arr : Array (Option UInt64)) (v1 v2 : Option UInt64) : Array (Option UInt64) :=
+  if h0 : 0 < arr.size then
+    if h1 : 1 < arr.size then
+      let a1 := arr.set 0 none h0
+      let a2 := a1.set 0 none (by simp [a1, h0])
+      let a3 := a2.set 1 v1 (by simp [a2, a1, h1])
+      a3.set 0 v2 (by simp [a3, a2, a1, h0])
+    else arr
+  else arr
+
+def main : IO Unit := do
+  let p1 := dynBitpackProbe 3 11 1
+  let p2 := dynBitpackProbe 5 5 0
+  let d1 := zeroCapDrop 17 25
+  let (escArr, escLast) := zeroCapEscape 17 25
+  let mOut := mixedOptionOverwrite #[some 777, some 888] (some 999) none
+  IO.println s!\"{p1},{p2},{d1},{escArr.size},{escArr[0]!},{escLast},{mOut[0]!},{mOut[1]!}\"
+"
+  let dir ← IO.FS.createTempDir
+  try
+    let file := dir / "Wave10ExecProbe.lean"
+    let bin := dir / "wave10_exec_probe"
+    IO.FS.writeFile file execSrc
+    withElaboratedFile file.toString `Wave10ExecProbe do
+      let accepted ← acceptedCopies
+      let (mRaw, _, _) ← IngestValidate.ingestValidatedModule (loops := accepted)
+      let (mOpt, stages) := Decision.optimizeWith true mRaw
+      let some bpDecl := mOpt.findDecl? "l_dynBitpackProbe"
+        | throwError s!"missing l_dynBitpackProbe in {mOpt.decls.map (·.name)}"
+      unless bpDecl.body.isCallFree do
+        throwError s!"expected l_dynBitpackProbe to be 100% call-free via BitpackArray, got callees={bpDecl.body.callees}"
+      let some zdDecl := mOpt.findDecl? "l_zeroCapDrop"
+        | throwError s!"missing l_zeroCapDrop in {mOpt.decls.map (·.name)}"
+      unless zdDecl.body.isCallFree do
+        throwError s!"expected l_zeroCapDrop to be call-free after UnboxScalarArray, got callees={zdDecl.body.callees}"
+      let bpApplied := stages.foldl (fun acc st =>
+        if st.pass == "bitpack-array" then acc + (st.sites.filter (·.why?.isNone)).length else acc) 0
+      let uaApplied := stages.foldl (fun acc st =>
+        if st.pass == "unbox-scalar-array" then acc + (st.sites.filter (·.why?.isNone)).length else acc) 0
+      unless bpApplied > 0 && uaApplied > 0 do
+        throwError s!"expected both bitpack-array ({bpApplied}) and unbox-scalar-array ({uaApplied}) to apply on ingested Lean source"
+    let (nativeMod, _, _) ← buildExecutable file.toString bin.toString .hybrid (ltoMode := "off")
+    for sym in ["l_dynBitpackProbe", "l_zeroCapDrop", "l_zeroCapEscape", "l_mixedOptionOverwrite"] do
+      unless (nativeMod.findDecl? sym).isSome do
+        throwError s!"expected {sym} to compile natively, got {nativeMod.decls.map (·.name)}"
+    let out ← IO.Process.output { cmd := bin.toString }
+    unless out.exitCode == 0 do
+      throwError s!"wave10_exec_probe exited with {out.exitCode}: {out.stderr}"
+    let want := "126,16,42,2,17,25,none,(some 999)\n"
+    unless out.stdout == want do
+      throwError s!"unexpected wave10_exec_probe stdout: got {repr out.stdout}, want {repr want}"
+  finally
+    IO.FS.removeDirAll dir
+
+-- 6. Pure-kernel axiom cone verification on Wave 10 root theorems
 private def wave10AuditedRoots : List Name :=
   [ ``LeanNative.Semantics.refinesOn_of_repIso
   , ``LeanNative.Semantics.equivOn_of_repIso
@@ -154,9 +248,15 @@ private def wave10AuditedRoots : List Name :=
   , ``LeanNative.Semantics.bitpack_get_sim
   , ``LeanNative.Semantics.bitpack_set_sim
   , ``LeanNative.Semantics.bitpack_unmasked_write_corrupts_neighbor
+  , ``LeanNative.Semantics.bitpack_overflow_write_corrupts_neighbor
   , ``LeanNative.Semantics.lifeStepMask64_lane_eq
   , ``LeanNative.Semantics.threePlane_sum8_collides_zero_and_eight
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.evalPrimOp_box_via_leBytesIso
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.unboxScalarArray_contractFrom
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.leBytesIso_lnir_refinesOn
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.witness_mixedSlot_preserves_unknown_slot_fset
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.cFsetMixedExt_spec
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.cFsetMixedExt_displaced_ptr_frees_child
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.witness_localVec2_eliminates_all_calls
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.witness_overwriteSlot_coalesces
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.buggySlot0_not_modRefines

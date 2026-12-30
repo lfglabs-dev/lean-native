@@ -1,5 +1,6 @@
 import LeanNative.Transform.UnboxScalarArray
 import LeanNative.Semantics.RepIso
+import LeanNative.Semantics.ScalarLayout
 import LeanNative.Proofs.Passes.ArrayShim
 import LeanNative.Proofs.Passes.UnboxElimSound
 import LeanNative.Proofs.Passes.UnboxPass
@@ -11,11 +12,14 @@ import LeanNative.Proofs.Passes.PassContract
 Certifies all three transformations of `LeanNative.Transform.UnboxScalarArray` under
 `ArrayShimSpec ext`, `ExtRename n₀`, and `ExtNorm`:
 1. Constant-index `≤ 32`-bit scalar array store-to-load forwarding (`fget_borrowed`/`fget` →
-   `PrimOp.box s [rawVar]`, `array_size` → `Lit.word .i64 len`, `array_get_size` → `Lit.imm len`,
-   and balanced `rcInc`/`rcDec` elision on forwarded immediates).
-2. Exclusive overwritten-store coalescing (`laterOverwrites_sound`, `coalesceOverwrite_sound`).
-3. Complete non-escaping local scalar `Array` elimination (`dropLocalChain_sound`), grounded in
-   `RepIso.scalarSlotIso` (`LeanNative.Semantics.RepIso`).
+   `PrimOp.box s [rawVar]`, `array_size` → `Lit.word .usize len`, `array_get_size` → `Lit.imm len`,
+   and balanced `rcInc`/`rcDec` elision on forwarded immediates), routed through `RepIso.leBytesIso`
+   and `RepIso.bitpackIso`.
+2. Exclusive overwritten-store coalescing (`laterOverwrites_sound`, `coalesceOverwrite_sound`),
+   restricted to verified immediate slots `immSlots` so mixed pointer+immediate arrays never skip
+   a displaced pointer's `lean_dec`.
+3. Complete non-escaping local scalar `Array` elimination (`dropLocalChain_sound`), across both
+   in-place and capacity-relocated `lean_array_push` outcomes (`IsPushOutcome` / `GhostHoleRel`).
 -/
 
 namespace LeanNative.Proofs.Passes.UnboxScalarArrayProofs
@@ -23,6 +27,7 @@ namespace LeanNative.Proofs.Passes.UnboxScalarArrayProofs
 open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Semantics
+open LeanNative.Semantics.ScalarLayout
 open LeanNative.Transform.UnboxScalarArray
 open LeanNative.Proofs.Passes (PassContract PassContractUp)
 open LeanNative.Proofs.Passes.ModRefines
@@ -52,6 +57,31 @@ private theorem scalarTy_beq_refl (s : ScalarTy) : (s == s) = true := by
 
 private theorem scalarTy_eq_of_beq {s1 s2 : ScalarTy} (h : (s1 == s2) = true) : s1 = s2 := by
   cases s1 <;> cases s2 <;> first | rfl | cases h
+
+/-- Load-bearing `RepIso` forwarding law: boxing a forwarded `s.bits ≤ 32` machine word agrees
+    with encoding a 1-slot buffer via `RepIso.leBytesIso` (`s ∈ {.i8, .i16, .i32}`) or
+    `RepIso.bitpackIso` (`s = .i1`) and querying slot `0` via `leBytes_get_sim` / `bitpack_get_sim`. -/
+theorem evalPrimOp_box_via_leBytesIso (s : ScalarTy) (hsb : s.bits ≤ 32)
+    (bv : BitVec 64) (h : Heap) :
+    evalPrimOp (.box s) [.word s bv] h = some (.imm (s.clamp bv).toNat) := by
+  cases hs : isByteAlignedScalar s with
+  | true =>
+    have hSim := leBytes_get_sim s 1 hs 0 [s.clamp bv]
+      ⟨rfl, fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact clamp_clamp s bv⟩
+    simp only [Nat.zero_lt_one, List.length_singleton, ↓reduceIte, List.getD_cons_zero] at hSim
+    rw [← hSim, hSim]
+    simp [evalPrimOp, scalarTy_beq_refl, hsb]
+  | false =>
+    have hs1 : s = .i1 := by
+      cases s <;> simp [isByteAlignedScalar, ScalarTy.bits] at hs hsb ⊢
+    subst hs1
+    have hLt2 : (ScalarTy.i1.clamp bv).toNat < 2 ^ 1 := by
+      rw [clamp_toNat_eq_mod]; exact Nat.mod_lt _ (by decide)
+    have hSim := bitpack_get_sim 1 1 (by decide) (by decide) 0 [(ScalarTy.i1.clamp bv).toNat]
+      ⟨rfl, fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact hLt2⟩
+    simp only [Nat.zero_lt_one, List.length_singleton, ↓reduceIte, List.getD_cons_zero] at hSim
+    rw [← hSim, hSim]
+    simp [evalPrimOp, scalarTy_beq_refl, hsb]
 
 theorem evalPrimOp_sameLive_some {op : PrimOp} {vs : List Val} {h1 h2 : Heap} {v : Val}
     (hOp : opReadsHeapCell op = false) (hLive : ∀ addr, h2.isLive addr = h1.isLive addr)
@@ -185,7 +215,7 @@ def ArrInfoOK (info : ArrInfo) (env : VarEnv) (h : Heap) : Prop :=
     a < h.nextAddr ∧
     h.lookup? a = some ⟨rc, arrTag, elems, []⟩ ∧
     (info.exclusive = true → rc = 1) ∧
-    (∀ len, info.len? = some len → elems.length = len ∧ len ≤ maxElems) ∧
+    (∀ len, info.len? = some len → elems.length = len ∧ len ≤ maxElems ∧ AllImm elems) ∧
     ∀ idx s raw, (idx, s, raw) ∈ info.slots →
       s.bits ≤ 32 ∧ ∃ bv, env.lookup? raw = some (.word s bv) ∧
         elems[idx]? = some (.imm (s.clamp bv).toNat)
@@ -244,7 +274,7 @@ theorem lookupLen?_ok {u : ArrEnv} {env : VarEnv} {h : Heap} {arr : VarId} {len 
   unfold ArrEnv.lookupLen? at hl
   obtain ⟨info, hArr, hLen⟩ := Option.bind_eq_some_iff.mp hl
   obtain ⟨rfl, a, rc, elems, hlId, _, hlH, _, hlen, _⟩ := lookupArray?_ok hF hArr
-  obtain ⟨heq, hle⟩ := hlen len hLen
+  obtain ⟨heq, hle, _⟩ := hlen len hLen
   exact ⟨a, rc, elems, hlId, hlH, heq, hle⟩
 
 theorem lookupSlot?_ok {u : ArrEnv} {env : VarEnv} {h : Heap} {arr : VarId} {idx : Nat}
@@ -633,24 +663,25 @@ theorem arrFacts_erase_unchanged {u : ArrEnv} {env env' : VarEnv} {h : Heap}
 theorem laterOverwrites_sound {prog : ProgEnv}
     (hS : ArrayShimSpec prog.extCall)
     (hNoFset : prog.decls.find? (·.name == "lean_native_rt_array_fset") = none)
-    {base : Heap} {a : Addr} {targetIdx : Nat} :
+    {base : Heap} {a : Addr} {targetIdx : Nat} {immSlots : List Nat} :
     ∀ (fuel : Nat) {cur : VarId} {imms : List (VarId × Nat)}
       {boxes : List (VarId × ScalarTy × VarId)} {c : Code}
       {env : VarEnv} {jps : JPEnv} {elems1 elems2 : List Val} {Q : Val → Heap → Prop},
-      laterOverwrites cur targetIdx fuel imms boxes c = true →
+      laterOverwrites cur targetIdx immSlots fuel imms boxes c = true →
       env.lookup? cur = some (.ptr a) →
       ImmsOK imms env →
       BoxesOK boxes env →
       elems1.length = elems2.length →
       (∀ k, k ≠ targetIdx → elems1[k]? = elems2[k]?) →
+      (∀ k ∈ immSlots, ∃ m, elems1[k]? = some (.imm m)) →
       (∃ m1, elems1[targetIdx]? = some (.imm m1)) →
       (∃ m2, elems2[targetIdx]? = some (.imm m2)) →
       OmniEval prog env jps (base.writeCell a ⟨1, arrTag, elems1, []⟩) c Q →
       OmniEval prog env jps (base.writeCell a ⟨1, arrTag, elems2, []⟩) c Q
-  | 0, _, _, _, _, _, _, _, _, _, hL, _, _, _, _, _, _, _, _ => by
+  | 0, _, _, _, _, _, _, _, _, _, hL, _, _, _, _, _, _, _, _, _ => by
     simp [laterOverwrites] at hL
   | fuel + 1, cur, imms, boxes, c, env, jps, elems1, elems2, Q,
-      hL, hCur, hImms, hBoxes, hlen, hOff, hT1, hT2, hEv => by
+      hL, hCur, hImms, hBoxes, hlen, hOff, hImm1, hT1, hT2, hEv => by
     cases c with
     | letLit d ty lit rest =>
       simp only [laterOverwrites] at hL
@@ -665,7 +696,7 @@ theorem laterOverwrites_sound {prog : ProgEnv}
             (by rw [lookup_bind_ne _ _ hne]; exact hCur)
             (immsOK_bindLit hImms d ty lit)
             (boxesOK_erase hBoxes d (evalLit lit))
-            hlen hOff hT1 hT2 hk)
+            hlen hOff hImm1 hT1 hT2 hk)
     | letOp d ty op args rest =>
       simp only [laterOverwrites] at hL
       cases hc : (d == cur || args.contains cur || opReadsHeapCell op) with
@@ -692,7 +723,7 @@ theorem laterOverwrites_sound {prog : ProgEnv}
             (by rw [lookup_bind_ne _ _ hne]; exact hCur)
             (immsOK_erase hImms d _)
             (boxesOK_bindOp d ty hBoxes hm he)
-            hlen hOff hT1 hT2 hk)
+            hlen hOff hImm1 hT1 hT2 hk)
     | call d ty fn args rest =>
       cases ty with
       | scalar _ | unit => simp [laterOverwrites] at hL
@@ -728,65 +759,75 @@ theorem laterOverwrites_sound {prog : ProgEnv}
                       | some pBox =>
                         rw [hIdx, hBox] at hL
                         obtain ⟨s, raw⟩ := pBox
-                        have hlIdx := lookupImmList?_ok hImms hIdx
-                        obtain ⟨_, bv, _, hlBox⟩ := lookupBoxList?_ok hBoxes hBox
-                        cases hEv with
-                        | callInternal _ hf _ _ => rw [hNoFset] at hf; cases hf
-                        | callExtern hm _ hx ihk =>
-                          have hm2 : [aArg, idxArg, boxArg].mapM env.lookup? =
-                              some [.ptr a, .imm j, .imm (s.clamp bv).toNat] := by
-                            simp [hCur, hlIdx, hlBox]
-                          have hArgsEq := Option.some.inj (hm.symm.trans hm2)
-                          subst hArgsEq
-                          have hl1 := lookup_writeCell_pos base a ⟨1, arrTag, elems1, []⟩ (by simp)
-                          have hl2 := lookup_writeCell_pos base a ⟨1, arrTag, elems2, []⟩ (by simp)
-                          have hImm : ∀ (k : Nat), (∃ m, elems1[k]? = some (.imm m)) ↔
-                              (∃ m, elems2[k]? = some (.imm m)) := by
-                            intro k
-                            by_cases hk : k = targetIdx
-                            · subst hk; exact ⟨fun _ => hT2, fun _ => hT1⟩
-                            · rw [hOff k hk]
-                          obtain ⟨hlt, hQ1, hRep⟩ :=
-                            hS.fsetReplaceImm a elems1 elems2 j (s.clamp bv).toNat _ _ _
-                              hl1 hl2 hlen hImm hx
-                          rw [writeCell_writeCell_self] at hQ1 hRep
-                          by_cases hjt : (j == targetIdx) = true
-                          · have hjEq : j = targetIdx := beq_iff_eq.mp hjt
-                            subst hjEq
-                            have hSetEq := list_set_eq_of_off (.imm (s.clamp bv).toNat) hlen hOff
-                            refine .callExtern hm2 hNoFset
-                              (hRep (fun v h' => v = .ptr a ∧
-                                h' = base.writeCell a ⟨1, arrTag, elems2.set j (.imm (s.clamp bv).toNat), []⟩)
-                                ⟨rfl, rfl⟩) ?_
-                            rintro _ _ ⟨rfl, rfl⟩
-                            rw [← hSetEq]
-                            exact ihk _ _ hQ1
-                          · dsimp only at hL
-                            simp only [hjt, Bool.false_eq_true, ↓reduceIte] at hL
-                            have hjNe : j ≠ targetIdx := fun e => hjt (beq_iff_eq.mpr e)
-                            refine .callExtern hm2 hNoFset
-                              (hRep (fun v h' => v = .ptr a ∧
-                                h' = base.writeCell a ⟨1, arrTag, elems2.set j (.imm (s.clamp bv).toNat), []⟩)
-                                ⟨rfl, rfl⟩) ?_
-                            rintro _ _ ⟨rfl, rfl⟩
-                            have hlt2 : j < elems2.length := hlen ▸ hlt
-                            refine laterOverwrites_sound hS hNoFset fuel
-                              (elems1 := elems1.set j (.imm (s.clamp bv).toNat))
-                              (elems2 := elems2.set j (.imm (s.clamp bv).toNat))
-                              hL
-                              (by simp [lookup_bind])
-                              (immsOK_erase hImms d (.ptr a))
-                              (boxesOK_erase hBoxes d (.ptr a))
-                              (by simp [List.length_set, hlen])
-                              (fun k hk => ?_)
-                              (by rw [List.getElem?_set_ne hjNe]; exact hT1)
-                              (by rw [List.getElem?_set_ne hjNe]; exact hT2)
-                              (ihk _ _ hQ1)
-                            by_cases hkj : k = j
-                            · subst hkj
-                              rw [List.getElem?_set_self hlt, List.getElem?_set_self hlt2]
-                            · rw [List.getElem?_set_ne (Ne.symm hkj),
-                                List.getElem?_set_ne (Ne.symm hkj), hOff k hk]
+                        dsimp only at hL
+                        cases hjSlot : immSlots.contains j with
+                        | false => rw [hjSlot] at hL; simp at hL
+                        | true =>
+                          simp only [hjSlot, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hL
+                          have hjMem : j ∈ immSlots := List.contains_iff_mem.mp hjSlot
+                          obtain ⟨old1, he1⟩ := hImm1 j hjMem
+                          have ⟨old2, he2⟩ : ∃ m2, elems2[j]? = some (.imm m2) := by
+                            by_cases hjk : j = targetIdx
+                            · subst hjk; exact hT2
+                            · exact ⟨old1, (hOff j hjk).symm.trans he1⟩
+                          have hlIdx := lookupImmList?_ok hImms hIdx
+                          obtain ⟨_, bv, _, hlBox⟩ := lookupBoxList?_ok hBoxes hBox
+                          cases hEv with
+                          | callInternal _ hf _ _ => rw [hNoFset] at hf; cases hf
+                          | callExtern hm _ hx ihk =>
+                            have hm2 : [aArg, idxArg, boxArg].mapM env.lookup? =
+                                some [.ptr a, .imm j, .imm (s.clamp bv).toNat] := by
+                              simp [hCur, hlIdx, hlBox]
+                            have hArgsEq := Option.some.inj (hm.symm.trans hm2)
+                            subst hArgsEq
+                            have hl1 := lookup_writeCell_pos base a ⟨1, arrTag, elems1, []⟩ (by simp)
+                            have hl2 := lookup_writeCell_pos base a ⟨1, arrTag, elems2, []⟩ (by simp)
+                            obtain ⟨hlt, hQ1, hRep⟩ :=
+                              hS.fsetReplaceImm a elems1 elems2 j old1 old2 (s.clamp bv).toNat _ _ _
+                                hl1 hl2 hlen he1 he2 hx
+                            rw [writeCell_writeCell_self] at hQ1 hRep
+                            by_cases hjt : (j == targetIdx) = true
+                            · have hjEq : j = targetIdx := beq_iff_eq.mp hjt
+                              subst hjEq
+                              have hSetEq := list_set_eq_of_off (.imm (s.clamp bv).toNat) hlen hOff
+                              refine .callExtern hm2 hNoFset
+                                (hRep (fun v h' => v = .ptr a ∧
+                                  h' = base.writeCell a ⟨1, arrTag, elems2.set j (.imm (s.clamp bv).toNat), []⟩)
+                                  ⟨rfl, rfl⟩) ?_
+                              rintro _ _ ⟨rfl, rfl⟩
+                              rw [← hSetEq]
+                              exact ihk _ _ hQ1
+                            · simp only [hjt, Bool.false_eq_true, ↓reduceIte] at hL
+                              have hjNe : j ≠ targetIdx := fun e => hjt (beq_iff_eq.mpr e)
+                              refine .callExtern hm2 hNoFset
+                                (hRep (fun v h' => v = .ptr a ∧
+                                  h' = base.writeCell a ⟨1, arrTag, elems2.set j (.imm (s.clamp bv).toNat), []⟩)
+                                  ⟨rfl, rfl⟩) ?_
+                              rintro _ _ ⟨rfl, rfl⟩
+                              have hlt2 : j < elems2.length := hlen ▸ hlt
+                              refine laterOverwrites_sound hS hNoFset fuel
+                                (elems1 := elems1.set j (.imm (s.clamp bv).toNat))
+                                (elems2 := elems2.set j (.imm (s.clamp bv).toNat))
+                                hL
+                                (by simp [lookup_bind])
+                                (immsOK_erase hImms d (.ptr a))
+                                (boxesOK_erase hBoxes d (.ptr a))
+                                (by simp [List.length_set, hlen])
+                                (fun k hk => ?_)
+                                (fun k hkMem => by
+                                  by_cases hkj : k = j
+                                  · subst hkj
+                                    exact ⟨_, List.getElem?_set_self hlt⟩
+                                  · rw [List.getElem?_set_ne (Ne.symm hkj)]
+                                    exact hImm1 k hkMem)
+                                (by rw [List.getElem?_set_ne hjNe]; exact hT1)
+                                (by rw [List.getElem?_set_ne hjNe]; exact hT2)
+                                (ihk _ _ hQ1)
+                              by_cases hkj : k = j
+                              · subst hkj
+                                rw [List.getElem?_set_self hlt, List.getElem?_set_self hlt2]
+                              · rw [List.getElem?_set_ne (Ne.symm hkj),
+                                  List.getElem?_set_ne (Ne.symm hkj), hOff k hk]
         · unfold laterOverwrites at hL
           split at hL <;> simp_all
     | _ => simp [laterOverwrites] at hL
@@ -795,15 +836,16 @@ theorem coalesceOverwrite_sound {n₀ : Nat} {prog : ProgEnv}
     (hX : ExtRename n₀ prog)
     (hS : ArrayShimSpec prog.extCall)
     (hNoFset : prog.decls.find? (·.name == "lean_native_rt_array_fset") = none)
-    {h0 : Heap} {a : Addr} {elems0 : List Val} {targetIdx old0 n0 : Nat}
+    {h0 : Heap} {a : Addr} {elems0 : List Val} {targetIdx old0 n0 : Nat} {immSlots : List Nat}
     (H0 : HeapRel n₀ (idBelow h0.nextAddr) h0 h0)
     (haLt : a < h0.nextAddr)
     (hl0 : h0.lookup? a = some ⟨1, arrTag, elems0, []⟩)
-    (he0 : elems0[targetIdx]? = some (.imm old0)) :
+    (he0 : elems0[targetIdx]? = some (.imm old0))
+    (hImm0 : ∀ k ∈ immSlots, ∃ m, elems0[k]? = some (.imm m)) :
     ∀ (fuel : Nat) {dst origArr : VarId} {imms : List (VarId × Nat)}
       {boxes : List (VarId × ScalarTy × VarId)} {c kCoal : Code}
       {env1 envO : VarEnv} {jps1 jpsO : JPEnv} {Q : Val → Heap → Prop},
-      coalesceOverwrite dst origArr targetIdx fuel imms boxes c = some kCoal →
+      coalesceOverwrite dst origArr targetIdx immSlots fuel imms boxes c = some kCoal →
       EnvRel (idBelow h0.nextAddr) [dst] env1 envO →
       RJpsRel (idBelow h0.nextAddr) jps1 jpsO →
       env1.lookup? dst = some (.ptr a) →
@@ -824,7 +866,7 @@ theorem coalesceOverwrite_sound {n₀ : Nat} {prog : ProgEnv}
       | true => rw [hg] at hC; simp at hC
       | false =>
         rw [hg] at hC; simp only [Bool.false_eq_true, ↓reduceIte] at hC
-        cases hRest : coalesceOverwrite dst origArr targetIdx fuel
+        cases hRest : coalesceOverwrite dst origArr targetIdx immSlots fuel
             (bindLitImms imms d ty lit) (eraseBoxes boxes d) rest with
         | none => rw [hRest] at hC; cases hC
         | some rest' =>
@@ -837,7 +879,7 @@ theorem coalesceOverwrite_sound {n₀ : Nat} {prog : ProgEnv}
             have hFilt : ([dst] : List VarId).filter (· != d) = [dst] := by
               simp [Ne.symm hg.1]
             rw [hFilt] at hEnv'
-            exact .letLit (coalesceOverwrite_sound hX hS hNoFset H0 haLt hl0 he0 fuel hRest
+            exact .letLit (coalesceOverwrite_sound hX hS hNoFset H0 haLt hl0 he0 hImm0 fuel hRest
               hEnv' hJ
               (by rw [lookup_bind_ne _ _ (Ne.symm hg.1)]; exact hDst)
               (by rw [lookup_bind_ne _ _ (Ne.symm hg.2)]; exact hOrig)
@@ -850,7 +892,7 @@ theorem coalesceOverwrite_sound {n₀ : Nat} {prog : ProgEnv}
       | true => rw [hg] at hC; simp at hC
       | false =>
         rw [hg] at hC; simp only [Bool.false_eq_true, ↓reduceIte] at hC
-        cases hRest : coalesceOverwrite dst origArr targetIdx fuel
+        cases hRest : coalesceOverwrite dst origArr targetIdx immSlots fuel
             (eraseImms imms d) (bindOpBoxes boxes d ty op args) rest with
         | none => rw [hRest] at hC; cases hC
         | some rest' =>
@@ -885,7 +927,7 @@ theorem coalesceOverwrite_sound {n₀ : Nat} {prog : ProgEnv}
             have hFilt : ([dst] : List VarId).filter (· != d) = [dst] := by
               simp [Ne.symm hg.1.1.1]
             rw [hFilt] at hEnv'
-            exact .letOp hmO heO (coalesceOverwrite_sound hX hS hNoFset H0 haLt hl0 he0 fuel hRest
+            exact .letOp hmO heO (coalesceOverwrite_sound hX hS hNoFset H0 haLt hl0 he0 hImm0 fuel hRest
               hEnv' hJ
               (by rw [lookup_bind_ne _ _ (Ne.symm hg.1.1.1)]; exact hDst)
               (by rw [lookup_bind_ne _ _ (Ne.symm hg.1.1.2)]; exact hOrig)
@@ -928,14 +970,18 @@ theorem coalesceOverwrite_sound {n₀ : Nat} {prog : ProgEnv}
                         rw [hIdx, hBox] at hC
                         obtain ⟨s, raw⟩ := pBox
                         dsimp only at hC
-                        cases hCond : (j == targetIdx ||
-                            laterOverwrites d targetIdx fuel
-                              (eraseImms imms d) (eraseBoxes boxes d) rest) with
-                        | false => rw [hCond] at hC; simp at hC
+                        cases hFullCond : (immSlots.contains j &&
+                            (j == targetIdx ||
+                            laterOverwrites d targetIdx immSlots fuel
+                              (eraseImms imms d) (eraseBoxes boxes d) rest)) with
+                        | false => rw [hFullCond] at hC; simp at hC
                         | true =>
-                          rw [hCond] at hC
+                          rw [hFullCond] at hC
                           simp only [↓reduceIte, Option.some.injEq] at hC
                           subst hC
+                          obtain ⟨hjSlot, hCond⟩ := Bool.and_eq_true_iff.mp hFullCond
+                          have hjMem : j ∈ immSlots := List.contains_iff_mem.mp hjSlot
+                          obtain ⟨oldJ0, heJ0⟩ := hImm0 j hjMem
                           have hlIdx := lookupImmList?_ok hImms hIdx
                           obtain ⟨_, bv, _, hlBox⟩ := lookupBoxList?_ok hBoxes hBox
                           have hlIdxO : envO.lookup? idxArg = some (.imm j) := by
@@ -962,15 +1008,13 @@ theorem coalesceOverwrite_sound {n₀ : Nat} {prog : ProgEnv}
                             have hT1 : ∃ m1, elems1[targetIdx]? = some (.imm m1) :=
                               ⟨n0, List.getElem?_set_self hlt0⟩
                             have hT0 : ∃ m0, elems0[targetIdx]? = some (.imm m0) := ⟨old0, he0⟩
-                            have hImm : ∀ (k : Nat), (∃ m, elems1[k]? = some (.imm m)) ↔
-                                (∃ m, elems0[k]? = some (.imm m)) := by
-                              intro k
-                              by_cases hk : k = targetIdx
-                              · subst hk; exact ⟨fun _ => hT0, fun _ => hT1⟩
-                              · rw [hOff k hk]
+                            have ⟨oldJ1, heJ1⟩ : ∃ m1, elems1[j]? = some (.imm m1) := by
+                              by_cases hjk : j = targetIdx
+                              · subst hjk; exact hT1
+                              · exact ⟨oldJ0, (hOff j hjk).trans heJ0⟩
                             obtain ⟨hltJ, hQ1, hRep⟩ :=
-                              hS.fsetReplaceImm a elems1 elems0 j (s.clamp bv).toNat _ _ _
-                                hl1 hl0 hlen hImm hx
+                              hS.fsetReplaceImm a elems1 elems0 j oldJ1 oldJ0 (s.clamp bv).toNat _ _ _
+                                hl1 hl0 hlen heJ1 heJ0 hx
                             rw [writeCell_writeCell_self] at hQ1
                             have hmO : [origArr, idxArg, boxArg].mapM envO.lookup? =
                                 some [.ptr a, .imm j, .imm (s.clamp bv).toNat] := by
@@ -1017,6 +1061,14 @@ theorem coalesceOverwrite_sound {n₀ : Nat} {prog : ProgEnv}
                                       rw [List.getElem?_set_self hltJ, List.getElem?_set_self hltJ0]
                                     · rw [List.getElem?_set_ne (Ne.symm hkj),
                                         List.getElem?_set_ne (Ne.symm hkj), hOff k hk])
+                                  (fun k hkMem => by
+                                    by_cases hkj : k = j
+                                    · subst hkj
+                                      exact ⟨_, List.getElem?_set_self hltJ⟩
+                                    · rw [List.getElem?_set_ne (Ne.symm hkj)]
+                                      by_cases hkt : k = targetIdx
+                                      · subst hkt; exact hT1
+                                      · rw [hOff k hkt]; exact hImm0 k hkMem)
                                   (by rw [List.getElem?_set_ne hjNe]; exact hT1)
                                   (by rw [List.getElem?_set_ne hjNe]; exact hT0)
                                   (ihk _ _ hQ1)
@@ -1052,33 +1104,97 @@ theorem heapRcDecList_allImm (f : Nat) (h : Heap) :
     simp only [heapRcDecList, heapRcDecAux, Option.bind_eq_bind, Option.bind_some]
     exact heapRcDecList_allImm f h (fun x hx => hAll x (List.mem_cons_of_mem _ hx))
 
-theorem dropLocalChain_sound {n₀ : Nat} {prog : ProgEnv}
+theorem ghostHole_writeSelf {n₀ : Nat} {σ : AMap} {g : Addr} {cell cell' : HeapObj}
+    {h1 h : Heap} (hrc : 1 ≤ cell'.rc)
+    (G : GhostHoleRel n₀ σ g cell h1 h) :
+    GhostHoleRel n₀ σ g cell' (h1.writeCell g cell') h := by
+  have hrcNe : cell'.rc ≠ 0 := by omega
+  have hSame : ∀ x, ((h1.writeCell g cell').eraseCell g).lookup? x = (h1.eraseCell g).lookup? x := by
+    intro x
+    by_cases hx : x = g
+    · subst hx; rw [lookup_eraseCell_self, lookup_eraseCell_self]
+    · rw [lookup_eraseCell_ne _ (Ne.symm hx), lookup_writeCell_ne' _ _ _ _ hx,
+        lookup_eraseCell_ne _ (Ne.symm hx)]
+  have hPos' : CellsPos (h1.writeCell g cell') := cellsPos_writeCell G.2.2.2.2.1 g hrc
+  have hNodup' : KeysNodup (h1.writeCell g cell') := keysNodup_writeCell G.2.2.2.2.2 g cell'
+  obtain ⟨hInj, hFix, hnR, hnO, hBnd, hLR, hLO, hCorr, _, hPosO, _, hNodO⟩ := G.1
+  have hRel' : HeapRel n₀ σ ((h1.writeCell g cell').eraseCell g) h :=
+    ⟨hInj, hFix, hnR, hnO, hBnd,
+      fun a hl => hLR a (by simpa [Heap.isLive, hSame a] using hl),
+      hLO,
+      fun a b hab => by rw [hSame a]; exact hCorr a b hab,
+      cellsPos_eraseCell hPos' g, hPosO,
+      keysNodup_eraseCell hNodup' g, hNodO⟩
+  exact ⟨hRel', G.2.1, lookup_writeCell_pos h1 g cell' hrcNe, G.2.2.2.1, hPos', hNodup'⟩
+
+theorem ghostHole_relocate {n₀ : Nat} {g : Addr} {cell : HeapObj} {elems' : List Val}
+    {h1 hO : Heap} (hgGe : hO.nextAddr ≤ g)
+    (G : GhostHoleRel n₀ (idBelow hO.nextAddr) g cell h1 hO) :
+    GhostHoleRel n₀ (idBelow hO.nextAddr) h1.nextAddr ⟨1, arrTag, elems', []⟩
+      (freshArr (h1.eraseCell g) elems') hO := by
+  let hE := h1.eraseCell g
+  let c' : HeapObj := ⟨1, arrTag, elems', []⟩
+  let h1' := freshArr hE elems'
+  have hLtNext : hO.nextAddr < h1.nextAddr := Nat.lt_of_le_of_lt hgGe G.2.2.2.1
+  have hIdNone : idBelow hO.nextAddr h1.nextAddr = none := by
+    unfold idBelow; simp [Nat.not_lt.mpr (Nat.le_of_lt hLtNext)]
+  have hNoneAtNext : hE.lookup? h1.nextAddr = none := by
+    cases hLk : hE.lookup? h1.nextAddr with
+    | none => rfl
+    | some _ =>
+      have hLive : hE.isLive h1.nextAddr = true := by simp [Heap.isLive, hLk]
+      obtain ⟨b, hb⟩ := G.1.2.2.2.2.2.1 h1.nextAddr hLive
+      rw [hIdNone] at hb; cases hb
+  have hSame : ∀ x, (h1'.eraseCell h1.nextAddr).lookup? x = hE.lookup? x := by
+    intro x
+    by_cases hx : x = h1.nextAddr
+    · subst hx; rw [lookup_eraseCell_self, hNoneAtNext]
+    · rw [lookup_eraseCell_ne _ (Ne.symm hx)]
+      show (hE.writeCell h1.nextAddr c').lookup? x = hE.lookup? x
+      exact lookup_writeCell_ne' hE h1.nextAddr x c' hx
+  have hPos' : CellsPos h1' :=
+    cellsPos_writeCell (cellsPos_eraseCell G.2.2.2.2.1 g) h1.nextAddr (Nat.le_refl 1)
+  have hNodup' : KeysNodup h1' :=
+    keysNodup_writeCell (keysNodup_eraseCell G.2.2.2.2.2 g) h1.nextAddr c'
+  obtain ⟨hInj, hFix, hnR, hnO, hBnd, hLR, hLO, hCorr, _, hPosO, _, hNodO⟩ := G.1
+  have hRel' : HeapRel n₀ (idBelow hO.nextAddr) (h1'.eraseCell h1.nextAddr) hO :=
+    ⟨hInj, hFix, Nat.le_trans hnR (Nat.le_succ _), hnO,
+      fun a b hab => ⟨Nat.lt_succ_of_lt (hBnd a b hab).1, (hBnd a b hab).2⟩,
+      fun a hl => hLR a (by simpa [Heap.isLive, hSame a] using hl),
+      hLO,
+      fun a b hab => by rw [hSame a]; exact hCorr a b hab,
+      cellsPos_eraseCell hPos' h1.nextAddr, hPosO,
+      keysNodup_eraseCell hNodup' h1.nextAddr, hNodO⟩
+  exact ⟨hRel', hIdNone, lookup_writeCell_pos hE h1.nextAddr c' (by simp [c']),
+    Nat.lt_succ_self h1.nextAddr, hPos', hNodup'⟩
+
+theorem dropLocalChain_sound_aux {n₀ : Nat} {prog : ProgEnv}
     (hX : ExtRename n₀ prog)
     (hS : ArrayShimSpec prog.extCall)
     (hNoPush : prog.decls.find? (·.name == "lean_native_rt_array_push") = none)
     (hNoFset : prog.decls.find? (·.name == "lean_native_rt_array_fset") = none)
-    {hO : Heap}
-    (S : HeapRel n₀ (idBelow hO.nextAddr) hO hO) :
-    ∀ (fuel : Nat) {cur : VarId} {len : Nat} {elems : List Val}
+    {hO : Heap} :
+    ∀ (fuel : Nat) {cur : VarId} {len : Nat} {g : Addr} {h1 : Heap} {elems : List Val}
       {imms : List (VarId × Nat)} {boxes : List (VarId × ScalarTy × VarId)}
       {c kDrop : Code} {env1 envO : VarEnv} {jps1 jpsO : JPEnv} {D₀ : List VarId}
       {Q : Val → Heap → Prop},
       dropLocalChain cur len fuel imms boxes c = some kDrop →
+      hO.nextAddr ≤ g →
+      GhostHoleRel n₀ (idBelow hO.nextAddr) g ⟨1, arrTag, elems, []⟩ h1 hO →
       AllImm elems →
       elems.length = len →
       EnvRel (idBelow hO.nextAddr) (cur :: D₀) env1 envO →
       (∀ x ∈ D₀, c.usesVar x = false) →
       RJpsRel (idBelow hO.nextAddr) jps1 jpsO →
-      env1.lookup? cur = some (.ptr hO.nextAddr) →
+      env1.lookup? cur = some (.ptr g) →
       ImmsOK imms env1 →
       BoxesOK boxes env1 →
-      OmniEval prog env1 jps1 (freshArr hO elems) c Q →
+      OmniEval prog env1 jps1 h1 c Q →
       OmniEval prog envO jpsO hO kDrop (Lift n₀ (idBelow hO.nextAddr) Q)
-  | 0, _, _, _, _, _, _, _, _, _, _, _, _, _, hD, _, _, _, _, _, _, _, _, _ => by
+  | 0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hD, _, _, _, _, _, _, _, _, _, _, _ => by
     simp [dropLocalChain] at hD
-  | fuel + 1, cur, len, elems, imms, boxes, c, kDrop, env1, envO, jps1, jpsO, D₀, Q,
-      hD, hAll, hLen, hEnv, hUnused, hJ, hCur, hImms, hBoxes, hEv => by
-    have G := ghostHole_init (freshArr_ghostRel S elems) S
+  | fuel + 1, cur, len, g, h1, elems, imms, boxes, c, kDrop, env1, envO, jps1, jpsO, D₀, Q,
+      hD, hgGe, G, hAll, hLen, hEnv, hUnused, hJ, hCur, hImms, hBoxes, hEv => by
     cases c with
     | letLit d ty lit rest =>
       simp only [dropLocalChain] at hD
@@ -1097,8 +1213,8 @@ theorem dropLocalChain_sound {n₀ : Nat} {prog : ProgEnv}
           | letLit hk =>
             have hEnv' := envRel_bind d (valRel_refl_nonptr (evalLit_ne_ptr lit)) hEnv
             rw [filter_cons_ne hne] at hEnv'
-            refine .letLit (dropLocalChain_sound hX hS hNoPush hNoFset S fuel hRest hAll hLen
-              hEnv' (fun x hx => ?_) hJ
+            refine .letLit (dropLocalChain_sound_aux hX hS hNoPush hNoFset fuel hRest hgGe G
+              hAll hLen hEnv' (fun x hx => ?_) hJ
               (by rw [lookup_bind_ne _ _ (Ne.symm hne)]; exact hCur)
               (immsOK_bindLit hImms d ty lit)
               (boxesOK_erase hBoxes d (evalLit lit))
@@ -1131,8 +1247,8 @@ theorem dropLocalChain_sound {n₀ : Nat} {prog : ProgEnv}
             obtain ⟨w, heO, hvw⟩ := evalPrimOp_look (ghostHole_look G) hvs he
             have hEnv' := envRel_bind d hvw hEnv
             rw [filter_cons_ne hg.1.1] at hEnv'
-            refine .letOp hmO heO (dropLocalChain_sound hX hS hNoPush hNoFset S fuel hRest hAll hLen
-              hEnv' (fun x hx => ?_) hJ
+            refine .letOp hmO heO (dropLocalChain_sound_aux hX hS hNoPush hNoFset fuel hRest
+              hgGe G hAll hLen hEnv' (fun x hx => ?_) hJ
               (by rw [lookup_bind_ne _ _ (Ne.symm hg.1.1)]; exact hCur)
               (immsOK_erase hImms d _)
               (boxesOK_bindOp d ty hBoxes hm he)
@@ -1156,9 +1272,11 @@ theorem dropLocalChain_sound {n₀ : Nat} {prog : ProgEnv}
         | rcDec hl hd hk =>
           rw [hCur] at hl; injection hl with hv; subst hv
           unfold heapRcDec at hd
-          have hpos : 0 < (freshArr hO elems).cells.length := by
-            simp [freshArr, Heap.writeCell]
-          obtain ⟨f', hf'⟩ : ∃ f', (freshArr hO elems).cells.length = f' + 1 :=
+          have hpos : 0 < h1.cells.length := by
+            cases hCells : h1.cells with
+            | nil => have := G.2.2.1; simp [Heap.lookup?, hCells] at this
+            | cons _ _ => simp
+          obtain ⟨f', hf'⟩ : ∃ f', h1.cells.length = f' + 1 :=
             ⟨_, (Nat.succ_pred_eq_of_pos hpos).symm⟩
           rw [hf'] at hd
           simp only [heapRcDecAux, G.2.2.1, Option.bind_eq_bind, Option.bind_some,
@@ -1207,38 +1325,57 @@ theorem dropLocalChain_sound {n₀ : Nat} {prog : ProgEnv}
                     | callInternal _ hf _ _ => rw [hNoPush] at hf; cases hf
                     | callExtern hm _ hx ihk =>
                       have hm1 : [aArg, boxArg].mapM env1.lookup? =
-                          some [.ptr hO.nextAddr, .imm (s.clamp bv).toNat] := by
+                          some [.ptr g, .imm (s.clamp bv).toNat] := by
                         simp [hCur, hlBox]
                       have hArgsEq := Option.some.inj (hm.symm.trans hm1)
                       subst hArgsEq
-                      obtain ⟨hQ1, _⟩ := hS.pushImm hO.nextAddr elems (s.clamp bv).toNat _ _ G.2.2.1 hx
-                      rw [freshArr_writeCell_self] at hQ1
+                      obtain ⟨⟨vPush, hPush1, hOut, hQ1⟩, _⟩ :=
+                        hS.pushImm g elems (s.clamp bv).toNat _ _ G.2.2.1 hAll hx
                       have hAll' : AllImm (elems ++ [.imm (s.clamp bv).toNat]) := fun e he => by
                         rcases List.mem_append.mp he with h1 | h2
                         · exact hAll e h1
                         · simp only [List.mem_singleton] at h2; exact ⟨_, h2⟩
-                      have hEnv' : EnvRel (idBelow hO.nextAddr)
-                          (d :: (aArg :: D₀).filter (· != d))
-                          (env1.bind d (.ptr hO.nextAddr)) envO := by
+                      have hUnused' : ∀ x ∈ (aArg :: D₀).filter (· != d), rest.usesVar x = false := by
                         intro x hx
-                        have hxd : x ≠ d := fun e => by subst e; exact hx List.mem_cons_self
-                        have hxOld : x ∉ aArg :: D₀ := fun hm' =>
-                          hx (List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hm', bne_iff_ne.mpr hxd⟩))
-                        rw [lookup_bind_ne _ _ hxd]
-                        exact hEnv x hxOld
-                      refine dropLocalChain_sound hX hS hNoPush hNoFset S fuel hD hAll'
-                        (by simp [hLen]) hEnv' (fun x hx => ?_) hJ
-                        (by simp [lookup_bind])
-                        (immsOK_erase hImms d (.ptr hO.nextAddr))
-                        (boxesOK_erase hBoxes d (.ptr hO.nextAddr))
-                        (ihk _ _ hQ1)
-                      obtain ⟨hx1, hx2⟩ := List.mem_filter.mp hx
-                      have hdx : (d == x) = false := beq_eq_false_iff_ne.mpr (Ne.symm (bne_iff_ne.mp hx2))
-                      rcases List.mem_cons.mp hx1 with rfl | hD0
-                      · exact hg.1.2
-                      · have hu := hUnused x hD0
-                        simp only [Code.usesVar, Bool.or_eq_false_iff, hdx] at hu
-                        exact hu.2
+                        obtain ⟨hx1, hx2⟩ := List.mem_filter.mp hx
+                        have hdx : (d == x) = false := beq_eq_false_iff_ne.mpr (Ne.symm (bne_iff_ne.mp hx2))
+                        rcases List.mem_cons.mp hx1 with rfl | hD0
+                        · exact hg.1.2
+                        · have hu := hUnused x hD0
+                          simp only [Code.usesVar, Bool.or_eq_false_iff, hdx] at hu
+                          exact hu.2
+                      rcases hOut with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+                      · have hEnv' : EnvRel (idBelow hO.nextAddr)
+                            (d :: (aArg :: D₀).filter (· != d))
+                            (env1.bind d (.ptr g)) envO := by
+                          intro x hx
+                          have hxd : x ≠ d := fun e => by subst e; exact hx List.mem_cons_self
+                          have hxOld : x ∉ aArg :: D₀ := fun hm' =>
+                            hx (List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hm', bne_iff_ne.mpr hxd⟩))
+                          rw [lookup_bind_ne _ _ hxd]
+                          exact hEnv x hxOld
+                        exact dropLocalChain_sound_aux hX hS hNoPush hNoFset fuel hD hgGe
+                          (ghostHole_writeSelf (Nat.le_refl 1) G) hAll' (by simp [hLen])
+                          hEnv' hUnused' hJ (by simp [lookup_bind])
+                          (immsOK_erase hImms d (.ptr g))
+                          (boxesOK_erase hBoxes d (.ptr g))
+                          (ihk _ _ hQ1)
+                      · have hEnv' : EnvRel (idBelow hO.nextAddr)
+                            (d :: (aArg :: D₀).filter (· != d))
+                            (env1.bind d (.ptr h1.nextAddr)) envO := by
+                          intro x hx
+                          have hxd : x ≠ d := fun e => by subst e; exact hx List.mem_cons_self
+                          have hxOld : x ∉ aArg :: D₀ := fun hm' =>
+                            hx (List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hm', bne_iff_ne.mpr hxd⟩))
+                          rw [lookup_bind_ne _ _ hxd]
+                          exact hEnv x hxOld
+                        exact dropLocalChain_sound_aux hX hS hNoPush hNoFset fuel hD
+                          (Nat.le_of_lt (Nat.lt_of_le_of_lt hgGe G.2.2.2.1))
+                          (ghostHole_relocate hgGe G) hAll' (by simp [hLen])
+                          hEnv' hUnused' hJ (by simp [lookup_bind])
+                          (immsOK_erase hImms d (.ptr h1.nextAddr))
+                          (boxesOK_erase hBoxes d (.ptr h1.nextAddr))
+                          (ihk _ _ hQ1)
         · by_cases hFset : fn = "lean_native_rt_array_fset"
           · subst hFset
             cases args with
@@ -1278,31 +1415,35 @@ theorem dropLocalChain_sound {n₀ : Nat} {prog : ProgEnv}
                             | callInternal _ hf _ _ => rw [hNoFset] at hf; cases hf
                             | callExtern hm _ hx ihk =>
                               have hm1 : [aArg, idxArg, boxArg].mapM env1.lookup? =
-                                  some [.ptr hO.nextAddr, .imm idx, .imm (s.clamp bv).toNat] := by
+                                  some [.ptr g, .imm idx, .imm (s.clamp bv).toNat] := by
                                 simp [hCur, hlIdx, hlBox]
                               have hArgsEq := Option.some.inj (hm.symm.trans hm1)
                               subst hArgsEq
-                              obtain ⟨_, hQ1⟩ := hS.fsetExcl hO.nextAddr elems idx
-                                (s.clamp bv).toNat _ _ G.2.2.1 hx
-                              rw [freshArr_writeCell_self] at hQ1
+                              have hltE : idx < elems.length := hLen ▸ hlt
+                              obtain ⟨oldVal, heOld⟩ := hAll (elems[idx]'hltE) (List.getElem_mem _)
+                              have heOld? : elems[idx]? = some (.imm oldVal) := by
+                                rw [List.getElem?_eq_getElem hltE, heOld]
+                              obtain ⟨_, hQ1⟩ := hS.fsetExcl g elems idx oldVal
+                                (s.clamp bv).toNat _ _ G.2.2.1 heOld? hx
                               have hAll' : AllImm (elems.set idx (.imm (s.clamp bv).toNat)) := fun e he => by
                                 rcases List.mem_or_eq_of_mem_set he with h1 | rfl
                                 · exact hAll e h1
                                 · exact ⟨_, rfl⟩
                               have hEnv' : EnvRel (idBelow hO.nextAddr)
                                   (d :: (aArg :: D₀).filter (· != d))
-                                  (env1.bind d (.ptr hO.nextAddr)) envO := by
+                                  (env1.bind d (.ptr g)) envO := by
                                 intro x hx
                                 have hxd : x ≠ d := fun e => by subst e; exact hx List.mem_cons_self
                                 have hxOld : x ∉ aArg :: D₀ := fun hm' =>
                                   hx (List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hm', bne_iff_ne.mpr hxd⟩))
                                 rw [lookup_bind_ne _ _ hxd]
                                 exact hEnv x hxOld
-                              refine dropLocalChain_sound hX hS hNoPush hNoFset S fuel hD hAll'
+                              refine dropLocalChain_sound_aux hX hS hNoPush hNoFset fuel hD hgGe
+                                (ghostHole_writeSelf (Nat.le_refl 1) G) hAll'
                                 (by simp [hLen]) hEnv' (fun x hx => ?_) hJ
                                 (by simp [lookup_bind])
-                                (immsOK_erase hImms d (.ptr hO.nextAddr))
-                                (boxesOK_erase hBoxes d (.ptr hO.nextAddr))
+                                (immsOK_erase hImms d (.ptr g))
+                                (boxesOK_erase hBoxes d (.ptr g))
                                 (ihk _ _ hQ1)
                               obtain ⟨hx1, hx2⟩ := List.mem_filter.mp hx
                               have hdx : (d == x) = false := beq_eq_false_iff_ne.mpr (Ne.symm (bne_iff_ne.mp hx2))
@@ -1315,6 +1456,34 @@ theorem dropLocalChain_sound {n₀ : Nat} {prog : ProgEnv}
           · unfold dropLocalChain at hD
             split at hD <;> simp_all
     | _ => simp [dropLocalChain] at hD
+
+theorem dropLocalChain_sound {n₀ : Nat} {prog : ProgEnv}
+    (hX : ExtRename n₀ prog)
+    (hS : ArrayShimSpec prog.extCall)
+    (hNoPush : prog.decls.find? (·.name == "lean_native_rt_array_push") = none)
+    (hNoFset : prog.decls.find? (·.name == "lean_native_rt_array_fset") = none)
+    {hO : Heap}
+    (S : HeapRel n₀ (idBelow hO.nextAddr) hO hO) :
+    ∀ (fuel : Nat) {cur : VarId} {len : Nat} {elems : List Val}
+      {imms : List (VarId × Nat)} {boxes : List (VarId × ScalarTy × VarId)}
+      {c kDrop : Code} {env1 envO : VarEnv} {jps1 jpsO : JPEnv} {D₀ : List VarId}
+      {Q : Val → Heap → Prop},
+      dropLocalChain cur len fuel imms boxes c = some kDrop →
+      AllImm elems →
+      elems.length = len →
+      EnvRel (idBelow hO.nextAddr) (cur :: D₀) env1 envO →
+      (∀ x ∈ D₀, c.usesVar x = false) →
+      RJpsRel (idBelow hO.nextAddr) jps1 jpsO →
+      env1.lookup? cur = some (.ptr hO.nextAddr) →
+      ImmsOK imms env1 →
+      BoxesOK boxes env1 →
+      OmniEval prog env1 jps1 (freshArr hO elems) c Q →
+      OmniEval prog envO jpsO hO kDrop (Lift n₀ (idBelow hO.nextAddr) Q) := by
+  intro fuel cur len elems imms boxes c kDrop env1 envO jps1 jpsO D₀ Q
+    hD hAll hLen hEnv hUnused hJ hCur hImms hBoxes hEv
+  exact dropLocalChain_sound_aux hX hS hNoPush hNoFset fuel hD (Nat.le_refl _)
+    (ghostHole_init (freshArr_ghostRel S elems) S)
+    hAll hLen hEnv hUnused hJ hCur hImms hBoxes hEv
 
 /-! ## Main Simulation Theorem (`rewrite_sim`) -/
 
@@ -1752,8 +1921,8 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                   have hmBox : [rawVar].mapM envO.lookup? = some [.word s bv] := by
                     simp [hlRawO]
                   have heBox : evalPrimOp (.box s) [.word s bv] hO =
-                      some (.imm (s.clamp bv).toNat) := by
-                    simp [evalPrimOp, scalarTy_beq_refl, hsb]
+                      some (.imm (s.clamp bv).toNat) :=
+                    evalPrimOp_box_via_leBytesIso s hsb bv hO
                   exact .letOp hmBox heBox
                     (ihk (.imm (s.clamp bv).toNat) h hQmid (stepForwardedBox u dst s rawVar)
                       ρ (envO.bind dst (.imm (s.clamp bv).toNat)) jpsO hO H
@@ -1767,9 +1936,9 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
         | obj | unit => exact sim_callExtern_clear hX H hE hF hJ hm' hvs hfO hxO ihk
         | scalar sTy =>
           cases sTy with
-          | i1 | i8 | i16 | i32 | usize =>
+          | i1 | i8 | i16 | i32 | i64 =>
             exact sim_callExtern_clear hX H hE hF hJ hm' hvs hfO hxO ihk
-          | i64 =>
+          | usize =>
             cases args with
             | nil => exact sim_callExtern_clear hX H hE hF hJ hm' hvs hfO hxO ihk
             | cons arr r1 =>
@@ -1794,13 +1963,15 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                     unfold maxElems at hLeMax; omega
                   have hQmid := hS.arraySize a rc elems h Qmid hlH hLt63 hx
                   rw [hLenEq] at hQmid
-                  have hLitEq : evalLit (.word .i64 (BitVec.ofNat 64 len)) =
-                      .word .i64 (BitVec.ofNat 64 len) := by
-                    simp [evalLit, AiPccJoinProofs.i64_clamp]
+                  have hLitEq : evalLit (.word .usize (BitVec.ofNat 64 len)) =
+                      .word .usize (BitVec.ofNat 64 len) := by
+                    show Val.word .usize (ScalarTy.usize.clamp (BitVec.ofNat 64 len)) = _
+                    congr 1
+                    exact AiPccJoinProofs.i64_clamp _
                   refine .letLit ?_
                   rw [hLitEq]
-                  exact ihk (.word .i64 (BitVec.ofNat 64 len)) h hQmid (u.erase dst) ρ
-                    (envO.bind dst (.word .i64 (BitVec.ofNat 64 len))) jpsO hO H
+                  exact ihk (.word .usize (BitVec.ofNat 64 len)) h hQmid (u.erase dst) ρ
+                    (envO.bind dst (.word .usize (BitVec.ofNat 64 len))) jpsO hO H
                     (envRel_nil_bind dst rfl hE)
                     (arrFacts_erase_bind hF dst _) hJ
       · simp only [hSize, Bool.false_eq_true, ↓reduceIte]
@@ -1874,7 +2045,9 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                       rcases hmem with rfl | hrest
                       · exact ⟨h.nextAddr, 1, [], by simp [lookup_bind], Nat.lt_succ_self _,
                           lookup_writeCell_pos h h.nextAddr _ (by simp), fun _ => rfl,
-                          fun l hl => by injection hl with e; subst e; exact ⟨rfl, Nat.zero_le _⟩,
+                          fun l hl => by
+                            injection hl with e; subst e
+                            exact ⟨rfl, Nat.zero_le _, fun _ hm => absurd hm List.not_mem_nil⟩,
                           fun _ _ _ hs => absurd hs List.not_mem_nil⟩
                       · exact hA.arrays info (List.mem_filter.mp hrest).1
                     obtain ⟨hQ1, hxPost⟩ := hS.mkEmpty cap h Qmid hx
@@ -1978,7 +2151,7 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                                   fun _ => rfl,
                                   fun l hl => by
                                     injection hl with e; subst e
-                                    exact ⟨List.length_replicate, hLeNat⟩,
+                                    exact ⟨List.length_replicate, hLeNat, hAllRep⟩,
                                   fun idx s' raw' hsl => ?_⟩
                                 dsimp only [initSlots] at hsl
                                 by_cases hdr : (dst == rawVar) = true
@@ -2089,7 +2262,7 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                                   lookupArray?_ok hF hArr
                                 rw [hIdEq] at hlArr
                                 rw [hrc1 hExcl] at hlH
-                                obtain ⟨hElemsLen, _⟩ := hlenFn len hInfoLen
+                                obtain ⟨hElemsLen, _, hAllElems⟩ := hlenFn len hInfoLen
                                 obtain ⟨hsb, bv, hlRaw, hlBox⟩ := lookupBoxList?_ok hF.boxes hBox
                                 let n := (s.clamp bv).toNat
                                 have hArgsEq : argVals = [.ptr a, .imm n] := by
@@ -2099,33 +2272,38 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                                   exact hm.symm
                                 subst hArgsEq
                                 subst hfnEq
-                                obtain ⟨_, hxPost⟩ := hS.pushImm a elems n h Qmid hlH hx
+                                obtain ⟨_, hxPost⟩ := hS.pushImm a elems n h Qmid hlH hAllElems hx
                                 let u1 := u.clearArrays.erase dst
                                 let kept := info.slots.filter (fun (_, _, v) => v != dst)
                                 let newSlots := if dst == rawVar then kept else (len, s, rawVar) :: kept
                                 let uNext := u1.bindArray
                                   { id := dst, exclusive := true, len? := some (len + 1), slots := newSlots }
-                                have hFNext : ArrFacts uNext
-                                    (env.bind dst (.ptr a))
-                                    (h.writeCell a ⟨1, arrTag, elems ++ [.imm n], []⟩) := by
-                                  have hE1 := arrFacts_clearArrays (h' := h.writeCell a ⟨1, arrTag, elems ++ [.imm n], []⟩)
-                                    (arrFacts_erase_bind hF dst (.ptr a))
+                                have hAllPush : AllImm (elems ++ [.imm n]) := fun e he => by
+                                  rcases List.mem_append.mp he with h1 | h2
+                                  · exact hAllElems e h1
+                                  · simp only [List.mem_singleton] at h2; exact ⟨n, h2⟩
+                                have hFNextOf : ∀ (a' : Addr) (hMidR : Heap),
+                                    a' < hMidR.nextAddr →
+                                    hMidR.lookup? a' = some ⟨1, arrTag, elems ++ [.imm n], []⟩ →
+                                    ArrFacts uNext (env.bind dst (.ptr a')) hMidR := by
+                                  intro a' hMidR ha'Lt hlMid
+                                  have hE1 := arrFacts_clearArrays (h' := hMidR)
+                                    (arrFacts_erase_bind hF dst (.ptr a'))
                                   refine ⟨hE1.imms, hE1.boxes, hE1.fwd, fun info' hmem => ?_⟩
                                   simp only [uNext, u1, ArrEnv.bindArray, ArrEnv.erase,
                                     ArrEnv.clearArrays, List.map_nil, List.filter_nil,
                                     List.mem_cons, List.not_mem_nil, or_false] at hmem
                                   subst hmem
-                                  refine ⟨a, 1, elems ++ [.imm n],
-                                    by simp [lookup_bind], haLt,
-                                    lookup_writeCell_pos h a _ (by simp),
+                                  refine ⟨a', 1, elems ++ [.imm n],
+                                    by simp [lookup_bind], ha'Lt, hlMid,
                                     fun _ => rfl,
                                     fun l hl => by
                                       injection hl with e; subst e
-                                      exact ⟨by simp [hElemsLen], Nat.succ_le_of_lt hLtNat⟩,
+                                      exact ⟨by simp [hElemsLen], Nat.succ_le_of_lt hLtNat, hAllPush⟩,
                                     fun idx s' raw' hsl => ?_⟩
                                   have hKept : ∀ i0 s0 r0, (i0, s0, r0) ∈ kept →
                                       s0.bits ≤ 32 ∧ ∃ bv0,
-                                        (env.bind dst (.ptr a)).lookup? r0 = some (.word s0 bv0) ∧
+                                        (env.bind dst (.ptr a')).lookup? r0 = some (.word s0 bv0) ∧
                                         (elems ++ [.imm n])[i0]? = some (.imm (s0.clamp bv0).toNat) := by
                                     intro i0 s0 r0 hkMem
                                     obtain ⟨hOrig, hneR⟩ := List.mem_filter.mp hkMem
@@ -2152,12 +2330,21 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                                     · exact hKept idx s' raw' hkMem
                                 refine .callExtern hm' hfO
                                   (hX _ _ ws h hO ρ _ (hExtEq ▸ hxPost) H hvs) ?_
-                                rintro w hMidO ⟨ρ', hext, v, hMidR, ⟨hq, rfl, rfl⟩, hv, H'⟩
-                                exact OmniEval.mono
-                                  (ihk _ _ hq uNext ρ' (envO.bind dst w) jpsO hMidO H'
-                                    (envRel_nil_bind dst hv (envRel_mono hext (fun _ hm => hm) hE))
-                                    hFNext (ajpsRel_mono hext hJ))
-                                  (fun _ _ hL => lift_mono hext hL)
+                                rintro w hMidO ⟨ρ', hext, v, hMidR, ⟨hq, hOut⟩, hv, H'⟩
+                                rcases hOut with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+                                · exact OmniEval.mono
+                                    (ihk _ _ hq uNext ρ' (envO.bind dst w) jpsO hMidO H'
+                                      (envRel_nil_bind dst hv (envRel_mono hext (fun _ hm => hm) hE))
+                                      (hFNextOf a _ haLt (lookup_writeCell_pos h a _ (by simp)))
+                                      (ajpsRel_mono hext hJ))
+                                    (fun _ _ hL => lift_mono hext hL)
+                                · exact OmniEval.mono
+                                    (ihk _ _ hq uNext ρ' (envO.bind dst w) jpsO hMidO H'
+                                      (envRel_nil_bind dst hv (envRel_mono hext (fun _ hm => hm) hE))
+                                      (hFNextOf h.nextAddr _ (Nat.lt_succ_self _)
+                                        (lookup_writeCell_pos (h.eraseCell a) h.nextAddr _ (by simp)))
+                                      (ajpsRel_mono hext hJ))
+                                    (fun _ _ hL => lift_mono hext hL)
               · simp only [hPush, Bool.false_eq_true, ↓reduceIte]
                 by_cases hFset : (fn == "lean_native_rt_array_fset") = true
                 · simp only [hFset, ↓reduceIte]
@@ -2212,6 +2399,7 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                                   subst hfnEq
                                   let canCoalesce := dst != arr && u.hasExclusiveImmSlot arr idx
                                   let prevSlots := (prev?.map (·.slots)).getD []
+                                  let prevImmSlots := prevSlots.map (·.1)
                                   let u1 := u.clearArrays.erase dst
                                   let kept := prevSlots.filter (fun (j, _, v) => j != idx && v != dst)
                                   let newSlots := if dst == rawVar then kept else (idx, s, rawVar) :: kept
@@ -2244,9 +2432,22 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                                       rw [hId0] at hlArr0
                                       rw [hlArr0] at hlArrAny
                                       injection hlArrAny with hvEq
-                                      obtain ⟨hLenEq', _⟩ := hFrame a0 rc0 elems0 hvEq.symm hlH0
-                                      obtain ⟨hLen0Eq, hLeMax0⟩ := hlen0 l hLen0
-                                      exact ⟨hLenEq'.trans hLen0Eq, hLeMax0⟩
+                                      obtain ⟨hLenEq', hFrameOff⟩ := hFrame a0 rc0 elems0 hvEq.symm hlH0
+                                      obtain ⟨hLen0Eq, hLeMax0, hAll0⟩ := hlen0 l hLen0
+                                      refine ⟨hLenEq'.trans hLen0Eq, hLeMax0, fun e he => ?_⟩
+                                      obtain ⟨k, hkLt, hkEq⟩ := List.getElem_of_mem he
+                                      by_cases hki : k = idx
+                                      · subst hki
+                                        rw [List.getElem?_eq_getElem hkLt] at heIdx
+                                        injection heIdx with heEq
+                                        exact ⟨n, hkEq.symm.trans heEq⟩
+                                      · have hGet := hFrameOff k hki
+                                        rw [List.getElem?_eq_getElem hkLt, hkEq] at hGet
+                                        have hkLt0 : k < elems0.length := hLenEq' ▸ hkLt
+                                        rw [List.getElem?_eq_getElem hkLt0] at hGet
+                                        injection hGet with heEq
+                                        rw [heEq]
+                                        exact hAll0 _ (List.getElem_mem _)
                                     · intro j s' raw' hsl
                                       have hKept : ∀ j0 s0 r0, (j0, s0, r0) ∈ kept →
                                           s0.bits ≤ 32 ∧ ∃ bv0,
@@ -2287,10 +2488,10 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                                   cases hCanC : (dst != arr && u.hasExclusiveImmSlot arr idx) with
                                   | true =>
                                     simp only [↓reduceIte]
-                                    cases hCoal : coalesceOverwrite dst arr idx searchFuel
+                                    cases hCoal : coalesceOverwrite dst arr idx prevImmSlots searchFuel
                                         uNext.imms uNext.boxes (rewrite uNext k) with
                                     | some kCoal =>
-                                      dsimp only [uNext, u1, newSlots, kept, prevSlots, prevLen?, prev?] at hCoal
+                                      dsimp only [uNext, u1, newSlots, kept, prevImmSlots, prevSlots, prevLen?, prev?] at hCoal
                                       dsimp only
                                       have hCanC' := hCanC
                                       simp only [Bool.and_eq_true, bne_iff_ne] at hCanC'
@@ -2299,13 +2500,33 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                                         hasExclusiveImmSlot_ok hF hExclSlot
                                       rw [hlArr] at hlArrAny
                                       injection hlArrAny with hvEq; subst hvEq
-                                      obtain ⟨hltIdx, hQ1⟩ := hS.fsetExcl a elems0 idx n h Qmid hlH0 hx
+                                      obtain ⟨hltIdx, hQ1⟩ := hS.fsetExcl a elems0 idx old0 n h Qmid hlH0 he0 hx
                                       obtain ⟨wArr, hlArrO, hvArr⟩ := envRel_lookup hE List.not_mem_nil hlArr
                                       obtain ⟨b, hab, rfl⟩ := hvArr
                                       obtain ⟨⟨rcO, tgO, objs0, fsO⟩, hlHO0, hrcO, htgO, hfsO, hvs0⟩ :=
                                         H.look a b _ hab hlH0
                                       subst hrcO; subst htgO; subst hfsO
                                       have heO0 := valsRel_getElem?_imm hvs0 he0
+                                      have hImmO0 : ∀ k' ∈ prevImmSlots, ∃ m, objs0[k']? = some (.imm m) := by
+                                        intro k' hkMem
+                                        dsimp only [prevImmSlots, prevSlots, prev?] at hkMem
+                                        cases hArr0 : u.lookupArray? arr with
+                                        | none => simp [hArr0] at hkMem
+                                        | some info0 =>
+                                          simp only [hArr0, Option.map_some, Option.getD_some,
+                                            List.mem_map] at hkMem
+                                          obtain ⟨⟨j0, s0, r0⟩, hSlMem, rfl⟩ := hkMem
+                                          obtain ⟨hId0, a0, _, elems0', hlArr0, _, hlH0', _, _, hsl0⟩ :=
+                                            lookupArray?_ok hF hArr0
+                                          rw [hId0] at hlArr0
+                                          rw [hlArr] at hlArr0
+                                          injection hlArr0 with hv0Eq
+                                          injection hv0Eq with ha0Eq
+                                          subst ha0Eq
+                                          rw [hlH0] at hlH0'
+                                          injection hlH0' with ho0Eq; cases ho0Eq
+                                          obtain ⟨_, bv0, _, heSl⟩ := hsl0 j0 s0 r0 hSlMem
+                                          exact ⟨_, valsRel_getElem?_imm hvs0 heSl⟩
                                       have H1 : HeapRel n₀ ρ
                                           (h.writeCell a ⟨1, arrTag, elems0.set idx (.imm n), []⟩)
                                           (hO.writeCell b ⟨1, arrTag, objs0.set idx (.imm n), []⟩) :=
@@ -2341,12 +2562,12 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
                                       have hImmsO := immsOK_rel (envRel_nil_bind dst hPtrRel hE) hFNext1.imms
                                       have hBoxesO := boxesOK_rel (envRel_nil_bind dst hPtrRel hE) hFNext1.boxes
                                       have hCoalesced := coalesceOverwrite_sound hX hSO hNoFsetO
-                                        hSelf (hbBound a b hab) hlHO0 heO0 searchFuel hCoal
+                                        hSelf (hbBound a b hab) hlHO0 heO0 hImmO0 searchFuel hCoal
                                         hEnvD (ajpsRel_self_rjp hbBound hJ)
                                         (by simp [lookup_bind]) hlArrO hImmsO hBoxesO hEvK
                                       exact OmniEval.mono hCoalesced (fun _ _ hL => lift_comp hfix hL)
                                     | none =>
-                                      dsimp only [uNext, u1, newSlots, kept, prevSlots, prevLen?, prev?] at hCoal
+                                      dsimp only [uNext, u1, newSlots, kept, prevImmSlots, prevSlots, prevLen?, prev?] at hCoal
                                       dsimp only
                                       have hxPost := hS.fsetPost arrVal idx n h Qmid hx
                                       refine .callExtern hm' hfO
@@ -2475,6 +2696,237 @@ theorem unboxScalarArray_passSound_arrayModel :
       LeanNative.Transform.UnboxScalarArray.runModule :=
   unboxScalarArray_passSound arrayModel_extRename arrayModel_spec
 
+/-- Direct `LNIR0` `OmniEval` instantiation of `RepIso.equivOn_of_repIso` on `leBytesIso .i32 2`:
+    a 2-slot boxed `Array UInt32` (`objs := [box w0, box w1]`, `projObj 1` + `unbox .i32`) is
+    observationally equivalent (`EquivOn`) to a flat 8-byte little-endian scalar buffer
+    (`scalars := [(0, .i32), (1, .i32)]`, `projScalar 4 .i32`) for all clamped 32-bit words `w0, w1`. -/
+def leBytesRefCode : Code :=
+  .letOp 2 .obj (.box .i32) [0] <|
+  .letOp 3 .obj (.box .i32) [1] <|
+  .alloc 4 arrTag [2, 3] [] <|
+  .letOp 5 .obj (.projObj 1) [4] <|
+  .letOp 6 (.scalar .i32) (.unbox .i32) [5] <|
+  .rcDec 4 1 <|
+  .ret 6
+
+def leBytesOptCode : Code :=
+  .alloc 4 arrTag [] [(0, .i32), (1, .i32)] <|
+  .letOp 6 (.scalar .i32) (.projScalar 4 .i32) [4] <|
+  .rcDec 4 1 <|
+  .ret 6
+
+def leBytesAdmitted (w0 w1 : BitVec 64) (roots : List Addr) (env : VarEnv) (h : Heap) : Prop :=
+  roots = [] ∧ h = {} ∧
+  env.lookup? 0 = some (.word .i32 w0) ∧
+  env.lookup? 1 = some (.word .i32 w1)
+
+theorem leBytesIso_lnir_refinesOn (w0 w1 : BitVec 64)
+    (hw0 : ScalarTy.i32.clamp w0 = w0) (hw1 : ScalarTy.i32.clamp w1 = w1) :
+    EquivOn {} {} (leBytesAdmitted w0 w1) leBytesRefCode leBytesOptCode := by
+  have hBelow0 : ∀ h' : Heap, BelowPreserved ({} : Heap).nextAddr {} h' :=
+    fun _ _ ha => absurd ha (Nat.not_lt_zero _)
+  refine equivOn_of_repIso
+    (leBytesIso .i32 2 (by decide))
+    (leBytes_set_sim .i32 2 (by decide))
+    (leBytes_get_sim .i32 2 (by decide))
+    (fun _ _ => [0#64, 0#64])
+    (fun _ _ => [(0, w0), (1, w1)])
+    (fun _ _ => 1)
+    (fun w => Val.word .i32 w)
+    (fun _ => trivial)
+    (fun _ _ _ ⟨hR, hH, _, _⟩ => by
+      subst hR; subst hH
+      exact ⟨⟨rfl, fun w hw => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+        rcases hw with rfl | rfl <;> decide⟩,
+       fun _ hr => absurd hr List.not_mem_nil⟩)
+    (fun _ _ _ _ h => False.elim h)
+    (fun _ _ _ _ _ h => False.elim h)
+    (fun _ _ _ _ h => False.elim h)
+    (fun _ _ _ _ _ h => False.elim h)
+    (fun _ env _ ⟨hR, hH, h0, h1⟩ => by
+      subst hR; subst hH
+      have hm0 : [0].mapM env.lookup? = some [.word .i32 w0] := by simp [h0]
+      have he0 : evalPrimOp (.box .i32) [.word .i32 w0] {} = some (.imm w0.toNat) := by
+        simp [evalPrimOp, hw0]; decide
+      let env2 := env.bind 2 (.imm w0.toNat)
+      have hm1 : [1].mapM env2.lookup? = some [.word .i32 w1] := by
+        simp [env2, lookup_bind_ne _ _ (by decide : (1 : VarId) ≠ 2), h1]
+      have he1 : evalPrimOp (.box .i32) [.word .i32 w1] {} = some (.imm w1.toNat) := by
+        simp [evalPrimOp, hw1]; decide
+      let env3 := env2.bind 3 (.imm w1.toNat)
+      have hmA : [2, 3].mapM env3.lookup? = some [.imm w0.toNat, .imm w1.toNat] := by
+        simp [env3, env2, lookup_bind]
+      let hA : Heap := { cells := [(0, ⟨1, arrTag, [.imm w0.toNat, .imm w1.toNat], []⟩)], nextAddr := 1 }
+      have haA : heapAlloc {} arrTag [.imm w0.toNat, .imm w1.toNat] (layoutScalars []) =
+          some (.ptr 0, hA) := rfl
+      let env4 := env3.bind 4 (.ptr 0)
+      have hmP : [4].mapM env4.lookup? = some [.ptr 0] := by simp [env4, lookup_bind]
+      have heP : evalPrimOp (.projObj 1) [.ptr 0] hA = some (.imm w1.toNat) := rfl
+      let env5 := env4.bind 5 (.imm w1.toNat)
+      have hmU : [5].mapM env5.lookup? = some [.imm w1.toNat] := by simp [env5, lookup_bind]
+      have heU : evalPrimOp (.unbox .i32) [.imm w1.toNat] hA = some (.word .i32 w1) := by
+        simp [evalPrimOp, ScalarTy.bits]; exact hw1
+      let env6 := env5.bind 6 (.word .i32 w1)
+      have hl4 : env6.lookup? 4 = some (.ptr 0) := by
+        simp [env6, env5, env4, lookup_bind]
+      have hd4 : heapRcDec hA (.ptr 0) 1 = some { cells := [], nextAddr := 1 } := by
+        simp [hA, heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell]
+      have hl6 : env6.lookup? 6 = some (.word .i32 w1) := by simp [env6, lookup_bind]
+      refine .letOp hm0 he0 (.letOp hm1 he1 (.alloc hmA rfl haA
+        (.letOp hmP heP (.letOp hmU heU (.rcDec hl4 hd4 (.ret hl6 rfl ⟨?_, hBelow0 _⟩))))))
+      simp [List.foldl, hw1])
+    (fun _ env _ ⟨hR, hH, h0, h1⟩ => by
+      subst hR; subst hH
+      have hsA : [(0, ScalarTy.i32), (1, ScalarTy.i32)].mapM (fun (x, s) => do
+          match ← env.lookup? x with
+          | .word s' bv => if s == s' then some (s, s.clamp bv) else none
+          | _ => none) = some [(.i32, w0), (.i32, w1)] := by
+        simp [h0, h1, hw0, hw1, scalarTy_beq_refl]
+      let hB : Heap :=
+        { cells := [(0, ⟨1, arrTag, [], layoutScalars [(.i32, w0), (.i32, w1)]⟩)], nextAddr := 1 }
+      have haB : heapAlloc {} arrTag [] (layoutScalars [(.i32, w0), (.i32, w1)]) =
+          some (.ptr 0, hB) := rfl
+      let env4 := env.bind 4 (.ptr 0)
+      have hmP : [4].mapM env4.lookup? = some [.ptr 0] := by simp [env4, lookup_bind]
+      have hLook4 : lookupScalarAtByte? 4 .i32 (layoutScalars [(.i32, w0), (.i32, w1)]) = some w1 := by
+        have hLay : layoutScalars [(.i32, w0), (.i32, w1)] =
+            slotBytes (.i32, w0) ++ (slotBytes (.i32, w1) ++ []) := by
+          simp [layoutScalars]
+        rw [hLay, show (4 : Nat) = (ScalarTy.i32, w0).1.byteSize + 0 from rfl,
+          lookup_drop _ _ _ _ _ (drop_slotBytes (.i32, w0) _), lookup_slotBytes, hw1]
+      have hlB0 : hB.lookup? 0 = some ⟨1, arrTag, [], layoutScalars [(.i32, w0), (.i32, w1)]⟩ := rfl
+      have heP : evalPrimOp (.projScalar 4 .i32) [.ptr 0] hB = some (.word .i32 w1) := by
+        simp only [evalPrimOp, hlB0, Option.bind_eq_bind, Option.bind_some,
+          List.length_nil, Nat.zero_mul, Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero, hLook4]
+      let env6 := env4.bind 6 (.word .i32 w1)
+      have hl4 : env6.lookup? 4 = some (.ptr 0) := by simp [env6, env4, lookup_bind]
+      have hd4 : heapRcDec hB (.ptr 0) 1 = some { cells := [], nextAddr := 1 } := by
+        simp [hB, heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell]
+      have hl6 : env6.lookup? 6 = some (.word .i32 w1) := by simp [env6, lookup_bind]
+      refine .alloc rfl hsA haB (.letOp hmP heP (.rcDec hl4 hd4 (.ret hl6 rfl ⟨?_, hBelow0 _⟩)))
+      have hEqQ := QuerySim.after_foldl (leBytes_set_sim .i32 2 (by decide))
+        (leBytes_get_sim .i32 2 (by decide)) [(0, w0), (1, w1)] 1
+        (a₀ := [0#64, 0#64])
+        ⟨rfl, fun w hw => by
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+          rcases hw with rfl | rfl <;> decide⟩
+      rw [hEqQ]
+      simp [List.foldl, hw1])
+
+/-- Reachable mixed-array protection witness: on an external array `param 0 : .obj` where only
+    slot `0` is known to hold a boxed scalar (`prevImmSlots = [0]`), an intervening `array_fset`
+    at unknown slot `1` (which could hold a live pointer needing `lean_dec`!) prevents
+    `coalesceOverwrite` from skipping the intermediate state. -/
+def mixedSlotUnknownModule : Module :=
+  { moduleName := "mixedSlotUnknown"
+    decls := [{
+      name := "h"
+      params := [{ id := 0, ty := .obj }, { id := 1, ty := .scalar .i32 }, { id := 2, ty := .scalar .i32 }]
+      retTy := .obj
+      body :=
+        .letLit 3 .obj (.imm 0) <|
+        .letLit 4 .obj (.imm 1) <|
+        .letOp 5 .obj (.box .i32) [1] <|
+        .letOp 6 .obj (.box .i32) [2] <|
+        .call 7 .obj "lean_native_rt_array_fset" [0, 3, 5] <|
+        .call 8 .obj "lean_native_rt_array_fset" [7, 3, 6] <|
+        .call 9 .obj "lean_native_rt_array_fset" [8, 4, 6] <|
+        .call 10 .obj "lean_native_rt_array_fset" [9, 3, 5] <|
+        .ret 10 }] }
+
+theorem witness_mixedSlot_preserves_unknown_slot_fset :
+    (runModule mixedSlotUnknownModule).decls.map (·.body) =
+      [ .letLit 3 .obj (.imm 0) <|
+        .letLit 4 .obj (.imm 1) <|
+        .letOp 5 .obj (.box .i32) [1] <|
+        .letOp 6 .obj (.box .i32) [2] <|
+        .call 7 .obj "lean_native_rt_array_fset" [0, 3, 5] <|
+        .call 8 .obj "lean_native_rt_array_fset" [7, 3, 6] <|
+        .call 9 .obj "lean_native_rt_array_fset" [8, 4, 6] <|
+        .call 10 .obj "lean_native_rt_array_fset" [9, 3, 5] <|
+        .ret 10 ] := rfl
+
+/-- Faithful mixed-array C-style `array_fset` oracle: on `lean_native_rt_array_fset [.ptr a, .imm idx, .imm n]`,
+    decrements the displaced element `elems[idx]` via `heapRcDec` (`lean_dec(*it); *it = v;`) even
+    when the array holds live heap pointers in arbitrary slots. -/
+def cFsetMixedExt (fn : String) (args : List Val) (h : Heap) (Q : Val → Heap → Prop) : Prop :=
+  if fn == "lean_native_rt_array_fset" then
+    ∃ a idx n elems old hDec,
+      args = [.ptr a, .imm idx, .imm n] ∧
+      h.lookup? a = some ⟨1, arrTag, elems, []⟩ ∧
+      elems[idx]? = some old ∧
+      heapRcDec h old 1 = some hDec ∧
+      hDec.lookup? a = some ⟨1, arrTag, elems, []⟩ ∧
+      Q (.ptr a) (hDec.writeCell a ⟨1, arrTag, elems.set idx (.imm n), []⟩)
+  else
+    arrayModel fn args h Q
+
+theorem cFsetMixedExt_spec : ArrayShimSpec cFsetMixedExt where
+  mkEmpty cap h Q hc := arrayModel_spec.mkEmpty cap h Q hc
+  mkArray len n h Q hc := arrayModel_spec.mkArray len n h Q hc
+  pushImm a elems n h Q hl hAll hc := arrayModel_spec.pushImm a elems n h Q hl hAll hc
+  fgetImm fn a rc elems idx v h Q hfn hl he hc := by
+    rcases hfn with rfl | rfl <;>
+      exact arrayModel_spec.fgetImm _ a rc elems idx v h Q (by simp) hl he hc
+  ugetImm fn a rc elems idxVal h Q hfn hl hAll hc := by
+    rcases hfn with rfl | rfl <;>
+      exact arrayModel_spec.ugetImm _ a rc elems idxVal h Q (by simp) hl hAll hc
+  fsetPost arrVal idx n h Q hc := by
+    simp only [cFsetMixedExt, beq_self_eq_true, ↓reduceIte] at hc ⊢
+    obtain ⟨a, idx', n', elems, old, hDec, hEq, hl, he, hRc, hlDec, hQ⟩ := hc
+    simp only [List.cons.injEq, Val.imm.injEq, and_true] at hEq
+    obtain ⟨rfl, rfl, rfl⟩ := hEq
+    have hlt : idx < elems.length := (List.getElem?_eq_some_iff.mp he).1
+    refine ⟨a, idx, n, elems, old, hDec, rfl, hl, he, hRc, hlDec, hQ,
+      a, elems.set idx (.imm n), rfl, lookup_writeCell_pos hDec a _ (by simp),
+      by simpa using hlt, List.getElem?_set_self hlt, ?_⟩
+    intro a0 rc0 elems0 hptr hl0
+    injection hptr with ha; subst ha
+    rw [hl] at hl0; injection hl0 with ho; cases ho
+    exact ⟨List.length_set, fun j hj => List.getElem?_set_ne (Ne.symm hj)⟩
+  fsetReplaceImm a elems1 elems2 j old1 old2 n2 h1 h2 Q hl1 hl2 _ he1 he2 hc := by
+    simp only [cFsetMixedExt, beq_self_eq_true, ↓reduceIte] at hc ⊢
+    obtain ⟨a', j', n2', elems', old', hDec, hEq, hl1', he', hRc, _, hQ⟩ := hc
+    simp only [List.cons.injEq, Val.ptr.injEq, Val.imm.injEq, and_true] at hEq
+    obtain ⟨rfl, rfl, rfl⟩ := hEq
+    rw [hl1] at hl1'; injection hl1' with ho; cases ho
+    rw [he1] at he'; injection he' with hold; subst hold
+    simp only [heapRcDec, heapRcDecAux, Option.some.injEq] at hRc
+    subst hRc
+    exact ⟨(List.getElem?_eq_some_iff.mp he1).1, hQ, fun P hP =>
+      ⟨a, j, n2, elems2, .imm old2, h2, rfl, hl2, he2,
+        by simp [heapRcDec, heapRcDecAux], hl2, hP⟩⟩
+  usetExclImm a elems idxVal n h Q hl hAll hc := by
+    change arrayModel _ _ _ _ at hc
+    exact arrayModel_spec.usetExclImm a elems idxVal n h Q hl hAll hc
+  arraySize a rc elems h Q hl hb hc := by
+    change arrayModel _ _ _ _ at hc
+    exact arrayModel_spec.arraySize a rc elems h Q hl hb hc
+  arrayGetSize a rc elems h Q hl hb hc := by
+    change arrayModel _ _ _ _ at hc
+    exact arrayModel_spec.arrayGetSize a rc elems h Q hl hb hc
+  pureQuery fn args h Q hfn hc := by
+    rcases hfn with rfl | rfl | rfl <;>
+      exact arrayModel_spec.pureQuery _ args h Q (by simp) hc
+
+/-- Non-triviality witness for `fsetReplaceImm`'s immediate-slot premise: on a mixed pointer +
+    immediate array `elems = [.imm 10, .ptr 0]`, overwriting slot `1` under `cFsetMixedExt`
+    genuinely decrements and frees child cell `0` (`h'.isLive 0 = false`), which would be skipped
+    if `fsetReplaceImm` omitted `elems[j]? = some (.imm old)`. -/
+theorem cFsetMixedExt_displaced_ptr_frees_child :
+    let hMixed : Heap :=
+      { cells := [(1, ⟨1, arrTag, [.imm 10, .ptr 0], []⟩), (0, ⟨1, 0, [], []⟩)], nextAddr := 2 }
+    cFsetMixedExt "lean_native_rt_array_fset" [.ptr 1, .imm 1, .imm 99] hMixed
+      (fun v h' => v = .ptr 1 ∧ h'.isLive 0 = false) := by
+  dsimp only [cFsetMixedExt]
+  simp only [beq_self_eq_true, ↓reduceIte]
+  refine ⟨1, 1, 99, [.imm 10, .ptr 0], .ptr 0,
+    { cells := [(1, ⟨1, arrTag, [.imm 10, .ptr 0], []⟩)], nextAddr := 2 },
+    rfl, rfl, rfl,
+    by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell],
+    rfl, rfl, rfl⟩
+
 /-- Reachable positive witness 1: a local 2-element `UInt32` array (`mk_empty` + 2 `push` +
     `fget_borrowed` + `unbox` + `rcDec`) has 100% of array allocations, pushes, reads, and drops
     eliminated (`0` `.call` instructions remain!). -/
@@ -2580,31 +3032,76 @@ theorem buggySlot0_not_modRefines :
     rintro _ _ ⟨rfl, rfl⟩
     refine .letOp rfl rfl ?_
     refine .callExtern rfl rfl
-      (Qmid := fun v h => v = .ptr 0 ∧ h = (freshArr {} []).writeCell 0 ⟨1, arrTag, [.imm 11], []⟩)
+      (Qmid := fun v h => IsPushOutcome (freshArr {} []) 0 [.imm 11] v h)
       (Or.inr (Or.inr (Or.inl ⟨rfl, 0, 11, [], rfl, fun _ hm => absurd hm List.not_mem_nil,
-        rfl, rfl, rfl⟩))) ?_
-    rintro _ _ ⟨rfl, rfl⟩
-    refine .letOp rfl rfl ?_
-    refine .callExtern rfl rfl
-      (Qmid := fun v h => v = .ptr 0 ∧
-        h = ((freshArr {} []).writeCell 0 ⟨1, arrTag, [.imm 11], []⟩).writeCell 0
-          ⟨1, arrTag, [.imm 11, .imm 42], []⟩)
-      (Or.inr (Or.inr (Or.inl ⟨rfl, 0, 42, [.imm 11], rfl,
-        fun e he => by simp at he; exact ⟨11, he⟩,
-        rfl, rfl, rfl⟩))) ?_
-    rintro _ _ ⟨rfl, rfl⟩
-    refine .letLit ?_
-    refine .callExtern rfl rfl
-      (Qmid := fun v h => v = .imm 42 ∧
-        h = ((freshArr {} []).writeCell 0 ⟨1, arrTag, [.imm 11], []⟩).writeCell 0
-          ⟨1, arrTag, [.imm 11, .imm 42], []⟩)
-      (Or.inr (Or.inr (Or.inr (Or.inl ⟨Or.inl rfl, 0, 1, 1, [.imm 11, .imm 42], 42,
-        rfl, rfl, rfl, rfl, rfl⟩)))) ?_
-    rintro _ _ ⟨rfl, rfl⟩
-    exact .letOp rfl rfl (.rcDec (v := .ptr 0) (h' := { cells := [], nextAddr := 1 }) rfl
-      (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell,
-        Heap.writeCell, freshArr])
-      (.ret rfl rfl (by simp [Post, denote, denoteAux, ScalarTy.clamp, ScalarTy.mask64])))
+        rfl, fun _ _ hOut => hOut⟩))) ?_
+    rintro _ _ (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩)
+    · refine .letOp rfl rfl ?_
+      refine .callExtern rfl rfl
+        (Qmid := fun v h =>
+          IsPushOutcome ((freshArr {} []).writeCell 0 ⟨1, arrTag, [.imm 11], []⟩) 0
+            [.imm 11, .imm 42] v h)
+        (Or.inr (Or.inr (Or.inl ⟨rfl, 0, 42, [.imm 11], rfl,
+          fun e he => by simp at he; exact ⟨11, he⟩,
+          rfl, fun _ _ hOut => hOut⟩))) ?_
+      rintro _ _ (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩)
+      · refine .letLit ?_
+        refine .callExtern rfl rfl
+          (Qmid := fun v h => v = .imm 42 ∧
+            h = (((freshArr {} []).writeCell 0 ⟨1, arrTag, [.imm 11], []⟩).writeCell 0
+              ⟨1, arrTag, [.imm 11, .imm 42], []⟩))
+          (Or.inr (Or.inr (Or.inr (Or.inl ⟨Or.inl rfl, 0, 1, 1, [.imm 11, .imm 42], 42,
+            rfl, rfl, rfl, rfl, rfl⟩)))) ?_
+        rintro _ _ ⟨rfl, rfl⟩
+        exact .letOp rfl rfl (.rcDec (v := .ptr 0) (h' := { cells := [], nextAddr := 1 }) rfl
+          (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell,
+            Heap.writeCell, freshArr])
+          (.ret rfl rfl (by simp [Post, denote, denoteAux, ScalarTy.clamp, ScalarTy.mask64])))
+      · refine .letLit ?_
+        refine .callExtern rfl rfl
+          (Qmid := fun v h => v = .imm 42 ∧
+            h = freshArr (((freshArr {} []).writeCell 0 ⟨1, arrTag, [.imm 11], []⟩).eraseCell 0)
+              [.imm 11, .imm 42])
+          (Or.inr (Or.inr (Or.inr (Or.inl ⟨Or.inl rfl, 1, 1, 1, [.imm 11, .imm 42], 42,
+            rfl, rfl, rfl, rfl, rfl⟩)))) ?_
+        rintro _ _ ⟨rfl, rfl⟩
+        exact .letOp rfl rfl (.rcDec (v := .ptr 1) (h' := { cells := [], nextAddr := 2 }) rfl
+          (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell,
+            Heap.writeCell, freshArr])
+          (.ret rfl rfl (by simp [Post, denote, denoteAux, ScalarTy.clamp, ScalarTy.mask64])))
+    · refine .letOp rfl rfl ?_
+      refine .callExtern rfl rfl
+        (Qmid := fun v h =>
+          IsPushOutcome (freshArr ((freshArr {} []).eraseCell 0) [.imm 11]) 1
+            [.imm 11, .imm 42] v h)
+        (Or.inr (Or.inr (Or.inl ⟨rfl, 1, 42, [.imm 11], rfl,
+          fun e he => by simp at he; exact ⟨11, he⟩,
+          rfl, fun _ _ hOut => hOut⟩))) ?_
+      rintro _ _ (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩)
+      · refine .letLit ?_
+        refine .callExtern rfl rfl
+          (Qmid := fun v h => v = .imm 42 ∧
+            h = (freshArr ((freshArr {} []).eraseCell 0) [.imm 11]).writeCell 1
+              ⟨1, arrTag, [.imm 11, .imm 42], []⟩)
+          (Or.inr (Or.inr (Or.inr (Or.inl ⟨Or.inl rfl, 1, 1, 1, [.imm 11, .imm 42], 42,
+            rfl, rfl, rfl, rfl, rfl⟩)))) ?_
+        rintro _ _ ⟨rfl, rfl⟩
+        exact .letOp rfl rfl (.rcDec (v := .ptr 1) (h' := { cells := [], nextAddr := 2 }) rfl
+          (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell,
+            Heap.writeCell, freshArr])
+          (.ret rfl rfl (by simp [Post, denote, denoteAux, ScalarTy.clamp, ScalarTy.mask64])))
+      · refine .letLit ?_
+        refine .callExtern rfl rfl
+          (Qmid := fun v h => v = .imm 42 ∧
+            h = freshArr ((freshArr ((freshArr {} []).eraseCell 0) [.imm 11]).eraseCell 1)
+              [.imm 11, .imm 42])
+          (Or.inr (Or.inr (Or.inr (Or.inl ⟨Or.inl rfl, 2, 1, 1, [.imm 11, .imm 42], 42,
+            rfl, rfl, rfl, rfl, rfl⟩)))) ?_
+        rintro _ _ ⟨rfl, rfl⟩
+        exact .letOp rfl rfl (.rcDec (v := .ptr 2) (h' := { cells := [], nextAddr := 3 }) rfl
+          (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell,
+            Heap.writeCell, freshArr])
+          (.ret rfl rfl (by simp [Post, denote, denoteAux, ScalarTy.clamp, ScalarTy.mask64])))
   have hBug := hSim [] env0 {} Post hAdm hObs hSrc
   cases hBug with
   | letOp hA1 hO1 hk1 =>

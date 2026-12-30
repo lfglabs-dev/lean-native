@@ -18,10 +18,10 @@ Pure-kernel (`[propext, Classical.choice, Quot.sound]`, `0 sorry`, `0 bv_decide`
    `LNIR0` `OmniEval` bit-extraction and masked bit-update semantics matching `RepIso.bitpackGet`
    and `RepIso.bitpackSet` across `b ∈ {1, 2, 4}` with `n * b ≤ 64`.
 3. `packRegion_sound`: refines non-escaping `lean_native_rt_mk_array` regions — including dynamic
-   `ScalarTy.i64` runtime indices (`uget_borrowed`/`uget`/`uset`), constant indices
-   (`fget_borrowed`/`fget`/`fset`), `array_size`/`array_get_size`, `.cases` branches, and cyclic
-   `.jp`/`.jmp` loop headers (`LNIRType.obj → LNIRType.scalar .i64`) — into a single unboxed
-   `ScalarTy.i64` word encoding `RepIso.bitpackEncode b elems`.
+   `ScalarTy.usize` runtime indices (`uget_borrowed`/`uget`/`uset`), constant indices
+   (`fget_borrowed`/`fget`/`fset`), `array_size` (`ScalarTy.usize`) / `array_get_size`, `.cases`
+   branches, and cyclic `.jp`/`.jmp` loop headers (`LNIRType.obj → LNIRType.scalar .i64`) — into a
+   single unboxed `ScalarTy.i64` word encoding `RepIso.bitpackEncode b elems`.
 4. `bitpackArray_passSoundFrom`, `bitpackArray_passSound`, `bitpackArray_contract`,
    `bitpackArray_up_contract`, plus concrete cyclic-`.jp` positive witness and two-sided unmasked
    bit-update mutant refutation.
@@ -216,24 +216,28 @@ end
 def OuterVarsLe (M : VarId) (u : PackOuterEnv) : Prop :=
   (∀ x n, (x, n) ∈ u.imms → x ≤ M) ∧
   (∀ x ∈ u.boolI8, x ≤ M) ∧
-  (∀ b src, (b, src) ∈ u.boxedBool → b ≤ M ∧ src ≤ M)
+  (∀ b src, (b, src) ∈ u.boxedBool → b ≤ M ∧ src ≤ M) ∧
+  (∀ x s n, (x, s, n) ∈ u.constWords → x ≤ M)
 
 theorem outerVarsLe_empty (M : VarId) : OuterVarsLe M {} :=
   ⟨fun _ _ h => absurd h List.not_mem_nil,
    fun _ h => absurd h List.not_mem_nil,
-   fun _ _ h => absurd h List.not_mem_nil⟩
+   fun _ _ h => absurd h List.not_mem_nil,
+   fun _ _ _ h => absurd h List.not_mem_nil⟩
 
 theorem outerVarsLe_mono {M M' : VarId} {u : PackOuterEnv} (hle : M ≤ M')
     (h : OuterVarsLe M u) : OuterVarsLe M' u :=
   ⟨fun x n hm => Nat.le_trans (h.1 x n hm) hle,
    fun x hm => Nat.le_trans (h.2.1 x hm) hle,
-   fun b s hm => ⟨Nat.le_trans (h.2.2 b s hm).1 hle, Nat.le_trans (h.2.2 b s hm).2 hle⟩⟩
+   fun b s hm => ⟨Nat.le_trans (h.2.2.1 b s hm).1 hle, Nat.le_trans (h.2.2.1 b s hm).2 hle⟩,
+   fun x s n hm => Nat.le_trans (h.2.2.2 x s n hm) hle⟩
 
 theorem outerVarsLe_erase {M : VarId} {u : PackOuterEnv} (y : VarId)
     (h : OuterVarsLe M u) : OuterVarsLe M (u.erase y) :=
   ⟨fun x n hm => h.1 x n (List.mem_filter.mp hm).1,
    fun x hm => h.2.1 x (List.mem_filter.mp hm).1,
-   fun b s hm => h.2.2 b s (List.mem_filter.mp hm).1⟩
+   fun b s hm => h.2.2.1 b s (List.mem_filter.mp hm).1,
+   fun x s n hm => h.2.2.2 x s n (List.mem_filter.mp hm).1⟩
 
 theorem outerVarsLe_foldl_erase {M : VarId} {u : PackOuterEnv} (ys : List VarId)
     (h : OuterVarsLe M u) : OuterVarsLe M (ys.foldl PackOuterEnv.erase u) := by
@@ -248,15 +252,24 @@ theorem outerVarsLe_stepLit {M : VarId} {u : PackOuterEnv} {d : VarId}
   unfold PackOuterEnv.stepLit
   dsimp only
   split
-  · refine ⟨fun x n hm => ?_, he.2.1, he.2.2⟩
+  · refine ⟨fun x n hm => ?_, he.2.1, he.2.2.1, he.2.2.2⟩
     rcases List.mem_cons.mp hm with hinj | hrest
     · cases hinj; exact hd
     · exact he.1 x n hrest
-  · split
-    · refine ⟨he.1, fun x hm => ?_, he.2.2⟩
-      rcases List.mem_cons.mp hm with rfl | hrest
-      · exact hd
-      · exact he.2.1 x hrest
+  · rename_i s s' bv
+    split
+    · have hu2 : OuterVarsLe M { u.erase d with
+          constWords := (d, s, (s.clamp bv).toNat) :: (u.erase d).constWords } := by
+        refine ⟨he.1, he.2.1, he.2.2.1, fun x st n hm => ?_⟩
+        rcases List.mem_cons.mp hm with hinj | hrest
+        · cases hinj; exact hd
+        · exact he.2.2.2 x st n hrest
+      split
+      · refine ⟨hu2.1, fun x hm => ?_, hu2.2.2.1, hu2.2.2.2⟩
+        rcases List.mem_cons.mp hm with rfl | hrest
+        · exact hd
+        · exact hu2.2.1 x hrest
+      · exact hu2
     · exact he
   · exact he
 
@@ -268,33 +281,47 @@ theorem outerVarsLe_stepOp {M : VarId} {u : PackOuterEnv} {d : VarId}
   unfold PackOuterEnv.stepOp
   dsimp only
   split
-  · refine ⟨he.1, fun x hm => ?_, he.2.2⟩
+  · refine ⟨he.1, fun x hm => ?_, he.2.2.1, he.2.2.2⟩
     rcases List.mem_cons.mp hm with rfl | hrest
     · exact hd
     · exact he.2.1 x hrest
-  · split
-    · refine ⟨he.1, he.2.1, fun b s hm => ?_⟩
+  · rename_i s src
+    have hu2 : OuterVarsLe M
+        (match u.lookupConstWord? src s with
+         | some n => if s.bits ≤ 32 then { u.erase d with imms := (d, n) :: (u.erase d).imms } else u.erase d
+         | none => u.erase d) := by
+      cases u.lookupConstWord? src s with
+      | none => exact he
+      | some n =>
+        dsimp only
+        split
+        · refine ⟨fun x m hm => ?_, he.2.1, he.2.2.1, he.2.2.2⟩
+          rcases List.mem_cons.mp hm with hinj | hrest
+          · cases hinj; exact hd
+          · exact he.1 x m hrest
+        · exact he
+    split
+    · refine ⟨hu2.1, hu2.2.1, fun b sc hm => ?_, hu2.2.2.2⟩
       rcases List.mem_cons.mp hm with hinj | hrest
       · cases hinj
         exact ⟨hd, Nat.le_trans (mem_le_maxList List.mem_cons_self) hargs⟩
-      · exact he.2.2 b s hrest
-    · exact he
+      · exact hu2.2.2.1 b sc hrest
+    · exact hu2
   · exact he
 
 theorem lookupBoxedBool?_le {M : VarId} {u : PackOuterEnv} {x raw : VarId}
     (hU : OuterVarsLe M u) (hl : u.lookupBoxedBool? x = some raw) : raw ≤ M := by
   unfold PackOuterEnv.lookupBoxedBool? at hl
   obtain ⟨⟨b, src⟩, hf, rfl⟩ := Option.map_eq_some_iff.mp hl
-  exact (hU.2.2 b src (List.mem_of_find?_eq_some hf)).2
+  exact (hU.2.2.1 b src (List.mem_of_find?_eq_some hf)).2
 
 private theorem emitDynamicRead_maxCode {b : Nat} {packed idxWord dst fresh f1 : VarId} {k' : Code}
     (hp : packed < fresh) (hi : idxWord < fresh) (hd : dst < fresh)
-    (hf1 : fresh + 6 ≤ f1) (hk : maxCode k' < f1) :
+    (hf1 : fresh + 7 ≤ f1) (hk : maxCode k' < f1) :
     maxCode (emitDynamicRead b packed idxWord dst fresh k').1 < f1 := by
   unfold emitDynamicRead
   simp only [maxCode, maxList, List.foldl_cons, List.foldl_nil, Nat.zero_max, Nat.max_lt]
-  refine ⟨by vomega, ⟨by vomega, ⟨by vomega, by vomega⟩, ⟨by vomega, ⟨by vomega, by vomega⟩,
-    ⟨by vomega, ⟨by vomega, ⟨by vomega, by vomega⟩, ⟨by vomega, by vomega, ⟨by vomega, by vomega, hk⟩⟩⟩⟩⟩⟩⟩
+  repeat (first | exact hk | vomega | refine ⟨?_, ?_⟩)
 
 private theorem emitConstRead_maxCode {b idx : Nat} {packed dst fresh f1 : VarId} {k' : Code}
     (hp : packed < fresh) (hd : dst < fresh)
@@ -302,31 +329,25 @@ private theorem emitConstRead_maxCode {b idx : Nat} {packed dst fresh f1 : VarId
     maxCode (emitConstRead b idx packed dst fresh k').1 < f1 := by
   unfold emitConstRead
   simp only [maxCode, maxList, List.foldl_cons, List.foldl_nil, Nat.zero_max, Nat.max_lt]
-  refine ⟨by vomega, ⟨by vomega, ⟨by vomega, by vomega⟩, ⟨by vomega, ⟨by vomega, ⟨by vomega, by vomega⟩,
-    ⟨by vomega, by vomega, ⟨by vomega, by vomega, hk⟩⟩⟩⟩⟩⟩
+  repeat (first | exact hk | vomega | refine ⟨?_, ?_⟩)
 
 private theorem emitDynamicWriteImm_maxCode {b : Nat} {packed idxWord : VarId} {v : Nat}
     {dst fresh f1 : VarId} {k' : Code}
     (hp : packed < fresh) (hi : idxWord < fresh) (hd : dst < fresh)
-    (hf1 : fresh + 8 ≤ f1) (hk : maxCode k' < f1) :
+    (hf1 : fresh + 9 ≤ f1) (hk : maxCode k' < f1) :
     maxCode (emitDynamicWriteImm b packed idxWord v dst fresh k').1 < f1 := by
   unfold emitDynamicWriteImm
   simp only [maxCode, maxList, List.foldl_cons, List.foldl_nil, Nat.zero_max, Nat.max_lt]
-  refine ⟨by vomega, ⟨by vomega, ⟨by vomega, by vomega⟩, ⟨by vomega, ⟨by vomega, ⟨by vomega, by vomega⟩,
-    ⟨by vomega, by vomega, ⟨by vomega, ⟨by vomega, by vomega⟩, ⟨by vomega, ⟨by vomega, ⟨by vomega, by vomega⟩,
-      ⟨by vomega, ⟨by vomega, by vomega⟩, hk⟩⟩⟩⟩⟩⟩⟩⟩⟩
+  repeat (first | exact hk | vomega | refine ⟨?_, ?_⟩)
 
 private theorem emitDynamicWriteBool_maxCode {b : Nat} {packed idxWord rawBool dst fresh f1 : VarId}
     {k' : Code}
     (hp : packed < fresh) (hi : idxWord < fresh) (hr : rawBool < fresh) (hd : dst < fresh)
-    (hf1 : fresh + 10 ≤ f1) (hk : maxCode k' < f1) :
+    (hf1 : fresh + 11 ≤ f1) (hk : maxCode k' < f1) :
     maxCode (emitDynamicWriteBool b packed idxWord rawBool dst fresh k').1 < f1 := by
   unfold emitDynamicWriteBool
   simp only [maxCode, maxList, List.foldl_cons, List.foldl_nil, Nat.zero_max, Nat.max_lt]
-  refine ⟨by vomega, ⟨by vomega, ⟨by vomega, by vomega⟩, ⟨by vomega, ⟨by vomega, ⟨by vomega, by vomega⟩,
-    ⟨by vomega, by vomega, ⟨by vomega, ⟨by vomega, by vomega⟩, ⟨by vomega, by vomega, ⟨by vomega,
-      ⟨by vomega, ⟨by vomega, by vomega⟩, ⟨by vomega, ⟨by vomega, by vomega⟩,
-        ⟨by vomega, ⟨by vomega, by vomega⟩, hk⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+  repeat (first | exact hk | vomega | refine ⟨?_, ?_⟩)
 
 private theorem emitConstWriteImmSSA_maxCode {b idx : Nat} {packed : VarId} {v : Nat}
     {dst fresh f1 : VarId} {k' : Code}
@@ -613,7 +634,7 @@ theorem packRegion_max_fresh {n b : Nat} {cur : VarId} {u : PackOuterEnv} {jps :
                 split at hP
                 · simp only [bind, Option.bind, Option.map] at hP
                   cases hk : packRegion n b cur (u.erase d) jps
-                      (d :: fwdImms.filter (· != d)) (fresh + 6) k with
+                      (d :: fwdImms.filter (· != d)) (fresh + 7) k with
                   | none => rw [hk] at hP; cases hP
                   | some rk =>
                     rw [hk] at hP; obtain ⟨k', f'⟩ := rk
@@ -701,12 +722,9 @@ theorem packRegion_max_fresh {n b : Nat} {cur : VarId} {u : PackOuterEnv} {jps :
                     split at hP
                     · dsimp only [bind, Option.bind] at hP
                       let u' : PackOuterEnv := { u.erase d with imms := (d, n) :: (u.erase d).imms }
-                      have hU' : OuterVarsLe (fresh - 1) u' := by
-                        have he := outerVarsLe_erase d hU
-                        refine ⟨fun x m hm => ?_, he.2.1, he.2.2⟩
-                        rcases List.mem_cons.mp hm with hinj | hrest
-                        · cases hinj; vomega
-                        · exact he.1 x m hrest
+                      have hU' : OuterVarsLe (fresh - 1) u' :=
+                        (rfl : u' = u.stepLit d .obj (.imm n)) ▸
+                          outerVarsLe_stepLit (by vomega) .obj (.imm n) hU
                       cases hk : packRegion n b cur u' jps (d :: fwdImms.filter (· != d)) fresh k with
                       | none => rw [hk] at hP; cases hP
                       | some rk =>
@@ -746,7 +764,7 @@ theorem packRegion_max_fresh {n b : Nat} {cur : VarId} {u : PackOuterEnv} {jps :
                               split at hP
                               · dsimp only [bind, Option.bind] at hP
                                 cases hk : packRegion n b d (u.erase d) jps
-                                    (fwdImms.filter (· != d)) (fresh + 8) k with
+                                    (fwdImms.filter (· != d)) (fresh + 9) k with
                                 | none => rw [hk] at hP; cases hP
                                 | some rk =>
                                   rw [hk] at hP; obtain ⟨k', f'⟩ := rk
@@ -765,7 +783,7 @@ theorem packRegion_max_fresh {n b : Nat} {cur : VarId} {u : PackOuterEnv} {jps :
                                 rw [hRaw] at hP
                                 dsimp only [bind, Option.bind] at hP
                                 cases hk : packRegion n b d (u.erase d) jps
-                                    (fwdImms.filter (· != d)) (fresh + 10) k with
+                                    (fwdImms.filter (· != d)) (fresh + 11) k with
                                 | none => rw [hk] at hP; cases hP
                                 | some rk =>
                                   rw [hk] at hP; obtain ⟨k', f'⟩ := rk
@@ -1055,12 +1073,16 @@ structure PackOuterOK (u : PackOuterEnv) (env : VarEnv) : Prop where
   boxedBool : ∀ b src, (b, src) ∈ u.boxedBool → ∃ bv : BitVec 64,
     env.lookup? src = some (.word .i8 bv) ∧ ScalarTy.i8.clamp bv = bv ∧ bv.toNat < 2 ∧
     env.lookup? b = some (.imm bv.toNat)
+  constWords : ∀ x s n, (x, s, n) ∈ u.constWords →
+    s.bits ≤ 32 ∧ ∃ bv : BitVec 64,
+      env.lookup? x = some (.word s bv) ∧ s.clamp bv = bv ∧ bv.toNat = n
 
 def PackOuterNoVar (u : PackOuterEnv) (y : VarId) : Prop :=
   (∀ n, (y, n) ∉ u.imms) ∧
   y ∉ u.boolI8 ∧
   (∀ src, (y, src) ∉ u.boxedBool) ∧
-  (∀ b, (b, y) ∉ u.boxedBool)
+  (∀ b, (b, y) ∉ u.boxedBool) ∧
+  (∀ s n, (y, s, n) ∉ u.constWords)
 
 def FwdOK (fwd : List VarId) (env : VarEnv) : Prop :=
   ∀ x ∈ fwd, ∃ n, env.lookup? x = some (.imm n)
@@ -1069,17 +1091,19 @@ theorem packOuterOK_empty (env : VarEnv) : PackOuterOK {} env where
   imms _ _ h := absurd h List.not_mem_nil
   boolI8 _ h := absurd h List.not_mem_nil
   boxedBool _ _ h := absurd h List.not_mem_nil
+  constWords _ _ _ h := absurd h List.not_mem_nil
 
 theorem packOuterNoVar_of_outerVarsLe {M y : VarId} {u : PackOuterEnv}
     (hU : OuterVarsLe M u) (hy : M < y) : PackOuterNoVar u y :=
   ⟨fun n hm => by have := hU.1 y n hm; vomega,
    fun hm => by have := hU.2.1 y hm; vomega,
-   fun s hm => by have := (hU.2.2 y s hm).1; vomega,
-   fun b hm => by have := (hU.2.2 b y hm).2; vomega⟩
+   fun s hm => by have := (hU.2.2.1 y s hm).1; vomega,
+   fun b hm => by have := (hU.2.2.1 b y hm).2; vomega,
+   fun s n hm => by have := hU.2.2.2 y s n hm; vomega⟩
 
 theorem packOuterNoVar_erase_self (u : PackOuterEnv) (y : VarId) :
     PackOuterNoVar (u.erase y) y := by
-  refine ⟨fun n hm => ?_, fun hm => ?_, fun s hm => ?_, fun b hm => ?_⟩
+  refine ⟨fun n hm => ?_, fun hm => ?_, fun s hm => ?_, fun b hm => ?_, fun s n hm => ?_⟩
   · exact bne_iff_ne.mp (List.mem_filter.mp hm).2 rfl
   · exact bne_iff_ne.mp (List.mem_filter.mp hm).2 rfl
   · have hb := (List.mem_filter.mp hm).2
@@ -1088,13 +1112,15 @@ theorem packOuterNoVar_erase_self (u : PackOuterEnv) (y : VarId) :
   · have hb := (List.mem_filter.mp hm).2
     simp only [Bool.and_eq_true, bne_iff_ne] at hb
     exact hb.2 rfl
+  · exact bne_iff_ne.mp (List.mem_filter.mp hm).2 rfl
 
 theorem packOuterNoVar_erase_other {u : PackOuterEnv} {x : VarId}
     (h : PackOuterNoVar u x) (y' : VarId) : PackOuterNoVar (u.erase y') x :=
   ⟨fun n hm => h.1 n (List.mem_filter.mp hm).1,
    fun hm => h.2.1 (List.mem_filter.mp hm).1,
    fun s hm => h.2.2.1 s (List.mem_filter.mp hm).1,
-   fun b hm => h.2.2.2 b (List.mem_filter.mp hm).1⟩
+   fun b hm => h.2.2.2.1 b (List.mem_filter.mp hm).1,
+   fun s n hm => h.2.2.2.2 s n (List.mem_filter.mp hm).1⟩
 
 theorem packOuterNoVar_foldl_erase_other {u : PackOuterEnv} {x : VarId}
     (ys : List VarId) (h : PackOuterNoVar u x) :
@@ -1119,15 +1145,24 @@ theorem packOuterNoVar_stepLit {u : PackOuterEnv} {x d : VarId} (hxd : x ≠ d)
   unfold PackOuterEnv.stepLit
   dsimp only
   split
-  · refine ⟨fun n hm => ?_, he.2.1, he.2.2.1, he.2.2.2⟩
+  · refine ⟨fun n hm => ?_, he.2.1, he.2.2.1, he.2.2.2.1, he.2.2.2.2⟩
     rcases List.mem_cons.mp hm with hinj | hrest
     · cases hinj; exact hxd rfl
     · exact he.1 n hrest
-  · split
-    · refine ⟨he.1, fun hm => ?_, he.2.2.1, he.2.2.2⟩
-      rcases List.mem_cons.mp hm with rfl | hrest
-      · exact hxd rfl
-      · exact he.2.1 hrest
+  · rename_i s s' bv
+    split
+    · have hu2 : PackOuterNoVar { u.erase d with
+          constWords := (d, s, (s.clamp bv).toNat) :: (u.erase d).constWords } x := by
+        refine ⟨he.1, he.2.1, he.2.2.1, he.2.2.2.1, fun st n hm => ?_⟩
+        rcases List.mem_cons.mp hm with hinj | hrest
+        · cases hinj; exact hxd rfl
+        · exact he.2.2.2.2 st n hrest
+      split
+      · refine ⟨hu2.1, fun hm => ?_, hu2.2.2.1, hu2.2.2.2.1, hu2.2.2.2.2⟩
+        rcases List.mem_cons.mp hm with rfl | hrest
+        · exact hxd rfl
+        · exact hu2.2.1 hrest
+      · exact hu2
     · exact he
   · exact he
 
@@ -1138,19 +1173,34 @@ theorem packOuterNoVar_stepOp {u : PackOuterEnv} {x d : VarId} (hxd : x ≠ d)
   unfold PackOuterEnv.stepOp
   dsimp only
   split
-  · refine ⟨he.1, fun hm => ?_, he.2.2.1, he.2.2.2⟩
+  · refine ⟨he.1, fun hm => ?_, he.2.2.1, he.2.2.2.1, he.2.2.2.2⟩
     rcases List.mem_cons.mp hm with rfl | hrest
     · exact hxd rfl
     · exact he.2.1 hrest
-  · split
-    · refine ⟨he.1, he.2.1, fun s hm => ?_, fun b hm => ?_⟩
+  · rename_i s src
+    have hu2 : PackOuterNoVar
+        (match u.lookupConstWord? src s with
+         | some n => if s.bits ≤ 32 then { u.erase d with imms := (d, n) :: (u.erase d).imms } else u.erase d
+         | none => u.erase d) x := by
+      cases u.lookupConstWord? src s with
+      | none => exact he
+      | some n =>
+        dsimp only
+        split
+        · refine ⟨fun m hm => ?_, he.2.1, he.2.2.1, he.2.2.2.1, he.2.2.2.2⟩
+          rcases List.mem_cons.mp hm with hinj | hrest
+          · cases hinj; exact hxd rfl
+          · exact he.1 m hrest
+        · exact he
+    split
+    · refine ⟨hu2.1, hu2.2.1, fun sc hm => ?_, fun b hm => ?_, hu2.2.2.2.2⟩
       · rcases List.mem_cons.mp hm with hinj | hrest
         · cases hinj; exact hxd rfl
-        · exact he.2.2.1 s hrest
+        · exact hu2.2.2.1 sc hrest
       · rcases List.mem_cons.mp hm with hinj | hrest
         · cases hinj; exact hxArgs List.mem_cons_self
-        · exact he.2.2.2 b hrest
-    · exact he
+        · exact hu2.2.2.2.1 b hrest
+    · exact hu2
   · exact he
 
 theorem packOuterOK_erase_bind {u : PackOuterEnv} {env : VarEnv}
@@ -1171,6 +1221,11 @@ theorem packOuterOK_erase_bind {u : PackOuterEnv} {env : VarEnv}
     obtain ⟨bv, hls, hcl, hlt, hlb⟩ := h.boxedBool b src h1
     rw [lookup_bind_ne _ _ _ h2.2, lookup_bind_ne _ _ _ h2.1]
     exact ⟨bv, hls, hcl, hlt, hlb⟩
+  constWords x s n hm := by
+    obtain ⟨h1, h2⟩ := List.mem_filter.mp hm
+    obtain ⟨hb, bv, hl, hcl, hn⟩ := h.constWords x s n h1
+    rw [lookup_bind_ne _ _ _ (bne_iff_ne.mp h2)]
+    exact ⟨hb, bv, hl, hcl, hn⟩
 
 theorem packOuterOK_erase_unchanged (ys : List VarId) {u : PackOuterEnv} {env env' : VarEnv}
     (h : PackOuterOK u env) (hSame : ∀ x, x ∉ ys → env'.lookup? x = env.lookup? x) :
@@ -1179,18 +1234,21 @@ theorem packOuterOK_erase_unchanged (ys : List VarId) {u : PackOuterEnv} {env en
       (∀ x n, (x, n) ∈ (zs.foldl PackOuterEnv.erase w).imms → (x, n) ∈ w.imms ∧ x ∉ zs) ∧
       (∀ x, x ∈ (zs.foldl PackOuterEnv.erase w).boolI8 → x ∈ w.boolI8 ∧ x ∉ zs) ∧
       (∀ b s, (b, s) ∈ (zs.foldl PackOuterEnv.erase w).boxedBool →
-        (b, s) ∈ w.boxedBool ∧ b ∉ zs ∧ s ∉ zs) := by
+        (b, s) ∈ w.boxedBool ∧ b ∉ zs ∧ s ∉ zs) ∧
+      (∀ x s n, (x, s, n) ∈ (zs.foldl PackOuterEnv.erase w).constWords →
+        (x, s, n) ∈ w.constWords ∧ x ∉ zs) := by
     intro zs
     induction zs with
     | nil =>
       intro w
       exact ⟨fun _ _ hm => ⟨hm, List.not_mem_nil⟩,
              fun _ hm => ⟨hm, List.not_mem_nil⟩,
-             fun _ _ hm => ⟨hm, List.not_mem_nil, List.not_mem_nil⟩⟩
+             fun _ _ hm => ⟨hm, List.not_mem_nil, List.not_mem_nil⟩,
+             fun _ _ _ hm => ⟨hm, List.not_mem_nil⟩⟩
     | cons z rest ih =>
       intro w
-      obtain ⟨i1, i2, i3⟩ := ih (w.erase z)
-      refine ⟨fun x n hm => ?_, fun x hm => ?_, fun b s hm => ?_⟩
+      obtain ⟨i1, i2, i3, i4⟩ := ih (w.erase z)
+      refine ⟨fun x n hm => ?_, fun x hm => ?_, fun b s hm => ?_, fun x s n hm => ?_⟩
       · obtain ⟨hm1, hnz⟩ := i1 x n hm
         obtain ⟨hm0, hxz⟩ := List.mem_filter.mp hm1
         exact ⟨hm0, fun hc => by
@@ -1209,18 +1267,43 @@ theorem packOuterOK_erase_unchanged (ys : List VarId) {u : PackOuterEnv} {env en
         exact ⟨hm0,
           fun hc => by rcases List.mem_cons.mp hc with rfl | hr; exact hbsz.1 rfl; exact hbz hr,
           fun hc => by rcases List.mem_cons.mp hc with rfl | hr; exact hbsz.2 rfl; exact hsz hr⟩
-  obtain ⟨s1, s2, s3⟩ := hSub ys u
-  refine ⟨fun x n hm => ?_, fun x hm => ?_, fun b s hm => ?_⟩
+      · obtain ⟨hm1, hnz⟩ := i4 x s n hm
+        obtain ⟨hm0, hxz⟩ := List.mem_filter.mp hm1
+        exact ⟨hm0, fun hc => by
+          rcases List.mem_cons.mp hc with rfl | hr
+          · exact bne_iff_ne.mp hxz rfl
+          · exact hnz hr⟩
+  obtain ⟨s1, s2, s3, s4⟩ := hSub ys u
+  refine ⟨fun x n hm => ?_, fun x hm => ?_, fun b s hm => ?_, fun x s n hm => ?_⟩
   · obtain ⟨hm0, hnot⟩ := s1 x n hm
     rw [hSame x hnot]; exact h.imms x n hm0
   · obtain ⟨hm0, hnot⟩ := s2 x hm
     rw [hSame x hnot]; exact h.boolI8 x hm0
   · obtain ⟨hm0, hnb, hns⟩ := s3 b s hm
     rw [hSame s hns, hSame b hnb]; exact h.boxedBool b s hm0
+  · obtain ⟨hm0, hnot⟩ := s4 x s n hm
+    rw [hSame x hnot]; exact h.constWords x s n hm0
 
 private theorem clamp_idem (s : ScalarTy) (bv : BitVec 64) :
     s.clamp (s.clamp bv) = s.clamp bv := by
   cases s <;> simp [ScalarTy.clamp, ScalarTy.mask64, BitVec.and_assoc]
+
+private theorem scalarTy_beq_eq {s1 s2 : ScalarTy} (h : (s1 == s2) = true) : s1 = s2 := by
+  cases s1 <;> cases s2 <;> first | rfl | cases h
+
+theorem lookupConstWord?_ok {u : PackOuterEnv} {env : VarEnv} {x : VarId} {s : ScalarTy} {n : Nat}
+    (hU : PackOuterOK u env) (hl : u.lookupConstWord? x s = some n) :
+    s.bits ≤ 32 ∧ ∃ bv : BitVec 64,
+      env.lookup? x = some (.word s bv) ∧ s.clamp bv = bv ∧ bv.toNat = n := by
+  unfold PackOuterEnv.lookupConstWord? at hl
+  obtain ⟨⟨y, s', m⟩, hf, rfl⟩ := Option.map_eq_some_iff.mp hl
+  have hmem := List.mem_of_find?_eq_some hf
+  have hfb := List.find?_some hf
+  simp only [Bool.and_eq_true] at hfb
+  have hyEq : y = x := beq_iff_eq.mp hfb.1
+  have hsEq : s' = s := scalarTy_beq_eq hfb.2
+  subst hyEq; subst hsEq
+  exact hU.constWords y s' m hmem
 
 theorem packOuterOK_stepLit {u : PackOuterEnv} {env : VarEnv}
     (h : PackOuterOK u env) (d : VarId) (ty : LNIRType) (lit : Lit) :
@@ -1229,18 +1312,41 @@ theorem packOuterOK_stepLit {u : PackOuterEnv} {env : VarEnv}
   unfold PackOuterEnv.stepLit
   dsimp only
   split
-  · refine ⟨fun x n hm => ?_, he.boolI8, he.boxedBool⟩
+  · refine ⟨fun x n hm => ?_, he.boolI8, he.boxedBool, he.constWords⟩
     rcases List.mem_cons.mp hm with hinj | hrest
     · cases hinj; simp [evalLit]
     · exact he.imms x n hrest
-  · rename_i bv
-    by_cases hlt : (ScalarTy.i8.clamp bv).toNat < 2
-    · simp only [hlt, ↓reduceIte]
-      refine ⟨he.imms, fun x hm => ?_, he.boxedBool⟩
-      rcases List.mem_cons.mp hm with rfl | hrest
-      · exact ⟨ScalarTy.i8.clamp bv, by simp [evalLit], clamp_idem .i8 bv, hlt⟩
-      · exact he.boolI8 x hrest
-    · simp only [hlt, ↓reduceIte]; exact he
+  · rename_i s s' bv
+    by_cases hCond : ((s == s') && decide (s.bits ≤ 32)) = true
+    · simp only [hCond, ↓reduceIte]
+      have hCond' := hCond
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hCond'
+      have hss : s = s' := scalarTy_beq_eq hCond'.1
+      have hBits : s.bits ≤ 32 := hCond'.2
+      subst hss
+      have hu2 : PackOuterOK
+          { u.erase d with constWords := (d, s, (s.clamp bv).toNat) :: (u.erase d).constWords }
+          (env.bind d (evalLit (.word s bv))) := by
+        refine ⟨he.imms, he.boolI8, he.boxedBool, fun x st n hm => ?_⟩
+        rcases List.mem_cons.mp hm with hinj | hrest
+        · cases hinj
+          exact ⟨hBits, s.clamp bv, by simp [evalLit], clamp_idem s bv, rfl⟩
+        · exact he.constWords x st n hrest
+      by_cases hB8 : ((s == .i8) && decide ((s.clamp bv).toNat < 2)) = true
+      · simp only [hB8, ↓reduceIte]
+        have hB8' := hB8
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hB8'
+        have hs8 : s = .i8 := scalarTy_beq_eq hB8'.1
+        have hlt : (s.clamp bv).toNat < 2 := hB8'.2
+        subst hs8
+        refine ⟨hu2.imms, fun x hm => ?_, hu2.boxedBool, hu2.constWords⟩
+        rcases List.mem_cons.mp hm with rfl | hrest
+        · exact ⟨ScalarTy.i8.clamp bv, by simp [evalLit], clamp_idem .i8 bv, hlt⟩
+        · exact hu2.boolI8 x hrest
+      · simp only [hB8, Bool.false_eq_true, ↓reduceIte]
+        exact hu2
+    · simp only [hCond, Bool.false_eq_true, ↓reduceIte]
+      exact he
   · exact he
 
 private theorem mapM1_some {x : VarId} {env : VarEnv} {vs : List Val}
@@ -1274,7 +1380,7 @@ theorem packOuterOK_stepOp {u : PackOuterEnv} {env : VarEnv} {hHeap : Heap}
   unfold PackOuterEnv.stepOp
   dsimp only
   split
-  · refine ⟨hEr.imms, fun x hmx => ?_, hEr.boxedBool⟩
+  · refine ⟨hEr.imms, fun x hmx => ?_, hEr.boxedBool, hEr.constWords⟩
     rcases List.mem_cons.mp hmx with rfl | hrest
     · obtain ⟨va, _, rfl⟩ := mapM1_some hm
       cases va with
@@ -1296,12 +1402,37 @@ theorem packOuterOK_stepOp {u : PackOuterEnv} {env : VarEnv} {hHeap : Heap}
           exact ⟨ScalarTy.i8.clamp (ScalarTy.i1.clamp bva),
             by simp, clamp_idem .i8 _, hlt2⟩
     · exact hEr.boolI8 x hrest
-  · rename_i src
-    by_cases hCond : (d != src && (u.erase d).boolI8.contains src) = true
+  · rename_i s src
+    have hU2 : PackOuterOK
+        (match u.lookupConstWord? src s with
+         | some n => if s.bits ≤ 32 then { u.erase d with imms := (d, n) :: (u.erase d).imms } else u.erase d
+         | none => u.erase d) (env.bind d v) := by
+      cases hCW : u.lookupConstWord? src s with
+      | none => exact hEr
+      | some n =>
+        obtain ⟨hBits, bvc, hlSrcC, hclC, rfl⟩ := lookupConstWord?_ok h hCW
+        dsimp only
+        simp only [hBits, ↓reduceIte]
+        have hArgsC : argVals = [.word s bvc] := by
+          simp only [List.mapM_cons, hlSrcC, List.mapM_nil, Option.pure_def,
+            Option.bind_eq_bind, Option.bind_some, Option.some.injEq] at hm
+          exact hm.symm
+        have heC : evalPrimOp (.box s) [.word s bvc] hHeap = some v := hArgsC ▸ he
+        have hsRefl : (s == s) = true := scalarTy_beq_refl s
+        simp only [evalPrimOp, hsRefl, hBits, Bool.true_and, decide_true, ↓reduceIte,
+          hclC, Option.some.injEq] at heC
+        subst heC
+        refine ⟨fun x m hmi => ?_, hEr.boolI8, hEr.boxedBool, hEr.constWords⟩
+        rcases List.mem_cons.mp hmi with hinj | hrest
+        · cases hinj; simp
+        · exact hEr.imms x m hrest
+    by_cases hCond : ((s == .i8) && (d != src) && (u.erase d).boolI8.contains src) = true
     · simp only [hCond, ↓reduceIte]
       have hCond' := hCond
       simp only [Bool.and_eq_true, bne_iff_ne] at hCond'
-      obtain ⟨hdne, hSrcMemB⟩ := hCond'
+      obtain ⟨⟨hs8B, hdne⟩, hSrcMemB⟩ := hCond'
+      have hs8 : s = .i8 := scalarTy_beq_eq hs8B
+      subst hs8
       have hSrcMem0 : src ∈ u.boolI8 :=
         (List.mem_filter.mp (List.contains_iff_mem.mp hSrcMemB)).1
       obtain ⟨bv, hlSrc, hcl, hlt⟩ := h.boolI8 src hSrcMem0
@@ -1313,14 +1444,14 @@ theorem packOuterOK_stepOp {u : PackOuterEnv} {env : VarEnv} {hHeap : Heap}
       simp only [evalPrimOp, ScalarTy.bits, hcl] at he
       have hvEq : v = .imm bv.toNat := Option.some.inj he.symm
       subst hvEq
-      refine ⟨hEr.imms, hEr.boolI8, fun b s hmb => ?_⟩
+      refine ⟨hU2.imms, hU2.boolI8, fun b sc hmb => ?_, hU2.constWords⟩
       rcases List.mem_cons.mp hmb with hinj | hrest
       · cases hinj
         exact ⟨bv, by rw [lookup_bind_ne _ _ _ (Ne.symm hdne)]; exact hlSrc,
           hcl, hlt, by simp⟩
-      · exact hEr.boxedBool b s hrest
+      · exact hU2.boxedBool b sc hrest
     · simp only [hCond, Bool.false_eq_true, ↓reduceIte]
-      exact hEr
+      exact hU2
   · exact hEr
 
 theorem packOuterOK_rel {ρ : AMap} {D : List VarId} {u : PackOuterEnv} {envR envO : VarEnv}
@@ -1337,12 +1468,17 @@ theorem packOuterOK_rel {ρ : AMap} {D : List VarId} {u : PackOuterEnv} {envR en
     simp only [ValRel] at hvw; subst hvw; exact ⟨bv, hlw, hcl, hlt⟩
   boxedBool b src hm := by
     have hb : b ∉ D := fun hD => (hDisj b hD).2.2.1 src hm
-    have hs : src ∉ D := fun hD => (hDisj src hD).2.2.2 b hm
+    have hs : src ∉ D := fun hD => (hDisj src hD).2.2.2.1 b hm
     obtain ⟨bv, hls, hcl, hlt, hlb⟩ := hU.boxedBool b src hm
     obtain ⟨ws, hlws, hvws⟩ := envRel_lookup hE hs hls
     obtain ⟨wb, hlwb, hvwb⟩ := envRel_lookup hE hb hlb
     simp only [ValRel] at hvws hvwb; subst hvws; subst hvwb
     exact ⟨bv, hlws, hcl, hlt, hlwb⟩
+  constWords x s n hm := by
+    have hx : x ∉ D := fun hD => (hDisj x hD).2.2.2.2 s n hm
+    obtain ⟨hb, bv, hl, hcl, hn⟩ := hU.constWords x s n hm
+    obtain ⟨w, hlw, hvw⟩ := envRel_lookup hE hx hl
+    simp only [ValRel] at hvw; subst hvw; exact ⟨hb, bv, hlw, hcl, hn⟩
 
 theorem lookupImm?_ok {u : PackOuterEnv} {env : VarEnv} {x : VarId} {n : Nat}
     (hU : PackOuterOK u env) (hl : u.lookupImm? x = some n) :
@@ -1388,7 +1524,21 @@ theorem lookupBoxedBool?_noVar {u : PackOuterEnv} {x raw y : VarId}
   have hfb := List.find?_some hf
   simp only [beq_iff_eq] at hfb
   rw [hfb] at hmem
-  exact ⟨fun hxy => hNo.2.2.1 src (hxy ▸ hmem), fun hry => hNo.2.2.2 x (hry ▸ hmem)⟩
+  exact ⟨fun hxy => hNo.2.2.1 src (hxy ▸ hmem), fun hry => hNo.2.2.2.1 x (hry ▸ hmem)⟩
+
+theorem isKnownImm_or_fwd_ok {u : PackOuterEnv} {fwd : List VarId} {env : VarEnv} {src : VarId}
+    (hU : PackOuterOK u env) (hFwd : FwdOK fwd env)
+    (h : (u.isKnownImm src || fwd.contains src) = true) :
+    ∃ m, env.lookup? src = some (.imm m) := by
+  unfold PackOuterEnv.isKnownImm at h
+  rcases Bool.or_eq_true_iff.mp h with hK | hF
+  · rcases Bool.or_eq_true_iff.mp hK with hI | hB
+    · obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp hI
+      exact ⟨m, lookupImm?_ok hU hm⟩
+    · obtain ⟨raw, hr⟩ := Option.isSome_iff_exists.mp hB
+      obtain ⟨bv, _, _, _, hlb⟩ := lookupBoxedBool?_ok hU hr
+      exact ⟨bv.toNat, hlb⟩
+  · exact hFwd src (List.contains_iff_mem.mp hF)
 
 theorem fwdOK_filter_bind {fwd : List VarId} {env : VarEnv}
     (hF : FwdOK fwd env) (d : VarId) (v : Val) :
@@ -1415,6 +1565,13 @@ theorem validWidth_props {b : Nat} (hb : ValidWidth b) :
   rcases hb with rfl | rfl | rfl <;> decide
 
 private theorem i64_clamp_eq (w : BitVec 64) : ScalarTy.i64.clamp w = w := by
+  unfold ScalarTy.clamp ScalarTy.mask64
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_and]
+  have hm : (18446744073709551615#64).toNat = 2 ^ 64 - 1 := rfl
+  rw [hm, Nat.and_two_pow_sub_one_eq_mod, Nat.mod_eq_of_lt w.isLt]
+
+private theorem usize_clamp_eq (w : BitVec 64) : ScalarTy.usize.clamp w = w := by
   unfold ScalarTy.clamp ScalarTy.mask64
   apply BitVec.eq_of_toNat_eq
   rw [BitVec.toNat_and]
@@ -1519,15 +1676,15 @@ theorem emitDynamicRead_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv} {hO
     {n b : Nat} {packed idxWord dst fresh : VarId} {w idx : BitVec 64}
     {k' : Code} {P : Val → Heap → Prop}
     (hb : ValidWidth b) (hFit : n * b ≤ 64) (hIdx : idx.toNat < n)
-    (hpLt : packed < fresh) (hiLt : idxWord < fresh)
+    (hpLt : packed < fresh) (_hiLt : idxWord < fresh)
     (hlP : envO.lookup? packed = some (.word .i64 w))
-    (hlI : envO.lookup? idxWord = some (.word .i64 idx))
+    (hlI : envO.lookup? idxWord = some (.word .usize idx))
     (hCont : ∃ envO' : VarEnv,
-      (∀ x, x ≠ dst → x ∉ [fresh, fresh + 1, fresh + 2, fresh + 3, fresh + 4, fresh + 5] →
+      (∀ x, x ≠ dst → x ∉ [fresh, fresh + 1, fresh + 2, fresh + 3, fresh + 4, fresh + 5, fresh + 6] →
         envO'.lookup? x = envO.lookup? x) ∧
       envO'.lookup? dst = some (.imm (bitpackGet b w idx.toNat)) ∧
       (∀ e : VarEnv,
-        (∀ x, x ≠ dst → x ∉ [fresh, fresh + 1, fresh + 2, fresh + 3, fresh + 4, fresh + 5] →
+        (∀ x, x ≠ dst → x ∉ [fresh, fresh + 1, fresh + 2, fresh + 3, fresh + 4, fresh + 5, fresh + 6] →
           e.lookup? x = envO.lookup? x) →
         e.lookup? dst = some (.imm (bitpackGet b w idx.toNat)) →
         OmniEval prog e jpsO hO k' P)) :
@@ -1536,25 +1693,29 @@ theorem emitDynamicRead_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv} {hO
   obtain ⟨hShl, hOffLt⟩ := shl_log2Bits_eq hb hFit idx hIdx
   unfold emitDynamicRead
   dsimp only
+  have hm0 : [idxWord].mapM envO.lookup? = some [.word .usize idx] := mapM_single hlI
+  have he0 : evalPrimOp (.zext .usize .i64) [.word .usize idx] hO = some (.word .i64 idx) := by
+    simp [evalPrimOp, ScalarTy.bits, usize_clamp_eq, i64_clamp_eq]
+  refine .letOp hm0 he0 ?_
+  let eIdx := envO.bind fresh (.word .i64 idx)
   refine .letLit ?_
-  have hlI1 : (envO.bind fresh (evalLit (.word .i64 (log2Bits b)))).lookup? idxWord =
-      some (.word .i64 idx) := by
-    rw [lookup_bind_ne _ _ _ (Nat.ne_of_lt hiLt)]; exact hlI
-  have hm1 : [idxWord, fresh].mapM
-      (envO.bind fresh (evalLit (.word .i64 (log2Bits b)))).lookup? =
+  let e0 := eIdx.bind (fresh + 1) (evalLit (.word .i64 (log2Bits b)))
+  have hlI1 : e0.lookup? fresh = some (.word .i64 idx) :=
+    lookup_bind2_fst _ _ _ _ _ (by vomega)
+  have hm1 : [fresh, fresh + 1].mapM e0.lookup? =
       some [.word .i64 idx, .word .i64 (log2Bits b)] :=
-    mapM_pair hlI1 (by simp [evalLit, i64_clamp_eq])
+    mapM_pair hlI1 (by dsimp only [e0]; simp [evalLit, i64_clamp_eq])
   have he1 : evalPrimOp (.shl .i64) [.word .i64 idx, .word .i64 (log2Bits b)] hO =
       some (.word .i64 (BitVec.ofNat 64 (idx.toNat * b))) := by
     simp [evalPrimOp, i64_clamp_eq, hShl]
   refine .letOp hm1 he1 ?_
-  let e1 := (envO.bind fresh (evalLit (.word .i64 (log2Bits b)))).bind (fresh + 1)
-    (.word .i64 (BitVec.ofNat 64 (idx.toNat * b)))
+  let e1 := e0.bind (fresh + 2) (.word .i64 (BitVec.ofNat 64 (idx.toNat * b)))
   have hlP2 : e1.lookup? packed = some (.word .i64 w) := by
-    dsimp only [e1]
-    rw [lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (Nat.ne_of_lt hpLt)]
+    dsimp only [e1, e0, eIdx]
+    rw [lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
+      lookup_bind_ne _ _ _ (Nat.ne_of_lt hpLt)]
     exact hlP
-  have hm2 : [packed, fresh + 1].mapM e1.lookup? =
+  have hm2 : [packed, fresh + 2].mapM e1.lookup? =
       some [.word .i64 w, .word .i64 (BitVec.ofNat 64 (idx.toNat * b))] :=
     mapM_pair hlP2 (by dsimp only [e1]; simp)
   have he2 : evalPrimOp (.lshr .i64)
@@ -1563,9 +1724,9 @@ theorem emitDynamicRead_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv} {hO
     simp [evalPrimOp, i64_clamp_eq, shiftMask64_ofNat_lt64 hOffLt, bv_ushr_ofNat_eq w _ hOffLt]
   refine .letOp hm2 he2 ?_
   refine .letLit ?_
-  let e3 := (e1.bind (fresh + 2) (.word .i64 (w >>> (idx.toNat * b)))).bind (fresh + 3)
+  let e3 := (e1.bind (fresh + 3) (.word .i64 (w >>> (idx.toNat * b)))).bind (fresh + 4)
     (evalLit (.word .i64 (BitVec.ofNat 64 (2 ^ b - 1))))
-  have hm4 : [fresh + 2, fresh + 3].mapM e3.lookup? =
+  have hm4 : [fresh + 3, fresh + 4].mapM e3.lookup? =
       some [.word .i64 (w >>> (idx.toNat * b)), .word .i64 (laneMask64 b)] :=
     mapM_pair (lookup_bind2_fst _ _ _ _ _ (by vomega))
       (by dsimp only [e3]; simp [evalLit, i64_clamp_eq, laneMask64])
@@ -1574,8 +1735,8 @@ theorem emitDynamicRead_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv} {hO
       some (.word .i64 ((w >>> (idx.toNat * b)) &&& laneMask64 b)) := by
     simp [evalPrimOp, i64_clamp_eq]
   refine .letOp hm4 he4 ?_
-  let e4 := e3.bind (fresh + 4) (.word .i64 ((w >>> (idx.toNat * b)) &&& laneMask64 b))
-  have hm5 : [fresh + 4].mapM e4.lookup? =
+  let e4 := e3.bind (fresh + 5) (.word .i64 ((w >>> (idx.toNat * b)) &&& laneMask64 b))
+  have hm5 : [fresh + 5].mapM e4.lookup? =
       some [.word .i64 ((w >>> (idx.toNat * b)) &&& laneMask64 b)] :=
     mapM_single (by dsimp only [e4]; simp)
   have he5 : evalPrimOp (.trunc .i64 .i8)
@@ -1583,8 +1744,8 @@ theorem emitDynamicRead_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv} {hO
       some (.word .i8 ((w >>> (idx.toNat * b)) &&& laneMask64 b)) := by
     simp [evalPrimOp, ScalarTy.bits, i8_clamp_laneMask hb]
   refine .letOp hm5 he5 ?_
-  let e5 := e4.bind (fresh + 5) (.word .i8 ((w >>> (idx.toNat * b)) &&& laneMask64 b))
-  have hm6 : [fresh + 5].mapM e5.lookup? =
+  let e5 := e4.bind (fresh + 6) (.word .i8 ((w >>> (idx.toNat * b)) &&& laneMask64 b))
+  have hm6 : [fresh + 6].mapM e5.lookup? =
       some [.word .i8 ((w >>> (idx.toNat * b)) &&& laneMask64 b)] :=
     mapM_single (by dsimp only [e5]; simp)
   have he6 : evalPrimOp (.box .i8)
@@ -1593,9 +1754,10 @@ theorem emitDynamicRead_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv} {hO
     simp [evalPrimOp, ScalarTy.bits, i8_clamp_laneMask hb, bitpackGet]
   refine .letOp hm6 he6 (hK _ (fun x hxd hxt => ?_) (by simp))
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hxt
-  try dsimp only [e5, e4, e3, e1]
+  try dsimp only [e5, e4, e3, e1, e0, eIdx]
   rw [lookup_bind_ne _ _ _ hxd,
-    lookup_bind_ne _ _ _ hxt.2.2.2.2.2,
+    lookup_bind_ne _ _ _ hxt.2.2.2.2.2.2,
+    lookup_bind_ne _ _ _ hxt.2.2.2.2.2.1,
     lookup_bind_ne _ _ _ hxt.2.2.2.2.1,
     lookup_bind_ne _ _ _ hxt.2.2.2.1,
     lookup_bind_ne _ _ _ hxt.2.2.1,
@@ -1673,23 +1835,29 @@ theorem emitDynamicWriteImm_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv}
     {n b v : Nat} {packed idxWord dst fresh : VarId} {w idx : BitVec 64}
     {k' : Code} {P : Val → Heap → Prop}
     (hb : ValidWidth b) (hFit : n * b ≤ 64) (hIdx : idx.toNat < n) (hv : v < 2 ^ b)
-    (hpLt : packed < fresh) (hiLt : idxWord < fresh)
+    (hpLt : packed < fresh) (_hiLt : idxWord < fresh)
     (hlP : envO.lookup? packed = some (.word .i64 w))
-    (hlI : envO.lookup? idxWord = some (.word .i64 idx))
+    (hlI : envO.lookup? idxWord = some (.word .usize idx))
     (hK : ∀ e : VarEnv,
       (∀ x, x ≠ dst →
-        x ∉ [fresh, fresh + 1, fresh + 2, fresh + 3, fresh + 4, fresh + 5, fresh + 6, fresh + 7] →
+        x ∉ [fresh, fresh + 1, fresh + 2, fresh + 3, fresh + 4,
+             fresh + 5, fresh + 6, fresh + 7, fresh + 8] →
         e.lookup? x = envO.lookup? x) →
       e.lookup? dst = some (.word .i64 (bitpackSet b w idx.toNat v)) →
       OmniEval prog e jpsO hO k' P) :
     OmniEval prog envO jpsO hO (emitDynamicWriteImm b packed idxWord v dst fresh k').1 P := by
   obtain ⟨hShl, hOffLt⟩ := shl_log2Bits_eq hb hFit idx hIdx
   unfold emitDynamicWriteImm; dsimp only
+  have hm0 : [idxWord].mapM envO.lookup? = some [.word .usize idx] := mapM_single hlI
+  have he0 : evalPrimOp (.zext .usize .i64) [.word .usize idx] hO = some (.word .i64 idx) := by
+    simp [evalPrimOp, ScalarTy.bits, usize_clamp_eq, i64_clamp_eq]
+  refine .letOp hm0 he0 ?_
+  let eIdx := envO.bind fresh (.word .i64 idx)
   refine .letLit ?_
-  let e0 := envO.bind fresh (evalLit (.word .i64 (log2Bits b)))
-  have hlI0 : e0.lookup? idxWord = some (.word .i64 idx) := by
-    dsimp only [e0]; rw [lookup_bind_ne _ _ _ (Nat.ne_of_lt hiLt)]; exact hlI
-  have hm1 : [idxWord, fresh].mapM e0.lookup? =
+  let e0 := eIdx.bind (fresh + 1) (evalLit (.word .i64 (log2Bits b)))
+  have hlI0 : e0.lookup? fresh = some (.word .i64 idx) :=
+    lookup_bind2_fst _ _ _ _ _ (by vomega)
+  have hm1 : [fresh, fresh + 1].mapM e0.lookup? =
       some [.word .i64 idx, .word .i64 (log2Bits b)] :=
     mapM_pair hlI0 (by dsimp only [e0]; simp [evalLit, i64_clamp_eq])
   have he1 : evalPrimOp (.shl .i64) [.word .i64 idx, .word .i64 (log2Bits b)] hO =
@@ -1697,9 +1865,9 @@ theorem emitDynamicWriteImm_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv}
     simp [evalPrimOp, i64_clamp_eq, hShl]
   refine .letOp hm1 he1 ?_
   refine .letLit ?_
-  let e2 := (e0.bind (fresh + 1) (.word .i64 (BitVec.ofNat 64 (idx.toNat * b)))).bind (fresh + 2)
+  let e2 := (e0.bind (fresh + 2) (.word .i64 (BitVec.ofNat 64 (idx.toNat * b)))).bind (fresh + 3)
     (evalLit (.word .i64 (BitVec.ofNat 64 (2 ^ b - 1))))
-  have hm3 : [fresh + 2, fresh + 1].mapM e2.lookup? =
+  have hm3 : [fresh + 3, fresh + 2].mapM e2.lookup? =
       some [.word .i64 (laneMask64 b), .word .i64 (BitVec.ofNat 64 (idx.toNat * b))] :=
     mapM_pair (by dsimp only [e2]; simp [evalLit, i64_clamp_eq, laneMask64])
       (lookup_bind2_fst _ _ _ _ _ (by vomega))
@@ -1708,22 +1876,22 @@ theorem emitDynamicWriteImm_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv}
       some (.word .i64 (laneMask64 b <<< (idx.toNat * b))) := by
     simp [evalPrimOp, i64_clamp_eq, shiftMask64_ofNat_lt64 hOffLt, bv_shl_ofNat_eq _ _ hOffLt]
   refine .letOp hm3 he3 ?_
-  let e3 := e2.bind (fresh + 3) (.word .i64 (laneMask64 b <<< (idx.toNat * b)))
-  have hm4 : [fresh + 3].mapM e3.lookup? =
+  let e3 := e2.bind (fresh + 4) (.word .i64 (laneMask64 b <<< (idx.toNat * b)))
+  have hm4 : [fresh + 4].mapM e3.lookup? =
       some [.word .i64 (laneMask64 b <<< (idx.toNat * b))] :=
     mapM_single (by dsimp only [e3]; simp)
   have he4 : evalPrimOp (.not .i64) [.word .i64 (laneMask64 b <<< (idx.toNat * b))] hO =
       some (.word .i64 (~~~(laneMask64 b <<< (idx.toNat * b)))) := by
     simp [evalPrimOp, i64_clamp_eq]
   refine .letOp hm4 he4 ?_
-  let e4 := e3.bind (fresh + 4) (.word .i64 (~~~(laneMask64 b <<< (idx.toNat * b))))
+  let e4 := e3.bind (fresh + 5) (.word .i64 (~~~(laneMask64 b <<< (idx.toNat * b))))
   have hlP4 : e4.lookup? packed = some (.word .i64 w) := by
-    dsimp only [e4, e3, e2, e0]
+    dsimp only [e4, e3, e2, e0, eIdx]
     rw [lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
       lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
-      lookup_bind_ne _ _ _ (Nat.ne_of_lt hpLt)]
+      lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (Nat.ne_of_lt hpLt)]
     exact hlP
-  have hm5 : [packed, fresh + 4].mapM e4.lookup? =
+  have hm5 : [packed, fresh + 5].mapM e4.lookup? =
       some [.word .i64 w, .word .i64 (~~~(laneMask64 b <<< (idx.toNat * b)))] :=
     mapM_pair hlP4 (by dsimp only [e4]; simp)
   have he5 : evalPrimOp (.band .i64)
@@ -1732,16 +1900,16 @@ theorem emitDynamicWriteImm_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv}
     simp [evalPrimOp, i64_clamp_eq]
   refine .letOp hm5 he5 ?_
   refine .letLit ?_
-  let e6 := (e4.bind (fresh + 5) (.word .i64 (w &&& ~~~(laneMask64 b <<< (idx.toNat * b))))).bind
-    (fresh + 6) (evalLit (.word .i64 (BitVec.ofNat 64 v)))
-  have hl1_6 : e6.lookup? (fresh + 1) =
+  let e6 := (e4.bind (fresh + 6) (.word .i64 (w &&& ~~~(laneMask64 b <<< (idx.toNat * b))))).bind
+    (fresh + 7) (evalLit (.word .i64 (BitVec.ofNat 64 v)))
+  have hl1_6 : e6.lookup? (fresh + 2) =
       some (.word .i64 (BitVec.ofNat 64 (idx.toNat * b))) := by
     dsimp only [e6, e4, e3, e2]
     rw [lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
       lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
       lookup_bind_ne _ _ _ (by vomega)]
     simp
-  have hm7 : [fresh + 6, fresh + 1].mapM e6.lookup? =
+  have hm7 : [fresh + 7, fresh + 2].mapM e6.lookup? =
       some [.word .i64 (BitVec.ofNat 64 v), .word .i64 (BitVec.ofNat 64 (idx.toNat * b))] :=
     mapM_pair (by dsimp only [e6]; simp [evalLit, i64_clamp_eq]) hl1_6
   have he7 : evalPrimOp (.shl .i64)
@@ -1750,14 +1918,14 @@ theorem emitDynamicWriteImm_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv}
     simp [evalPrimOp, i64_clamp_eq, shiftMask64_ofNat_lt64 hOffLt, bv_shl_ofNat_eq _ _ hOffLt,
       bitVec_ofNat_and_laneMask hb hv]
   refine .letOp hm7 he7 ?_
-  let e7 := e6.bind (fresh + 7)
+  let e7 := e6.bind (fresh + 8)
     (.word .i64 ((BitVec.ofNat 64 v &&& laneMask64 b) <<< (idx.toNat * b)))
-  have hl5_7 : e7.lookup? (fresh + 5) =
+  have hl5_7 : e7.lookup? (fresh + 6) =
       some (.word .i64 (w &&& ~~~(laneMask64 b <<< (idx.toNat * b)))) := by
     dsimp only [e7, e6]
     rw [lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega)]
     simp
-  have hm8 : [fresh + 5, fresh + 7].mapM e7.lookup? =
+  have hm8 : [fresh + 6, fresh + 8].mapM e7.lookup? =
       some [.word .i64 (w &&& ~~~(laneMask64 b <<< (idx.toNat * b))),
             .word .i64 ((BitVec.ofNat 64 v &&& laneMask64 b) <<< (idx.toNat * b))] :=
     mapM_pair hl5_7 (by dsimp only [e7]; simp)
@@ -1768,9 +1936,10 @@ theorem emitDynamicWriteImm_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv}
     simp [evalPrimOp, i64_clamp_eq, bitpackSet]
   refine .letOp hm8 he8 (hK _ (fun x hxd hxt => ?_) (by simp))
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hxt
-  try dsimp only [e7, e6, e4, e3, e2, e0]
+  try dsimp only [e7, e6, e4, e3, e2, e0, eIdx]
   rw [lookup_bind_ne _ _ _ hxd,
-    lookup_bind_ne _ _ _ hxt.2.2.2.2.2.2.2,
+    lookup_bind_ne _ _ _ hxt.2.2.2.2.2.2.2.2,
+    lookup_bind_ne _ _ _ hxt.2.2.2.2.2.2.2.1,
     lookup_bind_ne _ _ _ hxt.2.2.2.2.2.2.1,
     lookup_bind_ne _ _ _ hxt.2.2.2.2.2.1,
     lookup_bind_ne _ _ _ hxt.2.2.2.2.1,
@@ -1784,14 +1953,14 @@ theorem emitDynamicWriteBool_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv
     {k' : Code} {P : Val → Heap → Prop}
     (hb : ValidWidth b) (hFit : n * b ≤ 64) (hIdx : idx.toNat < n)
     (hcl : ScalarTy.i8.clamp bv = bv) (hlt2 : bv.toNat < 2)
-    (hpLt : packed < fresh) (hiLt : idxWord < fresh) (hrLt : rawBool < fresh)
+    (hpLt : packed < fresh) (_hiLt : idxWord < fresh) (hrLt : rawBool < fresh)
     (hlP : envO.lookup? packed = some (.word .i64 w))
-    (hlI : envO.lookup? idxWord = some (.word .i64 idx))
+    (hlI : envO.lookup? idxWord = some (.word .usize idx))
     (hlR : envO.lookup? rawBool = some (.word .i8 bv))
     (hK : ∀ e : VarEnv,
       (∀ x, x ≠ dst →
         x ∉ [fresh, fresh + 1, fresh + 2, fresh + 3, fresh + 4,
-             fresh + 5, fresh + 6, fresh + 7, fresh + 8, fresh + 9] →
+             fresh + 5, fresh + 6, fresh + 7, fresh + 8, fresh + 9, fresh + 10] →
         e.lookup? x = envO.lookup? x) →
       e.lookup? dst = some (.word .i64 (bitpackSet b w idx.toNat bv.toNat)) →
       OmniEval prog e jpsO hO k' P) :
@@ -1802,11 +1971,16 @@ theorem emitDynamicWriteBool_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv
     vomega
   obtain ⟨hShl, hOffLt⟩ := shl_log2Bits_eq hb hFit idx hIdx
   unfold emitDynamicWriteBool; dsimp only
+  have hm0 : [idxWord].mapM envO.lookup? = some [.word .usize idx] := mapM_single hlI
+  have he0 : evalPrimOp (.zext .usize .i64) [.word .usize idx] hO = some (.word .i64 idx) := by
+    simp [evalPrimOp, ScalarTy.bits, usize_clamp_eq, i64_clamp_eq]
+  refine .letOp hm0 he0 ?_
+  let eIdx := envO.bind fresh (.word .i64 idx)
   refine .letLit ?_
-  let e0 := envO.bind fresh (evalLit (.word .i64 (log2Bits b)))
-  have hlI0 : e0.lookup? idxWord = some (.word .i64 idx) := by
-    dsimp only [e0]; rw [lookup_bind_ne _ _ _ (Nat.ne_of_lt hiLt)]; exact hlI
-  have hm1 : [idxWord, fresh].mapM e0.lookup? =
+  let e0 := eIdx.bind (fresh + 1) (evalLit (.word .i64 (log2Bits b)))
+  have hlI0 : e0.lookup? fresh = some (.word .i64 idx) :=
+    lookup_bind2_fst _ _ _ _ _ (by vomega)
+  have hm1 : [fresh, fresh + 1].mapM e0.lookup? =
       some [.word .i64 idx, .word .i64 (log2Bits b)] :=
     mapM_pair hlI0 (by dsimp only [e0]; simp [evalLit, i64_clamp_eq])
   have he1 : evalPrimOp (.shl .i64) [.word .i64 idx, .word .i64 (log2Bits b)] hO =
@@ -1814,9 +1988,9 @@ theorem emitDynamicWriteBool_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv
     simp [evalPrimOp, i64_clamp_eq, hShl]
   refine .letOp hm1 he1 ?_
   refine .letLit ?_
-  let e2 := (e0.bind (fresh + 1) (.word .i64 (BitVec.ofNat 64 (idx.toNat * b)))).bind (fresh + 2)
+  let e2 := (e0.bind (fresh + 2) (.word .i64 (BitVec.ofNat 64 (idx.toNat * b)))).bind (fresh + 3)
     (evalLit (.word .i64 (BitVec.ofNat 64 (2 ^ b - 1))))
-  have hm3 : [fresh + 2, fresh + 1].mapM e2.lookup? =
+  have hm3 : [fresh + 3, fresh + 2].mapM e2.lookup? =
       some [.word .i64 (laneMask64 b), .word .i64 (BitVec.ofNat 64 (idx.toNat * b))] :=
     mapM_pair (by dsimp only [e2]; simp [evalLit, i64_clamp_eq, laneMask64])
       (lookup_bind2_fst _ _ _ _ _ (by vomega))
@@ -1825,22 +1999,22 @@ theorem emitDynamicWriteBool_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv
       some (.word .i64 (laneMask64 b <<< (idx.toNat * b))) := by
     simp [evalPrimOp, i64_clamp_eq, shiftMask64_ofNat_lt64 hOffLt, bv_shl_ofNat_eq _ _ hOffLt]
   refine .letOp hm3 he3 ?_
-  let e3 := e2.bind (fresh + 3) (.word .i64 (laneMask64 b <<< (idx.toNat * b)))
-  have hm4 : [fresh + 3].mapM e3.lookup? =
+  let e3 := e2.bind (fresh + 4) (.word .i64 (laneMask64 b <<< (idx.toNat * b)))
+  have hm4 : [fresh + 4].mapM e3.lookup? =
       some [.word .i64 (laneMask64 b <<< (idx.toNat * b))] :=
     mapM_single (by dsimp only [e3]; simp)
   have he4 : evalPrimOp (.not .i64) [.word .i64 (laneMask64 b <<< (idx.toNat * b))] hO =
       some (.word .i64 (~~~(laneMask64 b <<< (idx.toNat * b)))) := by
     simp [evalPrimOp, i64_clamp_eq]
   refine .letOp hm4 he4 ?_
-  let e4 := e3.bind (fresh + 4) (.word .i64 (~~~(laneMask64 b <<< (idx.toNat * b))))
+  let e4 := e3.bind (fresh + 5) (.word .i64 (~~~(laneMask64 b <<< (idx.toNat * b))))
   have hlP4 : e4.lookup? packed = some (.word .i64 w) := by
-    dsimp only [e4, e3, e2, e0]
+    dsimp only [e4, e3, e2, e0, eIdx]
     rw [lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
       lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
-      lookup_bind_ne _ _ _ (Nat.ne_of_lt hpLt)]
+      lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (Nat.ne_of_lt hpLt)]
     exact hlP
-  have hm5 : [packed, fresh + 4].mapM e4.lookup? =
+  have hm5 : [packed, fresh + 5].mapM e4.lookup? =
       some [.word .i64 w, .word .i64 (~~~(laneMask64 b <<< (idx.toNat * b)))] :=
     mapM_pair hlP4 (by dsimp only [e4]; simp)
   have he5 : evalPrimOp (.band .i64)
@@ -1848,12 +2022,13 @@ theorem emitDynamicWriteBool_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv
       some (.word .i64 (w &&& ~~~(laneMask64 b <<< (idx.toNat * b)))) := by
     simp [evalPrimOp, i64_clamp_eq]
   refine .letOp hm5 he5 ?_
-  let e5 := e4.bind (fresh + 5) (.word .i64 (w &&& ~~~(laneMask64 b <<< (idx.toNat * b))))
+  let e5 := e4.bind (fresh + 6) (.word .i64 (w &&& ~~~(laneMask64 b <<< (idx.toNat * b))))
   have hlR5 : e5.lookup? rawBool = some (.word .i8 bv) := by
-    dsimp only [e5, e4, e3, e2, e0]
+    dsimp only [e5, e4, e3, e2, e0, eIdx]
     rw [lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
       lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
-      lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (Nat.ne_of_lt hrLt)]
+      lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
+      lookup_bind_ne _ _ _ (Nat.ne_of_lt hrLt)]
     exact hlR
   have hm6 : [rawBool].mapM e5.lookup? = some [.word .i8 bv] := mapM_single hlR5
   have he6 : evalPrimOp (.zext .i8 .i64) [.word .i8 bv] hO =
@@ -1861,9 +2036,9 @@ theorem emitDynamicWriteBool_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv
     simp [evalPrimOp, ScalarTy.bits]
   refine .letOp hm6 he6 ?_
   refine .letLit ?_
-  let e7 := (e5.bind (fresh + 6) (.word .i64 (ScalarTy.i64.clamp (ScalarTy.i8.clamp bv)))).bind
-    (fresh + 7) (evalLit (.word .i64 1#64))
-  have hm8 : [fresh + 6, fresh + 7].mapM e7.lookup? =
+  let e7 := (e5.bind (fresh + 7) (.word .i64 (ScalarTy.i64.clamp (ScalarTy.i8.clamp bv)))).bind
+    (fresh + 8) (evalLit (.word .i64 1#64))
+  have hm8 : [fresh + 7, fresh + 8].mapM e7.lookup? =
       some [.word .i64 (ScalarTy.i64.clamp (ScalarTy.i8.clamp bv)), .word .i64 1#64] :=
     mapM_pair (lookup_bind2_fst _ _ _ _ _ (by vomega))
       (by dsimp only [e7]; simp [evalLit, i64_clamp_eq])
@@ -1872,8 +2047,8 @@ theorem emitDynamicWriteBool_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv
       some (.word .i64 (BitVec.ofNat 64 bv.toNat)) := by
     simp [evalPrimOp, i64_clamp_eq, hcl, bv_band_one_eq_of_lt2 hlt2]
   refine .letOp hm8 he8 ?_
-  let e8 := e7.bind (fresh + 8) (.word .i64 (BitVec.ofNat 64 bv.toNat))
-  have hl1_8 : e8.lookup? (fresh + 1) =
+  let e8 := e7.bind (fresh + 9) (.word .i64 (BitVec.ofNat 64 bv.toNat))
+  have hl1_8 : e8.lookup? (fresh + 2) =
       some (.word .i64 (BitVec.ofNat 64 (idx.toNat * b))) := by
     dsimp only [e8, e7, e5, e4, e3, e2]
     rw [lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
@@ -1881,7 +2056,7 @@ theorem emitDynamicWriteBool_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv
       lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
       lookup_bind_ne _ _ _ (by vomega)]
     simp
-  have hm9 : [fresh + 8, fresh + 1].mapM e8.lookup? =
+  have hm9 : [fresh + 9, fresh + 2].mapM e8.lookup? =
       some [.word .i64 (BitVec.ofNat 64 bv.toNat),
             .word .i64 (BitVec.ofNat 64 (idx.toNat * b))] :=
     mapM_pair (by dsimp only [e8]; simp) hl1_8
@@ -1892,15 +2067,15 @@ theorem emitDynamicWriteBool_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv
     simp [evalPrimOp, i64_clamp_eq, shiftMask64_ofNat_lt64 hOffLt, bv_shl_ofNat_eq _ _ hOffLt,
       bv_and_laneMask_of_lt hb hvLt]
   refine .letOp hm9 he9 ?_
-  let e9 := e8.bind (fresh + 9)
+  let e9 := e8.bind (fresh + 10)
     (.word .i64 ((BitVec.ofNat 64 bv.toNat &&& laneMask64 b) <<< (idx.toNat * b)))
-  have hl5_9 : e9.lookup? (fresh + 5) =
+  have hl5_9 : e9.lookup? (fresh + 6) =
       some (.word .i64 (w &&& ~~~(laneMask64 b <<< (idx.toNat * b)))) := by
     dsimp only [e9, e8, e7, e5]
     rw [lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega),
       lookup_bind_ne _ _ _ (by vomega), lookup_bind_ne _ _ _ (by vomega)]
     simp
-  have hm10 : [fresh + 5, fresh + 9].mapM e9.lookup? =
+  have hm10 : [fresh + 6, fresh + 10].mapM e9.lookup? =
       some [.word .i64 (w &&& ~~~(laneMask64 b <<< (idx.toNat * b))),
             .word .i64 ((BitVec.ofNat 64 bv.toNat &&& laneMask64 b) <<< (idx.toNat * b))] :=
     mapM_pair hl5_9 (by dsimp only [e9]; simp)
@@ -1911,9 +2086,10 @@ theorem emitDynamicWriteBool_eval {prog : ProgEnv} {envO : VarEnv} {jpsO : JPEnv
     simp [evalPrimOp, i64_clamp_eq, bitpackSet]
   refine .letOp hm10 he10 (hK _ (fun x hxd hxt => ?_) (by simp))
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hxt
-  try dsimp only [e9, e8, e7, e5, e4, e3, e2, e0]
+  try dsimp only [e9, e8, e7, e5, e4, e3, e2, e0, eIdx]
   rw [lookup_bind_ne _ _ _ hxd,
-    lookup_bind_ne _ _ _ hxt.2.2.2.2.2.2.2.2.2,
+    lookup_bind_ne _ _ _ hxt.2.2.2.2.2.2.2.2.2.2,
+    lookup_bind_ne _ _ _ hxt.2.2.2.2.2.2.2.2.2.1,
     lookup_bind_ne _ _ _ hxt.2.2.2.2.2.2.2.2.1,
     lookup_bind_ne _ _ _ hxt.2.2.2.2.2.2.2.1,
     lookup_bind_ne _ _ _ hxt.2.2.2.2.2.2.1,
@@ -3530,12 +3706,12 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
       hh1 hLen hBnd hP hCurLt hUL hMC hlCur1 hlCurO hE hUOK hNoCur hFwd hFL hCurNF hD hJ
     simp only [maxCode, Nat.max_lt] at hMC
     simp only [packRegion] at hP
-    cases hg : (src != cur && fwd.contains src) with
+    cases hg : (src != cur && (u.isKnownImm src || fwd.contains src)) with
     | false => rw [hg] at hP; simp at hP
     | true =>
       rw [hg] at hP; simp only [↓reduceIte] at hP
       simp only [Bool.and_eq_true] at hg
-      obtain ⟨m, hlImm⟩ := hFwd src (List.contains_iff_mem.mp hg.2)
+      obtain ⟨m, hlImm⟩ := isKnownImm_or_fwd_ok hUOK hFwd hg.2
       rw [hlImm] at hl; injection hl with hvEq; subst hvEq
       have hhEq : h' = h := by
         unfold heapRcInc at hi
@@ -3580,11 +3756,11 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
           hkNoJmp
           (packJpsEnv_to_unpacked hJ)
     · simp only [hsc, Bool.false_eq_true, ↓reduceIte] at hP
-      cases hfc : fwd.contains src with
+      cases hfc : (u.isKnownImm src || fwd.contains src) with
       | false => rw [hfc] at hP; simp at hP
       | true =>
         rw [hfc] at hP; simp only [↓reduceIte] at hP
-        obtain ⟨m, hlImm⟩ := hFwd src (List.contains_iff_mem.mp hfc)
+        obtain ⟨m, hlImm⟩ := isKnownImm_or_fwd_ok hUOK hFwd hfc
         rw [hlImm] at hl; injection hl with hvEq; subst hvEq
         have hhEq : h' = freshArr hO (elems.map Val.imm) := by
           cases cnt with
@@ -3832,7 +4008,7 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                   simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hg
                   rcases hg with ⟨⟨rfl, hiNeCur⟩, _⟩
                   cases hk : packRegion n b aArg (u.erase d) jps
-                      (d :: fwd.filter (· != d)) (fresh + 6) k with
+                      (d :: fwd.filter (· != d)) (fresh + 7) k with
                   | none => rw [hk] at hP; cases hP
                   | some rk =>
                     rw [hk] at hP; obtain ⟨k', f'⟩ := rk
@@ -3868,7 +4044,7 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                     rw [hElemEq] at hQ1
                     have hGetSim := bitpack_get_sim n b hb64 hFit idx.toNat elems hValidA
                     simp only [bitpackIso, hIdxE, hIdxN, ↓reduceIte] at hGetSim
-                    let temps := [fresh, fresh + 1, fresh + 2, fresh + 3, fresh + 4, fresh + 5]
+                    let temps := [fresh, fresh + 1, fresh + 2, fresh + 3, fresh + 4, fresh + 5, fresh + 6]
                     refine emitDynamicRead_eval hb hFit hIdxN hCurLt hiLt hlCurO hlIO
                       ⟨envO.bind d (.imm (bitpackGet b (bitpackEncode b elems) idx.toNat)),
                         fun x hxd _ => lookup_bind_ne _ _ _ hxd,
@@ -3911,7 +4087,7 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                         rcases List.mem_append.mp hx with hT | hRestD
                         · have hGt : fresh ≤ x := by
                             simp only [temps, List.mem_cons, List.not_mem_nil, or_false] at hT
-                            rcases hT with rfl | rfl | rfl | rfl | rfl | rfl <;> vomega
+                            rcases hT with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> vomega
                           refine ⟨usesVar_false_of_maxCode_lt (Nat.lt_of_lt_of_le hMC.2.2 hGt),
                             packOuterNoVar_of_outerVarsLe (outerVarsLe_erase d hUL) (by vomega),
                             fun hm => ?_⟩
@@ -4068,10 +4244,10 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                       have hArgsEq := Option.some.inj (hm.symm.trans hm1); subst hArgsEq
                       have hQ1 := hS.arraySize hO.nextAddr 1 (elems.map Val.imm) _ Qmid hlH1 hLenLt63 hx
                       rw [List.length_map, hLen] at hQ1
-                      have hEvLitEq : evalLit (.word .i64 (BitVec.ofNat 64 n)) =
-                          .word .i64 (BitVec.ofNat 64 n) := by simp [evalLit, i64_clamp_eq]
+                      have hEvLitEq : evalLit (.word .usize (BitVec.ofNat 64 n)) =
+                          .word .usize (BitVec.ofNat 64 n) := by simp [evalLit, usize_clamp_eq]
                       have hE' := envRel_bind d
-                        (valRel_refl_nonptr (evalLit_ne_ptr (.word .i64 (BitVec.ofNat 64 n)))) hE
+                        (valRel_refl_nonptr (evalLit_ne_ptr (.word .usize (BitVec.ofNat 64 n)))) hE
                       have hFiltCons : (aArg :: D).filter (· != d) = aArg :: D.filter (· != d) := by
                         simp [Ne.symm hdNe]
                       rw [hFiltCons, hEvLitEq] at hE'
@@ -4202,7 +4378,7 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                               by_cases hvB : v < 2 ^ b
                               · simp only [hvB, ↓reduceIte, bind, Option.bind] at hP
                                 cases hk : packRegion n b d (u.erase d) jps
-                                    (fwd.filter (· != d)) (fresh + 8) k with
+                                    (fwd.filter (· != d)) (fresh + 9) k with
                                 | none => rw [hk] at hP; cases hP
                                 | some rk =>
                                   rw [hk] at hP; obtain ⟨k', f'⟩ := rk
@@ -4227,7 +4403,7 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                                   have hSetSim := (bitpack_set_sim n b hb64 hFit (idx.toNat, v) elems hValidA).2
                                   simp only [bitpackIso, hIdxN, ↓reduceIte, Nat.mod_eq_of_lt hvB] at hSetSim
                                   let temps := [fresh, fresh + 1, fresh + 2, fresh + 3,
-                                    fresh + 4, fresh + 5, fresh + 6, fresh + 7]
+                                    fresh + 4, fresh + 5, fresh + 6, fresh + 7, fresh + 8]
                                   refine emitDynamicWriteImm_eval hb hFit hIdxN hvB hCurLt hiLt hlCurO hlIO
                                     (fun e hPres hlDst => ?_)
                                   rw [hSetSim] at hlDst
@@ -4261,7 +4437,8 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                                       · have hGt : fresh ≤ x := by
                                           simp only [temps, List.mem_cons, List.not_mem_nil,
                                             or_false] at hT
-                                          rcases hT with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> vomega
+                                          rcases hT with rfl | rfl | rfl | rfl | rfl |
+                                            rfl | rfl | rfl | rfl <;> vomega
                                         exact ⟨usesVar_false_of_maxCode_lt (Nat.lt_of_lt_of_le hMC.2.2 hGt),
                                           packOuterNoVar_of_outerVarsLe (outerVarsLe_erase d hUL) (by vomega),
                                           fun hmF => by have := hFL x (List.mem_filter.mp hmF).1; vomega⟩
@@ -4286,7 +4463,7 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                                 rw [hRaw] at hP
                                 simp only [bind, Option.bind] at hP
                                 cases hk : packRegion n b d (u.erase d) jps
-                                    (fwd.filter (· != d)) (fresh + 10) k with
+                                    (fwd.filter (· != d)) (fresh + 11) k with
                                 | none => rw [hk] at hP; cases hP
                                 | some rk =>
                                   rw [hk] at hP; obtain ⟨k', f'⟩ := rk
@@ -4324,7 +4501,7 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                                     (bitpack_set_sim n b hb64 hFit (idx.toNat, bv.toNat) elems hValidA).2
                                   simp only [bitpackIso, hIdxN, ↓reduceIte, Nat.mod_eq_of_lt hvB] at hSetSim
                                   let temps := [fresh, fresh + 1, fresh + 2, fresh + 3, fresh + 4,
-                                    fresh + 5, fresh + 6, fresh + 7, fresh + 8, fresh + 9]
+                                    fresh + 5, fresh + 6, fresh + 7, fresh + 8, fresh + 9, fresh + 10]
                                   refine emitDynamicWriteBool_eval hb hFit hIdxN hcl hlt2
                                     hCurLt hiLt hrLt hlCurO hlIO hlRawO
                                     (fun e hPres hlDst => ?_)
@@ -4359,7 +4536,7 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                                       · have hGt : fresh ≤ x := by
                                           simp only [temps, List.mem_cons, List.not_mem_nil,
                                             or_false] at hT
-                                          rcases hT with rfl | rfl | rfl | rfl | rfl |
+                                          rcases hT with rfl | rfl | rfl | rfl | rfl | rfl |
                                             rfl | rfl | rfl | rfl | rfl <;> vomega
                                         exact ⟨usesVar_false_of_maxCode_lt (Nat.lt_of_lt_of_le hMC.2.2 hGt),
                                           packOuterNoVar_of_outerVarsLe (outerVarsLe_erase d hUL) (by vomega),
@@ -4426,8 +4603,12 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                                             some [.ptr hO.nextAddr, .imm idx, .imm v] := by
                                           simp [hlCur1, hlIdx1, hlVal1]
                                         have hArgsEq := Option.some.inj (hm.symm.trans hm1); subst hArgsEq
+                                        have hOldElem : (elems.map Val.imm)[idx]? =
+                                            some (.imm (elems.getD idx 0)) := by
+                                          rw [List.getElem?_map, List.getD_eq_getElem?_getD,
+                                            List.getElem?_eq_getElem (hLen.symm ▸ hIdxN)]; rfl
                                         obtain ⟨_, hQ1⟩ := hS.fsetExcl hO.nextAddr (elems.map Val.imm)
-                                          idx v _ Qmid hlH1 hx
+                                          idx (elems.getD idx 0) v _ Qmid hlH1 hOldElem hx
                                         rw [freshArr_writeCell_self, ← List.map_set] at hQ1
                                         have hSetSim := (bitpack_set_sim n b hb64 hFit (idx, v) elems hValidA).2
                                         simp only [bitpackIso, hIdxN, ↓reduceIte, Nat.mod_eq_of_lt hvB] at hSetSim
@@ -4512,8 +4693,12 @@ theorem packRegion_sound {n₀ n b : Nat} {prog : ProgEnv}
                                             some [.ptr hO.nextAddr, .imm idx, .imm bv.toNat] := by
                                           simp [hlCur1, hlIdx1, hlVal1]
                                         have hArgsEq := Option.some.inj (hm.symm.trans hm1); subst hArgsEq
+                                        have hOldElem : (elems.map Val.imm)[idx]? =
+                                            some (.imm (elems.getD idx 0)) := by
+                                          rw [List.getElem?_map, List.getD_eq_getElem?_getD,
+                                            List.getElem?_eq_getElem (hLen.symm ▸ hIdxN)]; rfl
                                         obtain ⟨_, hQ1⟩ := hS.fsetExcl hO.nextAddr (elems.map Val.imm)
-                                          idx bv.toNat _ Qmid hlH1 hx
+                                          idx (elems.getD idx 0) bv.toNat _ Qmid hlH1 hOldElem hx
                                         rw [freshArr_writeCell_self, ← List.map_set] at hQ1
                                         have hSetSim :=
                                           (bitpack_set_sim n b hb64 hFit (idx, bv.toNat) elems hValidA).2
@@ -5080,13 +5265,14 @@ theorem rewrite_sim {n₀ : Nat} {progR progO : ProgEnv}
             have hy := hNoAll y List.mem_cons_self
             have hEraseY : uJ.erase y = uJ := by
               cases uJ with
-              | mk im bl bx =>
+              | mk im bl bx cw =>
                 simp only [PackOuterEnv.erase, PackOuterEnv.mk.injEq]
                 refine ⟨List.filter_eq_self.mpr (fun p hp => bne_iff_ne.mpr (fun e => hy.1 p.2 (e ▸ hp))),
                   List.filter_eq_self.mpr (fun z hz => bne_iff_ne.mpr (fun e => hy.2.1 (e ▸ hz))),
-                  List.filter_eq_self.mpr (fun p hp => ?_)⟩
+                  List.filter_eq_self.mpr (fun p hp => ?_),
+                  List.filter_eq_self.mpr (fun p hp => bne_iff_ne.mpr (fun e => hy.2.2.2.2 p.2.1 p.2.2 (e ▸ hp)))⟩
                 simp only [Bool.and_eq_true, bne_iff_ne]
-                exact ⟨fun e => hy.2.2.1 p.2 (e ▸ hp), fun e => hy.2.2.2 p.1 (e ▸ hp)⟩
+                exact ⟨fun e => hy.2.2.1 p.2 (e ▸ hp), fun e => hy.2.2.2.1 p.1 (e ▸ hp)⟩
             simp only [List.foldl_cons, hEraseY]
             exact ihy (fun z hz => hNoAll z (List.mem_cons_of_mem _ hz))
         rw [← hIdU]
@@ -5371,12 +5557,12 @@ theorem bitpackArray_passSound_arrayModel :
 /-! ### Positive Cyclic-`.jp` Dynamic-Index Witness & Two-Sided Unmasked Mutant Rejection -/
 
 /-- Cyclic `.jp`/`.jmp` loop allocating an 8-lane 2-bit finite-domain array (`mk_array [8, 0]`),
-    updating dynamic index `idx : .i64` via `uset`, reading back via `uget_borrowed`, and dropping. -/
+    updating dynamic index `idx : .usize` via `uset`, reading back via `uget_borrowed`, and dropping. -/
 def cyclicBitpackModule : Module :=
   { moduleName := "CyclicBitpack"
     decls :=
       [ { name := "f"
-          params := [{ id := 0, ty := .scalar .i64 }]
+          params := [{ id := 0, ty := .scalar .usize }]
           retTy := .obj
           body :=
             .letLit 1 .obj (.imm 8) <|
@@ -5466,11 +5652,7 @@ theorem buggyUnmaskedSet_not_modRefines :
         h = (freshArr {} (List.replicate 4 (.imm 3))).writeCell 0
           ⟨1, arrTag, [.imm 1, .imm 3, .imm 3, .imm 3], []⟩)
       (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, 0, 0, 1,
-        [.imm 3, .imm 3, .imm 3, .imm 3], 3, rfl,
-        fun e he => by
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at he
-          rcases he with rfl | rfl | rfl | rfl <;> exact ⟨3, rfl⟩,
-        rfl, rfl, rfl, rfl⟩)))))) ?_
+        [.imm 3, .imm 3, .imm 3, .imm 3], 3, rfl, rfl, rfl, rfl, rfl⟩)))))) ?_
     rintro _ _ ⟨rfl, rfl⟩
     refine .callExtern rfl rfl
       (Qmid := fun v h => v = .imm 1 ∧

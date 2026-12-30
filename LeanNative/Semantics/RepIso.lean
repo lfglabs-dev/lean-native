@@ -794,25 +794,35 @@ theorem bitpack_set_sim (n b : Nat) (hb : b ≤ 64) (hFit : n * b ≤ 64) :
     rw [List.set_eq_of_length_le hge]
 
 /-- `FALSE_GOAL` 2 (Unmasked bitpack write refutation): omitting the clear-mask `w &&& ~~~(m <<< (i * b))`
-    ORs new bits into stale bits instead of overwriting (`1 ||| 0 = 1 ≠ 0`). -/
+    ORs new bits into stale in-lane bits instead of overwriting (`1 ||| 0 = 1 ≠ 0`), while omitting the
+    value-mask `& m` spills overflow bits into neighboring lanes (`bitpack_overflow_write_corrupts_neighbor`). -/
 theorem bitpack_unmasked_write_corrupts_neighbor :
     let badSet (b : Nat) (w : BitVec 64) (i v : Nat) : BitVec 64 :=
       w ||| (((BitVec.ofNat 64 v) &&& laneMask64 b) <<< (i * b))
     bitpackGet 1 (badSet 1 1#64 0 0) 0 ≠ 0 := by
   decide
 
+/-- `FALSE_GOAL` 2b (Unclamped bitpack write spills into neighbor lane): omitting `(BitVec.ofNat 64 v) &&& laneMask64 b`
+    allows an out-of-range value `v = 2` written at lane `0` (`b = 1`) to corrupt neighbor lane `1`. -/
+theorem bitpack_overflow_write_corrupts_neighbor :
+    let unmaskedValSet (b : Nat) (w : BitVec 64) (i v : Nat) : BitVec 64 :=
+      (w &&& ~~~(laneMask64 b <<< (i * b))) ||| ((BitVec.ofNat 64 v) <<< (i * b))
+    bitpackGet 1 (unmaskedValSet 1 0#64 0 2) 1 ≠ 0 := by
+  decide
+
 /-! ## 6. Pure-Kernel (`0 bv_decide`) 64-Lane 8-Input Bit-Sliced Carry-Save Adder & Threshold Synthesis -/
 
-/-- 64-lane bitwise half-adder: `(sum, carry) = (a ^^^ b, a &&& b)`. -/
+/-- 64-lane bitwise half-adder: `(sum, carry) = (a ^^^ b, a &&& b)` (2 bitwise ops). -/
 def halfAdder64 (a b : BitVec 64) : BitVec 64 × BitVec 64 :=
   (a ^^^ b, a &&& b)
 
-/-- 64-lane bitwise full-adder: `(sum, carry) = (a ^^^ b ^^^ c, (a &&& b) ||| ((a ^^^ b) &&& c))`. -/
+/-- 64-lane bitwise full-adder: `(sum, carry) = (a ^^^ b ^^^ c, (a &&& b) ||| ((a ^^^ b) &&& c))` (5 bitwise ops). -/
 def fullAdder64 (a b c : BitVec 64) : BitVec 64 × BitVec 64 :=
   let ab := a ^^^ b
   (ab ^^^ c, (a &&& b) ||| (ab &&& c))
 
-/-- 64-lane 8-input 4-plane Carry-Save Adder tree computing 64 4-bit sums `(s₀, s₁, s₂, s₃)` in 15 bitwise ops. -/
+/-- 64-lane 8-input 4-plane Carry-Save Adder tree computing 64 4-bit sums `(s₀, s₁, s₂, s₃)` in 26 bitwise ops
+    (4 full-adders × 5 ops + 3 half-adders × 2 ops = 26 ops across 64 lanes, `< 0.41` ops/lane). -/
 def bitSlicedSum8 (p₀ p₁ p₂ p₃ p₄ p₅ p₆ p₇ : BitVec 64) :
     BitVec 64 × BitVec 64 × BitVec 64 × BitVec 64 :=
   let (u₀, c₀) := fullAdder64 p₀ p₁ p₂
@@ -889,8 +899,9 @@ def eq3Mask64 (s : BitVec 64 × BitVec 64 × BitVec 64 × BitVec 64) : BitVec 64
   let (s₀, s₁, s₂, s₃) := s
   (~~~s₃) &&& (~~~s₂) &&& s₁ &&& s₀
 
-/-- 64-lane cellular transition mask (`sum == 3 || (sum == 2 && center)` in 4 bitwise ops after `bitSlicedSum8`,
-    factored as `(~~~s₃) &&& (~~~s₂) &&& s₁ &&& (s₀ ||| center)`!). -/
+/-- 64-lane cellular transition mask (`sum == 3 || (sum == 2 && center)` in 6 bitwise ops after `bitSlicedSum8`
+    — 2 bitwise `~~~`, 3 bitwise `&&&`, and 1 bitwise `|||`, for 32 total ops across 64 lanes = 0.5 ops/lane —
+    factored as `(~~~s₃) &&& (~~~s₂) &&& s₁ &&& (s₀ ||| center)`). -/
 def lifeStepMask64 (center : BitVec 64) (p₀ p₁ p₂ p₃ p₄ p₅ p₆ p₇ : BitVec 64) : BitVec 64 :=
   let (s₀, s₁, s₂, s₃) := bitSlicedSum8 p₀ p₁ p₂ p₃ p₄ p₅ p₆ p₇
   (~~~s₃) &&& (~~~s₂) &&& s₁ &&& (s₀ ||| center)
@@ -936,7 +947,7 @@ theorem eq3Mask64_lane_eq (p₀ p₁ p₂ p₃ p₄ p₅ p₆ p₇ : BitVec 64) 
   simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, hi, decide_true]
   exact plane4_eq3_bool (s₀.getLsbD i) (s₁.getLsbD i) (s₂.getLsbD i) (s₃.getLsbD i)
 
-/-- Pure-kernel (`0 bv_decide`) 64-lane cellular transition theorem: 19 total bitwise ops evaluate
+/-- Pure-kernel (`0 bv_decide`) 64-lane cellular transition theorem: 32 total bitwise ops (0.5 ops/lane) evaluate
     `sum == 3 || (sum == 2 && center)` simultaneously across all 64 bit positions! -/
 theorem lifeStepMask64_lane_eq (center p₀ p₁ p₂ p₃ p₄ p₅ p₆ p₇ : BitVec 64) (i : Nat) (hi : i < 64) :
     (lifeStepMask64 center p₀ p₁ p₂ p₃ p₄ p₅ p₆ p₇).getLsbD i =

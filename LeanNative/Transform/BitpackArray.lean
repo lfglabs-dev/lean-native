@@ -9,10 +9,10 @@ Refines local non-escaping bounded finite-domain arrays (`Array Bool` and `Array
 immediate tags `< 2^b` for `b ∈ {1, 2, 4}` with `1 ≤ n` and `n * b ≤ 64`) allocated via
 `lean_native_rt_mk_array [len, init]` into a single unboxed `ScalarTy.i64` machine register
 encoding `RepIso.bitpackEncode n b elems`:
-- Supports **dynamic runtime `ScalarTy.i64` indices** (`lean_native_rt_array_uget_borrowed`,
+- Supports **dynamic runtime `ScalarTy.usize` indices** (`lean_native_rt_array_uget_borrowed`,
   `lean_native_rt_array_uget`, `lean_native_rt_array_uset`) as well as constant immediate indices
   (`lean_native_rt_array_fget_borrowed`, `lean_native_rt_array_fget`, `lean_native_rt_array_fset`),
-  plus `lean_native_rt_array_size` and `lean_native_rt_array_get_size`.
+  plus `lean_native_rt_array_size` (`ScalarTy.usize`) and `lean_native_rt_array_get_size`.
 - Supports **cyclic `.jp` / `.jmp` loops** carrying the active linear array as a loop-state
   parameter, lowering that join-point parameter from `LNIRType.obj` to `LNIRType.scalar .i64`.
 - Eliminates 100% of heap allocations, array runtime calls, and reference-count increments/drops
@@ -84,17 +84,20 @@ end
 def freshStart (d : Decl) : VarId :=
   Nat.max (maxList (d.params.map (·.id))) (maxCode d.body) + 1
 
-/-- Known immediate values (`VarId ↦ Nat`) and known single-bit / masked `.i8` boxes. -/
+/-- Known immediate values (`VarId ↦ Nat`), constant scalar words (`≤ 32` bits), and known
+    single-bit / masked `.i8` boxes. -/
 structure PackOuterEnv where
-  imms      : List (VarId × Nat) := []
-  boolI8    : List VarId := []
-  boxedBool : List (VarId × VarId) := []
+  imms       : List (VarId × Nat) := []
+  boolI8     : List VarId := []
+  boxedBool  : List (VarId × VarId) := []
+  constWords : List (VarId × ScalarTy × Nat) := []
   deriving Repr, DecidableEq, Inhabited
 
 def PackOuterEnv.erase (u : PackOuterEnv) (x : VarId) : PackOuterEnv :=
   { imms := u.imms.filter (·.1 != x)
     boolI8 := u.boolI8.filter (· != x)
-    boxedBool := u.boxedBool.filter (fun (b, src) => b != x && src != x) }
+    boxedBool := u.boxedBool.filter (fun (b, src) => b != x && src != x)
+    constWords := u.constWords.filter (·.1 != x) }
 
 def PackOuterEnv.lookupImm? (u : PackOuterEnv) (x : VarId) : Option Nat :=
   (u.imms.find? (·.1 == x)).map Prod.snd
@@ -102,12 +105,22 @@ def PackOuterEnv.lookupImm? (u : PackOuterEnv) (x : VarId) : Option Nat :=
 def PackOuterEnv.lookupBoxedBool? (u : PackOuterEnv) (x : VarId) : Option VarId :=
   (u.boxedBool.find? (·.1 == x)).map Prod.snd
 
+def PackOuterEnv.lookupConstWord? (u : PackOuterEnv) (x : VarId) (s : ScalarTy) : Option Nat :=
+  (u.constWords.find? (fun (y, s', _) => y == x && s' == s)).map (·.2.2)
+
+def PackOuterEnv.isKnownImm (u : PackOuterEnv) (x : VarId) : Bool :=
+  (u.lookupImm? x).isSome || (u.lookupBoxedBool? x).isSome
+
 def PackOuterEnv.stepLit (u : PackOuterEnv) (d : VarId) (ty : LNIRType) (lit : Lit) : PackOuterEnv :=
   let u1 := u.erase d
   match ty, lit with
   | .obj, .imm n => { u1 with imms := (d, n) :: u1.imms }
-  | .scalar .i8, .word .i8 bv =>
-    if (ScalarTy.i8.clamp bv).toNat < 2 then { u1 with boolI8 := d :: u1.boolI8 } else u1
+  | .scalar s, .word s' bv =>
+    if s == s' && s.bits ≤ 32 then
+      let n := (s.clamp bv).toNat
+      let u2 := { u1 with constWords := (d, s, n) :: u1.constWords }
+      if s == .i8 && n < 2 then { u2 with boolI8 := d :: u2.boolI8 } else u2
+    else u1
   | _, _ => u1
 
 def PackOuterEnv.stepOp (u : PackOuterEnv) (d : VarId) (ty : LNIRType) (op : PrimOp)
@@ -115,35 +128,42 @@ def PackOuterEnv.stepOp (u : PackOuterEnv) (d : VarId) (ty : LNIRType) (op : Pri
   let u1 := u.erase d
   match ty, op, args with
   | .scalar .i8, .zext .i1 .i8, [_] => { u1 with boolI8 := d :: u1.boolI8 }
-  | .obj, .box .i8, [src] =>
-    if d != src && u1.boolI8.contains src then { u1 with boxedBool := (d, src) :: u1.boxedBool }
-    else u1
+  | .obj, .box s, [src] =>
+    let u2 :=
+      match u.lookupConstWord? src s with
+      | some n => if s.bits ≤ 32 then { u1 with imms := (d, n) :: u1.imms } else u1
+      | none => u1
+    if s == .i8 && d != src && u1.boolI8.contains src then
+      { u2 with boxedBool := (d, src) :: u2.boxedBool }
+    else u2
   | _, _, _ => u1
 
 /-- Shift exponent `log2(b)` for `b ∈ {1, 2, 4}` (`idx * b = idx <<< log2Bits b`). -/
 def log2Bits (b : Nat) : BitVec 64 :=
   if b == 1 then 0#64 else if b == 2 then 1#64 else 2#64
 
-/-- Emit pure `LNIR0` bit-extraction matching `RepIso.extractBits b (idx * b) packed`, binding `dst : .obj`
-    to `Val.imm lane` via `PrimOp.box .i8` and dropping any immediate `rcDec`. -/
+/-- Emit pure `LNIR0` bit-extraction matching `RepIso.bitpackGet b packed idx.toNat` for dynamic
+    `idxWord : ScalarTy.usize`, binding `dst : .obj` to `Val.imm lane` via `PrimOp.box .i8`. -/
 def emitDynamicRead (b : Nat) (packed idxWord dst : VarId) (fresh : VarId) (k' : Code) :
     Code × VarId :=
-  let t0 := fresh
-  let t1 := fresh + 1
-  let t2 := fresh + 2
-  let t3 := fresh + 3
-  let t4 := fresh + 4
-  let t5 := fresh + 5
+  let tIdx := fresh
+  let t0 := fresh + 1
+  let t1 := fresh + 2
+  let t2 := fresh + 3
+  let t3 := fresh + 4
+  let t4 := fresh + 5
+  let t5 := fresh + 6
   let mask := BitVec.ofNat 64 (2 ^ b - 1)
   let code :=
+    .letOp tIdx (.scalar .i64) (.zext .usize .i64) [idxWord] <|
     .letLit t0 (.scalar .i64) (.word .i64 (log2Bits b)) <|
-    .letOp t1 (.scalar .i64) (.shl .i64) [idxWord, t0] <|
+    .letOp t1 (.scalar .i64) (.shl .i64) [tIdx, t0] <|
     .letOp t2 (.scalar .i64) (.lshr .i64) [packed, t1] <|
     .letLit t3 (.scalar .i64) (.word .i64 mask) <|
     .letOp t4 (.scalar .i64) (.band .i64) [t2, t3] <|
     .letOp t5 (.scalar .i8) (.trunc .i64 .i8) [t4] <|
     .letOp dst .obj (.box .i8) [t5] k'
-  (code, fresh + 6)
+  (code, fresh + 7)
 
 /-- Emit pure `LNIR0` bit-extraction at constant offset `idx * b`. -/
 def emitConstRead (b idx : Nat) (packed dst : VarId) (fresh : VarId) (k' : Code) :
@@ -163,21 +183,24 @@ def emitConstRead (b idx : Nat) (packed dst : VarId) (fresh : VarId) (k' : Code)
     .letOp dst .obj (.box .i8) [t4] k'
   (code, fresh + 5)
 
-/-- Emit pure `LNIR0` bit-update matching `RepIso.writeBits b (idx * b) packed val` for constant value `v < 2^b`. -/
+/-- Emit pure `LNIR0` bit-update matching `RepIso.bitpackSet b packed idx.toNat v` for dynamic
+    `idxWord : ScalarTy.usize` and constant value `v < 2^b`. -/
 def emitDynamicWriteImm (b : Nat) (packed idxWord : VarId) (v : Nat) (dst : VarId)
     (fresh : VarId) (k' : Code) : Code × VarId :=
-  let t0 := fresh
-  let t1 := fresh + 1
-  let t2 := fresh + 2
-  let t3 := fresh + 3
-  let t4 := fresh + 4
-  let t5 := fresh + 5
-  let t6 := fresh + 6
-  let t7 := fresh + 7
+  let tIdx := fresh
+  let t0 := fresh + 1
+  let t1 := fresh + 2
+  let t2 := fresh + 3
+  let t3 := fresh + 4
+  let t4 := fresh + 5
+  let t5 := fresh + 6
+  let t6 := fresh + 7
+  let t7 := fresh + 8
   let mask := BitVec.ofNat 64 (2 ^ b - 1)
   let code :=
+    .letOp tIdx (.scalar .i64) (.zext .usize .i64) [idxWord] <|
     .letLit t0 (.scalar .i64) (.word .i64 (log2Bits b)) <|
-    .letOp t1 (.scalar .i64) (.shl .i64) [idxWord, t0] <|
+    .letOp t1 (.scalar .i64) (.shl .i64) [tIdx, t0] <|
     .letLit t2 (.scalar .i64) (.word .i64 mask) <|
     .letOp t3 (.scalar .i64) (.shl .i64) [t2, t1] <|
     .letOp t4 (.scalar .i64) (.not .i64) [t3] <|
@@ -185,25 +208,28 @@ def emitDynamicWriteImm (b : Nat) (packed idxWord : VarId) (v : Nat) (dst : VarI
     .letLit t6 (.scalar .i64) (.word .i64 (BitVec.ofNat 64 v)) <|
     .letOp t7 (.scalar .i64) (.shl .i64) [t6, t1] <|
     .letOp dst (.scalar .i64) (.bor .i64) [t5, t7] k'
-  (code, fresh + 8)
+  (code, fresh + 9)
 
-/-- Emit pure `LNIR0` bit-update matching `RepIso.writeBits b (idx * b) packed val` for a 1-bit `rawBool : .i8` (`< 2`). -/
+/-- Emit pure `LNIR0` bit-update matching `RepIso.bitpackSet b packed idx.toNat val` for dynamic
+    `idxWord : ScalarTy.usize` and a 1-bit `rawBool : .i8` (`< 2`). -/
 def emitDynamicWriteBool (b : Nat) (packed idxWord rawBool dst : VarId)
     (fresh : VarId) (k' : Code) : Code × VarId :=
-  let t0 := fresh
-  let t1 := fresh + 1
-  let t2 := fresh + 2
-  let t3 := fresh + 3
-  let t4 := fresh + 4
-  let t5 := fresh + 5
-  let t6 := fresh + 6
-  let t7 := fresh + 7
-  let t8 := fresh + 8
-  let t9 := fresh + 9
+  let tIdx := fresh
+  let t0 := fresh + 1
+  let t1 := fresh + 2
+  let t2 := fresh + 3
+  let t3 := fresh + 4
+  let t4 := fresh + 5
+  let t5 := fresh + 6
+  let t6 := fresh + 7
+  let t7 := fresh + 8
+  let t8 := fresh + 9
+  let t9 := fresh + 10
   let mask := BitVec.ofNat 64 (2 ^ b - 1)
   let code :=
+    .letOp tIdx (.scalar .i64) (.zext .usize .i64) [idxWord] <|
     .letLit t0 (.scalar .i64) (.word .i64 (log2Bits b)) <|
-    .letOp t1 (.scalar .i64) (.shl .i64) [idxWord, t0] <|
+    .letOp t1 (.scalar .i64) (.shl .i64) [tIdx, t0] <|
     .letLit t2 (.scalar .i64) (.word .i64 mask) <|
     .letOp t3 (.scalar .i64) (.shl .i64) [t2, t1] <|
     .letOp t4 (.scalar .i64) (.not .i64) [t3] <|
@@ -213,7 +239,7 @@ def emitDynamicWriteBool (b : Nat) (packed idxWord rawBool dst : VarId)
     .letOp t8 (.scalar .i64) (.band .i64) [t6, t7] <|
     .letOp t9 (.scalar .i64) (.shl .i64) [t8, t1] <|
     .letOp dst (.scalar .i64) (.bor .i64) [t5, t9] k'
-  (code, fresh + 10)
+  (code, fresh + 11)
 
 /-- SSA-unique constant-index bit-update for constant value `v < 2^b`. -/
 def emitConstWriteImmSSA (b idx : Nat) (packed : VarId) (v : Nat) (dst : VarId)
@@ -367,14 +393,16 @@ def packRegion (n b : Nat) (cur : VarId) (u : PackOuterEnv) (jps : PackedJPs)
   | .alloc _ _ _ _ _ => none
   | .reuse _ _ _ _ _ _ => none
   | .rcInc src _ k =>
-    if src != cur && fwdImms.contains src then packRegion n b cur u jps fwdImms fresh k
+    if src != cur && (u.isKnownImm src || fwdImms.contains src) then
+      packRegion n b cur u jps fwdImms fresh k
     else none
   | .rcDec src cnt k =>
     if src == cur then
       if cnt == 1 && !k.usesVar cur && !jumpsToAny (jps.map Prod.fst) k then
         some (k, fresh)
       else none
-    else if fwdImms.contains src then packRegion n b cur u jps fwdImms fresh k
+    else if u.isKnownImm src || fwdImms.contains src then
+      packRegion n b cur u jps fwdImms fresh k
     else none
   | .call d ty fn args k =>
     if d == cur then none
@@ -382,7 +410,7 @@ def packRegion (n b : Nat) (cur : VarId) (u : PackOuterEnv) (jps : PackedJPs)
       match ty, args with
       | .obj, [aArg, idxWord] =>
         if aArg == cur && idxWord != cur && d != idxWord then do
-          let (k', f1) ← packRegion n b cur (u.erase d) jps (d :: fwdImms.filter (· != d)) (fresh + 6) k
+          let (k', f1) ← packRegion n b cur (u.erase d) jps (d :: fwdImms.filter (· != d)) (fresh + 7) k
           some (emitDynamicRead b cur idxWord d fresh k').1 |> Option.map (·, f1)
         else none
       | _, _ => none
@@ -401,10 +429,10 @@ def packRegion (n b : Nat) (cur : VarId) (u : PackOuterEnv) (jps : PackedJPs)
       | _, _ => none
     else if fn == "lean_native_rt_array_size" then
       match ty, args with
-      | .scalar .i64, [aArg] =>
+      | .scalar .usize, [aArg] =>
         if aArg == cur then do
           let (k', f1) ← packRegion n b cur (u.erase d) jps (fwdImms.filter (· != d)) fresh k
-          some (.letLit d (.scalar .i64) (.word .i64 (BitVec.ofNat 64 n)) k', f1)
+          some (.letLit d (.scalar .usize) (.word .usize (BitVec.ofNat 64 n)) k', f1)
         else none
       | _, _ => none
     else if fn == "lean_native_rt_array_get_size" then
@@ -423,13 +451,13 @@ def packRegion (n b : Nat) (cur : VarId) (u : PackOuterEnv) (jps : PackedJPs)
           match u.lookupImm? valVar with
           | some v =>
             if v < 2 ^ b then do
-              let (k', f1) ← packRegion n b d (u.erase d) jps (fwdImms.filter (· != d)) (fresh + 8) k
+              let (k', f1) ← packRegion n b d (u.erase d) jps (fwdImms.filter (· != d)) (fresh + 9) k
               some ((emitDynamicWriteImm b cur idxWord v d fresh k').1, f1)
             else none
           | none =>
             match u.lookupBoxedBool? valVar with
             | some rawBool => do
-              let (k', f1) ← packRegion n b d (u.erase d) jps (fwdImms.filter (· != d)) (fresh + 10) k
+              let (k', f1) ← packRegion n b d (u.erase d) jps (fwdImms.filter (· != d)) (fresh + 11) k
               some ((emitDynamicWriteBool b cur idxWord rawBool d fresh k').1, f1)
             | none => none
         else none

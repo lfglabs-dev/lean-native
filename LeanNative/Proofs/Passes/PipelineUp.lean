@@ -3,14 +3,16 @@ import LeanNative.Proofs.Passes.InlineForward
 import LeanNative.Proofs.Passes.PipelineRefines
 
 /-!
-# The fifteen-stage default pipeline refines every module (`LeanNative.Proofs.Passes.PipelineUp`)
+# The sixteen-stage default pipeline refines every module (`LeanNative.Proofs.Passes.PipelineUp`)
 
 `optimizeModule_refinesUp` has no premise on inlining and none on the cells that Perceus reuses:
 
 * The first two stages (`InlineGuard` followed by `CopyForward`) refine every module via
   `InlineForward.guardForward_modRefines`.
+* Under `ArrayShimSpec` and `ExtRenameOn`, `UnboxScalarArray` and `BitpackArray` refine every module
+  between the two copy/unbox rounds.
 * Under `ExtDeadOn`, `PerceusReuse` refines every module in `ModRefinesUp` (`perceus_upFrom_contract`).
-* All fifteen stages are composed declaratively through `PassContractUp` (`PassContract.up`,
+* All sixteen stages are composed declaratively through `PassContractUp` (`PassContract.up`,
   `up_seq`, `up_seqSame`, `up_weaken`, `up_weakenAdm`, `up_onExtOn`) with zero manual
   `ModRefinesUp.mono_adm` calls, and compose directly with `DagLand.landDagModule`
   (`optimizeThenLandDag_refinesUp`).

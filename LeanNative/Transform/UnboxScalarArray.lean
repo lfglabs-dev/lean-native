@@ -160,44 +160,46 @@ def opReadsHeapCell : PrimOp → Bool
   | .projObj _ | .projScalar _ _ | .ctorTag | .isShared => true
   | _ => false
 
-/-- Check whether a linear `array_fset` spine starting from `cur` (over exclusive immediate slots)
-    overwrites `targetIdx` within `fuel` steps without `cur` escaping. -/
-def laterOverwrites (cur : VarId) (targetIdx : Nat) :
+/-- Check whether a linear `array_fset` spine starting from `cur` (over known immediate slots
+    `immSlots`) overwrites `targetIdx` within `fuel` steps without `cur` escaping. -/
+def laterOverwrites (cur : VarId) (targetIdx : Nat) (immSlots : List Nat) :
     Nat → List (VarId × Nat) → List (VarId × ScalarTy × VarId) → Code → Bool
   | 0, _, _, _ => false
   | fuel + 1, imms, boxes, .letLit d ty lit rest =>
     if d == cur then false
-    else laterOverwrites cur targetIdx fuel
+    else laterOverwrites cur targetIdx immSlots fuel
       (bindLitImms imms d ty lit) (eraseBoxes boxes d) rest
   | fuel + 1, imms, boxes, .letOp d ty op args rest =>
     if d == cur || args.contains cur || opReadsHeapCell op then false
-    else laterOverwrites cur targetIdx fuel
+    else laterOverwrites cur targetIdx immSlots fuel
       (eraseImms imms d) (bindOpBoxes boxes d ty op args) rest
   | fuel + 1, imms, boxes, .call d .obj "lean_native_rt_array_fset" [aArg, idxArg, boxArg] rest =>
     if aArg != cur || d == cur || idxArg == cur || boxArg == cur || rest.usesVar cur then false
     else
       match lookupImmList? imms idxArg, lookupBoxList? boxes boxArg with
       | some j, some _ =>
-        if j == targetIdx then true
-        else laterOverwrites d targetIdx fuel (eraseImms imms d) (eraseBoxes boxes d) rest
+        if !immSlots.contains j then false
+        else if j == targetIdx then true
+        else laterOverwrites d targetIdx immSlots fuel (eraseImms imms d) (eraseBoxes boxes d) rest
       | _, _ => false
   | _, _, _, _ => false
 
 /-- Coalesce `dst := array_fset [origArr, targetIdx, _]` into `k'` when `dst` flows only into a
-    linear `array_fset` spine (preceded only by pure `letLit`/`letOp` bindings that neither touch
-    `dst` nor rebind `origArr`) that overwrites `targetIdx`. -/
-def coalesceOverwrite (dst origArr : VarId) (targetIdx : Nat) :
+    linear `array_fset` spine over already-known immediate slots `immSlots` (preceded only by pure
+    `letLit`/`letOp` bindings that neither touch `dst` nor rebind `origArr`) that overwrites
+    `targetIdx`. -/
+def coalesceOverwrite (dst origArr : VarId) (targetIdx : Nat) (immSlots : List Nat) :
     Nat → List (VarId × Nat) → List (VarId × ScalarTy × VarId) → Code → Option Code
   | 0, _, _, _ => none
   | fuel + 1, imms, boxes, .letLit d ty lit rest =>
     if d == dst || d == origArr then none
     else
-      (.letLit d ty lit ·) <$> coalesceOverwrite dst origArr targetIdx fuel
+      (.letLit d ty lit ·) <$> coalesceOverwrite dst origArr targetIdx immSlots fuel
         (bindLitImms imms d ty lit) (eraseBoxes boxes d) rest
   | fuel + 1, imms, boxes, .letOp d ty op args rest =>
     if d == dst || d == origArr || args.contains dst || opReadsHeapCell op then none
     else
-      (.letOp d ty op args ·) <$> coalesceOverwrite dst origArr targetIdx fuel
+      (.letOp d ty op args ·) <$> coalesceOverwrite dst origArr targetIdx immSlots fuel
         (eraseImms imms d) (bindOpBoxes boxes d ty op args) rest
   | fuel + 1, imms, boxes, .call d .obj "lean_native_rt_array_fset" [aArg, idxArg, boxArg] rest =>
     if aArg != dst || d == dst || d == origArr || idxArg == dst || boxArg == dst ||
@@ -205,8 +207,9 @@ def coalesceOverwrite (dst origArr : VarId) (targetIdx : Nat) :
     else
       match lookupImmList? imms idxArg, lookupBoxList? boxes boxArg with
       | some j, some _ =>
-        if j == targetIdx ||
-            laterOverwrites d targetIdx fuel (eraseImms imms d) (eraseBoxes boxes d) rest then
+        if immSlots.contains j &&
+            (j == targetIdx ||
+             laterOverwrites d targetIdx immSlots fuel (eraseImms imms d) (eraseBoxes boxes d) rest) then
           some (.call d .obj "lean_native_rt_array_fset" [origArr, idxArg, boxArg] rest)
         else none
       | _, _ => none
@@ -297,13 +300,13 @@ def classifyCall (u : ArrEnv) (dst : VarId) (ty : LNIRType) (fn : String) (args 
       ((u.erase dst).clearArrays, fun k' => (.call dst ty fn args k', some (some .badArgs)))
   else if fn == "lean_native_rt_array_size" then
     match ty, args with
-    | .scalar .i64, [arr] =>
+    | .scalar .usize, [arr] =>
       match u.lookupLen? arr with
       | some len =>
         (u.erase dst,
-          fun k' => (.letLit dst (.scalar .i64) (.word .i64 (BitVec.ofNat 64 len)) k', some none))
+          fun k' => (.letLit dst (.scalar .usize) (.word .usize (BitVec.ofNat 64 len)) k', some none))
       | none =>
-        (u.erase dst, fun k' => (.call dst (.scalar .i64) fn [arr] k', some (some .unknownSlot)))
+        (u.erase dst, fun k' => (.call dst (.scalar .usize) fn [arr] k', some (some .unknownSlot)))
     | _, _ =>
       ((u.erase dst).clearArrays, fun k' => (.call dst ty fn args k', some (some .badArgs)))
   else if fn == "lean_native_rt_array_get_size" then
@@ -388,6 +391,7 @@ def classifyCall (u : ArrEnv) (dst : VarId) (ty : LNIRType) (fn : String) (args 
         if inBounds then
           let canCoalesce := dst != arr && u.hasExclusiveImmSlot arr idx
           let prevSlots := (prev?.map (·.slots)).getD []
+          let prevImmSlots := prevSlots.map (·.1)
           let u1 := u.clearArrays.erase dst
           let kept := prevSlots.filter (fun (j, _, v) => j != idx && v != dst)
           let newSlots := if dst == rawVar then kept else (idx, s, rawVar) :: kept
@@ -395,7 +399,7 @@ def classifyCall (u : ArrEnv) (dst : VarId) (ty : LNIRType) (fn : String) (args 
             { id := dst, exclusive := true, len? := prevLen?, slots := newSlots }
           (uNext, fun k' =>
             match if canCoalesce then
-                coalesceOverwrite dst arr idx searchFuel uNext.imms uNext.boxes k'
+                coalesceOverwrite dst arr idx prevImmSlots searchFuel uNext.imms uNext.boxes k'
               else none with
             | some kCoal => (kCoal, some none)
             | none => (.call dst .obj fn [arr, idxVar, boxVar] k', some (some .arrayLive)))

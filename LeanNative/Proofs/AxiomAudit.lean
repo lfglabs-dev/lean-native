@@ -3716,6 +3716,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Semantics.bitpack_get_sim
   , ``LeanNative.Semantics.bitpack_set_sim
   , ``LeanNative.Semantics.bitpack_unmasked_write_corrupts_neighbor
+  , ``LeanNative.Semantics.bitpack_overflow_write_corrupts_neighbor
   , ``LeanNative.Semantics.bitSlicedSum8_lane_eq
   , ``LeanNative.Semantics.eq2Mask64_lane_eq
   , ``LeanNative.Semantics.eq3Mask64_lane_eq
@@ -3729,7 +3730,11 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.ArrayShim.arrayModel_extNorm
   , ``LeanNative.Proofs.Passes.ArrayShim.arrayModel_extRename
   , ``LeanNative.Proofs.Passes.ArrayShim.arrayModel_dead
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.evalPrimOp_box_via_leBytesIso
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.laterOverwrites_sound
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.coalesceOverwrite_sound
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.ghostHole_writeSelf
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.ghostHole_relocate
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.dropLocalChain_sound
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.rewrite_sim
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.unboxScalarArray_passSoundFrom
@@ -3739,6 +3744,10 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.unboxScalarArray_up_contract
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.forwardSlot_leBytesIso_roundtrip
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.unboxScalarArray_passSound_arrayModel
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.leBytesIso_lnir_refinesOn
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.witness_mixedSlot_preserves_unknown_slot_fset
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.cFsetMixedExt_spec
+  , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.cFsetMixedExt_displaced_ptr_frees_child
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.witness_localVec2_eliminates_all_calls
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.witness_overwriteSlot_coalesces
   , ``LeanNative.Proofs.Passes.UnboxScalarArrayProofs.buggySlot0_not_modRefines

@@ -11492,7 +11492,7 @@
    "statement": "The runtime shims on arrays of immediate scalars allocate, read, write and report sizes as `ArrayShimSpec` states.",
    "where": "`opt`: `unbox-scalar-array` and `bitpack-array`.",
    "if_false": "Wrong result, without a message, where a local array of immediate scalars is forwarded, coalesced or packed into a 64-bit word.",
-   "today": "The shims in `lean.h` and `lean_native_rt.c` are short wrappers over `lean_array_*`. `ArrayShim.arrayModel_spec` proves consistency of the eleven clauses on a concrete heap model, and `Wave10RepIsoTests` tests compiled outputs.",
+   "today": "The shims in `lean.h` and `lean_native_rt.c` are short wrappers over `lean_array_*`. `ArrayShim.arrayModel_spec` and `UnboxScalarArrayProofs.cFsetMixedExt_spec` prove consistency of the eleven clauses across relocated `array_push` and mixed-array `array_fset`, `RuntimeLawTests.lean` tests the `ArrayShim` column (with planted fault `bad_array_uset`) on the compiled C functions, and `Wave10RepIsoTests` tests compiled executables.",
    "close": "Parse the bitcode of these shims and prove `ArrayShimSpec` in `execFn`, as for `box` and `unbox`.",
    "effort": "M",
    "laws": [

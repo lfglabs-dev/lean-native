@@ -17,14 +17,15 @@ import LeanNative.Proofs.Passes.ExtOn
 import LeanNative.Proofs.Passes.SignedDivBranchProofs
 
 /-!
-# End-to-end refinement of the fifteen-stage default pipeline (`LeanNative.Proofs.Passes.PipelineRefines`)
+# End-to-end refinement of the sixteen-stage default pipeline (`LeanNative.Proofs.Passes.PipelineRefines`)
 
 `optimizeModule` runs `InlineCases` (`InlineGuard`), two copy/unbox rounds with fresh initialization
-folding and scalar join factoring in the first, `PerceusReuse`, `KWayLoopReassoc`,
-`SimdLoopSpecialize`, `SelectConvert`, `WordPeephole`, guarded countdown specialization, range
-specialization and the branches around signed divisions.
+folding and scalar join factoring in the first and scalar-array unboxing (`UnboxScalarArray`) plus
+finite-domain bit-packing (`BitpackArray`) between the two rounds, `PerceusReuse`, `KWayLoopReassoc`,
+`SimdLoopSpecialize`, `SelectConvert`, `WordPeephole`, range specialization (`RangeSpec`) and the
+branches around signed divisions (`SignedDivBranch`).
 
-All fifteen stages are composed declaratively through `PassContract` (`seq`, `seqSame`,
+All sixteen stages are composed declaratively through `PassContract` (`seq`, `seqSame`,
 `seqGuardedSame`, `weaken`, `weakenAdm`, `onExtOn`) with zero manual admission-weakening plumbing,
 and compose directly with `DagLand.landDagModule` (`optimizeThenLandDag_refines`).
 -/

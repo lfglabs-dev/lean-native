@@ -203,14 +203,15 @@ theorem withHeld_array (hS : ArrayShim.ArrayShimSpec ext)
     ArrayShim.ArrayShimSpec (withHeld held ext) where
   mkEmpty cap h Q hx := (withHeld_args hx).1 ▸ hS.mkEmpty cap h Q (withHeld_args hx).2
   mkArray len n h Q hx := (withHeld_args hx).1 ▸ hS.mkArray len n h Q (withHeld_args hx).2
-  pushImm a elems n h Q hl hx := (withHeld_args hx).1 ▸ hS.pushImm a elems n h Q hl (withHeld_args hx).2
+  pushImm a elems n h Q hl hAll hx :=
+    (withHeld_args hx).1 ▸ hS.pushImm a elems n h Q hl hAll (withHeld_args hx).2
   fgetImm fn a rc elems idx v h Q hfn hl he hx :=
     hS.fgetImm fn a rc elems idx v h Q hfn hl he (withHeld_args hx).2
   ugetImm fn a rc elems idx h Q hfn hl ha hx :=
     hS.ugetImm fn a rc elems idx h Q hfn hl ha (withHeld_args hx).2
   fsetPost arrVal idx n h Q hx := (withHeld_args hx).1 ▸ hS.fsetPost arrVal idx n h Q (withHeld_args hx).2
-  fsetReplaceImm a e1 e2 j n2 h1' h2' Q hl1 hl2 hlen hiff hx :=
-    (withHeld_args hx).1 ▸ hS.fsetReplaceImm a e1 e2 j n2 h1' h2' Q hl1 hl2 hlen hiff (withHeld_args hx).2
+  fsetReplaceImm a e1 e2 j old1 old2 n2 h1' h2' Q hl1 hl2 hlen he1 he2 hx :=
+    (withHeld_args hx).1 ▸ hS.fsetReplaceImm a e1 e2 j old1 old2 n2 h1' h2' Q hl1 hl2 hlen he1 he2 (withHeld_args hx).2
   usetExclImm a elems idx n h Q hl ha hx :=
     hS.usetExclImm a elems idx n h Q hl ha (withHeld_args hx).2
   arraySize a rc elems h Q hl hb hx := hS.arraySize a rc elems h Q hl hb (withHeld_args hx).2
