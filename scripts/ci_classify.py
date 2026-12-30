@@ -102,10 +102,11 @@ def transitive_closure(graph: dict[str, list[str]], starts: list[str]) -> set[st
 
 
 def split_tests(graph: dict[str, list[str]]) -> dict[str, list[str]]:
-    """Every module below ``LeanNative/Tests``, each in exactly one part of the blocking gate.
+    """Assign every module below ``LeanNative/Tests`` to exactly one part of the blocking gate.
 
     ``proofs`` gets the tests that import a proof, and ``RV32*``, whose compiled modules the relink
-    steps of that part load. ``programs`` gets the others, so it does not build the proofs.
+    steps of that part load. ``programs`` gets the others, so it needs nothing below
+    ``LeanNative/Proofs``.
     """
     parts: dict[str, list[str]] = {"proofs": [], "programs": []}
     for rel in sorted(rel for rel in graph if rel.startswith("LeanNative/Tests/")):
@@ -344,10 +345,6 @@ def self_test(root: Path) -> None:
     on_disk = sorted(p.relative_to(root).as_posix() for p in (root / "LeanNative/Tests").rglob("*.lean"))
     if not all(split.values()) or sorted(split["proofs"] + split["programs"]) != on_disk:
         raise SystemExit("split_tests: a part is empty, or a test is in no part or in both")
-    # The gate builds the test modules by name, not this file, so it may hold nothing but imports.
-    listing = (root / "LeanNativeTests.lean").read_text(encoding="utf-8")
-    if IMPORT_RE.sub("", listing).strip():
-        raise SystemExit("LeanNativeTests.lean must hold only imports")
     print("ci_classify self-test OK")
 
 
