@@ -7,6 +7,7 @@ import LeanNative.Proofs.Dataflow.TiledMatmulSoundness
 import LeanNative.Proofs.Dataflow.GPUBridgeSoundness
 import LeanNative.Proofs.Dataflow.GpuProofs
 import LeanNative.Proofs.AxiomCone
+import LeanNative.Proofs.Persistent.AgreeSource
 import LeanNative.Proofs.Persistent.Witness
 import LeanNative.Proofs.Passes.OmniEvalUnused
 import LeanNative.Proofs.Passes.RangeSpecWitness
@@ -3792,6 +3793,10 @@ def pureKernelTheoremsPersistent : List Name :=
   , ``LeanNative.Proofs.Persistent.old_heapReuse
   , ``LeanNative.Proofs.Persistent.Old.Run.mono
   , ``LeanNative.Proofs.Persistent.old_run_iff
+  , ``LeanNative.Proofs.Persistent.old_releaseFields
+  , ``LeanNative.Proofs.Persistent.old_sourceRun
+  , ``LeanNative.Semantics.LCNFImpure.heapRcInc_persistent
+  , ``LeanNative.Semantics.LCNFImpure.heapRcDec_persistent
   , ``LeanNative.Proofs.Persistent.Frame.refl
   , ``LeanNative.Proofs.Persistent.lookup_write_marked
   , ``LeanNative.Proofs.Persistent.lookup_erase_marked
@@ -3819,6 +3824,8 @@ def pureKernelTheoremsPersistent : List Name :=
   , ``LeanNative.Proofs.Persistent.Witness.counting_dec_refused
   , ``LeanNative.Proofs.Persistent.Witness.counting_dec_frees
   , ``LeanNative.Proofs.Persistent.Witness.shallow_mark_refused
+  , ``LeanNative.Proofs.Persistent.Witness.flagged_runs
+  , ``LeanNative.Proofs.Persistent.Witness.flag_on_ordinary_stuck
   , ``LeanNative.Proofs.Persistent.Witness.open_heap_stays_open
   , ``LeanNative.Proofs.Persistent.Witness.alloc_over_marked
   ]

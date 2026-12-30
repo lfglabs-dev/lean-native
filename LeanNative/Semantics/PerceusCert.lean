@@ -14,9 +14,10 @@ def liveWeight (ρ : LEnv) (h : Heap) (owners : Owners) (a : Addr) : Nat :=
   countPtr ρ owners a +
     (h.cells.flatMap fun p => p.2.objs).count (.ptr a)
 
+/-- Every owner is alive, and no count is below the number of references. The count of a persistent object says nothing. -/
 def owned (ρ : LEnv) (h : Heap) (xs : Owners) : Bool :=
   xs.all (fun x => (ρ.lookup? x).any (valWellFormed h)) &&
-  h.cells.all fun (a, o) => decide (liveWeight ρ h xs a ≤ o.rc)
+  h.cells.all fun (a, o) => o.pers || decide (liveWeight ρ h xs a ≤ o.rc)
 
 inductive PerceusCode where
   | ret (x : Lean.FVarId)

@@ -107,4 +107,35 @@ theorem alloc_over_marked :
     ¬ PersBelow h ∧ (heapAlloc h 0 [] []).map (fun r => (r.1, (r.2.lookup? 0).map (·.pers))) = some (.ptr 0, some false) :=
   ⟨fun H => absurd (H 0 ⟨_, rfl, rfl⟩) (Nat.lt_irrefl 0), by decide +kernel⟩
 
+/-! ## `inc` and `dec` with the flag, in the source -/
+
+private theorem var_eq (x : Lean.FVarId) : (x == x) = true := by
+  cases x with | mk n => exact beq_self_eq_true n
+
+open LCNFImpure in
+/-- `inc x; dec x; dec x; dec x; return x` with the flag on each, as the LCNF compiler writes it for a constant `x`. -/
+def flagged (x : Lean.FVarId) : Lean.Compiler.LCNF.Code .impure :=
+  .inc x 1 true true (.dec x 1 true true none (.dec x 1 true true none (.dec x 1 true true none (.return x))))
+
+/-- **The flagged operations run on a persistent object and leave the heap as it is**, although they take more than they
+    give. The fragment accepts them. -/
+theorem flagged_runs (prog : LCNFImpure.LProg) (x : Lean.FVarId) :
+    LCNFImpure.LCNFEval prog [(x, .ptr 0)] [] h₁ (flagged x) (fun v h => v = .ptr 0 ∧ h = h₁) ∧
+      LCNFImpure.InFragment (flagged x) = true := by
+  have hx : LCNFImpure.LEnv.lookup? [(x, .ptr 0)] x = some (.ptr 0) := by simp [LCNFImpure.LEnv.lookup?, var_eq]
+  have hp : LCNFImpure.valPersistent h₁ (.ptr 0) = true := by decide
+  exact ⟨.incPersistent hx hp (.decPersistent hx hp (.decPersistent hx hp (.decPersistent hx hp
+    (.ret hx (by decide) ⟨rfl, rfl⟩)))), by simp [LCNFImpure.InFragment, LCNFImpure.inFragAux, flagged, LCNFImpure.tokFree]⟩
+
+/-- Refuted mutant: on the ordinary object at 2 the flag is wrong, and there is no run. A rule without the premise would
+    give one that leaves the count as it is, while `ingest` emits an `rcInc` and three `rcDec` that count. -/
+theorem flag_on_ordinary_stuck (prog : LCNFImpure.LProg) (x : Lean.FVarId) (Q : Val → Heap → Prop) :
+    ¬ LCNFImpure.LCNFEval prog [(x, .ptr 2)] [] h₁ (flagged x) Q := by
+  intro hE
+  cases hE with
+  | incPersistent hx hp _ =>
+    simp [LCNFImpure.LEnv.lookup?, var_eq] at hx
+    subst hx
+    exact absurd hp (by decide)
+
 end LeanNative.Proofs.Persistent.Witness
