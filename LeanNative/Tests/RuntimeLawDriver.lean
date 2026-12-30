@@ -598,6 +598,8 @@ uint32_t bad_unbox_uint32(lean_object *a) {
 }
 /* a word where the signature has an object */
 lean_object *bad_nat_log2(lean_object *a) { return (lean_object *)lean_unbox(lean_nat_log2(a)); }
+/* recursive decrement instead of shallow constructor cell deletion: frees live heap children too */
+void bad_del_object_dec(lean_object *a) { lean_dec(a); }
 "#
 
 /-- Functions with another result than declared, and what `clang` must say. C defines no call of such a function

@@ -23,11 +23,11 @@ theorems of `SipRoundSlice` and `IngestCert`:
    `IngestCert.validateDecl = true` on all 8 `.impure` LCNF declarations.
 2. **Exact `SipMain.lean` (`slice.py` stdin harness) hybrid classification & emission check:**
    Elaborates `SipRound.lean ++ HARNESS` (matching `verification/continuity/report.py`), asserts:
-   - production strict `BuildExe.ingestValidatedForMode` admits all 13 ingested declarations
-     unchanged (with `_lean_main` as the sole ingest fallback) before `classifyFromIngested` or
+   - production strict `BuildExe.ingestValidatedForMode` admits all 14 ingested declarations
+     unchanged (with zero ingest fallbacks) before `classifyFromIngested` or
      `pipeEmitFnOK` sees the module, and every one passes `IngestCert.validateDecl = true`,
-   - corrupting any of the 5 harness-only declarations (including `l_main___boxed`) makes strict
-     ingest throw before classification is reached,
+   - corrupting any of the 6 harness-only declarations (including `_lean_main` and `l_main___boxed`)
+     makes strict ingest throw before classification is reached,
    - all 8 `SipRound` declarations in the validated module are identical to `sipRoundRawModule`,
    - `classifyFromIngested` (`.hybrid`, `.x86_64`, `"off"`) retains all 13 non-entry declarations
      with `_lean_main` as the sole `stock_entry` fallback,
@@ -161,11 +161,12 @@ run_cmd do
   -- Strict validation admitted the whole module unchanged: no declaration was dropped or rejected
   unless fbMain == fbUnchecked && moduleExactEq rawMain rawUnchecked do
     throwError s!"SipMain.lean strict validated ingest diverged from raw ingest: fallbacks={fbMain}"
-  -- `_lean_main` is an ingest fallback, never an ingested declaration, so 13 declarations validate
-  unless rawMain.decls.length == 13 && fbMain.map (·.1) == ["_lean_main"] do
-    throwError s!"SipMain.lean expected 13 validated declarations and the _lean_main ingest fallback, got {rawMain.decls.map (·.name)} fallbacks={fbMain}"
-  unless harnessSyms.length == 5 && harnessSyms.contains "l_main___boxed" do
-    throwError s!"SipMain.lean expected 5 harness-only declarations including l_main___boxed, got {harnessSyms}"
+  -- With `Code.del` lowered and `lean_native_rt_get_stdin` registered, all 14 declarations validate at ingest;
+  -- `_lean_main` is then isolated as the sole `stock_entry` fallback by `classifyFromIngested`.
+  unless rawMain.decls.length == 14 && fbMain.isEmpty do
+    throwError s!"SipMain.lean expected 14 validated declarations and zero ingest fallbacks, got {rawMain.decls.map (·.name)} fallbacks={fbMain}"
+  unless harnessSyms.length == 6 && harnessSyms.contains "_lean_main" && harnessSyms.contains "l_main___boxed" do
+    throwError s!"SipMain.lean expected 6 harness-only declarations including _lean_main and l_main___boxed, got {harnessSyms}"
   for (sym, ok) in harnessRejects do
     unless ok do
       throwError s!"SipMain.lean harness corruption of {sym} was not rejected before classification"

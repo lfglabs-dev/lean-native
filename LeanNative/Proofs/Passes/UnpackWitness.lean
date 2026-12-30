@@ -15,7 +15,6 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Transform
 open LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.UnpackWorker LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.PipelineRefines LeanNative.Proofs.Passes.PerceusUniq
-open LeanNative.Proofs.Passes.NatCountdownSpecProofs (NatShimSpec)
 open LeanNative.Proofs.Passes.UnpackExt LeanNative.Proofs.Passes.ExtOn LeanNative.Proofs.Passes.ObsUp
 open LeanNative.Proofs.Passes.DeadRel LeanNative.Proofs.Passes.PipelineUp
 open LeanNative.Proofs.Passes.ObjTypes (ObjExt objAdm)
@@ -46,9 +45,9 @@ theorem unpackLoops_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String →
 theorem optimizeAll_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String → Bool} {N : Nat}
     (hX : ExtRenameFrom A ext N) (hXD : ExtDeadOnFrom A ext N) (hU : UnpackLawful A ext m)
     (hCalls : callsLawful A (unpackLoops m)) (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext)
-    (spec : NatShimSpec ext) (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
+    (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefinesUp ext (startsFrom N startAdm) m (optimizeAll m) := by
-  have h := optimizeModule_refinesUpFrom hX hXD hCalls hN hSet spec range (by rw [unpackLoops_externSigs]; exact objects)
+  have h := optimizeModule_refinesUpFrom hX hXD hCalls hN hSet range (by rw [unpackLoops_externSigs]; exact objects)
   rw [← optimizeModuleCore_eq] at h
   exact (unpackLoops_refinesUpFrom hX hU objects).trans h
 
@@ -56,10 +55,10 @@ theorem optimizeAll_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String →
 theorem optimizeAll_refinesUp {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hU : UnpackLawful A ext m)
     (hCalls : callsLawful A (unpackLoops m)) (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext)
-    (spec : NatShimSpec ext) (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
+    (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefinesUp ext startAdm m (optimizeAll m) :=
   have ⟨hX, hXD⟩ := laws_from 0 hX hXD
-  startsFrom_zero (optimizeAll_refinesUpFrom hX hXD hU hCalls hN hSet spec range objects)
+  startsFrom_zero (optimizeAll_refinesUpFrom hX hXD hU hCalls hN hSet range objects)
 
 /-! ## One oracle for all premises -/
 
@@ -81,9 +80,6 @@ theorem model2_store : ObjSetterSpec model2 := by
     obtain ⟨rfl, rfl, rfl⟩ := he
     rw [hl] at hl'; cases hl'; exact hq
   · exact fun hq => ⟨a, w, v, o, rfl, hl, hr, hi, hq⟩
-
-theorem model2_spec : NatShimSpec model2 := by
-  constructor <;> intros <;> rw [model2_off (by decide)] <;> rfl
 
 theorem model2_range : RangeShimSpec model2 where
   test v := by rw [model2_off (by decide)]; exact model'_range.test v
@@ -204,7 +200,7 @@ theorem loop_firing :
 theorem loop_build :
     ModRefinesUp model2 startAdm loopModule (optimizeAll loopModule) :=
   optimizeAll_refinesUp (extRenameOn_all model2_rename) (extDeadOn_all model2_dead)
-    (.inr ⟨model2_store, rfl, extCallsIn_all _⟩) (.inl (extCallsIn_all _)) model2_norm model2_setter model2_spec
+    (.inr ⟨model2_store, rfl, extCallsIn_all _⟩) (.inl (extCallsIn_all _)) model2_norm model2_setter
     model2_range (model2_objExt _)
 
 /-- Refused: a worker with the name of a function of the module, two workers with one name, and a module that

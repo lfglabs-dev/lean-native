@@ -144,9 +144,9 @@ def through (head : String) := s!"@[specialize] def inner [Monad m] (n : Nat) (a
 def stepped (before after : String) := "@[noinline] def step (x : Nat) : Nat := x / 2\n" ++ before ++ halves "def f" "step x" ++ after
 def unsafeStep := "unsafe def evil (x : Nat) : Nat := x / 3 + unsafeCast 0\n"
 
-/-- Another unsafe loop of the toolchain: a copy of it has the code that a fresh compile makes, too. -/
-def arrayLoop := "def f (xs : Array Nat) : Nat := Id.run do\n  let mut s := 0\n  for x in xs do s := s + x\n  return s\n"
-def arrayCopy := "_private.Init.Data.Array.Basic.0.Array.forIn'Unsafe.loop._at_.f.spec_0"
+/-- Another unsafe loop of the toolchain (outside the closed `loopTemplates` table): a copy of it has the code that a fresh compile makes, too. -/
+def arrayLoop := "def f (xs : FloatArray) : Nat := Id.run do\n  let mut s := 0\n  for x in xs do if x == 0.0 then s := s + 1\n  return s\n"
+def arrayCopy := "_private.Init.Data.FloatArray.Basic.0.FloatArray.forInUnsafe.loop._at_.f.spec_0"
 
 /-- Gives the only unsafe code of the file a name of the `while` loop, everywhere. -/
 def renamed := "run_cmd Elab.Command.liftCoreM do
@@ -458,7 +458,7 @@ open LeanNative.IR LeanNative.IR.IngestValidate in
 open LeanNative.IR LeanNative.IR.IngestValidate in
 #guard (places (.call 1 .obj "f" [0] (.letOp 2 (.scalar .i64) .ctorTag [1] (.ret 2)))).all (!buildsObject ·)
 
-/-- Ingest refuses the loop of `total`, and takes the two parts that the compiler split off. `_lam_0` compares two numbers, `_lam_1` builds the tuple. -/
+/-- Ingest refuses the loop of `total` (which performs a `Float` operation delegated to stock C), and takes only the part that builds an object. `_lam_0` compares two numbers, `_lam_1` builds the tuple. -/
 def split := "def total (b : ByteArray) : Nat × UInt64 := Id.run do
   let mut i := 0
   let mut sum : UInt64 := 0
@@ -466,7 +466,7 @@ def split := "def total (b : ByteArray) : Nat × UInt64 := Id.run do
     let c := b[i]!
     let mut v : UInt64 := 0
     if c < 100 then
-      v := c.toUInt64
+      v := if (Float.ofNat i) >= 0.0 then c.toUInt64 else 0
       i := i + 1
     else
       v := c.toUInt64 + b[i+1]!.toUInt64

@@ -429,7 +429,7 @@ private theorem inc64_openExt_shim :
     have hname : inc64Module.decls = [inc64Decl] := rfl
     rw [hname]
     unfold inc64Decl
-    rcases hs with rfl | rfl | rfl | ⟨ty, sw, hsw⟩
+    rcases hs with rfl | rfl | rfl | rfl | ⟨ty, sw, hsw⟩
     all_goals first
       | (simp only [List.find?_cons, List.find?_nil]; decide)
       | (rcases IngestSoundWitness.sset_sym hsw with rfl | rfl | rfl | rfl <;>
@@ -438,6 +438,7 @@ private theorem inc64_openExt_shim :
   uset := by intros; unfold progOf inc64OpenExt; trivial
   sset := by intros; unfold progOf inc64OpenExt; trivial
   setTag := by intros; unfold progOf inc64OpenExt; trivial
+  del := by intros; unfold progOf inc64OpenExt; trivial
 
 private theorem inc64_openExt_oracleAgree :
     OracleAgree IngestSoundWitness.callees inc64Lp.extCall
@@ -512,13 +513,30 @@ theorem inc64_lcnf_emitted_end_to_end :
   rw [hlv] at hexec
   exact hexec
 
-/-- Shallow deletion (`Code.del`) is rejected BOTH by `LCNFIngest.lowerImpureCode` (`.isOk = false`)
-    and by `LCNFImpure.inFragAux` (`false`), for every fuel, context and live-variable list;
-    reconciling `#259`. -/
-theorem del_lcnf_rejected_both (fv : Lean.FVarId) (k : Lean.Compiler.LCNF.Code .impure)
-    (fuel : Nat) (ctx : IngestCtx) (live : List Lean.FVarId) :
-    (lowerImpureCode (fuel + 1) ctx (.del fv k)).isOk = false ∧
-    inFragAux (fuel + 1) live (.del fv k) = false :=
+/-- Shallow deletion (`Code.del`) is accepted BOTH by `LCNFIngest.lowerImpureCode` (lowering to
+    `lean_native_rt_del_object`) and by `LCNFImpure.inFragAux` whenever `fv` is not a live reset
+    token. -/
+theorem del_lcnf_accepted_both (fv : Lean.FVarId) (vid : VarId) (ty : LNIRType)
+    (ctx : IngestCtx) (live : List Lean.FVarId)
+    (hl : ctx.lookupVar? fv = some (vid, ty)) (ht : tokFree live fv = true) :
+    lowerImpureCode 2 ctx (.del fv (.return fv)) =
+      .ok (.call ctx.nextVar .unit "lean_native_rt_del_object" [vid] (.ret vid), ctx.allocTemp.2) ∧
+    inFragAux 2 live (.del fv (.return fv)) = true := by
+  refine ⟨?_, ?_⟩
+  · have hl' : ctx.allocTemp.2.lookupVar? fv = some (vid, ty) := hl
+    simp [lowerImpureCode, hl, hl', bind, Except.bind]; rfl
+  · simp [inFragAux, ht]
+
+/-- String literals (`LetValue.lit (.str s)`) remain rejected BOTH by `LCNFIngest.lowerImpureCode`
+    (`.isOk = false`) and by `LCNFImpure.inFragAux` (`false`), for every fuel, context and
+    live-variable list. -/
+theorem strLit_lcnf_rejected_both (fv : Lean.FVarId) (s : String)
+    (k : Lean.Compiler.LCNF.Code .impure) (fuel : Nat) (ctx : IngestCtx)
+    (live : List Lean.FVarId) :
+    (lowerImpureCode (fuel + 1) ctx
+      (.let { fvarId := fv, binderName := `s, type := Lean.mkConst `String, value := .lit (.str s) } k)).isOk = false ∧
+    inFragAux (fuel + 1) live
+      (.let { fvarId := fv, binderName := `s, type := Lean.mkConst `String, value := .lit (.str s) } k) = false :=
   ⟨rfl, rfl⟩
 
 /-- Re-export of the witness declaration under the continuity namespace so the spec lock's

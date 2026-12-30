@@ -1670,7 +1670,6 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_store
-  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_spec
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_setter
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_rename
@@ -2420,7 +2419,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.sipRoundV1_emitted_llvm_correct
   , ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn
   , ``LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end
-  , ``LeanNative.Proofs.Continuity.del_lcnf_rejected_both
+  , ``LeanNative.Proofs.Continuity.del_lcnf_accepted_both
+  , ``LeanNative.Proofs.Continuity.strLit_lcnf_rejected_both
   , ``LeanNative.Proofs.Continuity.sipRoundV1Boxed_omni_distinct
   , ``LeanNative.Proofs.Continuity.sipRoundV1Boxed_aliased_rc1_rejected
   , ``LeanNative.Proofs.Continuity.x86Rotl64Sip_correct
@@ -2555,10 +2555,13 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.inc64_lcnfEval
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.inc64_inFragment
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.inc64_sub_mutant_refuted
-  , ``LeanNative.Proofs.Ingest.lower_del_rejected
+  , ``LeanNative.Proofs.Ingest.lower_del_inv
+  , ``LeanNative.Proofs.Ingest.lower_fun_rejected
+  , ``LeanNative.Proofs.Ingest.inFrag_del
+  , ``LeanNative.Proofs.Ingest.inFrag_fun
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_keeps_field
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_as_rcDec_stuck
-  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_ingest_rejected
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_ingest_lowered
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_frees
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_shared
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_wrong_number_stuck

@@ -177,8 +177,7 @@ def beforeCountdown (m : Module) :=
 theorem optimizeModule_fst (m : Module) :
     (optimizeModule m).1 =
       SignedDivBranch.runModule
-        (RangeSpec.runModule RangePlan.plan
-          (NatCountdownSpec.runModule (beforeCountdown m))) := by
+        (RangeSpec.runModule RangePlan.plan (beforeCountdown m)) := by
   rw [← optimizeModuleCore_eq]
   simp only [optimizeModuleCore, defaultPasses, List.foldl,
     beforeCountdown, postPerceus, twoRounds, firstRound, initializers, copyUnbox]
@@ -250,15 +249,13 @@ private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
   exact (seqGuarded (ofPointwise (pass := InlineGuard.runModule) hInline)
     (postInline_contract hX hN hSet) m ⟨rfl, hCalls, hLU⟩).2
 
-/-- `PassContract` for the final three stages (`NatCountdownSpec ∘ RangeSpec ∘ SignedDivBranch`),
-    threading `ObjExt m.externSigs ext` across `NatCountdownSpec → RangeSpec` via `seq`. -/
-theorem afterCountdown_contract {ext : ExtOracle} (spec : NatShimSpec ext) (range : RangeShimSpec ext) :
-    PassContract ext (fun f ps r e h => admitted f ps r e h ∧ entryAdm f ps r e h)
+/-- `PassContract` for the final two stages (`RangeSpec ∘ SignedDivBranch`),
+    threading `ObjExt m.externSigs ext` into `RangeSpec` via `seq`. -/
+theorem afterCountdown_contract {ext : ExtOracle} (range : RangeShimSpec ext) :
+    PassContract ext entryAdm
       (fun m => ObjExt m.externSigs ext)
       (fun _ => True)
-      (fun m => SignedDivBranch.runModule (RangeSpec.runModule RangePlan.plan (NatCountdownSpec.runModule m))) := by
-  have h1 : PassContract ext admitted (fun m => ObjExt m.externSigs ext) (fun m => ObjExt m.externSigs ext)
-      NatCountdownSpec.runModule := fun m hObj => natCountdownSpec_passSound spec m hObj
+      (fun m => SignedDivBranch.runModule (RangeSpec.runModule RangePlan.plan m)) := by
   have h2 : PassContract ext entryAdm (fun m => ObjExt m.externSigs ext) (fun _ => True)
       (RangeSpec.runModule RangePlan.plan) :=
     fun m hObj => ⟨trivial, (runModule_passSound range _ m hObj).2⟩
@@ -266,36 +263,36 @@ theorem afterCountdown_contract {ext : ExtOracle} (spec : NatShimSpec ext) (rang
       SignedDivBranch.runModule :=
     ofPassSound (SignedDivBranchProofs.signedDivBranch_passSound ext (fun _ _ _ _ _ => True))
   exact weaken (fun _ _ _ _ _ h => ⟨h, trivial⟩) (fun _ h => h) (fun _ _ => trivial)
-    (seq (seq h1 h2) h3)
+    (seq h2 h3)
 
-/-- The last three stages refine what the first twelve return. -/
-theorem afterCountdown_refines {ext : ExtOracle} (spec : NatShimSpec ext) (range : RangeShimSpec ext)
+/-- The last two stages refine what the first twelve return. -/
+theorem afterCountdown_refines {ext : ExtOracle} (range : RangeShimSpec ext)
     {m : Module} (objects : ObjExt m.externSigs ext) :
-    ModRefines ext (fun f ps r e h => admitted f ps r e h ∧ entryAdm f ps r e h)
+    ModRefines ext entryAdm
       (beforeCountdown m) (optimizeModule m).1 := by
   rw [optimizeModule_fst]
   have hObj : ObjExt (beforeCountdown m).externSigs ext := by
     rw [beforeCountdown_externSigs]; exact objects
-  exact (afterCountdown_contract spec range (beforeCountdown m) hObj).2
+  exact (afterCountdown_contract range (beforeCountdown m) hObj).2
 
-/-- All fifteen stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
+/-- All fourteen stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
 theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
     (hCalls : extCallsIn A (InlineGuard.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineGuard.runModule m))
-    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m)))) (spec : NatShimSpec ext)
+    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))))
     (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
-    ModRefines ext (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
+    ModRefines ext (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ entryAdm f ps r e h)
       m (optimizeModule m).1 := by
   rw [optimizeModule_fst]
   have hObj : ObjExt (beforeCountdown m).externSigs ext := by
     rw [beforeCountdown_externSigs]; exact objects
   have h1 := ofPointwise (pass := beforeCountdown) (before_refines hX hCalls hN hSet hInline hLU)
-  exact (seqGuarded h1 (afterCountdown_contract spec range) m ⟨rfl, hObj⟩).2
+  exact (seqGuarded h1 (afterCountdown_contract range) m ⟨rfl, hObj⟩).2
 
 /-- **Cross-subsystem composition (`PassContract` Application 3)**:
-    composes the fifteen-stage `LNIR0` pipeline with `DagLand.landDagModule` certified e-graph landing. -/
+    composes the fourteen-stage `LNIR0` pipeline with `DagLand.landDagModule` certified e-graph landing. -/
 theorem optimizeThenLandDag_refines (producer : DagEmbed.Embedded → DagLand.Candidate)
     (skip : List String) (allowed : Bool)
     {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
@@ -304,13 +301,13 @@ theorem optimizeThenLandDag_refines (producer : DagEmbed.Embedded → DagLand.Ca
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineGuard.runModule m))
     (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))))
-    (spec : NatShimSpec ext) (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
+    (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefines ext
-      (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
+      (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ entryAdm f ps r e h)
       m (DagLand.landDagModule producer skip allowed (optimizeModule m).1) :=
   (seqSame
     (ofPointwise (pass := fun x => (optimizeModule x).1)
-      (optimizeModule_refines hX hCalls hN hSet hInline hLU spec range objects))
+      (optimizeModule_refines hX hCalls hN hSet hInline hLU range objects))
     (landDagModule_contract producer skip allowed ext _ _)
     m rfl).2
 
@@ -320,11 +317,9 @@ theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitte
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineGuard.runModule m))
     (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))))
-    (off : NatCountdownSpec.enabled (beforeCountdown m) = false)
     (keep : idle RangePlan.plan (beforeCountdown m) = true) :
     ModRefines ext (pipelineAdm AdmI) m (optimizeModule m).1 := by
-  rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
-  simp only [Bool.false_eq_true, ↓reduceIte, runModule_idle keep]
+  rw [optimizeModule_fst, runModule_idle keep]
   exact (before_refines hX hCalls hN hSet hInline hLU).trans
     (SignedDivBranchProofs.signedDivBranch_passSound ext _ _ trivial).2
 
@@ -334,13 +329,12 @@ theorem optimizeModule_refines_of_inlineId {ext : ExtOracle} {m : Module}
     (hCalls : extCallsIn A (InlineGuard.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
     (hId : InlineGuard.runModule m = m) (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds m)))
-    (off : NatCountdownSpec.enabled (beforeCountdown m) = false)
     (keep : idle RangePlan.plan (beforeCountdown m) = true) :
     ModRefines ext UnboxSim.unboxAdm m (optimizeModule m).1 :=
   (weakenAdm (fun _ _ _ _ _ hA => ⟨trivial, hA⟩)
     (ofPointwise (pass := fun x => (optimizeModule x).1)
       (optimizeModule_refines_noCountdown (AdmI := fun _ _ _ _ _ => True) hX hCalls hN hSet
-        (by rw [hId]; exact ModRefines.refl _ _ _) (by rw [hId]; exact hLU) off keep))
+        (by rw [hId]; exact ModRefines.refl _ _ _) (by rw [hId]; exact hLU) keep))
     m rfl).2
 
 /-- Witness module `f () := let x1 := 7; x0 := ctor0 [] [x1]; x3 := x0.scalar[8]; dec x0;
@@ -368,7 +362,7 @@ theorem optimizeModule_refines_witness :
     ModRefines (fun _ _ _ _ => False) UnboxSim.unboxAdm pipeModule (optimizeModule pipeModule).1 :=
   optimizeModule_refines_of_inlineId (extRenameOn_all PerceusSim.perceus_extRename_false) (extCallsIn_all _)
     (fun _ _ _ _ _ hF _ _ => hF)
-    ScalarSetter.spec_none pipeModule_inlineId pipeModule_unbox_localUnique rfl rfl
+    ScalarSetter.spec_none pipeModule_inlineId pipeModule_unbox_localUnique rfl
 
 open LeanNative.Transform.NatCountdownSpec LeanNative.Proofs.Passes.NatCountdownSpecProofs
 open LeanNative.Transform.RangeSpec (ofNat sizes)
@@ -498,38 +492,39 @@ theorem model'_setter : ScalarSetter.SetterSpec model' := by
   intro s fn h tag os pre post old off v Q hf _ _ hc
   cases s <;> cases hf <;> exact False.elim hc
 
-/-- The pipeline premises hold together on an input that reaches the guarded loop. -/
+/-- The pipeline premises hold together on the countdown input, which `RangeSpec` itself now specializes. -/
 theorem joint_firing :
     ModRefines model'
-      (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
+      (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ entryAdm f ps r e h)
       ref (optimizeModule ref).1 ∧
-    (optimizeModule ref).1 = singleton (guarded (source exampleTail) inner) := by
+    ((RangeSpec.runModule RangePlan.plan (beforeCountdown ref)).decls.map (·.body) ==
+      (beforeCountdown ref).decls.map (·.body)) = false ∧
+    ((optimizeModule ref).1.decls.map (·.body) == ref.decls.map (·.body)) = false := by
   refine ⟨optimizeModule_refines (extRenameOn_all model'_rename) (extCallsIn_all _)
-    model'_norm model'_setter ?_ ?_ model'_spec model'_range
-    (model'_objExt _), ?_⟩
+    model'_norm model'_setter ?_ ?_ model'_range
+    (model'_objExt _), ?_, ?_⟩
   · have : InlineGuard.runModule ref = ref := rfl
     rw [this]; exact ModRefines.refl _ _ _
   · decide
-  · rw [← optimizeModuleCore_eq]; rfl
+  · decide +kernel
+  · rw [← optimizeModuleCore_eq]; decide +kernel
 
 /-- `f i n acc := if i < n then f (i + 1) n (acc + 1) else acc`. -/
 def counting : Module := RangeSpecWitness.alone RangeSpecWitness.count
 
-/-- The same premises hold together on a loop that the range stage rewrites and the countdown stage does not. -/
+/-- The same premises hold together on a loop that the range stage rewrites. -/
 theorem range_firing :
     ModRefines model'
-      (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
+      (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ entryAdm f ps r e h)
       counting (optimizeModule counting).1 ∧
-    NatCountdownSpec.enabled (beforeCountdown counting) = false ∧
     ((optimizeModule counting).1.decls.map (·.body) ==
-      (NatCountdownSpec.runModule (beforeCountdown counting)).decls.map (·.body)) = false := by
+      (beforeCountdown counting).decls.map (·.body)) = false := by
   refine ⟨optimizeModule_refines (extRenameOn_all model'_rename) (extCallsIn_all _)
-    model'_norm model'_setter ?_ ?_ model'_spec model'_range
-    (model'_objExt _), ?_, ?_⟩
+    model'_norm model'_setter ?_ ?_ model'_range
+    (model'_objExt _), ?_⟩
   · have : InlineGuard.runModule counting = counting := by rfl
     rw [this]; exact ModRefines.refl _ _ _
   · decide
-  · decide +kernel
   · rw [optimizeModule_fst]; decide +kernel
 
 /-- A real setter, projection and drop, with no countdown or inlining. -/
@@ -550,7 +545,7 @@ theorem init_firing :
        .letLit 3 (.scalar .i32) (.word .i32 0) <| .letLit 4 .unit .unit (.ret 0)] := by
   refine ⟨optimizeModule_refines_of_inlineId (extRenameOn_all ScalarSetter.model_extRename) (extCallsIn_all _)
     ScalarSetter.model_extNorm
-    ScalarSetter.model_spec rfl ?_ rfl rfl, ?_⟩
+    ScalarSetter.model_spec rfl ?_ rfl, ?_⟩
   · decide
   · rw [← optimizeModuleCore_eq]; rfl
 
@@ -590,7 +585,7 @@ theorem join_firing :
             .letLit 12 .unit .unit (.jmp 1 [2])] none] := by
   refine ⟨optimizeModule_refines_of_inlineId (extRenameOn_all ScalarSetter.model_extRename) (extCallsIn_all _)
     ScalarSetter.model_extNorm
-    ScalarSetter.model_spec rfl ?_ (by decide +kernel) (by decide +kernel), ?_⟩
+    ScalarSetter.model_spec rfl ?_ (by decide +kernel), ?_⟩
   · decide +kernel
   · rw [← optimizeModuleCore_eq]; exact oneBody (by decide +kernel)
 

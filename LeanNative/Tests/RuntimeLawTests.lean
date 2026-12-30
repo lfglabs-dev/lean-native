@@ -339,6 +339,15 @@ def byHand (f : String) : IO (Option (String × Array (List V))) := do
   | "dec" => some' "o" (objects.toArray.map ([·]))
   | "inc_ref" => some' "b" (heap.toArray.map ([·]))
   | "dec_ref" => some' "o" (heap.toArray.map ([·]))
+  | "del_object" =>
+    let childA := V.ctor 'X' 2 [] [42, 0, 0, 0, 0, 0, 0, 0]
+    let childB := V.ctor 'X' 4 [] [99, 1, 0, 0, 0, 0, 0, 0]
+    let delPool : List V :=
+      ((edges.filter (· < 2 ^ 63)).map (V.nat 'X')) ++
+        (ctors.filter fun | V.ctor 'X' .. => true | _ => false) ++
+        [V.ctor 'X' 1 [childA] [9, 0, 0, 0, 0, 0, 0, 0],
+         V.ctor 'X' 5 [childA, childB] []]
+    some' "o" (delPool.toArray.map ([·]))
   | "ctor_num_objs" => some' "b" (ctors.toArray.map ([·]))
   | "ctor_set_tag" => some' "b1" (ctors.toArray.flatMap fun c => #[[c, .word 0], [c, .word 9], [c, .word 243]])
   | "ctor_get" => some' "b4" <| Id.run do
@@ -417,7 +426,7 @@ def function (decls : Std.HashMap String (Array Name)) (f : String) : MetaM Fn :
 /-! ## The laws -/
 
 inductive Law where
-  | rename | dead | norm | objExt | setter | objSetter | natShim | rangeShim
+  | rename | dead | norm | objExt | setter | objSetter | delShallow | natShim | rangeShim
   /-- No law: the memory of the test's allocator is as it left it. -/
   | memory
   /-- No law: the runtime said why it ended the process. -/
@@ -425,7 +434,7 @@ inductive Law where
   deriving BEq, Repr, Inhabited
 
 def laws : List (Law × String) := [(.rename, "Rename"), (.dead, "Dead"), (.norm, "Norm"), (.objExt, "ObjExt"),
-  (.setter, "Setter"), (.objSetter, "ObjSetter"), (.natShim, "NatShim"), (.rangeShim, "RangeShim"), (.memory, "memory"), (.stops, "stops")]
+  (.setter, "Setter"), (.objSetter, "ObjSetter"), (.delShallow, "DelShallow"), (.natShim, "NatShim"), (.rangeShim, "RangeShim"), (.memory, "memory"), (.stops, "stops")]
 
 /-- What a law says of a call: the result, and that the heap is as before. -/
 inductive Want where
@@ -475,7 +484,7 @@ def natShim (f : String) (args : List V) : Option Want :=
 /-- The laws `Q → the call has a result with Q`: a call that ends the process breaks them. The other fields of
     `RangeShimSpec`, and `SetterSpec`, say something only of a call that has a result. -/
 def demands (law : Law) (f : String) : Bool :=
-  law == .natShim || law == .rangeShim && ["is_scalar", "unbox", "box"].any (f == "lean_native_rt_" ++ ·)
+  law == .delShallow || law == .natShim || law == .rangeShim && ["is_scalar", "unbox", "box"].any (f == "lean_native_rt_" ++ ·)
 
 /-- `SetterSpec`: the objects after the call, and the bytes that changed. The object has exactly that field replaced and
     all others are as they were. -/
@@ -534,10 +543,33 @@ def objSetter (f : String) (args : List V) (addresses : List Nat) : Option (List
   return ((le 8 old).zip (le 8 new)).zipIdx.filterMap fun ((a, b), j) =>
     if a == b then none else some s!"#0+{8 + 8 * i + j}={hex [b]}"
 
+/-- `ShimAgree.del` (`lean_native_rt_del_object`): on an immediate scalar the heap is untouched; on an exclusive
+    constructor cell `#0`, `#0` is freed (`#0 freed`, change `#0-`) while every heap-allocated child cell `#1 ..`
+    survives live with unchanged RC (`1`) and contents (distinguishing shallow `lean_del_object` from recursive
+    `lean_dec`). -/
+def delShallow (f : String) (args : List V) : Option (List String × List String) := do
+  guard (f == "lean_native_rt_del_object")
+  match args with
+  | [.nat 'X' n] =>
+    guard (n < 2 ^ 63)
+    return ([], [])
+  | [.ctor 'X' _ objs _] =>
+    let heapKids := objs.filterMap fun
+      | .ctor 'X' t [] bs => some (t, bs)
+      | _ => none
+    guard (heapKids.length == (objs.filter fun | .nat _ n => n ≥ 2 ^ 63 | _ => true).length)
+    let kidsStr := String.join <| heapKids.zipIdx.map fun ((t, bs), i) =>
+      let d := if bs.isEmpty then "-" else hex bs
+      s!" #{i + 1} (c{t} 1 0 {d} )"
+    return (words s!"#0 freed{kidsStr}", ["#0-"])
+  | _ => none
+where words (s : String) := (s.splitOn " ").filter (· != "")
+
 /-- The functions that each law on values names. -/
 def speaks : Law → String → Bool
   | .setter, f => LeanNative.Transform.FoldScalarInit.shims.contains f
   | .objSetter, f => f == LeanNative.Transform.UnpackLoops.setter
+  | .delShallow, f => f == "lean_native_rt_del_object"
   | .natShim, f => (natShim f [.nat 'X' 0, .nat 'X' 0]).isSome
   | .rangeShim, f => LeanNative.Transform.RangeSpec.shims.contains f
   | _, _ => false
@@ -665,6 +697,14 @@ def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict :
   | .objSetter => if (objSetter f.law args (List.replicate 4096 0)).isNone then none else each fun d =>
       all [(d.result == ["v"], .result), (some d.changes == objSetter f.law args d.addresses, .heap),
         (d.made == "0", .allocation), (d.intact, .memory)]
+  | .delShallow =>
+    match delShallow f.law args with
+    | none => none
+    | some (heap, changes) =>
+      if done.length != runs.length then some [.stop]
+      else each fun d =>
+        all [(d.result == ["v"], .result), (d.heap == heap && d.changes == changes, .heap), (d.made == "0", .allocation),
+          (d.intact, .memory)]
   | .natShim => wanted (natShim f.law args)
   | .rangeShim => wanted (rangeShim f.law args)
   | .memory => each fun d => all [(d.intact, .memory)]
@@ -676,7 +716,7 @@ def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict :
 def untestable (f : Fn) : Law → Option String
   | .rename | .dead =>
     if ["io_mono_nanos_now", "io_mono_ms_now"].any (f.law == "lean_native_rt_" ++ ·) then some "time"
-    else if ["get_stdout", "get_stderr"].any (f.law == "lean_native_rt_" ++ ·) then some "global" else none
+    else if ["get_stdin", "get_stdout", "get_stderr"].any (f.law == "lean_native_rt_" ++ ·) then some "global" else none
   | .norm => some (if f.ret == 'v' || f.ret == 'o' then "no word" else "type")
   | .objExt => if f.ret == 'o' || f.takesHeap then none else some "no object"
   | _ => none
@@ -693,6 +733,8 @@ Setter: exactly that word at that place, all other bytes as before, no object ma
 ObjSetter: the word that stands for the object, at that field, no other byte of the input, no count, no object made.
 Also when the pointer is one to a freed object or to the object itself. Asked only of an object with one reference, a
 tag below 244, at most 255 fields and an index in range.
+DelShallow: `lean_native_rt_del_object` leaves the heap unchanged on tagged scalars and frees only cell `#0` on an
+exclusive constructor while every heap-allocated child cell survives live with unchanged RC and bytes.
 NatShim, RangeShim: the result, and the heap as before (also for the sizes, where the law leaves it open). A call without
 a result breaks NatShim, and RangeShim for `is_scalar`, `unbox` and `box`. For the other functions RangeShim says
 something only of a call with a result, so there a stop does not count.
@@ -770,7 +812,8 @@ def faults : List (String × String × List (Law × List Why)) := [
   ("uint32_complement_free", "uint32_complement", [(.memory, [.memory])]),
   ("unbox_uint32", "unbox_uint32", [(.rename, [.address]), (.dead, [.stop])]),
   ("unbox_uint32_rc", "unbox_uint32", [(.rename, [.address, .heap]), (.dead, [.address, .heap])]),
-  ("nat_log2", "nat_log2", [(.objExt, [.object])])]
+  ("nat_log2", "nat_log2", [(.objExt, [.object])]),
+  ("del_object_dec", "del_object", [(.delShallow, [.heap])])]
 
 /-- `unbox` and `unbox_uint32` of a pointer return half its address, or the lower half of that. `ExtRenameOn A` and
     `ExtDeadOn A` are false for an `A` that holds one of them. `RangeShimSpec` lets `unbox` return any word there.

@@ -333,9 +333,11 @@ def withinBudget (c budget : Counts) : Bool :=
 #guard withinBudget { alloc := 1, reuse := 9, shared := 9, inplace := 9 } { alloc := 2, box := 1 }
 #guard !withinBudget { alloc := 2, box := 2 } { alloc := 2, box := 1 }
 
-/-- Upper bound on the optimized sites reachable from the stage entry points. -/
+/-- Upper bound on the optimized sites reachable from the stage entry points (including the cold
+    big-`Nat` fallback arm of `RangeSpec`-specialized `l_buildList`, which duplicates 1 boxed-`UInt64`
+    and 1 `List.cons` allocation statically while executing only the unboxed `i64` fast loop). -/
 def reachableBudget : Counts :=
-  { alloc := 25, inc := 26, dec := 58, inplace := 27, box := 15, closure := 2, apply := 3 }
+  { alloc := 27, inc := 26, dec := 58, inplace := 27, box := 16, closure := 2, apply := 3 }
 
 def flagBudget : Counts := { alloc := 0, dec := 2, inplace := 0, box := 0 }
 def cellBudget : Counts := { alloc := 0, dec := 2, inplace := 0, box := 0 }

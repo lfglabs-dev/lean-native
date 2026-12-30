@@ -361,8 +361,8 @@ def main : IO Unit := do
 "
 
 /-- Loops whose state leaves them: returned, returned from the middle, passed to a call, stored, or shared. `peek` is a call
-that stays, and all the objects are printed later, so a wrong object or a wrong count would show. Only `returned` gets a
-worker: it builds the pair at its end. -/
+that stays, and all the objects are printed later, so a wrong object or a wrong count would show. `returned` gets a worker,
+which builds the pair at its end, and so do `seen` and `stored`, which free cells of their state without its fields (`del`). -/
 def leaving := "
 @[noinline] def peek (p : UInt64 × UInt64) : UInt64 := p.1 * 10 + p.2
 
@@ -480,7 +480,8 @@ def compare (h : Harness) (label out text sign : String) (workers : List String)
 
 run_cmd withHarness fun h => do
   compare h "program" "program" program "(0, (19464, (15104, false)))" ["_00nested_"] ["_00carried_"]
-  compare h "leaving" "leaving" leaving "(some (18, 16))" ["_00returned_"] ["_00cut_", "_00seen_", "_00stored_", "_00inRef_", "_00twice_"]
+  compare h "leaving" "leaving" leaving "(some (18, 16))" ["_00returned_", "_00seen_", "_00stored_"]
+    ["_00cut_", "_00inRef_", "_00twice_"]
   compare h "a name of the future" "later" later "(777, 0) (55, 89)" ["_00k_"]
 
 end LeanNative.Tests.UnpackLoops

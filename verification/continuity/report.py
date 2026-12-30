@@ -238,11 +238,12 @@ SLICE_INSTANCES = {
          ('Proofs/Ingest/IngestSoundFinal', 'ingest_sound_final'),
          (CONT + 'IngestEmitContinuity', 'lcnf_pipeline_emit_llvm_sim_fn'),
          (CONT + 'IngestEmitContinuity', 'inc64_lcnf_emitted_end_to_end'),
-         (CONT + 'IngestEmitContinuity', 'del_lcnf_rejected_both')],
+         (CONT + 'IngestEmitContinuity', 'del_lcnf_accepted_both'),
+         (CONT + 'IngestEmitContinuity', 'strLit_lcnf_rejected_both')],
         ['live Elab.process + ingestLocalImpureModule == sipRoundRawModule (ContinuitySliceTests)',
          'IngestCert.validateDecl = true across all 8 SipRound & SipMain declarations',
          'LCNFEval -> OmniEval simulation: inc64 lcnf_pipeline_emit_llvm_sim_fn / inc64_lcnf_emitted_end_to_end',
-         'shallow Code.del rejected by lowerImpureCode (del_lcnf_rejected_both)'],
+         'shallow Code.del lowered to lean_native_rt_del_object and simulated (del_lcnf_accepted_both); strLit rejected (strLit_lcnf_rejected_both)'],
     ),
     'opt': (
         'L3',
@@ -567,7 +568,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = 'b1c493bc9c3f2b1514a066f31ab4b89d37d49d80b914ea78113f37adcd5b4e3d'
+TRUSTED_TEXT = '574b106c5b2db46d1b5d935665f3840deb72b9b2b59629ad3aa1c8c4e396bf4b'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -916,7 +917,6 @@ def report(artifact_receipt: dict | None = None):
         ('simd-loop-specialize', 'SimdLoopSpecialize.runModule'),
         ('select-convert', 'SelectConvert.runModule'),
         ('word-peephole', 'WordPeephole.runModule'),
-        ('nat-countdown-spec', 'NatCountdownSpec.runModule'),
         ('range-spec', 'RangeSpec.runModule'),
         ('signed-div-branch', 'SignedDivBranch.runModule'),
     ]:

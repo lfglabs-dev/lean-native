@@ -8,6 +8,7 @@
 /* `libleanshared` exports with no `lean.h` prototype (signatures as `EmitC` declares them). */
 LEAN_EXPORT lean_object* lean_byte_array_copy_slice(lean_object*, lean_object*, lean_object*, lean_object*, lean_object*, uint8_t);
 LEAN_EXPORT lean_object* lean_get_stderr(void);
+LEAN_EXPORT lean_object* lean_get_stdin(void);
 LEAN_EXPORT lean_object* lean_get_stdout(void);
 LEAN_EXPORT lean_object* lean_io_getenv(lean_object*);
 LEAN_EXPORT lean_object* lean_io_mono_ms_now(void);
@@ -43,6 +44,7 @@ LEAN_EXPORT unsigned lean_native_rt_ctor_num_objs(b_lean_obj_arg a0);
 LEAN_EXPORT b_lean_obj_res lean_native_rt_ctor_get(b_lean_obj_arg a0, unsigned a1);
 LEAN_EXPORT void lean_native_rt_ctor_set(b_lean_obj_arg a0, unsigned a1, lean_obj_arg a2);
 LEAN_EXPORT void lean_native_rt_ctor_set_tag(b_lean_obj_arg a0, uint8_t a1);
+LEAN_EXPORT void lean_native_rt_del_object(lean_obj_arg a0);
 LEAN_EXPORT uint8_t lean_native_rt_ctor_get_uint8(b_lean_obj_arg a0, unsigned a1);
 LEAN_EXPORT void lean_native_rt_ctor_set_uint8(b_lean_obj_arg a0, unsigned a1, uint8_t a2);
 LEAN_EXPORT uint16_t lean_native_rt_ctor_get_uint16(b_lean_obj_arg a0, unsigned a1);
@@ -59,6 +61,7 @@ LEAN_EXPORT lean_obj_res lean_native_rt_array_get_size(b_lean_obj_arg a0);
 LEAN_EXPORT size_t lean_native_rt_array_size(b_lean_obj_arg a0);
 LEAN_EXPORT lean_obj_res lean_native_rt_array_uget(b_lean_obj_arg a0, size_t a1);
 LEAN_EXPORT b_lean_obj_res lean_native_rt_array_uget_borrowed(b_lean_obj_arg a0, size_t a1);
+LEAN_EXPORT lean_obj_res lean_native_rt_array_propagate_mark(b_lean_obj_arg a0, lean_obj_arg a1);
 LEAN_EXPORT lean_obj_res lean_native_rt_array_to_list(lean_obj_arg a0);
 LEAN_EXPORT lean_obj_res lean_native_rt_mk_empty_array_with_capacity(b_lean_obj_arg a0);
 LEAN_EXPORT lean_obj_res lean_native_rt_mk_empty_byte_array(lean_obj_arg a0);
@@ -129,6 +132,7 @@ LEAN_EXPORT lean_obj_res lean_native_rt_array_mk(lean_obj_arg a0);
 LEAN_EXPORT lean_obj_res lean_native_rt_byte_array_copy_slice(lean_obj_arg a0, lean_obj_arg a1, lean_obj_arg a2, lean_obj_arg a3, lean_obj_arg a4, uint8_t a5);
 LEAN_EXPORT lean_obj_res lean_native_rt_byte_array_mk(lean_obj_arg a0);
 LEAN_EXPORT lean_obj_res lean_native_rt_get_stderr(void);
+LEAN_EXPORT lean_obj_res lean_native_rt_get_stdin(void);
 LEAN_EXPORT lean_obj_res lean_native_rt_get_stdout(void);
 LEAN_EXPORT uint8_t lean_native_rt_int32_dec_eq(uint32_t a0, uint32_t a1);
 LEAN_EXPORT uint32_t lean_native_rt_int32_of_int(lean_obj_arg a0);
@@ -236,6 +240,7 @@ LEAN_EXPORT unsigned lean_native_rt_ctor_num_objs(b_lean_obj_arg a0) { return le
 LEAN_EXPORT b_lean_obj_res lean_native_rt_ctor_get(b_lean_obj_arg a0, unsigned a1) { return lean_ctor_get(a0, a1); }
 LEAN_EXPORT void lean_native_rt_ctor_set(b_lean_obj_arg a0, unsigned a1, lean_obj_arg a2) { lean_ctor_set(a0, a1, a2); }
 LEAN_EXPORT void lean_native_rt_ctor_set_tag(b_lean_obj_arg a0, uint8_t a1) { lean_ctor_set_tag(a0, a1); }
+LEAN_EXPORT void lean_native_rt_del_object(lean_obj_arg a0) { lean_del_object(a0); }
 LEAN_EXPORT uint8_t lean_native_rt_ctor_get_uint8(b_lean_obj_arg a0, unsigned a1) { return lean_ctor_get_uint8(a0, a1); }
 LEAN_EXPORT void lean_native_rt_ctor_set_uint8(b_lean_obj_arg a0, unsigned a1, uint8_t a2) { lean_ctor_set_uint8(a0, a1, a2); }
 LEAN_EXPORT uint16_t lean_native_rt_ctor_get_uint16(b_lean_obj_arg a0, unsigned a1) { return lean_ctor_get_uint16(a0, a1); }
@@ -252,6 +257,7 @@ LEAN_EXPORT lean_obj_res lean_native_rt_array_get_size(b_lean_obj_arg a0) { retu
 LEAN_EXPORT size_t lean_native_rt_array_size(b_lean_obj_arg a0) { return lean_array_size(a0); }
 LEAN_EXPORT lean_obj_res lean_native_rt_array_uget(b_lean_obj_arg a0, size_t a1) { return lean_array_uget(a0, a1); }
 LEAN_EXPORT b_lean_obj_res lean_native_rt_array_uget_borrowed(b_lean_obj_arg a0, size_t a1) { return lean_array_uget_borrowed(a0, a1); }
+LEAN_EXPORT lean_obj_res lean_native_rt_array_propagate_mark(b_lean_obj_arg a0, lean_obj_arg a1) { return lean_array_propagate_mark(a0, a1); }
 LEAN_EXPORT lean_obj_res lean_native_rt_array_to_list(lean_obj_arg a0) { return lean_array_to_list(a0); }
 LEAN_EXPORT lean_obj_res lean_native_rt_mk_empty_array_with_capacity(b_lean_obj_arg a0) { return lean_mk_empty_array_with_capacity(a0); }
 
@@ -322,6 +328,7 @@ LEAN_EXPORT lean_obj_res lean_native_rt_array_mk(lean_obj_arg a0) { return lean_
 LEAN_EXPORT lean_obj_res lean_native_rt_byte_array_copy_slice(lean_obj_arg a0, lean_obj_arg a1, lean_obj_arg a2, lean_obj_arg a3, lean_obj_arg a4, uint8_t a5) { return lean_byte_array_copy_slice(a0, a1, a2, a3, a4, a5); }
 LEAN_EXPORT lean_obj_res lean_native_rt_byte_array_mk(lean_obj_arg a0) { return lean_byte_array_mk(a0); }
 LEAN_EXPORT lean_obj_res lean_native_rt_get_stderr(void) { return lean_get_stderr(); }
+LEAN_EXPORT lean_obj_res lean_native_rt_get_stdin(void) { return lean_get_stdin(); }
 LEAN_EXPORT lean_obj_res lean_native_rt_get_stdout(void) { return lean_get_stdout(); }
 LEAN_EXPORT uint8_t lean_native_rt_int32_dec_eq(uint32_t a0, uint32_t a1) { return lean_int32_dec_eq(a0, a1); }
 LEAN_EXPORT uint32_t lean_native_rt_int32_of_int(lean_obj_arg a0) { return lean_int32_of_int(a0); }

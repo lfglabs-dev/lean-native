@@ -43,6 +43,7 @@ def allRuntimeShimAbis : List RuntimeShimAbi :=
   , { symbol := "lean_native_rt_ctor_get", paramTys := [.ptr 0, .int .i32], retTy := .ptr 0 }
   , { symbol := "lean_native_rt_ctor_set", paramTys := [.ptr 0, .int .i32, .ptr 0], retTy := .void }
   , { symbol := "lean_native_rt_ctor_set_tag", paramTys := [.ptr 0, .int .i8], retTy := .void }
+  , { symbol := "lean_native_rt_del_object", paramTys := [.ptr 0], retTy := .void }
   , { symbol := "lean_native_rt_ctor_get_uint8", paramTys := [.ptr 0, .int .i32], retTy := .int .i8 }
   , { symbol := "lean_native_rt_ctor_set_uint8", paramTys := [.ptr 0, .int .i32, .int .i8], retTy := .void }
   , { symbol := "lean_native_rt_ctor_get_uint16", paramTys := [.ptr 0, .int .i32], retTy := .int .i16 }
@@ -59,6 +60,7 @@ def allRuntimeShimAbis : List RuntimeShimAbi :=
   , { symbol := "lean_native_rt_array_size", paramTys := [.ptr 0], retTy := .int .i64 }
   , { symbol := "lean_native_rt_array_uget", paramTys := [.ptr 0, .int .i64], retTy := .ptr 0 }
   , { symbol := "lean_native_rt_array_uget_borrowed", paramTys := [.ptr 0, .int .i64], retTy := .ptr 0 }
+  , { symbol := "lean_native_rt_array_propagate_mark", paramTys := [.ptr 0, .ptr 0], retTy := .ptr 0 }
   , { symbol := "lean_native_rt_array_to_list", paramTys := [.ptr 0], retTy := .ptr 0 }
   , { symbol := "lean_native_rt_mk_empty_array_with_capacity", paramTys := [.ptr 0], retTy := .ptr 0 }
   , { symbol := "lean_native_rt_mk_empty_byte_array", paramTys := [.ptr 0], retTy := .ptr 0 }
@@ -110,6 +112,7 @@ def allRuntimeShimAbis : List RuntimeShimAbi :=
   , { symbol := "lean_native_rt_byte_array_copy_slice", paramTys := [.ptr 0, .ptr 0, .ptr 0, .ptr 0, .ptr 0, .int .i8], retTy := .ptr 0 }
   , { symbol := "lean_native_rt_byte_array_mk", paramTys := [.ptr 0], retTy := .ptr 0 }
   , { symbol := "lean_native_rt_get_stderr", paramTys := [], retTy := .ptr 0 }
+  , { symbol := "lean_native_rt_get_stdin", paramTys := [], retTy := .ptr 0 }
   , { symbol := "lean_native_rt_get_stdout", paramTys := [], retTy := .ptr 0 }
   , { symbol := "lean_native_rt_int32_dec_eq", paramTys := [.int .i32, .int .i32], retTy := .int .i8 }
   , { symbol := "lean_native_rt_int32_of_int", paramTys := [.ptr 0], retTy := .int .i32 }

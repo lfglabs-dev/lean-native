@@ -157,7 +157,6 @@ theorem ext_laws (m : Module) : RuntimeLawsFrom (fun _ => true) ext 2 m :=
     calls := .inl (extCallsIn_all _)
     norm := withHeld_norm strExt_norm
     setter := withHeld_setter strExt_setter
-    nat := by constructor <;> intros <;> rfl
     range := withHeld_range strExt_range rfl rfl rfl
     objects := withHeld_objExt (strExt_objects _) }
 

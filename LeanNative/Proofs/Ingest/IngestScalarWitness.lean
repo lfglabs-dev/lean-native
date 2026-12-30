@@ -45,6 +45,7 @@ theorem shimAgree_strict {dN : LNIR0.Decl} (hn : dN.name ∉ shimNames) : ShimAg
     simp only [strictShim, clampLit hi]
     rw [ite_eq_right fun h => hu h.2, ite_eq_left ⟨he, hal⟩, hs], hQ⟩
   setTag := fun h h' a c _ hc hs hQ => ⟨h', by simp [strictShim, clampTag hc, hc, hs], hQ⟩
+  del := fun h h' v _ hs hQ => ⟨h', by simp [strictShim, hs], hQ⟩
 
 theorem ingest_one {d : Lean.Compiler.LCNF.Decl .impure} {dN : LNIR0.Decl} (hp : d.params.isEmpty = false)
     (hl : lowerImpureDecl d "" 16384 [] = .ok dN) : ingestDecls "" [] (progL d).decls = .ok (progN dN).decls := by

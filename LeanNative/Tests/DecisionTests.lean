@@ -412,7 +412,19 @@ def rangePrograms : List Program := [
   -- two operations, and a call of another function in each round
   unplanned (looped (next (nat "add") (.call 6 .obj "h" [5] (again [5, 1, 6]))) ++ [decl "h" [object 0] (.ret 0) .obj])
     "too-many-calls",
-  unplanned (looped (next (nat "add") (.alloc 6 1 [5, 2] [] (again [5, 1, 6])))) "round-allocates-or-applies",
+  rewrites rangeSpec (looped (next (nat "add") (.call 7 .obj (nat "add") [5, 0] (.alloc 6 1 [7, 2] [] (again [5, 1, 6])))))
+    ["declaration 0 applied"],
+  unplanned (looped (next (nat "add") (.call 6 .obj "lean_native_rt_apply_1" [2, 5] (again [5, 1, 6]))))
+    "round-allocates-or-applies",
+  -- an internal cyclic `.jp` loop with a parameter bound gets entry tests too
+  rewrites rangeSpec [decl "f" [object 0] (retTy := .obj) <|
+    .letLit 1 .obj (.imm 0) <| .letLit 9 .obj (.imm 1) <|
+    .jp 0 [object 2, object 3]
+      (.call 4 (.scalar .i8) (nat "dec_lt") [2, 0] <|
+       .cases 4 [.litAlt (.word .i8 0) (.ret 3),
+         .litAlt (.word .i8 1) (.call 5 .obj (nat "add") [2, 9] <|
+           .call 6 .obj (nat "add") [3, 2] <| .jmp 0 [5, 6])] none)
+      (.jmp 0 [1, 1])] ["declaration 0 applied"],
   unplanned (looped (next (nat "add") (again [0, 1, 2]))) "no-plan-pays"]
 
 /-! ## signed-div-branch -/

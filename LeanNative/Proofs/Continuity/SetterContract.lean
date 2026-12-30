@@ -44,7 +44,7 @@ theorem setter_adds {ext : ExtOracle} {m : Module} (S : ShimAgree (progOf ext m)
     (E : ExternSerial (progOf ext m)) :
     ShimAgree (progOf (shy ext) m) ∧ ExternDet (progOf (shy ext) m) ∧ ExternSerial (progOf (shy ext) m) ∧
       ¬ ObjSetterSpec (shy ext) := by
-  refine ⟨⟨S.ext, ?_, ?_, ?_, ?_⟩, fun fn args h Q1 Q2 h1 h2 => ⟨D fn args h Q1 Q2 h1.1 h2.1, h1.2⟩,
+  refine ⟨⟨S.ext, ?_, ?_, ?_, ?_, ?_⟩, fun fn args h Q1 Q2 h1 h2 => ⟨D fn args h Q1 Q2 h1.1 h2.1, h1.2⟩,
     fun fn args h Q hc => E fn args h Q hc.1, fun hs => ?_⟩
   · intro h h' a i v Qm hi hv hs hq
     refine ⟨S.oset h h' a i v Qm hi hv hs hq, fun _ a' w' v' he => ?_⟩
@@ -68,6 +68,8 @@ theorem setter_adds {ext : ExtOracle} {m : Module} (S : ShimAgree (progOf ext m)
     rw [← he.2.2]; rfl
   · intro h h' a c Qm h1 h2 hq
     exact ⟨S.setTag h h' a c Qm h1 h2 hq, fun e => absurd e (by decide)⟩
+  · intro h h' v Qm h1 hq
+    exact ⟨S.del h h' v Qm h1 hq, fun e => absurd e (by decide)⟩
   · -- one live object, and a pointer to address 1, where nothing is
     have h := (hs 0 0 (.ptr 1) { cells := [(0, { rc := 1, tag := 0, objs := [.imm 0], scalars := [] })], nextAddr := 2 }
       { rc := 1, tag := 0, objs := [.imm 0], scalars := [] } (fun _ _ => True) rfl rfl (by decide) (by decide) (by decide)

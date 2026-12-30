@@ -16,7 +16,6 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Transform
 open LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.PipelineRefines LeanNative.Proofs.Passes.ExtOn
 open LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlOwn
-open LeanNative.Proofs.Passes.NatCountdownSpecProofs (NatShimSpec admitted)
 open LeanNative.Proofs.Passes.ObjTypes (ObjExt objAdm)
 open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec entryAdm)
 
@@ -34,8 +33,8 @@ theorem unpackLoops_modRefines_own {A : String → Bool} {ext : ExtOracle} {m : 
     obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx
     exact Option.ne_none_iff_exists'.1 (ha.1.1.2.2.2 p hp)
 
-/-- **What a build runs refines what ingestion made**, for functions that pass the ownership check, where the two loop
-    passes change nothing. -/
+/-- **What a build runs refines what ingestion made**, for functions that pass the ownership check, where `RangeSpec`
+    changes nothing. -/
 theorem optimizeAll_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hU : UnpackLawful A ext m)
     (hCalls : extCallsIn A (unpackLoops m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
@@ -48,22 +47,21 @@ theorem optimizeAll_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Modul
     (ModRefinesOn.mono_adm (fun _ _ _ _ _ ha => ha.1)
       (optimizeModule_modRefinesOn_own S hX hCalls hN hSet hE hD hC))
 
-/-- The same where `NatCountdownSpec` or `RangeSpec` changes the module, with the laws of the functions that they put
-    in. -/
+/-- The same where `RangeSpec` changes the module, with the laws of the functions that it puts in. -/
 theorem optimizeAll_modRefinesOn_own_ranges {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hU : UnpackLawful A ext m)
     (hCalls : extCallsIn A (unpackLoops m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : InitOK ext (InlineGuard.runModule (unpackLoops m))) (hE : ExtOwnSig extSig ext)
-    (hD : ∀ m, ExternDet (progOf ext m)) (spec : NatShimSpec ext) (range : RangeShimSpec ext)
+    (hD : ∀ m, ExternDet (progOf ext m)) (range : RangeShimSpec ext)
     (objects : ObjExt m.externSigs ext) (hC : pipeOwnFrontOK extSig (unpackLoops m) S = true) :
     ModRefinesOn (· ∈ S) ext
-      (fun f ps r e h => (pipeOwnAdm f ps r e h ∧ objAdm f ps r e h) ∧ admitted f ps r e h ∧ entryAdm f ps r e h) m
+      (fun f ps r e h => (pipeOwnAdm f ps r e h ∧ objAdm f ps r e h) ∧ entryAdm f ps r e h) m
       (optimizeAll m) := by
   rw [optimizeAll, optimizeModuleCore_eq]
   exact ModRefinesOn.trans
     (ModRefinesOn.mono_adm (fun _ _ _ _ _ ha => ha.1) (ModRefines.toOn (unpackLoops_modRefines_own hX hU objects)))
     (ModRefinesOn.mono_adm (fun _ _ _ _ _ ha => ⟨ha.1.1, ha.2⟩)
-      (optimizeModule_modRefinesOn_own_ranges S hX hCalls hN hSet hE hD spec range
+      (optimizeModule_modRefinesOn_own_ranges S hX hCalls hN hSet hE hD range
         (by rw [unpackLoops_externSigs]; exact objects) hC))
 
 theorem model2_det (m : Module) : ExternDet (progOf model2 m) := by

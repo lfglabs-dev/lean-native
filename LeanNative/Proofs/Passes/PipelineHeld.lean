@@ -277,7 +277,7 @@ theorem printModule_refinesUp :
     ModRefinesUp printExt (startsFrom 2 startAdm) printModule (optimizeModule printModule).1 :=
   have hL := printExt_laws (fun _ => true)
   optimizeModule_refinesUpFrom hL.1 hL.2 (.inl (extCallsIn_all _)) (withHeld_norm model'_norm)
-    (withHeld_setter model'_setter) (by constructor <;> intros <;> rfl)
+    (withHeld_setter model'_setter)
     (withHeld_range model'_range rfl rfl rfl) (withHeld_objExt (model'_objExt _))
 
 /-- The two stream objects, and `x0`, the box of 5. -/

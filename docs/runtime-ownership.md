@@ -4,7 +4,7 @@
 
 **Each row is an assumption about C code. No row is proved.** The theorems on the edges `opt`, `lower` and `heap` of the
 [map](proof-continuity-map.md) need a table that says which references an outside function takes. This is that table for
-100 of the 165 functions in `RuntimeAbi.lean`. Lean toolchain: `leanprover/lean4:v4.37.1`.
+101 of the 168 functions in `RuntimeAbi.lean`. Lean toolchain: `leanprover/lean4:v4.37.1`.
 
 ## What a row claims
 
@@ -33,7 +33,7 @@ the table claims nothing, and the ownership check refuses a program part that ca
 ## What the test sees
 
 `ownership.py --test` calls the functions and looks at reference counts and contents: with arguments that others also hold,
-and with owned arguments that only the call holds. It saw 122 of the 141 object arguments on the heap. The other
+and with owned arguments that only the call holds. It saw 124 of the 143 object arguments on the heap. The other
 19 are marked "not seen": there the test gives only a small number, which has no count. The runs show single inputs, not all.
 That a result is `owned` is seen only where the result is an element of an argument. Two controls with a wrong row must fail.
 
@@ -47,6 +47,7 @@ That a result is `owned` is seen only where the result is an element of an argum
 | `array_get_size` | borrowed | object | `Array.size` | agrees |
 | `array_size` | borrowed | word | `Array.usize` | agrees |
 | `array_uget` | borrowed, word | object | `Array.uget` | agrees |
+| `array_propagate_mark` | borrowed, owned | object | `Array.propagateMark` | agrees |
 | `array_to_list` | owned | object | `Array.toList` | agrees |
 | `mk_empty_array_with_capacity` | borrowed (not seen) | object | `Array.emptyWithCapacity`, `Array.mkEmpty` | agrees |
 | `mk_empty_byte_array` | borrowed (not seen) | object | `ByteArray.emptyWithCapacity` | agrees |
@@ -146,13 +147,13 @@ That a result is `owned` is seen only where the result is an element of an argum
 
 Nothing is claimed for these.
 
-**47: No `@[extern]` declaration of the toolchain names this function, so there is no mark to read.**
+**48: No `@[extern]` declaration of the toolchain names this function, so there is no mark to read.**
 
-`box`, `unbox`, `box_uint32`, `unbox_uint32`, `box_uint64`, `unbox_uint64`, `box_usize`, `unbox_usize`, `inc`, `dec`, `inc_ref`, `dec_ref`, `obj_tag`, `alloc_ctor`, `reuse_or_alloc_ctor`, `ctor_num_objs`, `ctor_get`, `ctor_set`, `ctor_set_tag`, `ctor_get_uint8`, `ctor_set_uint8`, `ctor_get_uint16`, `ctor_set_uint16`, `ctor_get_uint32`, `ctor_set_uint32`, `ctor_get_uint64`, `ctor_set_uint64`, `ptr_eq`, `ctor_set_usize`, `alloc_closure`, `closure_set`, `apply_1`, `apply_2`, `apply_3`, `apply_4`, `apply_5`, `apply_6`, `apply_7`, `apply_8`, `apply_9`, `apply_10`, `apply_11`, `apply_12`, `apply_13`, `apply_14`, `apply_15`, `apply_16`
+`box`, `unbox`, `box_uint32`, `unbox_uint32`, `box_uint64`, `unbox_uint64`, `box_usize`, `unbox_usize`, `inc`, `dec`, `inc_ref`, `dec_ref`, `obj_tag`, `alloc_ctor`, `reuse_or_alloc_ctor`, `ctor_num_objs`, `ctor_get`, `ctor_set`, `ctor_set_tag`, `del_object`, `ctor_get_uint8`, `ctor_set_uint8`, `ctor_get_uint16`, `ctor_set_uint16`, `ctor_get_uint32`, `ctor_set_uint32`, `ctor_get_uint64`, `ctor_set_uint64`, `ptr_eq`, `ctor_set_usize`, `alloc_closure`, `closure_set`, `apply_1`, `apply_2`, `apply_3`, `apply_4`, `apply_5`, `apply_6`, `apply_7`, `apply_8`, `apply_9`, `apply_10`, `apply_11`, `apply_12`, `apply_13`, `apply_14`, `apply_15`, `apply_16`
 
-**12: The declaration takes the world (`IO`, `ST`). The law of a row says that no cell changes that the caller can still reach. A mark does not say that, and `ST.Ref` functions that write break it.**
+**13: The declaration takes the world (`IO`, `ST`). The law of a row says that no cell changes that the caller can still reach. A mark does not say that, and `ST.Ref` functions that write break it.**
 
-`st_mk_ref`, `st_ref_get`, `st_ref_swap`, `st_ref_take`, `get_stderr`, `get_stdout`, `io_getenv`, `io_mono_ms_now`, `io_mono_nanos_now`, `io_rename`, `st_ref_ptr_eq`, `st_ref_put`
+`st_mk_ref`, `st_ref_get`, `st_ref_swap`, `st_ref_take`, `get_stderr`, `get_stdin`, `get_stdout`, `io_getenv`, `io_mono_ms_now`, `io_mono_nanos_now`, `io_rename`, `st_ref_ptr_eq`, `st_ref_put`
 
 **2: The shim has code of its own, or is defined another way, so the declaration does not describe it.**
 

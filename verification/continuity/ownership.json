@@ -163,6 +163,33 @@
    ]
   },
   {
+   "symbol": "lean_native_rt_array_propagate_mark",
+   "calls": "lean_array_propagate_mark",
+   "declarations": [
+    "Array.propagateMark"
+   ],
+   "lean_types": [
+    "Array α",
+    "Array β"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
    "symbol": "lean_native_rt_array_to_list",
    "calls": "lean_array_to_list",
    "declarations": [
@@ -2614,6 +2641,10 @@
    "why": "no-declaration"
   },
   {
+   "symbol": "lean_native_rt_del_object",
+   "why": "no-declaration"
+  },
+  {
    "symbol": "lean_native_rt_ctor_get_uint8",
    "why": "no-declaration"
   },
@@ -2683,6 +2714,10 @@
   },
   {
    "symbol": "lean_native_rt_get_stderr",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_get_stdin",
    "why": "acts-on-the-world"
   },
   {

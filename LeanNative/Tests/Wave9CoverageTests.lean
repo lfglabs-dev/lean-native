@@ -1,0 +1,269 @@
+import Lean.Elab.Command
+import LeanNative.Proofs.AxiomCone
+import LeanNative.Driver.BuildExe
+import LeanNative.Transform.Pipeline
+import LeanNative.Transform.Decision.RangeSpec
+import LeanNative.Proofs.Ingest.LCNFEvalWit
+import LeanNative.Proofs.Continuity.IngestEmitContinuity
+import LeanNative.Proofs.Passes.PipelineRefines
+
+/-!
+# Wave 9: `LCNF del` Ingestion, Stdlib `Array`/`ByteArray` Loop Provenance, Generalized `RangePlan` & `NatCountdownSpec` Retirement Tests
+(`LeanNative.Tests.Wave9CoverageTests`)
+-/
+
+namespace LeanNative.Tests.Wave9CoverageTests
+
+open Lean
+open LeanNative.IR
+open LeanNative.IR.LNIR0
+open LeanNative.IR.LCNFIngest
+open LeanNative.Analysis
+open LeanNative.Transform
+open LeanNative.Driver.BuildExe
+open LeanNative.Proofs.Passes
+
+private def countCallsTo (sym : String) (c : Code) : Nat :=
+  (c.callees.filter (· == sym)).length
+
+-- 1. Pipeline retirement check: 14 stages, `nat-countdown-spec` retired from `defaultPasses`,
+--    and `RangeSpec` itself specializes `NatCountdownSpecProofs.ref`!
+#guard defaultPasses.length == 14
+#guard !(defaultPasses.any (·.name == "nat-countdown-spec"))
+#guard ((optimizeModuleCore LeanNative.Proofs.Passes.NatCountdownSpecProofs.ref).decls.map (·.body) !=
+  LeanNative.Proofs.Passes.NatCountdownSpecProofs.ref.decls.map (·.body))
+
+-- 2a. `RangePlan` allocating-round unlock: a self-tail-calling `Nat` loop that allocates a pair
+--     in each round (`r.allocs == true`, `r.applies == false`) receives a certified `RangeSpec.Plan`
+--     eliminating `lean_native_rt_nat_dec_lt` and `lean_native_rt_nat_add` on the fast loop path.
+private def allocLoopDecl : LNIR0.Decl :=
+  { name := "allocLoop"
+    params := [⟨0, "i", .obj, false⟩, ⟨1, "n", .obj, false⟩, ⟨2, "acc", .obj, false⟩]
+    retTy := .obj
+    recursive := true
+    body :=
+      .letLit 9 .obj (.imm 1) <|
+      .call 3 (.scalar .i8) "lean_native_rt_nat_dec_lt" [0, 1] <|
+      .cases 3
+        [ .litAlt (.word .i8 0) (.ret 2)
+        , .litAlt (.word .i8 1) (
+            .call 5 .obj "lean_native_rt_nat_add" [0, 9] <|
+            .call 7 .obj "lean_native_rt_nat_add" [5, 0] <|
+            .alloc 6 0 [7, 2] [] <|
+            .call 8 .obj "allocLoop" [5, 1, 6] (.ret 8)) ]
+        none }
+
+#guard match RangePlan.plan allocLoopDecl with
+  | some p => (RangeSpec.trDecl p allocLoopDecl).isOk
+  | none => false
+
+-- 2b. Negative pin: closure-calling rounds (`lean_native_rt_apply_1`) remain refused with `.round`.
+private def applyLoopDecl : LNIR0.Decl :=
+  { allocLoopDecl with
+    name := "applyLoop"
+    body :=
+      .letLit 9 .obj (.imm 1) <|
+      .call 3 (.scalar .i8) "lean_native_rt_nat_dec_lt" [0, 1] <|
+      .cases 3
+        [ .litAlt (.word .i8 0) (.ret 2)
+        , .litAlt (.word .i8 1) (
+            .call 5 .obj "lean_native_rt_nat_add" [0, 9] <|
+            .call 6 .obj "lean_native_rt_apply_1" [2, 5] <|
+            .call 8 .obj "applyLoop" [5, 1, 6] (.ret 8)) ]
+        none }
+
+#guard match RangePlan.choose applyLoopDecl with
+  | .error .round => true
+  | _ => false
+
+-- 3. `RangePlan` cyclic internal `.jp` unlock (`s.tails.isEmpty && hasCyclicJp d.body`):
+--    Entry parameter `.small 0` test is synthesized and the cyclic `.jp` body demotes `Nat` calls to `i64`.
+private def cyclicJpLoopDecl : LNIR0.Decl :=
+  { name := "cyclicJpSum"
+    params := [⟨0, "n", .obj, false⟩]
+    retTy := .obj
+    recursive := false
+    body :=
+      .letLit 1 .obj (.imm 0) <|
+      .letLit 9 .obj (.imm 1) <|
+      .jp 0 [⟨2, "i", .obj, false⟩, ⟨3, "acc", .obj, false⟩]
+        (.call 4 (.scalar .i8) "lean_native_rt_nat_dec_lt" [2, 0] <|
+         .cases 4
+           [ .litAlt (.word .i8 0) (.ret 3)
+           , .litAlt (.word .i8 1) (
+               .call 5 .obj "lean_native_rt_nat_add" [2, 9] <|
+               .call 6 .obj "lean_native_rt_nat_add" [3, 2] <|
+               .jmp 0 [5, 6]) ]
+           none)
+        (.jmp 0 [1, 1]) }
+
+#guard match RangePlan.plan cyclicJpLoopDecl with
+  | some p =>
+    p.cfg.loop.isNone &&
+    !p.tests.isEmpty &&
+    (RangeSpec.trDecl p cyclicJpLoopDecl).isOk &&
+    match RangeSpec.tr p.cfg true [] (RangeSpec.testFacts p.tests) cyclicJpLoopDecl.body with
+    | .ok fastArm =>
+      countCallsTo "lean_native_rt_nat_dec_lt" fastArm == 0 &&
+      countCallsTo "lean_native_rt_nat_add" fastArm == 1
+    | .error _ => false
+  | none => false
+
+-- 3b. When the cyclic `.jp` accumulator stays range-bounded across the latch (`acc := (acc + i) % n`),
+--     all 4 `Nat` operations (`dec_lt`, both `add`s, and `mod`) demote to unboxed `i64` with zero inner-loop tests.
+private def cyclicJpModAccDecl : LNIR0.Decl :=
+  { cyclicJpLoopDecl with
+    name := "cyclicJpModAcc"
+    body :=
+      .letLit 1 .obj (.imm 0) <|
+      .letLit 9 .obj (.imm 1) <|
+      .jp 0 [⟨2, "i", .obj, false⟩, ⟨3, "acc", .obj, false⟩]
+        (.call 4 (.scalar .i8) "lean_native_rt_nat_dec_lt" [2, 0] <|
+         .cases 4
+           [ .litAlt (.word .i8 0) (.ret 3)
+           , .litAlt (.word .i8 1) (
+               .call 5 .obj "lean_native_rt_nat_add" [2, 9] <|
+               .call 6 .obj "lean_native_rt_nat_add" [3, 2] <|
+               .call 7 .obj "lean_native_rt_nat_mod" [6, 0] <|
+               .jmp 0 [5, 7]) ]
+           none)
+        (.jmp 0 [1, 1]) }
+
+#guard match RangePlan.plan cyclicJpModAccDecl with
+  | some p =>
+    p.cfg.loop.isNone &&
+    !p.tests.isEmpty &&
+    (RangeSpec.trDecl p cyclicJpModAccDecl).isOk &&
+    (RangePlan.effect (RangePlan.measure none {} cyclicJpModAccDecl.body) p cyclicJpModAccDecl).2 == 4 &&
+    match RangeSpec.tr p.cfg true [] (RangeSpec.testFacts p.tests) cyclicJpModAccDecl.body with
+    | .ok fastArm =>
+      countCallsTo "lean_native_rt_nat_add" fastArm == 0 &&
+      countCallsTo "lean_native_rt_nat_mod" fastArm == 0 &&
+      countCallsTo "lean_native_rt_nat_dec_lt" fastArm == 0
+    | .error _ => false
+  | none => false
+
+-- 4. Closed toolchain loop registry & live `Code.del` + `Array`/`ByteArray` loop ingestion test:
+--    Elaborates a temporary Lean module containing:
+--    (a) constructor reset/del pattern matching (`stepPair` emitting `Code.del`),
+--    (b) `Array.foldl`, `for x in arr`, `Array.map`, `ByteArray.foldl`, and `for b in bytes`,
+--    (c) an `unsafe` definition calling `Array.foldl` with `unsafeCast` (must stay refused!).
+run_cmd Elab.Command.liftCoreM do
+  unless loopTemplates.length == 8 do
+    throwError s!"expected 8 loopTemplates, got {loopTemplates.length}"
+  for t in loopTemplates do
+    if let some r ← loopRefusal? t then
+      throwError s!"toolchain loop template {t.name} unexpectedly refused: {r}"
+
+run_cmd do
+  let src := "
+def stepPair (p : Nat × Nat) : Nat × Nat :=
+  match p with
+  | (x, y) => if x < 10 then (x + 1, y) else (0, 0)
+
+def sumArrayFold (xs : Array UInt64) : UInt64 :=
+  xs.foldl (· + ·) 0
+
+def sumArrayFor (xs : Array UInt64) : UInt64 := Id.run do
+  let mut s : UInt64 := 0
+  for x in xs do
+    s := s + x
+  return s
+
+def mapArrayInc (xs : Array UInt64) : Array UInt64 :=
+  xs.map (· + 1)
+
+def sumBytesFor (bs : ByteArray) : UInt64 := Id.run do
+  let mut s : UInt64 := 0
+  for b in bs do
+    s := s + b.toUInt64
+  return s
+
+def sumBytesFold (bs : ByteArray) : UInt64 :=
+  bs.foldl (fun acc b => acc + b.toUInt64) 0
+
+unsafe def unsafeFold (xs : Array UInt64) : UInt64 :=
+  xs.foldl (fun acc x => acc ^^^ (x + 7)) 0
+"
+  let dir ← IO.FS.createTempDir
+  try
+    let file := dir / "Wave9Probe.lean"
+    IO.FS.writeFile file src
+    withElaboratedFile file.toString `Wave9Probe do
+      let copies ← whileCopies
+      let accepted ← acceptedCopies
+      let (m, fbs, rej) ← IngestValidate.ingestValidatedModule (loops := accepted)
+      unless rej.isEmpty do
+        throwError s!"unexpected validator rejections: {rej}"
+      let env ← Lean.getEnv
+      -- Every safe function AND its specialized stdlib loop `_at_` helpers must be accepted natively,
+      -- with 0 `unsupported LCNF del`, 0 safe-cone `unsafe declaration excluded by policy`, and 0 unresolved-callee fallbacks!
+      if fbs.any (fun (_, r) => (r.splitOn "unsupported LCNF del").length > 1) then
+        throwError s!"unexpected LCNF del fallback: {fbs}"
+      let safeFallbacks := fbs.filter fun (s, _) => !((s.splitOn "unsafeFold").length > 1)
+      if safeFallbacks.any (fun (_, r) =>
+          r == "unsafe declaration excluded by policy" ||
+          (r.splitOn "unresolved external callee").length > 1) then
+        throwError s!"unexpected safe-function or helper fallback: {safeFallbacks}"
+      for sym in ["l_stepPair", "l_sumArrayFold", "l_sumArrayFor", "l_mapArrayInc", "l_sumBytesFor", "l_sumBytesFold"] do
+        unless m.decls.any (·.name == sym) do
+          throwError s!"expected {sym} in native module, got decls={m.decls.map (·.name)}, fbs={fbs}"
+      -- Verify each specialized stdlib loop helper copy individually: accepted in `acceptedCopies`,
+      -- matched to its exact `LoopTemplate` identity, and lowered as a native `LNIR0.Decl` in `m.decls`!
+      for (ownerFrag, expectedTmpl) in [
+        ("sumArrayFold", Lean.mkPrivateNameCore `Init.Data.Array.Basic `Array.foldlMUnsafe.fold),
+        ("sumArrayFor", Lean.mkPrivateNameCore `Init.Data.Array.Basic `Array.forIn'Unsafe.loop),
+        ("mapArrayInc", Lean.mkPrivateNameCore `Init.Data.Array.Basic `Array.mapMUnsafe.map),
+        ("sumBytesFor", `ByteArray.forInUnsafe.loop),
+        ("sumBytesFold", `ByteArray.foldlMUnsafe.fold)
+      ] do
+        let helperCopies := copies.filter fun (n, _) => ((toString n).splitOn ownerFrag).length > 1
+        unless !helperCopies.isEmpty && helperCopies.all (fun (n, why) =>
+            why.isNone && accepted.contains n &&
+            (loopTemplateOfCopy? env n).map (·.name) == some expectedTmpl) do
+          throwError s!"expected accepted helper copy of {expectedTmpl} for {ownerFrag}, got copies={helperCopies}"
+        for (n, _) in helperCopies do
+          let cSym := LCNFIngest.mangleDeclName "" n
+          unless m.decls.any (·.name == cSym) do
+            throwError s!"expected specialized helper {cSym} ({n}) in native module m.decls, got fbs={fbs}"
+      -- Negative provenance checks: mutating a template's module origin or expected code is rejected fail-closed by `loopRefusal?`
+      let forgedModTmpl : LCNFIngest.LoopTemplate :=
+        { LCNFIngest.whileTemplate with modName := `Init.Data.Array.Basic }
+      let forgedCodeTmpl : LCNFIngest.LoopTemplate :=
+        { LCNFIngest.whileTemplate with expectedCode := Lean.mkConst `Nat }
+      unless (← LCNFIngest.loopRefusal? forgedModTmpl) == some "loop: another module" do
+        throwError "expected forged LoopTemplate with mismatched module to be refused by loopRefusal?"
+      unless (← LCNFIngest.loopRefusal? forgedCodeTmpl) == some "loop: other code" do
+        throwError "expected forged LoopTemplate with mismatched expectedCode to be refused by loopRefusal?"
+      -- And the specialized `Array.foldlMUnsafe.fold` copy of `unsafeFold` MUST stay refused!
+      let unsafeCopies := copies.filter fun (n, _) => ((toString n).splitOn "unsafeFold").length > 1
+      unless !unsafeCopies.isEmpty && unsafeCopies.all (·.2 == some "copy: of no safe definition") do
+        throwError s!"expected unsafeFold loop copy to be refused, got {unsafeCopies}"
+      unless fbs.any (fun (s, r) => s == "l_unsafeFold" && r == "unsafe declaration excluded by policy") do
+        throwError s!"expected l_unsafeFold refused by policy, got {fbs}"
+  finally
+    IO.FS.removeDirAll dir
+
+-- 5. Pure-kernel axiom cone verification on Wave 9 root theorems
+private def wave9AuditedRoots : List Name :=
+  [ ``LeanNative.Proofs.Ingest.lower_del_inv
+  , ``LeanNative.Proofs.Ingest.lower_fun_rejected
+  , ``LeanNative.Proofs.Ingest.inFrag_del
+  , ``LeanNative.Proofs.Ingest.inFrag_fun
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_keeps_field
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_as_rcDec_stuck
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_ingest_lowered
+  , ``LeanNative.Proofs.Continuity.del_lcnf_accepted_both
+  , ``LeanNative.Proofs.Continuity.strLit_lcnf_rejected_both
+  , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines
+  , ``LeanNative.Proofs.Passes.PipelineRefines.joint_firing
+  , ``LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom ]
+
+open Lean Elab Command in
+run_cmd do
+  let env ← getEnv
+  let vs := LeanNative.Proofs.auditCone env wave9AuditedRoots
+  unless vs.isEmpty do
+    throwError "[Wave9CoverageTests] transitive axiom/flag cone violation: {vs}"
+
+end LeanNative.Tests.Wave9CoverageTests
