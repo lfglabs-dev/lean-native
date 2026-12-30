@@ -68,6 +68,15 @@ def matched (b c a : Array Nat) : Nat := match decide (b = c), a with | t, a => 
 def bound (b c a : Array Nat) : Nat := Id.run do let t ← pure (decide (b = c)); return (pick t a).foldl (· + ·) 0
 def bare (a : Array Nat) : Nat := a.foldl (· + ·) 0
 
+/-- All arguments are values, but the call computes the function, once before the loop. -/
+def choose (α : Type) (f g : α) (n : Nat) : α := if table.foldl (· + ·) n == 0 then f else g
+def chosen (n : Nat) (a : Array Nat) : Nat := (a.map (choose (Nat → Nat) (· + 1) (· + 2) n)).foldl (· + ·) 0
+def chosenStep (n : Nat) (a : Array Nat) : Nat := (a.map (· + 1)).foldl (choose (Nat → Nat → Nat) Nat.add Nat.mul n) 0
+/-- These wait for the element. -/
+def waiting (n : Nat) (a : Array Nat) : Nat := (a.map (Nat.add n)).foldl max 0
+/-- The `let` is the function of an application. -/
+def letHead (b c : Nat) (a : Array Nat) : Nat := (let t := decide (b = c); fun u => (a.map fun x => if t then x + 1 else x).foldl (· + ·) u) 0
+
 /-- Under `Elab.async` a refusal of the kernel would only be logged. -/
 def checked {α : Type} (act : MetaM α) : MetaM α := withOptions (Elab.async.set · false) act
 
@@ -98,7 +107,8 @@ run_meta
       (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [[.map]]), (``named, [[.map]]),
       (``plain, [[.map, .filter]]), (``work, [[.map]]), (``redex, [[.map]]), (``test, []),
       (``partly, [[.map]]), (``operator, []), (``context, []), (``constant, [[.map]]), (``bare, []),
-      (``literal, [[.map]]), (``width, [[.map]]), (``inOperator, []), (``equal, [[.map]]), (``pair, [[.map]]), (``named', [[.map]]), (``matched, [[.map]]), (``bound, [[.map]])] do
+      (``literal, [[.map]]), (``width, [[.map]]), (``inOperator, []), (``equal, [[.map]]), (``pair, [[.map]]), (``named', [[.map]]), (``matched, [[.map]]), (``bound, [[.map]]),
+      (``chosen, []), (``chosenStep, []), (``waiting, [[.map]]), (``letHead, [[.map]])] do
     let got ← joined f
     unless got == want do throwError "{f}: {repr got}"
 
@@ -120,7 +130,7 @@ def outside (f heavy : Name) : MetaM Unit := checked do
     if (← inside.get) || !new.getUsedConstants.contains heavy then throwError "{f}: {heavy} is not before the loop in {new}"
 run_meta
   for (f, heavy) in [(``work, ``Array.foldl), (``partly, ``Array.foldl), (``redex, ``Array.foldl), (``literal, ``zero), (``width, ``BitVec.instOfNat),
-    (``equal, ``Decidable.decide), (``pair, ``offsetOf), (``named', ``Decidable.decide), (``matched, ``Decidable.decide), (``bound, ``Decidable.decide)] do outside f heavy
+    (``equal, ``Decidable.decide), (``pair, ``offsetOf), (``named', ``Decidable.decide), (``matched, ``Decidable.decide), (``bound, ``Decidable.decide), (``letHead, ``Decidable.decide)] do outside f heavy
 
 /-- A mapped element is computed once, also where the operator reads it twice. -/
 def square (f : Nat → Nat) (a : Array Nat) : Nat := (a.map f).foldl (fun s x => s + x * x) 0
