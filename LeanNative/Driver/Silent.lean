@@ -219,7 +219,8 @@ structure Counting where
   root : Name
   /-- what to take of two branches: the most calls, the fewest, or the sum -/
   choose : Nat → Nat → Nat
-  known : NameMap Calls := {}
+  /-- the calls of each function that was looked at, and what it reads that is computed once; apart for constants (`constant`) -/
+  known : Std.HashMap (Bool × Name) (Calls × NameMap Bool) := {}
   /-- the functions around the code that is looked at -/
   around : List Name := []
   loops : NameSet := {}
@@ -232,6 +233,9 @@ structure Counting where
   /-- what is computed once for the program, and whether that takes work -/
   once : NameMap Bool := {}
 
+/-- What is computed once in `a` or in `b`. -/
+def both (a b : NameMap Bool) : NameMap Bool := b.foldl (init := a) fun a n work => a.insert n (work || (a.find? n).getD false)
+
 def Calls.plus (a b : Calls) (times : Nat := 1) : Calls := b.fold (init := a) fun a n k => a.insert n (a.getD n 0 + times * k)
 
 open Compiler.LCNF in
@@ -239,7 +243,10 @@ mutual
 /-- The calls of one call of `n`, with those of the functions of the program that it calls. In a loop a call counts as 1000. -/
 partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
   let s ← get
-  if let some known := s.known.find? n then return known
+  Core.checkSystem "SourceRewrite"
+  if let some (calls, once) := s.known[(s.constant, n)]? then
+    set { s with once := both s.once once }
+    return calls
   if s.around.contains n then
     set { s with loops := s.loops.insert n }
     return {}
@@ -248,7 +255,7 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
   let itself : Calls := {(if small env n then .small else .function (origin env n), 1)}
   let some d := impureExt.getState env |>.find? n | return itself
   let .code c := d.value | return itself
-  set { s with around := n :: s.around }
+  set { s with around := n :: s.around, once := {} }
   let mut calls ← callsIn {} c
   if (← get).loops.contains n then
     calls := Calls.plus {} calls 1000
@@ -259,7 +266,7 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
   let made := match origin env n with | o@(.num p _) => o == s.root || s.root.isPrefixOf p | o => o == s.root
   if n.components.contains `_walk then modify fun t => { t with walked := t.walked.insert (origin env n).getPrefix.getPrefix }
   else unless d.params.isEmpty || made do calls := calls.plus itself
-  modify fun t => { t with around := s.around, known := t.known.insert n calls }
+  modify fun t => { t with around := s.around, known := t.known.insert (t.constant, n) (calls, t.once), once := both s.once t.once }
   return calls
 
 /-- `jumps` are the calls behind each join point. -/
@@ -268,13 +275,15 @@ partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting
     let here ← match l.value with
       | .fap g #[] _ => do
         -- a constant is computed once
-        let s ← get
-        unless toolchain (← getEnv) g || s.once.contains g do
-          let (calls, inside) ← (callsOf g).run { s with once := {}, known := {}, constant := true }
-          let work := !calls.toList.all (·.1.cheap) || inside.once.any fun _ work => work
+        let { once, constant, .. } ← get
+        unless toolchain (← getEnv) g || once.contains g do
+          modify ({ · with once := {}, constant := true })
+          let calls ← callsOf g
+          let inside := (← get).once
+          let work := !calls.toList.all (·.1.cheap) || inside.any fun _ work => work
           -- what a constant of the source reads belongs to it
-          let parts := if (← getEnv).contains g then {} else inside.once
-          set { s with once := parts.foldl (·.insert) (s.once.insert g work) }
+          let parts := if (← getEnv).contains g then {} else inside
+          modify ({ · with once := both (once.insert g work) parts, constant })
         pure {}
       | .fap g _ _ => callsOf g
       -- a function for a loop of the toolchain
