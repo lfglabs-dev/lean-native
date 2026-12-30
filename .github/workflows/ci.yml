@@ -441,9 +441,15 @@ jobs:
     # Fails if an import of `LeanNativeTests.lean` does not exist or two of the modules clash. It uses the modules that the two parts compiled in this run.
     name: Tier-0 LeanNativeTests.lean (imports tests of both parts)
     needs: tier0
+    if: always() && !cancelled() && needs.tier0.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Fail closed unless both parts succeeded
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.tier0.result }}" != "success" ]; then exit 1; fi
+
       - name: Checkout lean-native
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -482,7 +488,14 @@ jobs:
           for part in proofs programs; do tar -xzf "$RUNNER_TEMP/modules/modules-$part.tar.gz"; done
           LEAN_PATH="$(find "$PWD/.lake" -type d -path '*/build/lib/lean' -prune -print | paste -sd :)"
           export LEAN_PATH
-          lean LeanNativeTests.lean
+          # Without Lake, `lean` does not know the options of the package: take them from the lakefile, and fail if one is not understood.
+          sed -n '/^package /,/^$/p' lakefile.lean > "$RUNNER_TEMP/package"
+          mapfile -t options < <(sed -nE 's/^ *⟨`([A-Za-z.]+), ([A-Za-z0-9]+)⟩,?$/-D\1=\2/p' "$RUNNER_TEMP/package")
+          test "${#options[@]}" -gt 0
+          test "${#options[@]}" -eq "$(grep -o '⟨' "$RUNNER_TEMP/package" | wc -l)"
+          # A compiled module without a source must not satisfy an import.
+          sed -n 's/^import \(LeanNative.*\)$/\1/p' LeanNativeTests.lean | tr . / | while read -r module; do ls "$module.lean" > /dev/null; done
+          lean "${options[@]}" LeanNativeTests.lean
 
   turbo-lean-audit:
     name: Tier-0 turbo-lean audit-spec (cached)
