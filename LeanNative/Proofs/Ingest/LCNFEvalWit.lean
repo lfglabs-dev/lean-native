@@ -12,7 +12,8 @@ import LeanNative.Proofs.Ingest.IngestSimTyped
   Lean's own `UInt64.add` (`lcnfScalarFap`).
 - Refuted mutant: the same body with `UInt64.sub` cannot meet the `x + 1` postcondition.
 - `del` fidelity witness: `lean_del_object` frees only the cell, so a field projected before `del`
-  stays live (why both `InFragment` and ingest reject `del`).
+  stays live (`del_keeps_field`, `del_ingest_lowered`), whereas translating `del` as recursive `.rcDec`
+  gets stuck (`del_as_rcDec_stuck`).
 - `dec` with known fields (`lean_dec_ref_known`): the last count of a constructor object frees the cell and
   decrements its fields; there a wrong number of fields, or a closure, has no evaluation. A shared cell only loses a
   count, and the number is ignored.

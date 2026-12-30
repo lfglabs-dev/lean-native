@@ -444,9 +444,10 @@ def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
     ((all.filterMap (·.map final)).filter carried).map best
   .ok (if held.isEmpty then group [] else group held ++ group [])
 
-/-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one, no round allocates or
-    calls a closure, the copy adds few instructions for each operation it removes, and it removes more than the
-    tests inside the loop and the calls of a round weigh. -/
+/-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one, no round calls a
+    closure (allocating rounds require at least 3 eliminated operations and suppress field-holding assumptions),
+    the copy adds few instructions for each operation it removes, and it removes more than the tests inside the
+    loop and the calls of a round weigh. -/
 def choose (d : Decl) : Except Kept Plan :=
   let s := measure none {} d.body
   if s.done then .error .done

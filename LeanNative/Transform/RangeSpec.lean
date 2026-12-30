@@ -435,8 +435,8 @@ def heads : Code → List (VarId × Nat)
   | .letOp d _ _ _ k => (heads k).filter (·.1 != d)
   | _ => []
 
-/-- Rewrite a declaration by a plan: test the parameters once, then enter the loop with the certificate or
-    the same loop with an empty one, which runs the original code and never tests again. -/
+/-- Rewrite a declaration by a plan: test the parameters once, then enter the fast loop with the certificate or
+    the slow branch without an active loop certificate (preserving tail-recursive re-entry into the declaration). -/
 def trDecl (p : Plan) (d : Decl) : Out Code :=
   let M := p.cfg.M
   let own (x : VarId) := (objParams d.params).contains x

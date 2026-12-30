@@ -195,13 +195,46 @@ unsafe def unsafeFold (xs : Array UInt64) : UInt64 :=
       let (m, fbs, rej) ← IngestValidate.ingestValidatedModule (loops := accepted)
       unless rej.isEmpty do
         throwError s!"unexpected validator rejections: {rej}"
-      -- Every safe function and its specialized stdlib loop helpers must be accepted natively,
-      -- with 0 `unsupported LCNF del` fallbacks!
+      let env ← Lean.getEnv
+      -- Every safe function AND its specialized stdlib loop `_at_` helpers must be accepted natively,
+      -- with 0 `unsupported LCNF del`, 0 safe-cone `unsafe declaration excluded by policy`, and 0 unresolved-callee fallbacks!
       if fbs.any (fun (_, r) => (r.splitOn "unsupported LCNF del").length > 1) then
         throwError s!"unexpected LCNF del fallback: {fbs}"
+      let safeFallbacks := fbs.filter fun (s, _) => !((s.splitOn "unsafeFold").length > 1)
+      if safeFallbacks.any (fun (_, r) =>
+          r == "unsafe declaration excluded by policy" ||
+          (r.splitOn "unresolved external callee").length > 1) then
+        throwError s!"unexpected safe-function or helper fallback: {safeFallbacks}"
       for sym in ["l_stepPair", "l_sumArrayFold", "l_sumArrayFor", "l_mapArrayInc", "l_sumBytesFor", "l_sumBytesFold"] do
         unless m.decls.any (·.name == sym) do
           throwError s!"expected {sym} in native module, got decls={m.decls.map (·.name)}, fbs={fbs}"
+      -- Verify each specialized stdlib loop helper copy individually: accepted in `acceptedCopies`,
+      -- matched to its exact `LoopTemplate` identity, and lowered as a native `LNIR0.Decl` in `m.decls`!
+      for (ownerFrag, expectedTmpl) in [
+        ("sumArrayFold", Lean.mkPrivateNameCore `Init.Data.Array.Basic `Array.foldlMUnsafe.fold),
+        ("sumArrayFor", Lean.mkPrivateNameCore `Init.Data.Array.Basic `Array.forIn'Unsafe.loop),
+        ("mapArrayInc", Lean.mkPrivateNameCore `Init.Data.Array.Basic `Array.mapMUnsafe.map),
+        ("sumBytesFor", `ByteArray.forInUnsafe.loop),
+        ("sumBytesFold", `ByteArray.foldlMUnsafe.fold)
+      ] do
+        let helperCopies := copies.filter fun (n, _) => ((toString n).splitOn ownerFrag).length > 1
+        unless !helperCopies.isEmpty && helperCopies.all (fun (n, why) =>
+            why.isNone && accepted.contains n &&
+            (loopTemplateOfCopy? env n).map (·.name) == some expectedTmpl) do
+          throwError s!"expected accepted helper copy of {expectedTmpl} for {ownerFrag}, got copies={helperCopies}"
+        for (n, _) in helperCopies do
+          let cSym := LCNFIngest.mangleDeclName "" n
+          unless m.decls.any (·.name == cSym) do
+            throwError s!"expected specialized helper {cSym} ({n}) in native module m.decls, got fbs={fbs}"
+      -- Negative provenance checks: mutating a template's module origin or expected code is rejected fail-closed by `loopRefusal?`
+      let forgedModTmpl : LCNFIngest.LoopTemplate :=
+        { LCNFIngest.whileTemplate with modName := `Init.Data.Array.Basic }
+      let forgedCodeTmpl : LCNFIngest.LoopTemplate :=
+        { LCNFIngest.whileTemplate with expectedCode := Lean.mkConst `Nat }
+      unless (← LCNFIngest.loopRefusal? forgedModTmpl) == some "loop: another module" do
+        throwError "expected forged LoopTemplate with mismatched module to be refused by loopRefusal?"
+      unless (← LCNFIngest.loopRefusal? forgedCodeTmpl) == some "loop: other code" do
+        throwError "expected forged LoopTemplate with mismatched expectedCode to be refused by loopRefusal?"
       -- And the specialized `Array.foldlMUnsafe.fold` copy of `unsafeFold` MUST stay refused!
       let unsafeCopies := copies.filter fun (n, _) => ((toString n).splitOn "unsafeFold").length > 1
       unless !unsafeCopies.isEmpty && unsafeCopies.all (·.2 == some "copy: of no safe definition") do

@@ -15,7 +15,7 @@ context of the callee) and the continuation at the post-call context (`CallCont`
 both from its induction hypotheses.
 
 Interim checked restriction `progSimFragW` (see `IngestSimTyped.simFragW`): `reset` windows
-and `del` are not covered yet; `singleDefault` (`CexDefault`) and the untabled-shim-name check are genuine.
+are not covered yet (`del` is covered via `ShimAgree.del`); `singleDefault` (`CexDefault`) and the untabled-shim-name check are genuine.
 -/
 
 namespace LeanNative.Proofs.Ingest

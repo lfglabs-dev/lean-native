@@ -1330,7 +1330,7 @@ def collect_external_bridges() -> dict:
     packages = []
     if verification_dir.is_dir():
         for child in sorted(verification_dir.iterdir()):
-            if not child.is_dir():
+            if not child.is_dir() or child.name == "__pycache__" or child.name.startswith("."):
                 continue
             kind = VERIFICATION_PACKAGE_KINDS.get(child.name, "discovered_package")
             packages.append({

@@ -497,13 +497,16 @@ theorem joint_firing :
     ModRefines model'
       (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ entryAdm f ps r e h)
       ref (optimizeModule ref).1 ∧
+    ((RangeSpec.runModule RangePlan.plan (beforeCountdown ref)).decls.map (·.body) ==
+      (beforeCountdown ref).decls.map (·.body)) = false ∧
     ((optimizeModule ref).1.decls.map (·.body) == ref.decls.map (·.body)) = false := by
   refine ⟨optimizeModule_refines (extRenameOn_all model'_rename) (extCallsIn_all _)
     model'_norm model'_setter ?_ ?_ model'_range
-    (model'_objExt _), ?_⟩
+    (model'_objExt _), ?_, ?_⟩
   · have : InlineGuard.runModule ref = ref := rfl
     rw [this]; exact ModRefines.refl _ _ _
   · decide
+  · decide +kernel
   · rw [← optimizeModuleCore_eq]; decide +kernel
 
 /-- `f i n acc := if i < n then f (i + 1) n (acc + 1) else acc`. -/

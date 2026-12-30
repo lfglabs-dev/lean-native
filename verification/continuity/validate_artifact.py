@@ -111,8 +111,109 @@ X86_SIP_ROUND_V0_BYTES = bytes([
     0xC3,                          # ret
 ])
 
-NARROW_TY_RE = re.compile(r'\bi(?:1|8|16)\b')
-UNANNOTATED_NARROW_ARG_RE = re.compile(r'\bi(?:1|8|16)\b(?!\s+(?:zeroext|signext)\b)')
+NARROW_TY_SET = frozenset({'i1', 'i8', 'i16'})
+EXT_ATTR_SET = frozenset({'zeroext', 'signext'})
+CALL_LINE_RE = re.compile(
+    r'^(?:%[A-Za-z0-9_.]+\s*=\s*)?'
+    r'(?:(?:tail|musttail|notail)\s+)?'
+    r'call\s+'
+    r'(?:(?:ccc|fastcc)\s+)?'
+    r'(?:(zeroext|signext)\s+)?'
+    r'([^\s@(]+)\s+'
+    r'@([A-Za-z0-9_.]+)\((.*)\)'
+    r'(?:\s+(?:#\d+|![A-Za-z0-9_.]+(?:\s+![0-9]+)?))*$'
+)
+
+
+def _split_top_level_llvm_args(args_str: str) -> list[str]:
+    s = args_str.strip()
+    if not s:
+        return []
+    parts: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    for ch in s:
+        if ch in '(<[':
+            depth += 1
+            cur.append(ch)
+        elif ch in ')>]':
+            depth -= 1
+            if depth < 0:
+                raise ValueError(f'unbalanced delimiters in LLVM call arguments: {args_str}')
+            cur.append(ch)
+        elif ch == ',' and depth == 0:
+            parts.append(''.join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    if depth != 0:
+        raise ValueError(f'unbalanced delimiters in LLVM call arguments: {args_str}')
+    parts.append(''.join(cur).strip())
+    return parts
+
+
+def _ext_attr_ok_for_llvm_ty(ty_str: str, attrs: list[str]) -> bool:
+    """Mirror `AttrContinuity.extAttrOK`: narrow `i1`/`i8`/`i16` require `zeroext` or `signext`;
+    all other types require zero extension attributes."""
+    if ty_str in NARROW_TY_SET:
+        return len(attrs) == 1 and attrs[0] in EXT_ATTR_SET
+    return len(attrs) == 0
+
+
+def check_llvm_call_ext_attrs(ll_text: str) -> None:
+    """Fail-closed verifier for `callSiteExtAttrSafe` across every LLVM IR call instruction."""
+    violations: list[str] = []
+    for raw_line in ll_text.splitlines():
+        code = raw_line.split(';', 1)[0].strip()
+        if not code or not re.search(r'\bcall\b', code):
+            continue
+        m = CALL_LINE_RE.match(code)
+        if not m:
+            violations.append(f'unparsed call syntax: {raw_line.strip()}')
+            continue
+        ret_attr, ret_ty, callee, args_str = m.group(1), m.group(2), m.group(3), m.group(4)
+        if callee.startswith('llvm.'):
+            continue
+        ret_attrs = [ret_attr] if ret_attr is not None else []
+        if ret_ty in EXT_ATTR_SET or not _ext_attr_ok_for_llvm_ty(ret_ty, ret_attrs):
+            violations.append(raw_line.strip())
+            continue
+        try:
+            arg_items = _split_top_level_llvm_args(args_str)
+        except ValueError:
+            violations.append(raw_line.strip())
+            continue
+        arg_bad = False
+        for item in arg_items:
+            if not item:
+                arg_bad = True
+                break
+            if item.startswith('<'):
+                end_vec = item.find('>')
+                if end_vec < 0:
+                    arg_bad = True
+                    break
+                ty_tok = item[:end_vec + 1]
+                rest_toks = item[end_vec + 1:].strip().split()
+            else:
+                toks = item.split()
+                if len(toks) < 2:
+                    arg_bad = True
+                    break
+                ty_tok = toks[0]
+                rest_toks = toks[1:]
+            if not rest_toks:
+                arg_bad = True
+                break
+            val_tok = rest_toks[-1]
+            attr_toks = rest_toks[:-1]
+            if val_tok in EXT_ATTR_SET or not _ext_attr_ok_for_llvm_ty(ty_tok, attr_toks):
+                arg_bad = True
+                break
+        if arg_bad:
+            violations.append(raw_line.strip())
+    if violations:
+        raise ValueError(f'callSiteExtAttrSafe violated in .lnir.ll: {violations[:3]}')
 
 
 def sha256_file(path: Path) -> str:
@@ -227,26 +328,7 @@ def check_c_and_ir_abi(stock_c: str, ll_text: str, compiled_decls: list[str]) ->
         if not ir_pat.search(ll_text):
             raise ValueError(f'emitted .lnir.ll missing exact i64(i64, i64) definition for @{sym}')
 
-    narrow_call_violations: list[str] = []
-    for line in ll_text.splitlines():
-        stripped = line.strip()
-        if 'call ' not in stripped:
-            continue
-        m = re.search(
-            r'\bcall\s+(?:ccc\s+|fastcc\s+)?((?:(?:zeroext|signext)\s+)?[^\s@]+)\s+@([A-Za-z0-9_.]+)\((.*)\)$',
-            stripped,
-        )
-        if not m:
-            continue
-        ret_spec, callee, args_str = m.group(1), m.group(2), m.group(3)
-        if callee.startswith('llvm.'):
-            continue
-        ret_bad = bool(NARROW_TY_RE.search(ret_spec)) and not ret_spec.startswith(('zeroext ', 'signext '))
-        arg_bad = bool(UNANNOTATED_NARROW_ARG_RE.search(args_str))
-        if ret_bad or arg_bad:
-            narrow_call_violations.append(stripped)
-    if narrow_call_violations:
-        raise ValueError(f'callSiteExtAttrSafe violated in .lnir.ll: {narrow_call_violations[:3]}')
+    check_llvm_call_ext_attrs(ll_text)
 
     return {
         'stock_c_overridden_defs_remaining': 0,
@@ -923,6 +1005,32 @@ def self_test() -> None:
         raise SystemExit(f'self-test failed: zero-EmitC lnir live probe rejected: {live_probe}')
     if live_probe['rot18_mutant_exit_code'] == live_probe['exit_code_empty_args']:
         raise SystemExit(f'self-test failed: rot18 lnir mutant did not flip the exit code: {live_probe}')
+
+    # Positive & negative regression suite for `check_llvm_call_ext_attrs` (`AttrContinuity.extAttrOK` parity)
+    for good_ir in [
+        '  call void @f(i8 zeroext %x)\n',
+        '  %r = tail call zeroext i8 @h(i64 %a, i1 signext %b, i16 zeroext 7) #0 ; trailing comment\n',
+        '  %v = musttail call i64 @l_loop(i64 %x, i8* %p)\n',
+        '  %intr = call i8 @llvm.ctpop.i8(i8 %x)\n',
+    ]:
+        check_llvm_call_ext_attrs(good_ir)
+    for bad_ir in [
+        '  call void @f(i8 %x)\n',
+        '  call void @f(i8 %x) #0\n',
+        '  call void @f(i8 %x) ; comment\n',
+        '  %r = call i8 @f(i64 %x)\n',
+        '  %r = call zeroext i32 @g(i32 %x)\n',
+        '  call void @g(i32 signext %x)\n',
+        '  call void @g(i64 zeroext %x)\n',
+        '  call fastcc void %indirect_fn(i8 %x)\n',
+    ]:
+        rejected_call = False
+        try:
+            check_llvm_call_ext_attrs(bad_ir)
+        except ValueError:
+            rejected_call = True
+        if not rejected_call:
+            raise SystemExit(f'self-test failed: invalid LLVM call accepted by check_llvm_call_ext_attrs: {bad_ir!r}')
 
     # Tampered receipts and raw BackendReceipts must fail closed
     for bad in [
