@@ -216,11 +216,14 @@ run_cmd Elab.Command.liftCoreM do
     (.keeps "more", costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := costly n; (a.map (· + k)).foldl Nat.add (costly n)\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", "")]
 
--- an argument that `f` only borrows must not be taken by the new function
+-- the new function must not take an argument that `f` only borrows, or return values that `f` never does
 @[noinline] def borrows (a : Array Nat) : Nat := a.size
 @[noinline] def takes (a : Array Nat) : Array Nat := a.push 1
+@[noinline] def never (a : Array Nat) : Option Nat := if a.size > 3 then none else none
+@[noinline] def perhaps (a : Array Nat) : Option Nat := a[0]?
 run_cmd Elab.Command.liftCoreM do
-  unless (← Silent.lends ``takes ``borrows) && (← Silent.lends ``borrows ``borrows) && !(← Silent.lends ``borrows ``takes) do throwError "lends"
+  for (f, new, same) in [(``takes, ``borrows, true), (``borrows, ``borrows, true), (``borrows, ``takes, false), (``perhaps, ``never, true), (``never, ``perhaps, false)] do
+    unless (← Silent.sameToCallers f new) == same do throwError "{f}, {new}"
 
 run_cmd Elab.Command.liftCoreM do
   -- an error before the last command is an error

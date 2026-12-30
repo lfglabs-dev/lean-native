@@ -85,7 +85,7 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
       Compiler.nospecializeAttr.setTag g
       compileDecls #[g]
     unless ← Silent.sameArguments f fused do return ← keep "its callers would compute other arguments"
-    unless ← Silent.lends f fused do return ← keep "it would take an argument that it borrows now"
+    unless ← Silent.sameToCallers f fused do return ← keep "Lean would know less about it in its callers"
     if let some why ← Silent.moreWork? f fused then return ← keep why
     let mut pf := r.proof
     for x in xs.reverse do pf ← mkAppM ``funext #[← mkLambdaFVars #[x] pf]

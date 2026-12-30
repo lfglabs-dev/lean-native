@@ -346,7 +346,7 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 264 lines
+`LeanNative/Driver/Silent.lean`, 269 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
@@ -355,7 +355,7 @@ the runtime.
   the toolchain also `implemented_by` and `csimp`, to C functions of the toolchain on numbers, strings and arrays. All of
   `f` has to pass, not only what the rewrite moves. `Silent` also reads what Lean's compiler made of `f` and `f._fused`. Both have
   to use the same parameters, since Lean drops the work for others in the callers. `f._fused` may not take an argument that `f`
-  only borrows. It has to use everything that takes work and that `f` has computed once for the whole program. And it may not call
+  only borrows, and Lean may not know less about the values that it returns: by these two Lean moves work in the callers. It has to use everything that takes work and that `f` has computed once for the whole program. And it may not call
   anything more often, on the longest or the shortest way through the code, where a call in a loop counts as 1000.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
@@ -367,15 +367,15 @@ the runtime.
     `csimp`, `extern`, `macro`, `dbg` and `unsafe`, that say `inline` in attributes only, whose attributes are all in `plainAttributes`, and that set no option of the compiler. All
     others go to `Lean.Elab.runFrontend`.
   - The compiled code that Lean stores for a function shows which parameters its callers have to compute (`getMonoDecl?`), and
-    which it borrows, what it calls, and what is a constant that is computed once (`impureExt`). `define?` refuses a function that
+    which it borrows, what it returns, what it calls, and what is a constant that is computed once (`impureExt`, `getFunctionSummary?`). `define?` refuses a function that
     Lean copies into its callers or their loops: by an attribute, or because an instance goes in or out.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
     and keeps work that is done once before the loop. `apart` makes a loop that reads such work a function with parameters for
     it, and Lean's compiler keeps that one out of its callers, as `@[noinline, nospecialize]` asks.
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. What the callers of `f` do with
-  values that they do not need in the end: Lean moves such work into a branch, or drops it, by what it knows of the function that is
-  called (which values it can return, which arguments it borrows), so a panic there can come at another time or not at all. Work
+  values that they do not need in the end: Lean can know more about `f._fused` than about `f`, and then moves more of such work into a
+  branch or drops it, so a panic there can come at another time or not at all. Work
   that Lean does in a loop although the source has it before the loop is done once by `f._fused`, also if the loop has no round.
   The count of the calls is no proof of the cost: it does not know how often a loop runs or how much work an argument makes.
 

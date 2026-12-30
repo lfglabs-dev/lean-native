@@ -162,13 +162,16 @@ def sameArguments (f new : Name) : CoreM Bool := do
 This is read from the last form of the compiled code, in which calls that do the same are one already. -/
 
 open Compiler.LCNF in
-/-- Nothing that the callers of `f` lent to it is taken by `new`: for a value that a function takes, Lean moves no work of the caller
-into a branch. -/
-def lends (f new : Name) : CoreM Bool :=
+/-- Do the callers of `f` learn the same of `new`? Lean moves the work for an argument into a branch if the function only borrows it, and
+drops a branch for a value that the function never returns, with the work that only this branch needs. -/
+def sameToCallers (f new : Name) : CoreM Bool :=
   [f, f ++ `_redArg].zip [new, new ++ `_redArg] |>.allM fun (f, new) => do
     let some old ← getImpureSignature? f | return true
-    let some new ← getImpureSignature? new | return false
-    return old.params.size == new.params.size && (old.params.zip new.params).all fun (o, n) => !o.borrow || n.borrow
+    let some now ← getImpureSignature? new | return false
+    let env ← getEnv
+    let returns (n : Name) := (UnreachableBranches.getFunctionSummary? env n).getD .top
+    return old.params.size == now.params.size && (old.params.zip now.params).all (fun (o, n) => !o.borrow || n.borrow) &&
+      (returns f == .top || returns f == returns new)
 
 /-- Functions that take little work with arguments that are numbers of the source. -/
 def small (env : Environment) (n : Name) : Bool :=
@@ -232,6 +235,8 @@ partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting
       -- a function for a loop of the toolchain
       | .pap g _ _ => return Calls.plus (← callsIn jumps k) (← callsOf g) 1000
       | .fvar .. => pure (({} : Calls).insert `unknown 1)
+      -- memory for a value
+      | .ctor _ args _ => pure (if args.isEmpty then {} else ({} : Calls).insert `small 1)
       | _ => pure {}
     return here.plus (← callsIn jumps k)
   | .jp d k => do callsIn (jumps.insert d.fvarId (← callsIn jumps d.value)) k
