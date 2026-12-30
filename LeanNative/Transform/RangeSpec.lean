@@ -417,6 +417,8 @@ end
 structure Plan where
   cfg   : Cfg
   tests : List Test
+  /-- Does the slow arm go back to the tests on entry after each round, or is it a loop of its own? Both are correct. -/
+  again : Bool := false
   deriving Repr, Inhabited
 
 /-- `d` as a loop with the certificate `L.cert`, entered from its parameters under the facts `Γ`. -/
@@ -435,10 +437,17 @@ def heads : Code → List (VarId × Nat)
   | .letOp d _ _ _ k => (heads k).filter (·.1 != d)
   | _ => []
 
-/-- Rewrite a declaration by a plan: test the parameters once, then enter the loop with the certificate or
-    the same loop with an empty one, which runs the original code and never tests again. In the slow loop each call of
-    itself that is returned at once is a jump. If no other call of itself is left, LLVM can inline the declaration. One is left
-    where a test inside the fast loop fails and the certificate does not hold, or where the result is used. -/
+/-- The loop around the entry tests: the same parameters, no certificate. -/
+def Loop.outer (L : Loop) : Loop := { L with id := L.id + 1, cert := [], dropped := [] }
+
+/-- The settings for the slow arm: a returned call of itself jumps to the outer loop. -/
+def Cfg.slow (cfg : Cfg) (L : Loop) : Cfg := { cfg with loop := some L.outer, boxRet := false }
+
+/-- Rewrite a declaration by a plan: test the parameters, then enter the loop with the certificate or the slow arm. That
+    runs the original code, where each call of itself that is returned at once is a jump: with `again` back to the tests,
+    so a value that becomes small gets into the fast loop, else to the start of the slow arm, which never tests again.
+    A call of itself is left where a test inside the fast loop fails and the certificate does not hold, or where the
+    result is used. -/
 def trDecl (p : Plan) (d : Decl) : Out Code :=
   let M := p.cfg.M
   let own (x : VarId) := (objParams d.params).contains x
@@ -450,7 +459,9 @@ def trDecl (p : Plan) (d : Decl) : Out Code :=
   | some L =>
     if L.fn == d.name && decide (L.params = d.params) && certOk M d.params L.cert then do
       let fast ← loopOf p.cfg true L (testFacts p.tests) d
-      return branch M p.tests fast (← loopOf p.cfg false { L with cert := [], dropped := [] } [] d)
+      if !p.again then return branch M p.tests fast (← loopOf p.cfg false { L with cert := [], dropped := [] } [] d) else
+      let slow ← tr (p.cfg.slow L) false [] [] d.body
+      return .jp L.outer.id (keptParams L.outer ++ wordParams M []) (branch M p.tests fast slow) (← jumpLoop M [] L.outer (d.params.map (·.id)))
     else .error (none, [])
 
 def runDecl (plan : Decl → Option Plan) (d : Decl) : Decl :=

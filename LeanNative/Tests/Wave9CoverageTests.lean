@@ -36,7 +36,7 @@ private def countCallsTo (sym : String) (c : Code) : Nat :=
 -- 2a. `RangePlan` allocating-round unlock: a self-tail-calling `Nat` loop that allocates a pair
 --     in each round (`r.allocs == true`, `r.applies == false`) receives a certified `RangeSpec.Plan`
 --     eliminating `lean_native_rt_nat_dec_lt` and `lean_native_rt_nat_add` on the fast loop path.
-private def allocLoopDecl : LNIR0.Decl :=
+private def allocLoop (step : String) : LNIR0.Decl :=
   { name := "allocLoop"
     params := [⟨0, "i", .obj, false⟩, ⟨1, "n", .obj, false⟩, ⟨2, "acc", .obj, false⟩]
     retTy := .obj
@@ -47,17 +47,18 @@ private def allocLoopDecl : LNIR0.Decl :=
       .cases 3
         [ .litAlt (.word .i8 0) (.ret 2)
         , .litAlt (.word .i8 1) (
-            .call 5 .obj "lean_native_rt_nat_add" [0, 9] <|
+            .call 5 .obj step [0, 9] <|
             .call 7 .obj "lean_native_rt_nat_add" [5, 0] <|
             .alloc 6 0 [7, 2] [] <|
             .call 8 .obj "allocLoop" [5, 1, 6] (.ret 8)) ]
         none }
+private def allocLoopDecl : LNIR0.Decl := allocLoop "lean_native_rt_nat_add"
 
 #guard match RangePlan.plan allocLoopDecl with
   | some p => (RangeSpec.trDecl p allocLoopDecl).isOk
   | none => false
 
--- Here both arms are loops without a call of itself, which would keep LLVM from inlining the function into its caller.
+-- Neither arm calls the function itself, which would keep LLVM from inlining it into its caller.
 #guard countCallsTo "allocLoop" allocLoopDecl.body == 1
 #guard match RangePlan.plan allocLoopDecl with
   | some p => match RangeSpec.trDecl p allocLoopDecl with
@@ -65,7 +66,21 @@ private def allocLoopDecl : LNIR0.Decl :=
     | .error _ => false
   | none => false
 
--- The head of the slow loop does not count as growth: this loop is exactly at the limit, and one more instruction is too much.
+-- The slow arm goes back to the tests only where a value can have become small. This loop counts up: it does not.
+private def backToTests (d : LNIR0.Decl) : Option Bool :=
+  (RangePlan.plan d).bind fun p => match RangeSpec.trDecl p d with
+    | .ok (.jp i _ body _) => some (p.again && RangePlan.reachesJp i [] body)
+    | .ok _ => some p.again
+    | .error _ => none
+#guard backToTests allocLoopDecl == some false
+-- A countdown without other work does: from `2 ^ 63 + 1` LLVM finds a closed form for the rest.
+#guard backToTests (RangeSpecWitness.countdown id) == some true
+-- With other work in each round it would not end anyway, and the way back would only cost time.
+#guard backToTests (allocLoop "lean_native_rt_nat_sub") == some false
+-- One division can be enough, so there it does go back.
+#guard backToTests (allocLoop "lean_native_rt_nat_div") == some true
+
+-- The head of the loop around the tests does not count as growth: this loop is exactly at the limit, and one more instruction is too much.
 private def paddedCountdown (n : Nat) : LNIR0.Decl :=
   RangeSpecWitness.countdown fun k => (List.range n).foldr (fun _ k => .letLit 8 (.scalar .i64) (.word .i64 0) k) k
 #guard (RangePlan.plan (paddedCountdown 57)).isSome

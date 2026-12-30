@@ -23,6 +23,10 @@ structure Scan where
   joins  : List (JoinPointId × List Param) := []
   /-- `(d, x, i)`: `d` is field `i` of `x`. -/
   projs  : List (VarId × VarId × Nat) := []
+  /-- Results that can be much smaller than an operand, and if one step can be enough for that: `/` and `%`, not `-`. -/
+  drops  : List (VarId × Bool) := []
+  /-- Does the code allocate, or call more than arithmetic, comparisons, conversions and sizes? -/
+  work   : Bool := false
   deriving Inhabited
 
 def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List VarId) : Scan :=
@@ -31,15 +35,17 @@ def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List V
       nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats
       subs := match arith? f, args with | some .sub, [a, b] => (b, a) :: s.subs | _, _ => s.subs
       cmps := if (cmp? f).isSome then args ++ s.cmps else s.cmps
+      drops := match arith? f with | some .sub => (d, false) :: s.drops | some .div | some .mod => (d, true) :: s.drops | _ => s.drops
       divs := match arith? f, args with | some .mod, [_, b] | some .div, [_, b] => b :: s.divs | _, _ => s.divs }
   else if (ofNat.lookup f).isSome then
     { s with nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats }
   else if (toNat.lookup f).isSome || (sizes.lookup f).isSome then s
-  else if ty == .obj then { s with opaq := d :: s.opaq } else s
+  else { s with opaq := if ty == .obj then d :: s.opaq else s.opaq, work := true }
 
 mutual
 def scan (fn : String) (s : Scan) : Code → Scan
-  | .letLit _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => scan fn s k
+  | .letLit _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => scan fn s k
+  | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => scan fn { s with work := true } k
   | .letOp d ty op args k =>
     scan fn { s with
       opaq := if ty == .obj then d :: s.opaq else s.opaq
@@ -69,6 +75,15 @@ def flow (s : Scan) (ps : List Param) (want : List VarId) : List VarId :=
     s.jumps.foldl (fun w (i, args) => match s.joins.lookup i with | some ps => add ps args w | none => w)
       (s.tails.foldl (fun w args => add ps args w) w)
   once (once (once want))
+
+/-- Is it of use to test again after a round of the slow arm? Only if a parameter gets a value that can have become small,
+    by `/`, `%` or `-`; other calls that can make a value small are not looked at. With `-` it mostly takes many rounds. A
+    countdown from above `2 ^ 63` still has `2 ^ 63` rounds left when it gets into the fast loop, so it ends only if LLVM
+    finds a closed form for that, which it does not if the loop does other work. The way back to the tests is not free: it
+    puts the fast loop into an outer loop, and on x86-64 `lower_bound`, `matmul` and `max_subarray` were slower with it. -/
+def Scan.again (s : Scan) (ps : List Param) : Bool :=
+  let next := flow s ps (ps.filterMap fun p => if p.ty == .obj then some p.id else none)
+  s.drops.any fun (x, quick) => next.contains x && (quick || !s.work)
 
 /-- A size small enough that a product of two and a sum still fit. -/
 def small : Nat := 2 ^ 31 - 1
@@ -252,7 +267,7 @@ def perCall (r : Round) : Nat := if r.store then 3 else 8
 def perOp : Nat := 60
 
 /-- Instructions the plan adds and operations it removes from the path where all tests hold. One instruction is not counted
-    if the plan makes a loop: the head of the slow loop, which only leads to the original code. -/
+    if the plan makes a loop: the head of the slow loop or of the loop around the tests, which only leads to code counted already. -/
 def effect (before : Size) (p : Plan) (d : Decl) : Nat × Nat :=
   match trDecl p d with
   | .ok c => ((measure none {} c).size - before.size - (if p.cfg.loop.isSome then 1 else 0), before.ops - (measure (some (2 * p.cfg.M)) {} c).ops)
@@ -405,7 +420,7 @@ def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
         s.subs.eraseDups.filterMap fun (a, b) => if a != b && xs.contains a && xs.contains b then some (.le a b 0) else none
       let cert := flds ++ pGuess
       let loop : Loop := { fn := d.name, id := d.body.maxJp + 1, params := d.params, cert }
-      (settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert }).filter fun p =>
+      (settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert, again := s.again d.params }).filter fun p =>
         flds.all fun f => p.cfg.loop.any (·.cert.contains f)
     let start := startWith [small, 2 ^ 32, 2 ^ 40, wide, 2 ^ 63 - 1]
     let carried (p : Plan) := match p.cfg.loop with
