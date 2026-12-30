@@ -8,7 +8,9 @@ object with `m_rc = 0` is skipped, any other one gets `m_rc = 0`, and all its ch
 gets the mark, with 2 as its unused count, and its fields go on the list.
 
 `Heap.PersClosed`: what a marked cell points to is marked too. It is an invariant of runs, not a part of
-`Heap.lookup?`; `Proofs/Persistent` proves that marking establishes it and that no operation breaks it.
+`Heap.lookup?`. A heap without marks has it. `Proofs/Persistent` proves that marking keeps it, and that no operation
+breaks it on a heap whose marked cells lie below `nextAddr` (`PersBelow`), if the declared functions leave marked cells alone.
+Marking does not repair a heap that lacks it: like C, it skips the children of an object that already has the mark.
 
 Neither definition is used by the rules of `OmniEval` or `LCNFEval`: compiled code never calls
 `lean_mark_persistent` itself, the initializer of a module does (`EmitC`, `emitMarkPersistent`).

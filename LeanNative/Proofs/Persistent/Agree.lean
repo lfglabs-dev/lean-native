@@ -3,8 +3,8 @@ import LeanNative.Proofs.Persistent.Invariant
 /-!
 # Without persistent objects nothing changed (`LeanNative.Proofs.Persistent.Agree`)
 
-`Old` holds the heap functions as they were before `HeapObj.pers`, word for word (commit `54c429e6`,
-`Semantics/HeapAndPrim.lean`). They are a second definition on purpose: they are the left side of the theorem, and
+`Old` holds the heap functions as they were before `HeapObj.pers` (`Semantics/HeapAndPrim.lean` of commit `54c429e6`), with
+one difference in the text: `valWellFormed` contains the test of `Heap.isLive` instead of a call. They are a second definition on purpose: they are the left side of the theorem, and
 no other file uses them. On a heap without marks each one equals the function that replaced it.
 
 `Old.Run` is the big-step relation over them: the least relation with the rules of `OmniEval`, in which every heap

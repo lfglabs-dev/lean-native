@@ -92,6 +92,21 @@ theorem shallow_mark_refused : ¬ (h₀.writeCell 0
   have e : o = { rc := 1, tag := 1, objs := [.imm 3], scalars := [] } := Option.some.inj (ho.symm.trans (by decide +kernel))
   rw [e] at hp; cases hp
 
+/-- A marked pair that points to an ordinary object: `lean_mark_persistent` never leaves such a heap behind. -/
+def openHeap : Heap := h₀.writeCell 0 { rc := 2, tag := 0, objs := [.imm 7, .ptr 1], scalars := [], pers := true }
+
+/-- **Marking does not repair a heap that is not closed**: the pair has the mark already, so its child is skipped, as in C.
+So `markPersistent_closed` needs its premise. -/
+theorem open_heap_stays_open : openHeap.markPersistent (.ptr 0) = some openHeap ∧ ¬ openHeap.PersClosed :=
+  ⟨by decide +kernel, shallow_mark_refused⟩
+
+/-- **`PersBelow` is needed**: if a marked cell stands at `nextAddr`, an allocation takes its place. No run that begins with
+a sound heap comes there, since each new cell raises `nextAddr`. -/
+theorem alloc_over_marked :
+    let h : Heap := { cells := [(0, { rc := 2, tag := 1, objs := [], scalars := [], pers := true })], nextAddr := 0 }
+    ¬ PersBelow h ∧ (heapAlloc h 0 [] []).map (fun r => (r.1, (r.2.lookup? 0).map (·.pers))) = some (.ptr 0, some false) :=
+  ⟨fun H => absurd (H 0 ⟨_, rfl, rfl⟩) (Nat.lt_irrefl 0), by decide +kernel⟩
+
 /-! ## `inc` and `dec` with the flag, in the source -/
 
 private theorem var_eq (x : Lean.FVarId) : (x == x) = true := by
