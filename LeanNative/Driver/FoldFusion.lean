@@ -140,7 +140,7 @@ def settled (f : Expr) : MetaM Bool := do
   return (← isAtom f) || (f.getAppFn.isConst && (← f.getAppArgs.allM (isAtom ·)))
 
 /-- The body of the function `f` with its arguments, for `act`. An argument that is not a value yet becomes a `let`, which `act` gets
-in `lets`: so it stays one computation, before the body. `none` if somebody can see when it is computed. -/
+in `lets`: so it stays one computation, before the body. `none` if somebody can see when it is computed, or if it would not stay there. -/
 def applied {α : Type} (rules : Rules) (act : Array Expr → Expr → MetaM (Option α)) (lets : Array Expr) (f : Expr) :
     List Expr → MetaM (Option α)
   | [] => act lets f
@@ -148,6 +148,8 @@ def applied {α : Type} (rules : Rules) (act : Array Expr → Expr → MetaM (Op
     let .lam n t b _ := f | act lets (mkAppN f (a :: rest).toArray)
     if ← isAtom a then return ← applied rules act lets (b.instantiate1 a) rest
     unless (← rules.still? a).isNone do return none
+    -- Lean's compiler moves an instance to its uses, back into the loop
+    if (← isClass? t).isSome then return none
     -- an array or list that is read once can be a producer of the chain
     let once ← withLocalDeclD n t fun x => return reads x.fvarId! (b.instantiate1 x) == 1
     if once && sequences.any (·.type == (← whnfR t).getAppFn.constName?) then
