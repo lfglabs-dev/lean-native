@@ -229,6 +229,10 @@ jobs:
               g('fetch', '-q', '--depth', '1', 'origin', p['rev']); g('checkout', '-q', '--detach', 'FETCH_HEAD')
           PY
           grep -E '^(MemTotal|MemAvailable|SwapTotal|CommitLimit|Committed_AS):' /proc/meminfo | tr -s ' ' | paste -sd ' '; echo "vm.overcommit_memory=$(cat /proc/sys/vm/overcommit_memory)"
+          # `cache pull` also writes compiled modules into the tree. Remove them (the store keeps them): then each
+          # module there after the build comes from this build, and `tier0-together` cannot get an old one.
+          mkdir -p .lake
+          find .lake -type d -path '*/build/lib/lean' -prune -exec rm -rf {} +
           # turbo-lean is the only build path: modules main published to cas.lean.ci (same
           # turbo-lean revision as the publish job's producer) are reused, the rest compiled,
           # and the `lean-native` executable linked into .lake/build/bin.
@@ -311,13 +315,7 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
-          if [ "$PART" = proofs ]; then
-            find .lake -type d -path '*/build/lib/lean' -prune -print > "$RUNNER_TEMP/pack"
-          else
-            # The tests with everything they import. Unpacked last, these replace what the other part has only from the cache.
-            modules="$(python3 scripts/ci_classify.py --modules programs)"
-            while read -r module; do ls ".lake/build/lib/lean/$module.olean"; done <<< "$modules" > "$RUNNER_TEMP/pack"
-          fi
+          find .lake -type d -path '*/build/lib/lean' -prune -print > "$RUNNER_TEMP/pack"
           test -s "$RUNNER_TEMP/pack"
           tar -chf - -T "$RUNNER_TEMP/pack" | gzip -1 > "$RUNNER_TEMP/modules-$PART.tar.gz"
           ls -l "$RUNNER_TEMP/modules-$PART.tar.gz"
@@ -440,8 +438,8 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-lean-native-elan-v1-${{ hashFiles('lean-toolchain') }}
 
   tier0-together:
-    # Fails if two of the modules that `LeanNativeTests.lean` imports clash. It uses the modules that the two parts compiled in this run.
-    # `scripts/ci_classify.py --self-test` checks that the file holds only imports of tests that exist. So no option of the package matters here.
+    # Fails if two of the modules that `LeanNativeTests.lean` imports clash. It uses the modules that the builds of the two parts wrote in this run.
+    # `scripts/ci_classify.py --self-test` checks that the file holds only plain imports of tests. So no option of the package matters here.
     name: Tier-0 LeanNativeTests.lean (imports tests of both parts)
     needs: tier0
     if: always() && !cancelled() && needs.tier0.result != 'skipped'
