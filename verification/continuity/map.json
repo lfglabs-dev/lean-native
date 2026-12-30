@@ -332,7 +332,7 @@
      "file": "LeanNative/Driver/Silent.lean",
      "symbol": "sameArguments",
      "when": "for each new definition",
-     "proved": "no. The compiled code of both functions uses the same parameters; `sameToCallers` compares what Lean knows of both when it compiles a caller"
+     "proved": "no. The compiled code of both functions uses the same parameters; `sameToCallers` compares which ones they borrow and what they can return"
     },
     {
      "file": "LeanNative/Driver/Silent.lean",

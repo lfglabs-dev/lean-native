@@ -20,6 +20,7 @@ open Lean Meta Elab
 
 def fusedName (f : Name) : Name := .num (f ++ `_fused) 1
 def loopName (f : Name) (k : Nat) : Name := .num (f ++ `_loop) k
+def takesName (f : Name) : Name := .num (f ++ `_takes) 1
 def theoremName (f : Name) : Name := .num (f ++ `_fused_eq) 1
 
 /-- What became of one function. -/
@@ -54,6 +55,26 @@ def moved : List Name := BucketTable.added ++ TreeWalk.added ++ [``Array.map, ``
 /-- The loops at which the rules start. -/
 def starts : List Name := [``Array.foldl, ``List.foldl, ``Array.range, ``List.range, ``Array.ofFn, ``Nat.fold, ``Nat.repeat]
 
+/-- Compile `g` as a function that is never part of a caller, which could have a `let` for what the loop reads. -/
+def compileApart (g : Name) : CoreM Unit := do
+  setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) g .noinline))
+  Compiler.nospecializeAttr.setTag g
+  compileDecls #[g]
+
+/-- `e` with each of the variables `lent` behind a call of the identity `name`, which takes its argument: Lean compiles it as a function
+with `@[export]`, none of whose parameters is borrowed. It is one only while it is compiled, so its name in C stays its own. -/
+def takes (name : Name) (lent : List Expr) (e : Expr) : MetaM Expr := do
+  let u := .param `u
+  let id ← withLocalDeclD `α (.sort (.succ u)) fun α => withLocalDeclD `a α fun a => mkLambdaFVars #[α, a] a
+  addDecl <| .defnDecl { name, levelParams := [`u], type := ← inferType id, value := id, hints := .abbrev, safety := .safe }
+  let exported := exportAttr.ext.getState (← getEnv)
+  for n in [name, name ++ `_redArg] do setEnv (← ofExcept (exportAttr.setParam (← getEnv) n `taken))
+  compileApart name
+  modifyEnv (exportAttr.ext.setState · exported)
+  lent.foldrM (init := e) fun x e => do
+    let type ← inferType x
+    return .letE (← x.fvarId!.getUserName) type (mkApp2 (mkConst name [← getDecLevel type]) type x) (e.abstract #[x]) false
+
 /-- Define `f._fused`, prove `f = f._fused` and register the equation; `none` if there is no producer to join in `f`. Throws if it
 cannot be done. -/
 def define? (f : Name) : CoreM (Option Entry) := checked do
@@ -87,12 +108,17 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
     -- the proof is about `w.new`, and the new definition is that by unfolding
     let loops ← IO.mkRef #[]
     let value ← FoldFusion.apart (loopName f) info.levelParams loops (← IO.mkRef 0) w.new
-    addDecl <| .defnDecl { info with name := fused, value := ← instantiateMVars (← mkLambdaFVars xs value), hints := .abbrev, all := [fused] }
-    -- never part of a caller, which could have a `let` for what the loop reads
-    for g in (← loops.get).push fused do
-      setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) g .noinline))
-      Compiler.nospecializeAttr.setTag g
-      compileDecls #[g]
+    let define (value : Expr) : MetaM Unit := do
+      addDecl <| .defnDecl { info with name := fused, value := ← instantiateMVars (← mkLambdaFVars xs value), hints := .abbrev, all := [fused] }
+      compileApart fused
+    for g in ← loops.get do compileApart g
+    let before ← getEnv
+    define value
+    -- a caller must not see that the new function gives back an array that the old one used up
+    let lent := (← Silent.onlyLent f fused).filterMap (xs[·]?)
+    unless lent.isEmpty do
+      setEnv before
+      define (← takes (takesName f) lent value)
     unless ← Silent.sameArguments f fused do return ← keep "its callers would compute other arguments"
     unless ← Silent.sameToCallers f fused do return ← keep "Lean would know less about it in its callers"
     if let some why ← Silent.moreWork? BucketTable.once f fused then return ← keep why
@@ -126,7 +152,7 @@ def attempt (f : Name) (early : Bool) : CoreM (Option Entry) := do
 
 /-- Words with which a source can give a function other code than its definition, or hide that it does; and those for effects in code
 that says it has none, which Lean's compiler moves about in the callers of a function by what it knows of that. -/
-def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro", "dbg", "unsafe"]
+def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro", "dbg", "unsafe", "markLinear"]
 
 /-- A command without any of these words defines no function for a rule: the folds, `Nat.repeat`, and the outer loops of a table. -/
 def loopWords : List String := ["fold", "repeat", "range", "ofFn"]

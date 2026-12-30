@@ -19,12 +19,14 @@ def pureRoots : List Name := [`Nat, `Int, `UInt8, `UInt16, `UInt32, `UInt64, `US
   `Float, `Float32, `Bool, `Char, `String, `Substring, `ByteArray, `ByteSlice, `FloatArray, `Array, `mixHash, `mixHash32,
   `strictAnd, `strictOr]
 
-/-- C functions that stop the program if an exponent is too big. -/
-def stopping : List Name := [``Nat.pow, ``Nat.shiftLeft]
+/-- C functions that stop the program if an exponent is too big. `Nat.powMod` does if the modulus is 0, `Nat.shiftRight` for a number of
+more than 2 ^ 32 bits. The others on the list of `isPureC` stop it only if memory runs out (Lean 4.37.1, read from the calls in its
+runtime library). -/
+def stopping : List Name := [``Nat.pow, ``Nat.powMod, ``Nat.shiftLeft, ``Nat.shiftRight]
 
 def isPureC (n : Name) : Bool :=
   -- the width of `USize`
-  n == ``System.Platform.getNumBits || pureRoots.contains n.getRoot && !stopping.contains n && !n.components.any fun
+  n == ``System.Platform.getNumBits || pureRoots.contains n.getRoot && !stopping.any (·.isPrefixOf n) && !n.components.any fun
     | .str _ s => s.contains '!' || s == "markLinear" || s == "propagateMark"
     | _ => true
 
@@ -162,33 +164,54 @@ def sameArguments (f new : Name) : CoreM Bool := do
 This is read from the last form of the compiled code, in which calls that do the same are one already. -/
 
 open Compiler.LCNF in
-/-- Do the callers of `f` learn the same of `new`? Lean moves the work for an argument into a branch if the function only borrows it, and
-drops a branch for a value that the function never returns, with the work that only this branch needs. -/
+/-- The parameters that `f` takes and `new` only borrows. -/
+def onlyLent (f new : Name) : CoreM (List Nat) := do
+  let some old ← getImpureSignature? f | return []
+  let some now ← getImpureSignature? new | return []
+  return (old.params.zip now.params).toList.zipIdx.filterMap fun ((o, n), i) => if !o.borrow && n.borrow then some i else none
+
+open Compiler.LCNF in
+/-- Does Lean know the same of `f` and `new` when it compiles a caller: which arguments they borrow and what they can return? By this it
+moves the work for an argument into a branch, and drops a branch with the work that only this one needs. -/
 def sameToCallers (f new : Name) : CoreM Bool :=
   [f, f ++ `_redArg].zip [new, new ++ `_redArg] |>.allM fun (f, new) => do
-    let some old ← getImpureSignature? f | return true
+    let some old ← getImpureSignature? f | return (← getImpureSignature? new).isNone
     let some now ← getImpureSignature? new | return false
     let env ← getEnv
     let returns (n : Name) := (UnreachableBranches.getFunctionSummary? env n).getD .top
-    return old.params.size == now.params.size && (old.params.zip now.params).all (fun (o, n) => !o.borrow || n.borrow) &&
-      (returns f == .top || returns f == returns new)
+    return old.params.map (·.borrow) == now.params.map (·.borrow) && returns f == returns new
 
 /-- Functions that take little work with arguments that are numbers of the source. -/
 def small (env : Environment) (n : Name) : Bool :=
   (env.find? n).any (·.isCtor) || [``List.range, ``Array.range, ``Array.mkEmpty, ``Array.emptyWithCapacity, ``Array.push, ``Array.size, ``Array.usize, ``ByteArray.size, ``Array.getInternal, ``Array.set, ``List.toArray].contains n ||
     (toolchain env n && isExtern env n && isPureC n && ![`Array, `String, `Substring, `ByteArray, `FloatArray].contains n.getRoot)
 
-/-- The function of which Lean's compiler made `n`: a version for certain arguments, a function in its body and so on. -/
-def origin (n : Name) : Name :=
-  n.components.zipIdx.takeWhile (fun | (.str _ s, i) => i == 0 || !s.startsWith "_" | _ => true) |>.foldl (fun n (c, _) => n ++ c) .anonymous
+/-- What is counted. The names are the program's and the toolchain's, so they can not meet the others. -/
+inductive Key where
+  | function (n : Name)
+  /-- all functions that take little work, and memory for a value -/
+  | small
+  /-- all loops of the toolchain -/
+  | loops
+  /-- a function that came in as a value -/
+  | unknown
+deriving BEq, Hashable
 
-/-- How often a function calls each other one, and in all the ones that take little work. -/
-abbrev Calls := NameMap Nat
+instance : ToString Key where
+  toString | .function n => s!"there would be more calls of {n}" | .small | .loops => "a call would take more steps" | .unknown => "there would be more calls of an argument"
+
+/-- The declaration of which Lean's compiler made `n`: a version for certain arguments, a function in its body and so on. -/
+def origin (env : Environment) : Name → Name
+  | n@(.str p _) | n@(.num p _) => if env.contains n then n else origin env p
+  | .anonymous => .anonymous
+
+/-- How often a function calls each other one. -/
+abbrev Calls := Std.HashMap Key Nat
 
 structure Counting where
-  /-- the function whose calls are counted; what the compiler or a rewrite made of it has no name of its own -/
+  /-- the function whose calls are counted -/
   root : Name
-  /-- what to take of two branches: the most calls, or the fewest -/
+  /-- what to take of two branches: the most calls, the fewest, or the sum -/
   choose : Nat → Nat → Nat
   known : NameMap Calls := {}
   /-- the functions around the code that is looked at -/
@@ -196,14 +219,14 @@ structure Counting where
   loops : NameSet := {}
   /-- the functions of which a rule made a walk, which does all rounds of a loop inside -/
   walked : NameSet := {}
-  /-- the loops of the toolchain of which Lean made versions for the program -/
-  library : NameSet := {}
   /-- in a constant a function that still waits for arguments does nothing -/
   constant : Bool := false
+  /-- the loops of the toolchain of which Lean made versions for the program -/
+  library : NameSet := {}
   /-- what is computed once for the program, and whether that takes work -/
   once : NameMap Bool := {}
 
-def Calls.plus (a b : Calls) (times : Nat := 1) : Calls := b.foldl (init := a) fun a n k => a.insert n (a.getD n 0 + times * k)
+def Calls.plus (a b : Calls) (times : Nat := 1) : Calls := b.fold (init := a) fun a n k => a.insert n (a.getD n 0 + times * k)
 
 open Compiler.LCNF in
 mutual
@@ -216,18 +239,20 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
     return {}
   let env ← getEnv
   -- a function of the toolchain has no code here
-  let itself : Calls := NameMap.insert {} (if small env n then `small else origin n) 1
+  let itself : Calls := {(if small env n then .small else .function (origin env n), 1)}
   let some d := impureExt.getState env |>.find? n | return itself
   let .code c := d.value | return itself
   set { s with around := n :: s.around }
   let mut calls ← callsIn {} c
   if (← get).loops.contains n then
     calls := Calls.plus {} calls 1000
-    if toolchain env (origin n) then
-      calls := calls.plus (NameMap.insert {} `loops 1)
-      modify fun t => { t with library := t.library.insert (origin n) }
-  if n.components.contains `_walk then modify fun t => { t with walked := t.walked.insert (origin n) }
-  else unless d.params.isEmpty || origin n == s.root do calls := calls.plus itself
+    if toolchain env (origin env n) then
+      calls := calls.plus {(.loops, 1)}
+      modify fun t => { t with library := t.library.insert (origin env n) }
+  -- the parts of the function itself have no name of their own; those that a rewrite made have one with a number, which no source has
+  let made := match origin env n with | o@(.num p _) => o == s.root || s.root.isPrefixOf p | o => o == s.root
+  if n.components.contains `_walk then modify fun t => { t with walked := t.walked.insert (origin env n).getPrefix.getPrefix }
+  else unless d.params.isEmpty || made do calls := calls.plus itself
   modify fun t => { t with around := s.around, known := t.known.insert n calls }
   return calls
 
@@ -241,14 +266,14 @@ partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting
           modify fun s => { s with once := s.once.insert g false }
           let s ← get
           let (calls, inside) ← (callsOf g).run { s with known := {}, constant := true }
-          modify fun s => { s with once := inside.once.insert g (!calls.toList.all (·.1 == `small)) }
+          modify fun s => { s with once := inside.once.insert g (!calls.toList.all (·.1 == .small)) }
         pure {}
       | .fap g _ _ => callsOf g
       -- a function for a loop of the toolchain
       | .pap g _ _ => if (← get).constant then pure {} else return Calls.plus (← callsIn jumps k) (← callsOf g) 1000
-      | .fvar .. => pure (({} : Calls).insert `unknown 1)
+      | .fvar .. => pure {(.unknown, 1)}
       -- memory for a value
-      | .ctor _ args _ => pure (if args.isEmpty then {} else ({} : Calls).insert `small 1)
+      | .ctor _ args _ => pure (if args.isEmpty then {} else {(.small, 1)})
       | _ => pure {}
     return here.plus (← callsIn jumps k)
   | .jp d k => do callsIn (jumps.insert d.fvarId (← callsIn jumps d.value)) k
@@ -256,8 +281,8 @@ partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting
   | .cases c => do
     let choose := (← get).choose
     let all ← c.alts.mapM fun | .ctorAlt _ k _ | .default k => callsIn jumps k
-    let names : NameSet := all.foldl (init := {}) fun s calls => calls.foldl (init := s) fun s n _ => s.insert n
-    return names.foldl (init := {}) fun calls n =>
+    let keys := all.foldl (init := {}) Calls.plus
+    return keys.fold (init := {}) fun calls n _ =>
       let counts := all.toList.map (·.getD n 0)
       calls.insert n (counts.tail.foldl choose (counts.headD 0))
   | .return _ | .unreach _ => return {}
@@ -265,22 +290,23 @@ partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting
     callsIn jumps k
 end
 
-/-- Why a call of `new` can take more work than one of `f`: something that Lean computes once for the program and `new` does not use, or more
-calls of a function on the longest or the shortest way through the code. A rule may call each of `own` before or after its loop, and take
-up to 100 small steps there. If a rule put a loop inside of the function that it called, the calls of that function, small steps and loops
-can not be compared this way, but all other calls can. -/
+/-- Why a call of `new` can take more work than one of `f`. Either `f` reads something that takes work and that Lean computes once for the
+program: this can be a part of what a rule moves. A constant of the source is no part of it, but `new` has to read it too. Or `new` calls
+something more often, on the longest or the shortest way through the code, or in all branches together. A rule may call each of `own` before
+or after its loop and take up to 100 small steps there. It may use another loop than the program, but not more loops.
+If a rule put a loop inside of the function that it called, the calls of that function, small steps and loops can not be compared this way. -/
 def moreWork? (own : List Name) (f new : Name) : CoreM (Option String) := do
-  for choose in [max, min] do
+  let env ← getEnv
+  for choose in [max, min, (· + ·)] do
     let (old, before) ← (callsOf f).run { root := f, choose }
     let (calls, after) ← (callsOf new).run { root := f, choose }
     for (n, work) in before.once.toList do
-      if work && !after.once.contains n then return some s!"{n} is computed once for the whole program"
+      if work && !(env.contains n && after.once.contains n) then return some s!"{n} is computed once for the whole program"
     for (n, k) in calls.toList do
-      if !after.walked.isEmpty && (n == `small || n == `loops || after.library.contains n || after.walked.contains n) then continue
-      let free := if n == `small then 100 else if own.contains n then 999 else 0
-      -- a rule may use another loop than the program, but not more loops
-      if k > old.getD n 0 + free && !(old.getD n 0 == 0 && after.library.contains n) then
-        return some <| if n == `small || n == `loops then "a call would take more steps" else s!"there would be more calls of {n}"
+      let inside := !after.walked.isEmpty && match n with | .small | .loops => true | .function g => after.library.contains g || after.walked.contains g | _ => false
+      let free := match n with | .small => 100 | .function g => if own.contains g then 999 else 0 | _ => 0
+      let another := match n with | .function g => old.getD n 0 == 0 && after.library.contains g | _ => false
+      if k > old.getD n 0 + free && !another && !inside then return some (toString n)
   return none
 
 end LeanNative.Driver.Silent
