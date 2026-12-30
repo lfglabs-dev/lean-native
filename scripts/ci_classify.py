@@ -345,12 +345,21 @@ def self_test(root: Path) -> None:
     on_disk = sorted(p.relative_to(root).as_posix() for p in (root / "LeanNative/Tests").rglob("*.lean"))
     if not all(split.values()) or sorted(split["proofs"] + split["programs"]) != on_disk:
         raise SystemExit("split_tests: a part is empty, or a test is in no part or in both")
+    # `--tests` prints one module name per line: so no line break, dot or quote may be in a path.
+    for rel in on_disk + ["LeanNative/Tests/A.lean\nLeanNative.Tests.B.lean", "LeanNative/Tests/A.B.lean"]:
+        plain = re.fullmatch(r"LeanNative/Tests(?:/[A-Za-z0-9_]+)+\.lean", rel) is not None
+        if plain != (rel in on_disk):
+            raise SystemExit(f"split_tests: not a plain path of a test: {rel!r}")
     # `tier0-together` compiles this file without the options of the package and without the build tool's
     # checks for `sorry` and axioms: so only plain imports of tests here.
     listing = (root / "LeanNativeTests.lean").read_text(encoding="utf-8").splitlines()
     for line in filter(None, listing):
         if not re.fullmatch(r"import LeanNative\.Tests\.[A-Za-z0-9_.]+", line):
             raise SystemExit(f"LeanNativeTests.lean: not a plain import of a test: {line}")
+        if module_to_rel(line.removeprefix("import ")) not in on_disk:
+            raise SystemExit(f"LeanNativeTests.lean: no such test: {line}")
+    if not any(listing):
+        raise SystemExit("LeanNativeTests.lean: imports nothing")
     print("ci_classify self-test OK")
 
 
