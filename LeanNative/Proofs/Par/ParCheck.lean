@@ -133,7 +133,7 @@ structure Calm (h : Heap) : Prop where
   inv : Inv h
   quiet : NoRec h
 
-theorem lookup_iff {h : Heap} (hi : Inv h) {a o} : h.lookup? a = some o ↔ (a, o) ∈ h.cells ∧ o.rc ≥ 1 := by
+theorem lookup_iff {h : Heap} (hi : Inv h) {a o} : h.lookup? a = some o ↔ (a, o) ∈ h.cells ∧ o.rc ≥ o.minRc := by
   refine ⟨fun e => ?_, fun ⟨x, y⟩ => mem_lookup hi x y⟩
   unfold Heap.lookup? at e
   split at e

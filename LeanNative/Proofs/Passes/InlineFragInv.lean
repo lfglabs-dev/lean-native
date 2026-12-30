@@ -164,7 +164,7 @@ theorem takeLook_not_freeGrow : ¬ FreeGrowLaw takeLookProg := by
   intro hL
   let o : HeapObj := { rc := 1, tag := 0, objs := [], scalars := [] }
   let h : Heap := ({} : Heap).writeCell 0 o
-  have hlk : h.lookup? 0 = some o := HeapRename.lookup_writeCell_self _ _ _ (Nat.le_refl 1)
+  have hlk : h.lookup? 0 = some o := HeapRename.lookup_writeCell_self _ _ _ (HeapObj.minRc_new)
   have hC : HeapClosed h := by
     intro c o' hl v hv
     by_cases e : 0 = c

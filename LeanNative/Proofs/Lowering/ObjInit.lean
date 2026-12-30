@@ -107,7 +107,7 @@ theorem heapMemS_alloc {φ : AddrMap} {h h' : Heap} {σ : ByteMem} {a tag : Nat}
     exact (hP c o ho).1
   have hφn : extendφ φ h.nextAddr a h.nextAddr = a := by simp [extendφ]
   have hφo : ∀ b, b ≠ h.nextAddr → extendφ φ h.nextAddr a b = φ b := fun b hb => by simp [extendφ, hb]
-  have hL := lookup_alloc h { rc := 1, tag := tag, objs := objs, scalars := scs } (Nat.le_refl 1)
+  have hL := lookup_alloc h { rc := 1, tag := tag, objs := objs, scalars := scs } (HeapObj.minRc_new)
   have hsz : objSizeS { rc := 1, tag := tag, objs := objs, scalars := scs } =
       8 + 8 * objs.length + scBytes scs := by simp [objSizeS, objSize]
   obtain ⟨⟨H1, H2, H3, H4⟩, HS2, HS3⟩ := HS
@@ -176,7 +176,7 @@ theorem blocksOf_alloc {φ : AddrMap} {h h' : Heap} {a tag : Nat} {objs : List V
   cases hal
   have hφn : extendφ φ h.nextAddr a h.nextAddr = a := by simp [extendφ]
   have hφo : ∀ b, b ≠ h.nextAddr → extendφ φ h.nextAddr a b = φ b := fun b hb => by simp [extendφ, hb]
-  have hL := lookup_alloc h { rc := 1, tag := tag, objs := objs, scalars := scs } (Nat.le_refl 1)
+  have hL := lookup_alloc h { rc := 1, tag := tag, objs := objs, scalars := scs } (HeapObj.minRc_new)
   funext x t
   apply propext
   constructor

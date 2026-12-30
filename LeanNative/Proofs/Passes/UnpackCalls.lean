@@ -172,7 +172,7 @@ theorem all2_mem {α β : Type} {R : α → β → Prop} : ∀ {l : List α} {m 
 theorem St.bnd {n₀ : Nat} {W : World} {G : Addr → Bool} {s : Cells} {hR hO : Heap}
     (H : St n₀ [] W G s hR hO) : Bnd W.n s := by
   refine ⟨H.lt, fun c rc tag os ss h => ?_, fun c y h => (H.real c y h).1⟩
-  obtain ⟨_, o, _, _, _, h4, h5⟩ := H.virt _ _ _ _ _ h
+  obtain ⟨_, o, _, _, _, h4, h5, -⟩ := H.virt _ _ _ _ _ h
   obtain ⟨_, h5, _⟩ := h5
   exact ⟨fun y hm => (all2_mem h4 _ hm).choose_spec.1, fun y hm => (all2_mem h4 _ hm).choose_spec.1,
     fun t y hm => (all2_mem h5 _ hm).choose_spec.choose_spec.1.1,

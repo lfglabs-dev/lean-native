@@ -696,7 +696,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     obtain ⟨vid, ty, k', hlk, hk, rfl⟩ := lower_dec_inv hl
     exact .rcDec (hA.lookup hy hlk) hdec (ih Γ J r nT mC fS n ctx k' ctx' env jpsN kk hT.2 hC hF hE
       (hH.rcDec hdec) hk hw hTy hcal hA hJ)
-  | @delPtr ρ jps h y a o k Q hy hlk _ ih =>
+  | @delPtr ρ jps h y a o k Q hy hlk hpers _ ih =>
     intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF hE hH hl hw hTy hcal hA hJ
     cases nT with
     | zero => simp [typedAux] at hT
@@ -715,7 +715,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     simp only [simFragW] at hF
     obtain ⟨xId, xTy, k', hlx, hk, rfl⟩ := lower_del_inv hl
     refine .callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h.eraseCell a) ?_ (hShim.ext _ (by simp))
-      (hShim.del h (h.eraseCell a) (.ptr a) _ (by simp [heapDelShallow, hlk]) ⟨rfl, rfl⟩) ?_
+      (hShim.del h (h.eraseCell a) (.ptr a) _ (by simp [heapDelShallow, hlk, hpers]) ⟨rfl, rfl⟩) ?_
     · simp [hA.lookup hy hlx]
     · rintro w hm ⟨rfl, rfl⟩
       exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF hE (hH.eraseCell a) hk

@@ -83,6 +83,9 @@ theorem heapRcDecAux_cellSub : ∀ (f : Nat) {h h' : Heap} {v : Val} {n : Nat},
     | none => simp [hl] at hD
     | some o =>
       simp only [hl, Option.bind_eq_bind, Option.bind_some] at hD
+      by_cases hp : o.pers = true
+      · rw [if_pos hp] at hD; cases hD; exact cellSub_refl h
+      rw [if_neg hp] at hD
       by_cases h1 : o.rc < k + 1
       · simp [h1] at hD
       · by_cases h2 : k + 1 < o.rc

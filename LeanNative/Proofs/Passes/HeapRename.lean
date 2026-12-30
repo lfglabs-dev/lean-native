@@ -50,7 +50,11 @@ def ValsRel (ρ : AMap) : List Val → List Val → Prop
   | _, _ => False
 
 def ObjRel (ρ : AMap) (o o' : HeapObj) : Prop :=
-  o'.rc = o.rc ∧ o'.tag = o.tag ∧ o'.scalars = o.scalars ∧ ValsRel ρ o.objs o'.objs
+  o'.rc = o.rc ∧ o'.tag = o.tag ∧ o'.scalars = o.scalars ∧ ValsRel ρ o.objs o'.objs ∧ o'.pers = o.pers
+
+/-- Related cells have related minimal counts. -/
+theorem ObjRel.minRc_eq {ρ : AMap} {o o' : HeapObj} (h : ObjRel ρ o o') : o'.minRc = o.minRc := by
+  simp only [HeapObj.minRc, h.2.2.2.2]
 
 def OptObjRel (ρ : AMap) : Option HeapObj → Option HeapObj → Prop
   | none, none => True
@@ -65,7 +69,7 @@ def Inj (ρ : AMap) : Prop := ∀ a1 a2 b, ρ a1 = some b → ρ a2 = some b →
 /-- Addresses below `n₀` are fixed, and nothing else is mapped below `n₀`. -/
 def Fixes (n₀ : Nat) (ρ : AMap) : Prop := ∀ a b, ρ a = some b → (a < n₀ ∨ b < n₀) → a = b
 
-def CellsPos (h : Heap) : Prop := ∀ c ∈ h.cells, 1 ≤ c.2.rc
+def CellsPos (h : Heap) : Prop := ∀ c ∈ h.cells, c.2.minRc ≤ c.2.rc
 
 def KeysNodup (h : Heap) : Prop := (h.cells.map Prod.fst).Nodup
 
@@ -193,7 +197,7 @@ theorem find_filter_ne {α : Type} (a a' : Addr) (ha : a ≠ a') :
       · subst hk'; simp [hk]
       · simp [hk, hk', find_filter_ne _ _ ha r]
 
-theorem lookup_writeCell_self (h : Heap) (a : Addr) (o : HeapObj) (ho : 1 ≤ o.rc) :
+theorem lookup_writeCell_self (h : Heap) (a : Addr) (o : HeapObj) (ho : o.minRc ≤ o.rc) :
     (h.writeCell a o).lookup? a = some o := by
   simp [Heap.writeCell, Heap.lookup?, ho]
 
@@ -342,13 +346,13 @@ theorem evalPrimOp_ptr_rel {ρ : AMap} {hR hO : Heap} (H : LookRel ρ hR hO)
       obtain ⟨o', ho', hrel⟩ := H _ _ _ hab hl
       rw [ho']
       simp only [Option.bind_some] at he ⊢
-      exact valsRel_getElem? hrel.2.2.2 he
+      exact valsRel_getElem? hrel.2.2.2.1 he
   case projScalar off s =>
     cases hl : hR.lookup? a with
     | none => rw [hl] at he; cases he
     | some o =>
       rw [hl] at he
-      obtain ⟨o', ho', -, -, hsc, hobjs⟩ := H _ _ _ hab hl
+      obtain ⟨o', ho', -, -, hsc, hobjs, -⟩ := H _ _ _ hab hl
       rw [ho']
       simp only [Option.bind_eq_bind, Option.bind_some] at he ⊢
       rw [hsc, valsRel_length hobjs]
@@ -364,14 +368,14 @@ theorem evalPrimOp_ptr_rel {ρ : AMap} {hR hO : Heap} (H : LookRel ρ hR hO)
     | none => rw [hl] at he; cases he
     | some o =>
       rw [hl] at he
-      obtain ⟨o', ho', -, htag, -, -⟩ := H _ _ _ hab hl
+      obtain ⟨o', ho', -, htag, -⟩ := H _ _ _ hab hl
       rw [ho']; cases he; simp [htag]; rfl
   case isShared =>
     cases hl : hR.lookup? a with
     | none => rw [hl] at he; cases he
     | some o =>
       rw [hl] at he
-      obtain ⟨o', ho', hrc, -, -, -⟩ := H _ _ _ hab hl
+      obtain ⟨o', ho', hrc, -⟩ := H _ _ _ hab hl
       rw [ho']; cases he; simp [hrc]; rfl
 
 /-- `evalPrimOp` respects `ρ`. -/

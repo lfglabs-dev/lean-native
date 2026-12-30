@@ -111,9 +111,9 @@ theorem isLive_eraseCell_ne (h : Heap) {a a' : Addr} (ha : a ≠ a') :
   unfold Heap.isLive; rw [lookup_eraseCell_ne _ ha]
 
 theorem drel_write (H : DRel ρ hR hO) {a b : Addr} (hab : ρ a = some b) (hown : Owns ρ hR a b)
-    {o o' : HeapObj} (ho : 1 ≤ o.rc) (hrel : ObjRel ρ o o') :
+    {o o' : HeapObj} (ho : o.minRc ≤ o.rc) (hrel : ObjRel ρ o o') :
     DRel ρ (hR.writeCell a o) (hO.writeCell b o') := by
-  have ho' : 1 ≤ o'.rc := hrel.1 ▸ ho
+  have ho' : o'.minRc ≤ o'.rc := by rw [hrel.minRc_eq, hrel.1]; exact ho
   have hne : ∀ a', a ≠ a' → hR.isLive a' = true → ρ a' ≠ some b :=
     fun a' h1 hl h2 => h1 (hown a' hl h2).symm
   have live' : ∀ a', a ≠ a' → (hR.writeCell a o).isLive a' = true → hR.isLive a' = true :=
@@ -214,7 +214,7 @@ theorem aext_allocMap {N b : Addr} (hN : ρ N = none) : AExt ρ (allocMap ρ N b
 
 /-- A new reference cell against a write at any optimized address `b` that is not live. -/
 theorem drel_new (H : DRel ρ hR hO) {b : Addr} {nO : Nat} (hd : hO.isLive b = false) (hbn : b < nO)
-    (hle : hO.nextAddr ≤ nO) {o o' : HeapObj} (ho : 1 ≤ o.rc) (hrel : ObjRel ρ o o') :
+    (hle : hO.nextAddr ≤ nO) {o o' : HeapObj} (ho : o.minRc ≤ o.rc) (hrel : ObjRel ρ o o') :
     DRel (allocMap ρ hR.nextAddr b)
       { hR.writeCell hR.nextAddr o with nextAddr := hR.nextAddr + 1 }
       { hO.writeCell b o' with nextAddr := nO } := by
@@ -242,7 +242,7 @@ theorem heapAlloc_drel (H : DRel ρ hR hO) {tag : Nat} {objs objs' : List Val}
       exact absurd (H.bound _ _ ha).2 (Nat.lt_irrefl _)
     exact ⟨allocMap ρ hR.nextAddr hO.nextAddr, _, _, ⟨rfl, rfl⟩, aext_allocMap H.next_none,
       ⟨hO.nextAddr, by simp [allocMap], rfl⟩,
-      drel_new H hd (Nat.lt_succ_self _) (Nat.le_succ _) (Nat.le_refl 1) ⟨rfl, rfl, rfl, hobjs⟩⟩
+      drel_new H hd (Nat.lt_succ_self _) (Nat.le_succ _) (HeapObj.minRc_new) ⟨rfl, rfl, rfl, hobjs, rfl⟩⟩
   · simp [hw] at hA
 
 /-- **The fused step.** The reference drops one count of `a` and allocates; the optimized program
@@ -276,8 +276,8 @@ theorem drel_fuse {hR0 : Heap} (H : DRel ρ hR0 hO) {a b : Addr} (hab : ρ a = s
         obtain ⟨f, hf⟩ : ∃ f, hO.cells.length = f + 1 :=
           ⟨hO.cells.length - 1, by have := eraseCell_length_lt ho'; omega⟩
         rw [hf] at hd'
-        simp only [heapRcDecAux, ho', Option.bind_eq_bind, Option.bind_some, h1, Nat.lt_irrefl,
-          ↓reduceIte] at hd'
+        simp only [heapRcDecAux, ho', Option.bind_eq_bind, Option.bind_some, h1,
+          Heap.lookup?_one ho' h1, Bool.false_eq_true, Nat.lt_irrefl, ↓reduceIte] at hd'
         simp [Heap.isLive, PerceusUniq.dead_of_objsSub (PerceusUniq.heapRcDecList_objsSub_of f
           (PerceusUniq.heapRcDecAux_objsSub f) hd') (lookup_eraseCell_self hO b)]
       simp only [heapAlloc, hw', Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
@@ -285,7 +285,7 @@ theorem drel_fuse {hR0 : Heap} (H : DRel ρ hR0 hO) {a b : Addr} (hab : ρ a = s
       obtain ⟨rfl, rfl⟩ := hA
       exact ⟨allocMap ρ hR.nextAddr b, _, _, rfl, aext_allocMap HD.next_none,
         ⟨b, by simp [allocMap], rfl⟩, drel_new (nO := hO1.nextAddr) HD hdead (HD.bound a b hab).2
-          (Nat.le_refl _) (Nat.le_refl 1) ⟨rfl, rfl, rfl, hobjs⟩⟩
+          (Nat.le_refl _) (HeapObj.minRc_new) ⟨rfl, rfl, rfl, hobjs, rfl⟩⟩
     · exact halloc
   · have h1' : (o'.rc == 1) = false := by simpa using h1
     simp only [h1', Bool.false_eq_true, ↓reduceIte, hd', Option.bind_some]
@@ -318,13 +318,13 @@ theorem heapReuse_drel (H : DRel ρ hR hO) {sR sO : Val} (hs : ValRel ρ sR sO) 
         | none => simp [hd] at hU
         | some hD =>
           obtain ⟨hD', hd', HD⟩ := heapRcDecList_rel_of _ (heapRcDecAux_of drel_rcStable _)
-            (drel_erase H hab hlv) hrel.2.2.2 hd
+            (drel_erase H hab hlv) hrel.2.2.2.1 hd
           rw [← H.length_eq, hd']
           simp only [hd, Option.bind_some] at hU ⊢
           by_cases hw : objs.all (valWellFormed hD) = true
           · simp only [hw, all_wf_look HD.look hobjs hw, Bool.not_true, Bool.false_eq_true,
               ↓reduceIte] at hU ⊢
-            rw [hrel.2.2.1, valsRel_length hrel.2.2.2, valsRel_length hobjs]
+            rw [hrel.2.2.1, valsRel_length hrel.2.2.2.1, valsRel_length hobjs]
             by_cases hc : (o.objs.length == objs.length &&
                 (layoutScalars o.scalars).map Prod.fst == (layoutScalars scs).map Prod.fst) = true
             · simp only [hc, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hU ⊢
@@ -333,7 +333,7 @@ theorem heapReuse_drel (H : DRel ρ hR hO) {sR sO : Val} (hs : ValRel ρ sR sO) 
                 simp [Heap.isLive, PerceusUniq.dead_of_objsSub (PerceusUniq.heapRcDecList_objsSub_of _
                   (PerceusUniq.heapRcDecAux_objsSub _) hd') (lookup_eraseCell_self hO b)]
               exact ⟨ρ, _, _, ⟨rfl, rfl⟩, aext_refl ρ, ⟨b, hab, rfl⟩,
-                drel_write HD hab (HD.owns_dead hdead) (Nat.le_refl 1) ⟨rfl, rfl, rfl, hobjs⟩⟩
+                drel_write HD hab (HD.owns_dead hdead) (HeapObj.minRc_new) ⟨rfl, rfl, rfl, hobjs, rfl⟩⟩
             · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hU ⊢
               exact heapAlloc_drel HD hobjs hU
           · simp [hw] at hU
@@ -370,7 +370,7 @@ theorem drel_trans {σ ρ : AMap} {h1 h2 h3 : Heap} (H1 : DRel ρ h1 h2) (H2 : D
   · obtain ⟨b, o', hb, ho', r1⟩ := H1.cells a o hl
     obtain ⟨c, o'', hc, ho'', r2⟩ := H2.cells b o' ho'
     exact ⟨c, o'', amapComp_of hb hc, ho'', r2.1.trans r1.1, r2.2.1.trans r1.2.1,
-      r2.2.2.1.trans r1.2.2.1, valsRel_comp r1.2.2.2 r2.2.2.2⟩
+      r2.2.2.1.trans r1.2.2.1, valsRel_comp r1.2.2.2.1 r2.2.2.2.1, r2.2.2.2.2.trans r1.2.2.2.2⟩
   · obtain ⟨b1, hb1, hc1⟩ := amapComp_some e1
     obtain ⟨b2, hb2, hc2⟩ := amapComp_some e2
     obtain rfl := H2.inj b1 b2 c (live l1 hb1) (live l2 hb2) hc1 hc2
@@ -429,7 +429,7 @@ theorem drel_selfFrom {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : DRel ρ hR hO
       obtain ⟨o, hl0⟩ := Option.isSome_iff_exists.mp hl0
       obtain ⟨o'', ho'', hrel⟩ := H.look a0 a o ha0 hl0
       obtain rfl := Option.some.inj (hl.symm.trans ho'')
-      exact ⟨rfl, rfl, rfl, valsRel_self hb hrel.2.2.2⟩
+      exact ⟨rfl, rfl, rfl, valsRel_self hb hrel.2.2.2.1, rfl⟩
 
 theorem drel_self {ρ : AMap} {hR hO : Heap} (H : DRel ρ hR hO) :
     HeapRel 0 (idBelow hO.nextAddr) hO hO := drel_selfFrom H (Nat.zero_le _)

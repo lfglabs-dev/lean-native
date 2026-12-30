@@ -31,7 +31,7 @@ theorem subS_trans {h1 h2 h3 : Heap} (h12 : SubS h1 h2) (h23 : SubS h2 h3) : Sub
   obtain ⟨o3, hb3, e3, e4⟩ := h23 b o2 hb2
   exact ⟨o3, hb3, e1.trans e3, e2.trans e4⟩
 
-theorem subS_setRc {h : Heap} {a : Addr} {o : HeapObj} (k : Nat) (hk : 1 ≤ k) (hl : h.lookup? a = some o) :
+theorem subS_setRc {h : Heap} {a : Addr} {o : HeapObj} (k : Nat) (hk : o.minRc ≤ k) (hl : h.lookup? a = some o) :
     SubS (h.writeCell a { o with rc := k }) h := by
   intro b o' hb
   rcases (lookup_writeCell_iff h a b _ o' hk).1 hb with ⟨rfl, rfl⟩ | ⟨_, hb'⟩
@@ -48,8 +48,10 @@ theorem heapRcInc_subS {h h' : Heap} {v : Val} (hi : heapRcInc h v 1 = some h') 
     cases hl : h.lookup? a with
     | none => simp [hl] at hi
     | some o =>
-      simp only [hl, Option.some.injEq] at hi; subst hi
-      exact subS_setRc _ (by omega) hl
+      simp only [hl] at hi
+      split at hi <;> cases hi
+      · exact subS_refl _
+      · exact subS_setRc _ (Nat.le_trans (Heap.lookup?_minRc hl) (Nat.le_add_right _ _)) hl
   | _ => simp [heapRcInc] at hi; subst hi; exact subS_refl _
 
 theorem heapRcDec_subS : ∀ f : Nat,
@@ -86,9 +88,12 @@ theorem heapRcDec_subS : ∀ f : Nat,
           | some o =>
             simp only [hl, bind, Option.bind] at H
             split at H
+            · cases H; exact subS_refl _
+            rename_i hp
+            split at H
             · cases H
             · split at H
-              · cases H; exact subS_setRc _ (by omega) hl
+              · cases H; exact subS_setRc _ (by simp [HeapObj.minRc, hp]; omega) hl
               · cases H
         | _ => simp only [heapRcDecAux, Option.some.injEq] at H; subst H; exact subS_refl _
     exact ⟨hA, hL 0 hA⟩
@@ -108,9 +113,12 @@ theorem heapRcDec_subS : ∀ f : Nat,
           | some o =>
             simp only [hl, bind, Option.bind] at H
             split at H
+            · cases H; exact subS_refl _
+            rename_i hp
+            split at H
             · cases H
             · split at H
-              · cases H; exact subS_setRc _ (by omega) hl
+              · cases H; exact subS_setRc _ (by simp [HeapObj.minRc, hp]; omega) hl
               · exact subS_trans (ih.2 _ _ _ H) (subS_erase h a)
         | _ => simp only [heapRcDecAux, Option.some.injEq] at H; subst H; exact subS_refl _
     exact ⟨hA, hL (f + 1) hA⟩
@@ -140,7 +148,7 @@ theorem memDec_nextAlloc : ∀ f : Nat,
       · split at H
         · cases H
         · split at H
-          · cases H
+          · cases H; rfl
           · split at H
             · cases H; exact writeBytesAt_nextAlloc _ _ _
             · cases H
@@ -154,7 +162,7 @@ theorem memDec_nextAlloc : ∀ f : Nat,
       · split at H
         · cases H
         · split at H
-          · cases H
+          · cases H; rfl
           · split at H
             · cases H; exact writeBytesAt_nextAlloc _ _ _
             · split at H
@@ -184,15 +192,16 @@ def ShimOwn (oracle : Oracle) (R : AllocState) : Prop :=
 theorem rcBound_of_inc {h h' : Heap} {v : Val} (hi : heapRcInc h v 1 = some h') (hb : RcBound h') : RcBound h := by
   cases v with
   | ptr a =>
-    obtain ⟨o, hl, rfl⟩ := heapRcInc_ptr_one hi
-    have hw := fun b ob => lookup_writeCell_iff h a b { o with rc := o.rc + 1 } ob (Nat.le_add_left 1 o.rc)
-    intro b ob hlb
+    obtain ⟨o, hl, ⟨-, rfl⟩ | ⟨hp, rfl⟩⟩ := heapRcInc_ptr_one hi
+    · exact hb
+    have hw := fun b ob => lookup_writeCell_iff h a b { o with rc := o.rc + 1 } ob (by simp [HeapObj.minRc, hp])
+    intro b ob hlb hpb
     by_cases hba : b = a
     · subst hba
       rw [hl] at hlb; cases hlb
-      have : o.rc + 1 < 2 ^ 31 := hb b _ ((hw b _).2 (.inl ⟨rfl, rfl⟩))
+      have : o.rc + 1 < 2 ^ 31 := hb b _ ((hw b _).2 (.inl ⟨rfl, rfl⟩)) hp
       omega
-    · exact hb b ob ((hw b ob).2 (.inr ⟨hba, hlb⟩))
+    · exact hb b ob ((hw b ob).2 (.inr ⟨hba, hlb⟩)) hpb
   | _ => simp [heapRcInc] at hi; subst hi; exact hb
 
 theorem rcBound_of_incSteps {v : Val} : ∀ (n : Nat) {h h' : Heap}, incSteps v n h = some h' → RcBound h' → RcBound h
@@ -215,7 +224,10 @@ theorem rtOracle_rc_nextAlloc :
       · simp [rtOracle, hp] at H; subst H; rfl
       · cases hd : decode8 (σ.readBytesAt p.toNat 8) with
         | none => simp [rtOracle, hp, hd] at H
-        | some w => simp [rtOracle, hp, hd] at H; subst H; simp [writeBytesAt_nextAlloc]
+        | some w =>
+          by_cases h0 : hdrRc w = 0
+          · simp [rtOracle, hp, hd, h0] at H; subst H; rfl
+          · simp [rtOracle, hp, hd, h0] at H; subst H; simp [writeBytesAt_nextAlloc]
     | _ => simp [rtOracle] at H
   · cases lv with
     | ptr p =>
@@ -229,8 +241,8 @@ theorem rtOracle_rc_nextAlloc :
 
 /-- **`ShimOwn` is non-vacuous**: the concrete oracle `rtOracle` satisfies both clauses. -/
 theorem rtOracle_shimOwn : ShimOwn rtOracle modelAlloc := by
-  refine ⟨fun φ h σ v lv h' n HS hR _ hv hi => ?_, fun φ h σ v lv h' n HS hR hb hlen hv hd => ?_⟩
-  · obtain ⟨σ', ho, H'⟩ := rtOracle_inc φ h σ v lv h' HS.1 hv hi
+  refine ⟨fun φ h σ v lv h' n HS hR hb hv hi => ?_, fun φ h σ v lv h' n HS hR hb hlen hv hd => ?_⟩
+  · obtain ⟨σ', ho, H'⟩ := rtOracle_inc φ h σ v lv h' HS.1 hb hv hi
     have hna : σ'.nextAlloc = σ.nextAlloc := rtOracle_rc_nextAlloc.1 σ lv _ ho
     exact ⟨σ', ho, heapMemS_frame HS H' (heapRcInc_subS hi) (rtOracle_inc_frame φ h σ v lv h' _ HS.1 hv hi ho)
       (Nat.le_of_eq hna.symm), by unfold modelAlloc at hR ⊢; rw [hna]; exact hR⟩

@@ -359,11 +359,11 @@ theorem St.move {W0 W1 Wx : World} {G : Addr → Bool} {s : Cells} {hO : Heap}
   rel := by rw [hρ]; exact H.rel
   lt c o h := Nat.lt_of_lt_of_le (hb.1 c o h) l2.n
   virt c rc tag os ss h := by
-    obtain ⟨g, o, h1, h2, h3, h4, h5⟩ := H.virt c rc tag os ss h
+    obtain ⟨g, o, h1, h2, h3, h4, h5, hp⟩ := H.virt c rc tag os ss h
     obtain ⟨b1, b2, b3, b4⟩ := hb.2.1 c rc tag os ss h
     rw [hα]
     refine ⟨g, o, h1, h2, h3, all2_imp (fun sv hm v hv => svRel_move l1 l2 hρ hα
-      ⟨fun y e => b1 y (e ▸ hm), fun y e => b2 y (e ▸ hm)⟩ hv) h4, ?_⟩
+      ⟨fun y e => b1 y (e ▸ hm), fun y e => b2 y (e ▸ hm)⟩ hv) h4, ?_, hp⟩
     obtain ⟨scs, h5, hsc⟩ := h5
     refine ⟨scs, all2_imp (fun p hm q hq => ?_) h5, hsc⟩
     obtain ⟨v, hv, hq⟩ := hq

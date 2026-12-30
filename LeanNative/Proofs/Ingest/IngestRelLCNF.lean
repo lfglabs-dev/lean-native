@@ -117,8 +117,9 @@ theorem releaseFields_erase {h : Heap} {a : Addr} {o : HeapObj} (hlook : h.looku
           subst ho2
           subst e
           rw [releasedObj_set (by omega)]
-          refine ⟨lookup_writeCell_self _ _ _ (by simp [releasedObj]; omega), ?_⟩
-          have hc := (dec_erase a h1.cells.length).1 h1 o.objs[i] 1 h2 _ (by decide) hl1 e2 e3
+          refine ⟨lookup_writeCell_self _ _ _ (by have := Heap.lookup?_minRc e3; exact this), ?_⟩
+          have hc := (dec_erase a h1.cells.length).1 h1 o.objs[i] 1 h2 _ (by decide) hl1
+            (Heap.lookup?_one hl1 hrel1) e2 e3
           have hlenE : (h1.eraseCell a).cells.length ≤ (h.eraseCell a).cells.length :=
             heapRcDecList_length_le _ hd1
           have hc' := heapRcDecAux_fuel _ hc _ hlenE
@@ -137,6 +138,7 @@ theorem reset_reuse_lcnf {h hL hL' : Heap} {a : Addr} {o : HeapObj} {n : Nat}
     (hsc : o.scalars = scalars) (htag : (if u then c.cidx else o.tag) = c.cidx) :
     heapReuse h (.ptr a) c.cidx vs scalars = some (.ptr a, hL') := by
   subst hn
+  have hp := Heap.lookup?_one hlook hrc
   obtain ⟨hlL, hdrop⟩ := releaseFields_erase hlook hrc _ hL (Nat.le_refl _) hrel
   rw [List.take_length] at hdrop
   have hdrop' := heapRcDecList_fuel _ hdrop h.cells.length (eraseCell_length_le h a)
@@ -152,7 +154,7 @@ theorem reset_reuse_lcnf {h hL hL' : Heap} {a : Addr} {o : HeapObj} {n : Nat}
     simp only [heapReuse, hlook, hrc1, Option.bind_eq_bind, Option.bind_some, ite_true, hdrop',
       hwf', Bool.not_true, Bool.false_eq_true, ite_false, hlen', hsc, beq_self_eq_true,
       LeanNative.Semantics.Wave1Specs.scalarTys_beq_self, Bool.and_self, writeCell_eraseCell_self]
-    simp [releasedObj, htag, hrc, hsc]
+    simp [releasedObj, htag, hrc, hsc, hp]
   · cases hreuse
 
 /-! ## The window must stay heap-free: counterexample against `LCNFEval`

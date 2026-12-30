@@ -142,6 +142,9 @@ theorem heapRcDecAux_objsSub : ∀ (f : Nat) {h h' : Heap} {v : Val} {n : Nat},
     | none => simp [hl] at hD
     | some o =>
       simp only [hl, Option.bind_eq_bind, Option.bind_some] at hD
+      by_cases hp : o.pers = true
+      · simp only [hp, ↓reduceIte, Option.some.injEq] at hD; subst hD; exact objsSub_refl h
+      rw [if_neg hp] at hD
       by_cases h1 : o.rc < k + 1
       · simp [h1] at hD
       · by_cases h2 : k + 1 < o.rc
@@ -171,7 +174,10 @@ theorem heapRcInc_objsSub {h h' : Heap} {v : Val} {n : Nat} (hI : heapRcInc h v 
     · cases hI; exact objsSub_refl h
     · split at hI
       · cases hI
-      · rename_i o hl; cases hI; exact objsSub_write hl _
+      · rename_i o hl
+        split at hI
+        · cases hI; exact objsSub_refl h
+        · cases hI; exact objsSub_write hl _
 
 theorem cellAvoid_of_objsSub {h h' : Heap} {a : Addr} (hA : CellAvoid h a) (hS : ObjsSub h h') :
     CellAvoid h' a := by
@@ -191,7 +197,7 @@ theorem cellAvoid_fresh {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel n�
   intro c o hl hm
   obtain ⟨b, hb⟩ := H.liveR c (by simp [Heap.isLive, hl])
   obtain ⟨o', -, hrel⟩ := lookup_rel H hb hl
-  obtain ⟨b', hb'⟩ := valsRel_dom hrel.2.2.2 _ hm
+  obtain ⟨b', hb'⟩ := valsRel_dom hrel.2.2.2.1 _ hm
   exact Nat.lt_irrefl _ (H.bound _ _ hb').1
 
 /-- Dropping a uniquely referenced cell (`rc = 1`): `heapReuse` uses `cells.length` fuel, which
@@ -203,8 +209,8 @@ theorem heapRcDec_unique_drop {h h' : Heap} {b : Addr} {o : HeapObj} (hl : h.loo
   have hlt := eraseCell_length_lt hl
   obtain ⟨f, hf⟩ : ∃ f, h.cells.length = f + 1 := ⟨h.cells.length - 1, by omega⟩
   rw [hf] at hD ⊢
-  simp only [heapRcDecAux, hl, Option.bind_eq_bind, Option.bind_some, hrc, Nat.lt_irrefl,
-    ↓reduceIte] at hD
+  simp only [heapRcDecAux, hl, Option.bind_eq_bind, Option.bind_some, hrc, Heap.lookup?_one hl hrc,
+    Bool.false_eq_true, Nat.lt_irrefl, ↓reduceIte] at hD
   exact heapRcDecList_fuel f hD _ (by omega)
 
 /-! ## The fused heap step -/
@@ -238,9 +244,10 @@ theorem fuse_heapRel {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel n₀ �
     · by_cases e2 : c = a
       · subst e2; simp [e1] at h
       · simp only [e1, e2, ↓reduceIte] at h; exact Or.inr ⟨e1, e2, h⟩
-  have hO1 : 1 ≤ ({ rc := 1, tag := tag, objs := objs', scalars := scs } : HeapObj).rc := Nat.le_refl 1
+  have hO1 : HeapObj.minRc { rc := 1, tag := tag, objs := objs', scalars := scs } ≤
+      ({ rc := 1, tag := tag, objs := objs', scalars := scs } : HeapObj).rc := HeapObj.minRc_new
   refine ⟨?_, ?_, Nat.le_succ_of_le H.n0R, H.n0O, ?_, ?_, ?_, ?_,
-    cellsPos_writeCell H.posR _ (Nat.le_refl 1), cellsPos_writeCell H.posO _ hO1,
+    cellsPos_writeCell H.posR _ (HeapObj.minRc_new), cellsPos_writeCell H.posO _ hO1,
     keysNodup_writeCell H.nodupR _ _, keysNodup_writeCell H.nodupO _ _⟩
   · intro c1 c2 y h1 h2
     rcases hfm c1 y h1 with ⟨e1, rfl⟩ | ⟨e1, a1, r1⟩ <;> rcases hfm c2 y h2 with ⟨e2, e2'⟩ | ⟨e2, a2, r2⟩
@@ -284,8 +291,8 @@ theorem fuse_heapRel {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel n₀ �
   · intro c y h
     show OptObjRel _ ((hR.writeCell hR.nextAddr _).lookup? c) ((hO.writeCell b _).lookup? y)
     rcases hfm c y h with ⟨rfl, rfl⟩ | ⟨e1, e2, r⟩
-    · rw [lookup_writeCell_self _ _ _ (Nat.le_refl 1), lookup_writeCell_self _ _ _ hO1]
-      refine ⟨rfl, rfl, rfl, valsRel_agree hobjs (fun c b' hm hb' => hag c b' hb' (havoid c hm))⟩
+    · rw [lookup_writeCell_self _ _ _ (HeapObj.minRc_new), lookup_writeCell_self _ _ _ hO1]
+      refine ⟨rfl, rfl, rfl, valsRel_agree hobjs (fun c b' hm hb' => hag c b' hb' (havoid c hm)), rfl⟩
     · have e3 : b ≠ y := fun e => e2 (H.inj _ _ _ r (e ▸ hab))
       rw [lookup_writeCell_ne _ _ (Ne.symm e1), lookup_writeCell_ne _ _ e3]
       have hc := H.corr c y r
@@ -295,7 +302,7 @@ theorem fuse_heapRel {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel n₀ �
       · exact hc
       · exact hc
       · rename_i o o'
-        refine ⟨hc.1, hc.2.1, hc.2.2.1, valsRel_agree hc.2.2.2 (fun c' b' hm hb' => hag c' b' hb' ?_)⟩
+        refine ⟨hc.1, hc.2.1, hc.2.2.1, valsRel_agree hc.2.2.2.1 (fun c' b' hm hb' => hag c' b' hb' ?_), hc.2.2.2.2⟩
         intro e; subst e; exact hCA c o hlc hm
 
 end LeanNative.Proofs.Passes.PerceusUniq

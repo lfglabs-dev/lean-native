@@ -36,7 +36,7 @@ example : checkPerceusCode aliases (cell 2) (.ret y) (.dec x (.ret y)) = true :=
 example : checkPerceusCode aliases (cell 1) (.ret y) (.ret y) = false := by cbv
 -- Incoming heap pointer edge (`.ptr 0` in cell 1's `objs`) + live variable `x -> .ptr 0` has `liveWeight = 2`,
 -- so `rc = 1` is rejected while `rc = 2` is accepted.
-private def heapEdgeCell (rc : Nat) : Heap := ⟨[(0, ⟨rc, 0, [.imm 5], []⟩), (1, ⟨1, 0, [.ptr 0], []⟩)], 2⟩
+private def heapEdgeCell (rc : Nat) : Heap := ⟨[(0, ⟨rc, 0, [.imm 5], [], false⟩), (1, ⟨1, 0, [.ptr 0], [], false⟩)], 2⟩
 example : owned inputs (heapEdgeCell 1) [x] = false ∧
     checkPerceusCode inputs (heapEdgeCell 1) (.ret y) (.dec x (.ret y)) = false := by cbv
 example : owned inputs (heapEdgeCell 2) [x] = true ∧

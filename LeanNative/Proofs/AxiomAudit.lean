@@ -7,6 +7,7 @@ import LeanNative.Proofs.Dataflow.TiledMatmulSoundness
 import LeanNative.Proofs.Dataflow.GPUBridgeSoundness
 import LeanNative.Proofs.Dataflow.GpuProofs
 import LeanNative.Proofs.AxiomCone
+import LeanNative.Proofs.Persistent.Witness
 import LeanNative.Proofs.Passes.OmniEvalUnused
 import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.Continuity.ExprToLCNFContinuity
@@ -2560,6 +2561,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.inFrag_del
   , ``LeanNative.Proofs.Ingest.inFrag_fun
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_keeps_field
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_persistent_none
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_persistent_stuck
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_as_rcDec_stuck
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_ingest_lowered
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_frees
@@ -3776,8 +3779,52 @@ def pureKernelTheoremsRuntimeLaws : List Name :=
   , ``LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_tag
   ]
 
+/-- The part of `pureKernelTheorems` on persistent objects: nothing changed without them, and what a run may do to one. -/
+def pureKernelTheoremsPersistent : List Name :=
+  [ ``LeanNative.Proofs.Persistent.noPers_opClosed
+  , ``LeanNative.Proofs.Persistent.NoPers.lookup
+  , ``LeanNative.Proofs.Persistent.old_lookup?
+  , ``LeanNative.Proofs.Persistent.old_valWellFormed
+  , ``LeanNative.Proofs.Persistent.old_heapAlloc
+  , ``LeanNative.Proofs.Persistent.old_heapRcInc
+  , ``LeanNative.Proofs.Persistent.old_heapRcDecs
+  , ``LeanNative.Proofs.Persistent.old_heapRcDec
+  , ``LeanNative.Proofs.Persistent.old_heapReuse
+  , ``LeanNative.Proofs.Persistent.Old.Run.mono
+  , ``LeanNative.Proofs.Persistent.old_run_iff
+  , ``LeanNative.Proofs.Persistent.Frame.refl
+  , ``LeanNative.Proofs.Persistent.lookup_write_marked
+  , ``LeanNative.Proofs.Persistent.lookup_erase_marked
+  , ``LeanNative.Proofs.Persistent.frame_opClosed
+  , ``LeanNative.Proofs.Persistent.Frame.marked
+  , ``LeanNative.Proofs.Persistent.Frame.persClosed
+  , ``LeanNative.Proofs.Persistent.OmniEval.frame
+  , ``LeanNative.Proofs.Persistent.LCNFEval.frame
+  , ``LeanNative.Proofs.Persistent.markAux_closed
+  , ``LeanNative.Proofs.Persistent.markPersistent_closed
+  , ``LeanNative.Proofs.Persistent.MarkStep.trans
+  , ``LeanNative.Proofs.Persistent.markAux_cell
+  , ``LeanNative.Proofs.Persistent.markPersistent_cell
+  , ``LeanNative.Proofs.Persistent.markAux_frame
+  , ``LeanNative.Proofs.Persistent.markPersistent_frame
+  , ``LeanNative.Proofs.Persistent.unmarkedFields_mark
+  , ``LeanNative.Proofs.Persistent.markAux_total
+  , ``LeanNative.Proofs.Persistent.markPersistent_total
+  , ``LeanNative.Proofs.Persistent.Witness.marked
+  , ``LeanNative.Proofs.Persistent.Witness.not_in_place
+  , ``LeanNative.Proofs.Persistent.Witness.exclusive_in_place
+  , ``LeanNative.Proofs.Persistent.Witness.not_freed
+  , ``LeanNative.Proofs.Persistent.Witness.drop3_runs
+  , ``LeanNative.Proofs.Persistent.Witness.drop3_frame
+  , ``LeanNative.Proofs.Persistent.Witness.counting_dec_refused
+  , ``LeanNative.Proofs.Persistent.Witness.counting_dec_frees
+  , ``LeanNative.Proofs.Persistent.Witness.shallow_mark_refused
+  , ``LeanNative.Proofs.Persistent.Witness.open_heap_stays_open
+  , ``LeanNative.Proofs.Persistent.Witness.alloc_over_marked
+  ]
+
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws
+def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/

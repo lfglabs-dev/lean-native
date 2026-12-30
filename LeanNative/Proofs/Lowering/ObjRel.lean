@@ -13,7 +13,7 @@ of scope, as the brief says.
 * `ValBits φ v p`: an `OmniEval` object value `v` is the 64-bit word `p`. A cell `a` is the 8-aligned
   address `φ a`, and `imm n` / `unit` are the odd words `2n+1` / `1` (`lean_box`).
 * `HeapMem φ h σ`: live cells have pairwise disjoint regions `[φ a, φ a + 8 + 8·|objs|)`, holding the
-  8-byte `<lean/lean.h>` `lean_object` header (`m_rc : i32` @+0, `m_cs_sz : u16` @+4, `m_other : u8` =
+  8-byte `<lean/lean.h>` `lean_object` header (`m_rc : i32` @+0, 0 for a cell marked persistent, `m_cs_sz : u16` @+4, `m_other : u8` =
   `|objs|` @+6, `m_tag : u8` @+7) and the field words at `+8 + 8·i`.
 * `ShimBox64 oracle`: the clauses for `box` and `unbox`. `inc` and `dec` are `ShimOwn` (`ObjMono.lean`).
 -/
@@ -102,6 +102,11 @@ def blockMid (σ : ByteMem) (a : Nat) : Nat :=
   byte 4 + byte 5 * 256
 
 
+/-- The `m_rc` of a cell: its count, or 0 if it is marked persistent (`lean_is_persistent`). -/
+def rcWord (o : HeapObj) : Nat := if o.pers then 0 else o.rc % 2 ^ 32
+
+theorem rcWord_of_not {o : HeapObj} (hp : o.pers = false) : rcWord o = o.rc % 2 ^ 32 := by simp [rcWord, hp]
+
 /-- Heap ↔ memory correspondence (`<lean/lean.h>` 8-byte header layout). -/
 def HeapMem (φ : AddrMap) (h : Heap) (σ : ByteMem) : Prop :=
   (∀ a o, h.lookup? a = some o → φ a % 8 = 0 ∧ 0 < φ a ∧ φ a + objSize o < 2 ^ 63 ∧
@@ -109,7 +114,7 @@ def HeapMem (φ : AddrMap) (h : Heap) (σ : ByteMem) : Prop :=
   (∀ a b oa ob, h.lookup? a = some oa → h.lookup? b = some ob → a ≠ b →
       rangesDisjoint (φ a) (objSize oa) (φ b) (objSize ob) = true) ∧
   (∀ a o, h.lookup? a = some o →
-      ∃ w, σ.readBytesAt (φ a) 8 = bytes8 w ∧ hdrRc w = o.rc % 2 ^ 32 ∧
+      ∃ w, σ.readBytesAt (φ a) 8 = bytes8 w ∧ hdrRc w = rcWord o ∧
         hdrOther w = o.objs.length % 2 ^ 8 ∧ hdrTag w = o.tag % 2 ^ 8 ∧
       ∀ i v, o.objs[i]? = some v → ∃ p, ValBits φ v p ∧ σ.readBytesAt (φ a + 8 + 8 * i) 8 = bytes8 p) ∧
   (∀ a o, h.lookup? a = some o → φ a + objSize o ≤ σ.nextAlloc)
@@ -123,7 +128,7 @@ theorem heapMem_field {φ : AddrMap} {h : Heap} {σ : ByteMem} {a : Addr} {o : H
 
 theorem heapMem_hdr {φ : AddrMap} {h : Heap} {σ : ByteMem} {a : Addr} {o : HeapObj}
     (H : HeapMem φ h σ) (hl : h.lookup? a = some o) :
-    ∃ w, σ.readBytesAt (φ a) 8 = bytes8 w ∧ hdrRc w = o.rc % 2 ^ 32 ∧
+    ∃ w, σ.readBytesAt (φ a) 8 = bytes8 w ∧ hdrRc w = rcWord o ∧
       hdrOther w = o.objs.length % 2 ^ 8 ∧ hdrTag w = o.tag % 2 ^ 8 := by
   obtain ⟨w, hr, hc, ho, ht, _⟩ := H.2.2.1 a o hl
   exact ⟨w, hr, hc, ho, ht⟩
@@ -131,8 +136,8 @@ theorem heapMem_hdr {φ : AddrMap} {h : Heap} {σ : ByteMem} {a : Addr} {o : Hea
 /-- Fuel of the `dec` model, which must be at least the heap fuel `h.cells.length`. -/
 def decFuel : Nat := 2 ^ 64
 
-/-- Every live reference count is a positive `int`, the C type of `m_rc`. -/
-def RcBound (h : Heap) : Prop := ∀ a o, h.lookup? a = some o → o.rc < 2 ^ 31
+/-- Every live reference count is a positive `int`, the C type of `m_rc`. A cell marked persistent has no count. -/
+def RcBound (h : Heap) : Prop := ∀ a o, h.lookup? a = some o → o.pers = false → o.rc < 2 ^ 31
 
 /-- `[x, x+n)` is disjoint from every live object region of `h`. -/
 def Outside (φ : AddrMap) (h : Heap) (x n : Nat) : Prop :=
@@ -165,14 +170,14 @@ mutual
 /-- Memory model of one `lean_native_rt_dec`. Odd words are scalars and are left alone. The header
 word at `p` carries `m_rc`, `m_other` (the number of field slots) and `m_tag`. If `m_rc > 1`, it is
 decremented in place (only `m_rc` changes). If `m_rc = 1`, the field words at `p + 8` are read
-*first* and each one is decremented (the cell's own bytes are left, unreachable). It mirrors
-`heapRcDecAux` fuel for fuel. -/
+*first* and each one is decremented (the cell's own bytes are left, unreachable). If `m_rc = 0`,
+the object is persistent and nothing is written. It mirrors `heapRcDecAux` fuel for fuel. -/
 def memDecAux (fuel : Nat) (σ : ByteMem) (p : BitVec 64) : Option ByteMem :=
   if p.toNat % 2 = 1 then some σ
   else match decode8 (σ.readBytesAt p.toNat 8) with
     | none => none
     | some r =>
-      if hdrRc r = 0 then none
+      if hdrRc r = 0 then some σ
       else if 1 < hdrRc r then
         some (σ.writeBytesAt p.toNat (bytes8 (hdrWord (hdrRc r - 1) (hdrOther r) (hdrTag r) (hdrMid r))))
       else match fuel with
@@ -195,6 +200,10 @@ end
 theorem memDecAux_odd (f : Nat) (σ : ByteMem) (p : BitVec 64) (hp : p.toNat % 2 = 1) :
     memDecAux f σ p = some σ := by
   rw [memDecAux.eq_def]; simp [hp]
+
+theorem memDecAux_pers (f : Nat) (σ : ByteMem) (p r : BitVec 64) (hp : p.toNat % 2 = 0)
+    (hr : decode8 (σ.readBytesAt p.toNat 8) = some r) (h0 : hdrRc r = 0) : memDecAux f σ p = some σ := by
+  rw [memDecAux.eq_def]; simp [hp, hr, h0]
 
 theorem memDecAux_shared (f : Nat) (σ : ByteMem) (p r : BitVec 64) (hp : p.toNat % 2 = 0)
     (hr : decode8 (σ.readBytesAt p.toNat 8) = some r) (h1 : 1 < hdrRc r) :
@@ -227,7 +236,7 @@ def allocMem (σ : ByteMem) (k tag : Nat) : ByteMem :=
   ({ σ with nextAlloc := a + 8 + 8 * k } : ByteMem).writeBytesAt a (bytes8 (freshHeader σ k tag))
 
 /-- Concrete shim model: `box`/`unbox` as `2n+1` tagging, and `inc`/`dec` as an in-place update of
-the 8-byte `rc` word (odd words are scalars and left untouched), and `alloc_ctor` as bump allocation.
+the 8-byte `rc` word (odd words are scalars and left untouched, and so is a persistent object, `m_rc = 0`), and `alloc_ctor` as bump allocation.
 On `rc = 1`, `dec` reads the field words and decrements each one recursively (`memDecAux`); the
 freed cell's bytes are left in place (they are outside every live region afterwards). -/
 def rtOracle : Oracle := fun f args σ =>
@@ -244,7 +253,9 @@ def rtOracle : Oracle := fun f args σ =>
     | [.ptr p] =>
       if p.toNat % 2 = 1 then some { dst := none, mem := σ }
       else match decode8 (σ.readBytesAt p.toNat 8) with
-        | some r => some { dst := none, mem := σ.writeBytesAt p.toNat (bytes8 (hdrWord (hdrRc r + 1) (hdrOther r) (hdrTag r) (hdrMid r))) }
+        | some r =>
+          if hdrRc r = 0 then some { dst := none, mem := σ }
+          else some { dst := none, mem := σ.writeBytesAt p.toNat (bytes8 (hdrWord (hdrRc r + 1) (hdrOther r) (hdrTag r) (hdrMid r))) }
         | none => none
     | _ => none
   else if f == "lean_native_rt_alloc_ctor" then
@@ -288,7 +299,7 @@ theorem disj_sub {a1 s1 b1 t1 a2 s2 b2 t2 : Nat} (h : rangesDisjoint a1 s1 b1 t1
   simp only [decide_eq_true_eq] at h ⊢
   omega
 
-theorem lookup_writeCell_iff (h : Heap) (a b : Addr) (o ob : HeapObj) (ho : 1 ≤ o.rc) :
+theorem lookup_writeCell_iff (h : Heap) (a b : Addr) (o ob : HeapObj) (ho : o.minRc ≤ o.rc) :
     (h.writeCell a o).lookup? b = some ob ↔ (b = a ∧ ob = o) ∨ (b ≠ a ∧ h.lookup? b = some ob) := by
   by_cases hb : b = a
   · subst hb; rw [lookup_writeCell _ _ _ ho]; simp [eq_comm]
@@ -308,11 +319,11 @@ theorem readBytesAt_cells (m m' : ByteMem) (hc : m'.cells = m.cells) (base n : N
     simp only [ByteMem.readBytesAt, ByteMem.readByte, ByteMem.readAt, hc, ih]
 
 theorem heapMem_setRc {φ : AddrMap} {h : Heap} {σ : ByteMem} {a : Addr} {o : HeapObj} (k mid : Nat)
-    (H : HeapMem φ h σ) (hl : h.lookup? a = some o) (hk : 1 ≤ k) :
+    (H : HeapMem φ h σ) (hl : h.lookup? a = some o) (hp : o.pers = false) (hk : 1 ≤ k) :
     HeapMem φ (h.writeCell a { o with rc := k })
       (σ.writeBytesAt (φ a) (bytes8 (hdrWord k o.objs.length o.tag mid))) := by
   obtain ⟨H1, H2, H3, H4⟩ := H
-  have hlk := fun b ob => lookup_writeCell_iff h a b { o with rc := k } ob hk
+  have hlk := fun b ob => lookup_writeCell_iff h a b { o with rc := k } ob (by simpa [HeapObj.minRc, hp] using hk)
   have hsz : objSize { o with rc := k } = objSize o := rfl
   obtain ⟨h1a, h1b, h1c, h1e⟩ := H1 _ _ hl
   refine ⟨?_, ?_, ?_, ?_⟩
@@ -333,7 +344,7 @@ theorem heapMem_setRc {φ : AddrMap} {h : Heap} {σ : ByteMem} {a : Addr} {o : H
     · obtain ⟨w, R1, Rc, Ro, Rt, R3⟩ := H3 _ _ hl
       refine ⟨hdrWord k o.objs.length o.tag mid, ?_, ?_, ?_, ?_, ?_⟩
       · rw [← hlen, ByteMem.readBytesAt_writeBytesAt_same]
-      · exact hdrRc_hdrWord
+      · rw [rcWord_of_not (o := { o with rc := k }) hp]; exact hdrRc_hdrWord
       · exact hdrOther_hdrWord
       · exact hdrTag_hdrWord
       · intro i v hv
@@ -377,16 +388,22 @@ theorem toNat_ptr_bounds {φ : AddrMap} {h : Heap} {σ : ByteMem} {a : Addr} {o 
   exact ⟨ht, he, hlen, by omega⟩
 
 theorem heapRcInc_ptr_one {h h' : Heap} {a : Addr} (H : heapRcInc h (.ptr a) 1 = some h') :
-    ∃ o, h.lookup? a = some o ∧ h' = h.writeCell a { o with rc := o.rc + 1 } := by
+    ∃ o, h.lookup? a = some o ∧ ((o.pers = true ∧ h' = h) ∨
+      (o.pers = false ∧ h' = h.writeCell a { o with rc := o.rc + 1 })) := by
   simp only [heapRcInc] at H
   cases hl : h.lookup? a with
   | none => simp [hl] at H
-  | some o => simp [hl] at H; exact ⟨o, rfl, H.symm⟩
+  | some o =>
+    simp only [hl, show ((1 : Nat) == 0) = false from rfl, Bool.false_eq_true, ite_false] at H
+    split at H
+    · rename_i hp; cases H; exact ⟨o, rfl, .inl ⟨hp, rfl⟩⟩
+    · rename_i hp; cases H; exact ⟨o, rfl, .inr ⟨by simpa using hp, rfl⟩⟩
 
-/-- **`rtOracle` implements the `inc` step.** -/
-theorem rtOracle_inc : ∀ φ h σ v lv h', HeapMem φ h σ → ValRel φ v lv → heapRcInc h v 1 = some h' →
+/-- **`rtOracle` implements the `inc` step**, for counts that fit the C `int`: a count that wraps to 0 would mark the
+object persistent. -/
+theorem rtOracle_inc : ∀ φ h σ v lv h', HeapMem φ h σ → RcBound h' → ValRel φ v lv → heapRcInc h v 1 = some h' →
     ∃ σ', rtOracle "lean_native_rt_inc" [lv] σ = some { dst := none, mem := σ' } ∧ HeapMem φ h' σ' := by
-  intro φ h σ v lv h' H hv hi
+  intro φ h σ v lv h' H hbd hv hi
   obtain ⟨p, hp, rfl⟩ := hv
   cases v with
   | word => exact absurd hp id
@@ -403,10 +420,20 @@ theorem rtOracle_inc : ∀ φ h σ v lv h', HeapMem φ h σ → ValRel φ v lv �
     exact ⟨σ, by simp [rtOracle], H⟩
   | ptr a =>
     subst hp
-    obtain ⟨o, hl, rfl⟩ := heapRcInc_ptr_one hi
+    obtain ⟨o, hl, hor⟩ := heapRcInc_ptr_one hi
     obtain ⟨ht, he⟩ := toNat_ptr H hl
     obtain ⟨h1a, h1b, h1c, hlen⟩ := H.1 _ _ hl
     obtain ⟨w, hr, hrcw, how, htw, -⟩ := H.2.2.1 _ _ hl
+    rcases hor with ⟨hpm, rfl⟩ | ⟨hpm, rfl⟩
+    · have h0 : hdrRc w = 0 := by rw [hrcw]; simp [rcWord, hpm]
+      refine ⟨σ, ?_, H⟩
+      simp only [rtOracle, ht, he, hr, decode8_bytes8, h0]
+      rfl
+    have hpos := Heap.lookup?_pos hl
+    have hlt : o.rc + 1 < 2 ^ 31 := hbd a _ ((lookup_writeCell_iff h a a { o with rc := o.rc + 1 } _
+      (by simp [HeapObj.minRc, hpm])).2 (.inl ⟨rfl, rfl⟩)) hpm
+    rw [rcWord_of_not hpm] at hrcw
+    have h0 : hdrRc w ≠ 0 := by omega
     have hword : hdrWord (hdrRc w + 1) (hdrOther w) (hdrTag w) (hdrMid w) =
         hdrWord (o.rc + 1) o.objs.length o.tag (hdrMid w) := by
       rw [hrcw, how, htw]
@@ -416,10 +443,10 @@ theorem rtOracle_inc : ∀ φ h σ v lv h', HeapMem φ h σ → ValRel φ v lv �
       rw [hrcm]
       simp only [Nat.mod_mod]
     refine ⟨σ.writeBytesAt (φ a) (bytes8 (hdrWord (o.rc + 1) o.objs.length o.tag (hdrMid w))),
-      ?_, heapMem_setRc _ _ H hl (by omega)⟩
+      ?_, heapMem_setRc _ _ H hl hpm (by omega)⟩
     simp only [rtOracle, ht, he, hr]
     rw [decode8_bytes8]
-    simp only [hword]
+    simp only [if_neg h0, hword]
     rfl
 /-- Writing outside every live region preserves the `HeapMem` read facts. -/
 theorem heapMem_frame {φ : AddrMap} {h : Heap} {σ σ' : ByteMem}

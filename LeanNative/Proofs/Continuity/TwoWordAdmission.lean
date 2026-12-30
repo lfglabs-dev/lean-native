@@ -226,7 +226,7 @@ theorem twoBoxedWordAdmission (fn : String) (w0 w1 : BitVec 64) :
         simp [ownedVals, boxedTwoObjParams, twoBoxedDistinctEnv, lookup_bind,
           pc, refs, refsL, rcOf, twoBoxedHeap, boxedU64Cell, Heap.lookup?, List.find?,
           hb0, hb1]
-        exact ⟨Ne.symm ha0, Ne.symm ha1⟩
+        exact fun _ => ⟨Ne.symm ha0, Ne.symm ha1⟩
   · have hx0 : x ≠ 0 := fun e => hx (by simp [boxedTwoObjParams, e])
     have hx1 : x ≠ 1 := fun e => hx (by simp [boxedTwoObjParams, e])
     have hb1 : (1 == x) = false := beq_eq_false_iff_ne.mpr (Ne.symm hx1)
@@ -298,7 +298,7 @@ theorem twoBoxedAliasedRc1_rejected (fn callee : String) (w : BitVec 64)
   refine ⟨?_, ?_⟩
   · intro hAdm
     rcases hAdm with ⟨⟨⟨_, _, _, roots, hRc, _, _, _, _⟩, _, _, _⟩, _⟩
-    have hLe := hRc.2.2 0
+    have hLe := hRc.2.2 0 rfl
     rw [pc_append] at hLe
     have hOwned : pc 0 (ownedVals boxedTwoObjParams twoBoxedAliasedEnv) = 2 := rfl
     have hRc0 : rcOf (oneBoxedHeap w) 0 = 1 := rfl

@@ -45,7 +45,7 @@ def x : Lean.FVarId := ⟨`x⟩
 def y : Lean.FVarId := ⟨`y⟩
 def z : Lean.FVarId := ⟨`z⟩
 def t : Lean.FVarId := ⟨`t⟩
-def cell (rc : Nat) : Heap := ⟨[(0, ⟨rc, 0, [.imm 5], []⟩)], 1⟩
+def cell (rc : Nat) : Heap := ⟨[(0, ⟨rc, 0, [.imm 5], [], false⟩)], 1⟩
 def inputs : LEnv := [(x, .ptr 0), (y, .imm 7)]
 def source : MonoDecl := ⟨`replace, [x, y], .ctor z 1 [y] (.ret z)⟩
 def info : Lean.Compiler.LCNF.CtorInfo := { name := `R, cidx := 1, size := 1, usize := 0, ssize := 0 }
@@ -59,7 +59,7 @@ theorem exclusive_reuses : checkPerceusDecl inputs (cell 1) source target = true
 
 theorem shared_allocates : checkPerceusDecl inputs (cell 2) source target = true ∧
     (replayPerceus inputs (cell 2) [x, y] target).map (fun r => (r.result, r.finalHeap.lookup? 0)) =
-      some (.ptr 1, some ⟨1, 0, [.imm 5], []⟩) := by cbv
+      some (.ptr 1, some ⟨1, 0, [.imm 5], [], false⟩) := by cbv
 
 theorem fresh_allocates : checkPerceusDecl inputs (cell 1) source
     (.inc x (.dec x (.dec x (.ctor z info [y] (.ret z))))) = true := by
