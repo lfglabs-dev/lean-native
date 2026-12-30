@@ -314,7 +314,8 @@ static void build(Node *t, int back_to_front) {
   }
   t->o = o;
   if (lean_is_scalar(o)) return;
-  if (t->mode == 'P') lean_mark_persistent(o);
+  if (t->mode == 'P' || t->mode == 'E') lean_mark_persistent(o);
+  if (t->mode == 'E') lean_st_ref_take(o); /* a persistent reference may be `put` into only when it is empty */
   if (t->mode == 'S') lean_inc(o);
   if (t->mode == 'L') lean_array_mark_linear_core(o);
 }
@@ -322,7 +323,7 @@ static void build(Node *t, int back_to_front) {
 /* is everything below a persistent object persistent, and so is each object of the mode `P`? */
 static int marked(Node *t, int below) {
   if (t->kind == '=' || !t->o || lean_is_scalar(t->o)) return 1;
-  if ((below || t->mode == 'P') && !lean_is_persistent(t->o)) return 0;
+  if ((below || t->mode == 'P' || t->mode == 'E') && !lean_is_persistent(t->o)) return 0;
   for (unsigned i = 0; i < t->kids; i++) if (!marked(t->kid[i], lean_is_persistent(t->o))) return 0;
   return 1;
 }
