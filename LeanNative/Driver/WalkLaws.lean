@@ -32,12 +32,14 @@ theorem stay {T : Type u} {D : Type v} {k : Nat} (F : T → T) (c : (Fin k → T
   | zero => simp only [Nat.fold_zero, zero]
   | succ n ih => simp only [Nat.fold_succ, ih, h, succ]
 
-/-- Without a round there is nothing to walk for. -/
+/-- Without a round there is nothing to walk for, and one round is what the program's own function does. -/
 theorem guarded {T : Type u} (F : T → T) (n : Nat) (t new : T) (h : n.fold (fun _ _ t => F t) t = new) :
-    n.fold (fun _ _ t => F t) t = if n = 0 then t else new := by
+    n.fold (fun _ _ t => F t) t = if n = 0 then t else if n = 1 then F t else new := by
   split
   · subst n; rfl
-  · exact h
+  · split
+    · subst n; rfl
+    · exact h
 
 /-- The other ways to write the loop. -/
 theorem repeated {T : Type u} (F : T → T) (n : Nat) (t : T) : Nat.repeat F n t = n.fold (fun _ _ t => F t) t := by

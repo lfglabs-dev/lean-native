@@ -257,7 +257,7 @@ def walk? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
       pure (mkApp walk t, mkApp thm t)
     else withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
       let (walk, thm) ← define s fn m slotsOf
-      let new ← mkAppM ``ite #[← mkEq m (mkNatLit 0), x, mkApp walk x]
+      let new ← mkAppM ``ite #[← mkEq m (mkNatLit 0), x, ← mkAppM ``ite #[← mkEq m (mkNatLit 1), mkApp fn x, mkApp walk x]]
       let proof := mkAppN (.const ``WalkLaws.guarded [← getDecLevel s.type]) #[s.type, fn, m, x, mkApp walk x, mkApp thm x]
       -- what is not a value yet is computed once
       let mut (new, all) := (new, (← mkLambdaFVars #[m, x] proof).beta #[n, t])
