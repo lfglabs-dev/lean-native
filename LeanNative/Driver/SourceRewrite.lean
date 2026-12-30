@@ -11,7 +11,8 @@ definition; no compiled code is edited here, and borrowing, inlining and special
 environment is the one from before the attempt, and the receipt says why. Both names end in a number, so that no source can use them.
 
 Trusted: that Lean's compiler applies a `csimp` theorem correctly, as stock Lean relies on for its library. What an equation cannot
-say is the matter of `Silent`: only functions whose calls nobody can see are moved. That check is not proved. -/
+say is the matter of `Silent`: only functions whose calls nobody can see are moved. That check is not proved. It reads definitions,
+so it needs a program that does not tell the compiler to run something else. `wanted` leaves all others to `Lean.Elab.runFrontend`. -/
 
 namespace LeanNative.Driver.SourceRewrite
 open Lean Meta Elab
@@ -51,22 +52,21 @@ def moved : List Name := [``Array.map, ``Array.filter, ``Array.filterMap, ``List
   ``ite, ``instDecidableEqBool, ``Option.elim]
 
 /-- Define `f._fused`, prove `f = f._fused` and register the equation; `none` if there is no producer to join in `f`. Throws if it
-cannot be done. `origins` is filled at the first function with a fold. -/
-def define? (origins : IO.Ref (Option (Option Silent.Origins))) (f : Name) : CoreM (Option Entry) := checked do
+cannot be done. `toolchain` is filled at the first function with a fold. -/
+def define? (toolchain : IO.Ref (Option Bool)) (f : Name) : CoreM (Option Entry) := checked do
   let env ← getEnv
   let some (.defnInfo info) := env.find? f | return none
   if info.safety != .safe || f == `main || (privateToUserName f).isInternalDetail || isNoncomputable env f then return none
   -- cheap: most functions have no fold
   unless info.value.getUsedConstants.any fun c => FoldFusion.sequences.any (·.fold == c) do return none
   if ← isRecursiveDefinition f then return none
-  if (← origins.get).isNone then origins.set (some (← Silent.origins? env))
-  let some (some o) := ← origins.get | return none
-  let helper c := !o.toolchain env c && (Silent.overridden? env c).isNone
+  if (← toolchain.get).isNone then toolchain.set (some (← Silent.onlyToolchain env))
+  unless (← toolchain.get) == some true do return none
+  let helper c := !Silent.toolchain env c
   MetaM.run' <| lambdaTelescope info.value fun xs body => do
-    let r ← FoldFusion.rewrite { helper, quiet? := Silent.quiet? o moved, still? := Silent.still? o moved } body
+    let r ← FoldFusion.rewrite { helper, quiet? := Silent.quiet? moved, still? := Silent.still? moved } body
     if r.found.isEmpty then
       return if r.left.isEmpty then none else some { fn := f, refused := some ("; ".intercalate r.left) }
-    if let some why := Silent.overridden? env f then return some { fn := f, folds := r.found, refused := some why }
     let fused := fusedName f
     let us := info.levelParams.map mkLevelParam
     addDecl <| .defnDecl { info with
@@ -88,117 +88,96 @@ def define? (origins : IO.Ref (Option (Option Silent.Origins))) (f : Name) : Cor
     return some { fn := f, folds := r.found, left := r.left }
 
 /-- Try the rewrite of `f` within limits of its own. After a failure the environment and the messages are as before. -/
-def attempt (origins : IO.Ref (Option (Option Silent.Origins))) (f : Name) : CoreM (Option Entry) := do
+def attempt (toolchain : IO.Ref (Option Bool)) (f : Name) : CoreM (Option Entry) := do
   let before ← get
   let failed (why : String) : CoreM (Option Entry) := do
     set before
     return some { fn := f, refused := some why }
   tryCatchRuntimeEx
     (withCurrHeartbeats <| withTheReader Core.Context ({ · with maxHeartbeats := 50000 * 1000 }) do
-      let e ← define? origins f
+      let e ← define? toolchain f
       if (← Core.getMessageLog).hasErrors && !before.messages.hasErrors then failed "the new definition does not compile"
       else
         if e.all (·.refused.isSome) then set before
         return e)
     fun e => do failed (← e.toMessageData.toString)
 
-/-- What the source can say about `f` to the compiler, also after its definition. -/
-structure Marks where
-  implementedBy : Option Name
-  isExtern : Bool
-  hasInit : Bool
-  inline : Option Compiler.InlineAttributeKind
-  isSpecialize : Bool
-  exported : Option Name
-  replacement : Option Name
-  deriving BEq
+/-- Words with which a source can give a function other code than its definition, also later, or hide that it does. -/
+def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro"]
 
-def marks (env : Environment) (f : Name) : Marks where
-  implementedBy := Compiler.getImplementedBy? env f
-  isExtern := isExtern env f
-  hasInit := hasInitAttr env f
-  inline := Compiler.getInlineAttribute? env f
-  isSpecialize := (Compiler.specializeAttr.getParam? env f).isSome
-  exported := getExportNameFor? env f
-  replacement := Silent.replacement? env f
+def mentions (text word : String) : Bool := (text.splitOn word).length > 1
 
-/-- The program's constants so far, the installed rewrites with the marks of their functions, and the receipt. -/
+/-- Only a source of this kind is elaborated here: it imports nothing but `Init` and `Std`, so it has no metaprograms, it has a
+fold, and none of `compilerWords` stands anywhere in it, not even in a comment. -/
+def wanted (src : String) : IO Bool := do
+  unless mentions src "foldl" && !compilerWords.any (mentions src) do return false
+  let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext src "")
+  return (headerToImports header).all fun i => i.module.getRoot == `Init || i.module.getRoot == `Std
+
 structure State where
-  seen : NameSet := {}
-  installed : List (Name × Marks) := []
+  /-- the last function that the compiler has seen -/
+  last : Option Name := none
   entries : Array Entry := #[]
 
-/-- `env` without the `csimp` equation of `f`, in every open scope. -/
-def forget (env : Environment) (f : Name) : Environment :=
-  Compiler.CSimp.ext.ext.modifyState (asyncMode := .local) env fun s => { s with stateStack := s.stateStack.map fun t =>
-    { t with state := { t.state with map := { t.state.map with map₂ := t.state.map.map₂.erase f } } } }
-
-/-- After a command: end the rewrites of functions that got a new mark, and look at the new functions. -/
-def afterCommand (origins : IO.Ref (Option (Option Silent.Origins))) : StateT State Command.CommandElabM Unit := do
-  for (f, old) in (← get).installed do
-    let now := marks (← getEnv) f
-    if now == old then continue
-    -- from here on the compiler has to see `f` as the source marks it
-    if now.replacement == some (fusedName f) then
-      modifyEnv (forget · f)
-    modify fun s => { s with
-      installed := s.installed.filter (·.1 != f)
-      entries := s.entries.map fun e =>
-        if e.fn == f then { e with left := "a later attribute of the source ends the rewrite" :: e.left } else e }
-  let new := (← getEnv).constants.map₂.foldl (init := #[]) fun out n _ => out.push n
-  let seen := (← get).seen
-  let fresh := new.filter (!seen.contains ·) |>.qsort Name.lt
+/-- After a command: look at the functions that it defines. -/
+def afterCommand (toolchain : IO.Ref (Option Bool)) : StateT State Command.CommandElabM Unit := do
   let env ← getEnv
+  let last := (← get).last
+  let fresh := (IR.declMapExt.getEntries env).takeWhile (some ·.name != last) |>.map (·.name) |>.reverse
   for f in fresh do
-    if let some e ← Command.liftCoreM (attempt origins f) then
+    if let some e ← Command.liftCoreM (attempt toolchain f) then
       -- `where` and `mutual`: the other functions of the command are compiled already
       let early := fresh.any fun g => g != f && ((env.find? g).bind (·.value?)).any (·.getUsedConstants.contains f)
       let e := if early && e.refused.isNone then { e with left := "code of the same command calls the old definition" :: e.left } else e
       modify fun s => { s with entries := s.entries.push e }
-      if e.refused.isNone then
-        let m := marks (← getEnv) f
-        modify fun s => { s with installed := (f, m) :: s.installed }
   let env ← getEnv
-  modify fun s => { s with seen := env.constants.map₂.foldl (init := s.seen) fun seen n _ => seen.insert n }
+  modify fun s => { s with last := (IR.declMapExt.getEntries env).head?.map (·.name) }
 
-/-- Elaborate the source with rewrites. The environment, unless there are errors, all messages and the receipt. -/
-def loop (src filePath : String) (modName : Name) (opts : Options) : IO (Option Environment × MessageLog × Array Entry) := do
+def report (messages : MessageLog) : IO Unit := do
+  for m in messages.toList do unless m.isSilent do IO.print (← m.toString)
+
+/-- `Lean.Elab.runFrontend` with rewrites, and the entries of the receipt; no environment if the source has errors. -/
+def elaborate (src filePath : String) (modName : Name) (opts : Options) : IO (Option Environment × Array Entry) := do
   let input := Parser.mkInputContext src filePath
   let (header, parser, messages) ← Parser.parseHeader input
-  -- as `runFrontend` does: it changes the variables that the compiler makes, and with them the order in which it releases objects
-  let opts := Elab.async.set opts true
+  -- as `runFrontend` does. The second changes the variables that the compiler makes, and with them the order in which it
+  -- releases objects
+  let opts := Elab.async.setIfNotSet (Lean.internal.cmdlineSnapshots.setIfNotSet opts true) true
   let (env, messages) ← processHeader header opts messages input (mainModule := modName)
-  if messages.hasErrors then return (none, messages, #[])
   let mut front : Frontend.State := { commandState := Command.mkState env {} opts, parserState := parser, cmdPos := parser.pos }
-  -- Lean empties the messages before each command
-  let mut messages := messages
   let mut state : State := {}
-  let origins ← IO.mkRef none
-  let mut done := false
+  let toolchain ← IO.mkRef none
+  -- the commands whose messages are not printed yet; other threads can still be at work on them
+  let mut running : Array Command.State := #[{ front.commandState with messages }]
+  let mut failed := messages.hasErrors
+  let mut done := failed
+  if failed then report messages
   while !done do
-    let (d, next) ← (Frontend.processCommand { inputCtx := input }).run front
-    done := d
-    messages := messages ++ next.commandState.messages
-    for task in next.commandState.snapshotTasks do
-      for snap in task.get.getAll do messages := messages ++ snap.diagnostics.msgLog
+    -- `Frontend.processCommand`, which would drop the errors of the parser
+    let scope := front.commandState.scopes.head!
+    let context : Parser.ParserModuleContext := {
+      env := front.commandState.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }
+    let (stx, parsed, syntaxErrors) := Parser.parseCommand input context front.parserState {}
+    let ((), next) ← ((Frontend.elabCommandAtFrontend stx) { inputCtx := input }).run
+      { front with parserState := parsed, cmdPos := front.parserState.pos, commands := front.commands.push stx }
+    done := Parser.isTerminalCommand stx
+    running := running.push { next.commandState with messages := syntaxErrors ++ next.commandState.messages }
+    let folds := mentions (String.Pos.Raw.extract src front.parserState.pos next.parserState.pos) "foldl"
     front := { next with commandState := { next.commandState with messages := {}, snapshotTasks := #[] } }
+    unless done || folds do continue
+    for command in running do
+      let messages := command.snapshotTasks.foldl (init := command.messages) fun log task =>
+        task.get.getAll.foldl (init := log) fun log snap => log ++ snap.diagnostics.msgLog
+      failed := failed || messages.hasErrors
+      report messages
+    running := #[]
     -- a file of the module system hides its definitions from later code
-    unless env.header.isModule || messages.hasErrors do
-      let (((), s), next) ← ((Frontend.runCommandElabM ((afterCommand origins).run state)) { inputCtx := input }).run front
+    unless env.header.isModule || failed do
+      let (((), s), next) ← ((Frontend.runCommandElabM ((afterCommand toolchain).run state)) { inputCtx := input }).run front
       state := s
-      messages := messages ++ next.commandState.messages
-      front := next
-  return (if messages.hasErrors then none else some front.commandState.env, messages, state.entries)
-
-/-- `Lean.Elab.runFrontend` with rewrites, and the entries of the receipt. `none` if the source has errors after a rewrite was
-installed: then the caller elaborates it without any. -/
-def elaborate (src filePath : String) (modName : Name) (opts : Options) : IO (Option (Option Environment) × Array Entry) := do
-  let (env?, messages, entries) ← loop src filePath modName opts
-  if env?.isNone && entries.any (·.refused.isNone) then
-    let why := "the source has errors after a rewrite"
-    return (none, entries.map fun e => if e.refused.isNone then { e with refused := some why } else e)
-  for m in messages.toList do
-    unless m.isSilent do IO.print (← m.toString)
-  return (some env?, entries)
+      front := { next with commandState := { next.commandState with messages := {}, snapshotTasks := #[] } }
+  if failed && state.entries.any (·.refused.isNone) then
+    IO.eprintln "[lean-native] the file was elaborated with proved rewrites of its definitions; --no-rewrites turns them off"
+  return (if failed then none else some front.commandState.env, state.entries)
 
 end LeanNative.Driver.SourceRewrite

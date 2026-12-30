@@ -10,7 +10,8 @@ producers may stand in helper functions or `let`s of the program.
 
 Nothing here is trusted for the equation: a wrong proposal is not a theorem, and the kernel refuses it. An equation says
 nothing about the order of work. The joined loop calls a function `g` of `map g` for one element at a time, between the calls
-of the operator, or not at all if the operator ignores the element. `Rules.quiet?` decides for which `g` nobody can see that. -/
+of the operator, or not at all if the operator ignores the element. `Rules.quiet?` decides for which `g` nobody can see that. What
+was computed once stays one computation: `expand?` and `settled` keep work out of the loop. -/
 
 namespace LeanNative.Driver.FoldFusion
 open Lean Meta
@@ -31,9 +32,9 @@ structure Rules where
   /-- may the definition of this helper stand for its code? -/
   helper : Name → Bool
   /-- why someone could see when, or whether, this function of a producer is called; `none` if nobody can -/
-  quiet? : Expr → MetaM (Option String) := fun _ => return none
+  quiet? : Expr → MetaM (Option String)
   /-- why someone could see when this value is computed; `none` if nobody can -/
-  still? : Expr → MetaM (Option String) := fun _ => return none
+  still? : Expr → MetaM (Option String)
 
 /-- The functions with a range as their last two arguments, and the number of all arguments. -/
 def ranged : List (Name × Nat) := [(``Array.foldl, 7), (``Array.filter, 5), (``Array.filterMap, 6)]
@@ -95,12 +96,25 @@ where
     | .mdata _ b | .proj _ _ b => go b
     | _ => return 0
 
-/-- Computing it again, later or not at all costs nothing. -/
-def isAtom (e : Expr) : MetaM Bool := do
+/-- Computing it again, later or not at all costs nothing: a variable, function, type, proof or number, or an instance that the
+library makes of these. An instance that a function of the program makes can take any work. -/
+def isAtom (e : Expr) (fuel : Nat := 16) : MetaM Bool := do
+  let fuel + 1 := fuel | return false
   match e.consumeMData with
   | .fvar _ | .lit _ | .sort _ | .lam .. | .forallE .. => return true
-  | .const c _ => return ((← getEnv).find? c).any fun i => i.isCtor || i.type.isForall
-  | e => return e.isRawNatLit || e.nat?.isSome || (← isProof e) || (← isType e) || (← isClass? (← inferType e)).isSome
+  | .const c _ => return ((← getEnv).find? c).any (fun i => i.isCtor || i.type.isForall) || (← isType e) ||
+    (← isClass? (← inferType e)).isSome
+  | e =>
+    if (← isProof e) || (← isType e) then return true
+    let .const c _ := e.getAppFn | return false
+    unless c == ``OfNat.ofNat || ((← getEnv).getModuleIdxFor? c).isSome && (← isClass? (← inferType e)).isSome do return false
+    e.getAppArgs.allM (isAtom · fuel)
+
+/-- Can the function `f` stand in a loop that calls it, or does the program compute something once to get `f`? As in
+`foldl (combine (heavy a))`, where `heavy a` is computed once. -/
+def settled (f : Expr) : MetaM Bool := do
+  let f := f.consumeMData
+  return (← isAtom f) || (f.getAppFn.isConst && (← f.getAppArgs.allM (isAtom ·)))
 
 /-- The body of a helper with its arguments. An argument that takes work has to stay one computation: it is read once and not in a
 function, and nobody can see when it is computed. -/
@@ -170,6 +184,9 @@ def fuse? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
     -- Lean computes a closed term once for all calls, the joined loop would do it each time
     if e.hasFVar && !src.hasFVar then
       log.modify fun l => { l with left := "a producer without a variable is computed only once" :: l.left }
+      break
+    unless (← settled g) && (← settled op) do
+      log.modify fun l => { l with left := "a function of the loop takes work that is done once" :: l.left }
       break
     if let some why ← rules.quiet? g then
       log.modify fun l => { l with left := why :: l.left }

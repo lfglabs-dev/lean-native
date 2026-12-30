@@ -61,7 +61,7 @@ Who gives a premise:
 | `olean`: hybrid from a compiled module | `--from-olean M`, or `LEAN_NATIVE_USE_PREBUILT_OLEAN=1` with a fresh `.olean`; without LTO unless asked | yes | [olean](#olean), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
 | `kernel`: hybrid with a replaced loop kernel | the hybrid route when `KernelRoute.attempt` finds a theorem that the gate accepts; always without LTO; not with `--enable-dataflow` or `--no-kernel` | `KernelRouteTests` when the test library is built | [front](#front), [rewrite](#rewrite), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [offer](#offer), [handover](#handover), [install](#install), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
 | `threads`: hybrid with a threaded loop | `--backend=hybrid --enable-dataflow --dataflow-workers=W`, W from 2 to 16, x86-64 Linux with glibc; any refusal builds one of the other routes | the checks on modules; no threaded program is built and run there | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [dataflow](#dataflow), [opt](#opt), [cone](#cone), [par-plan](#par-plan), [par-install](#par-install), [lower](#lower), [heap](#heap), [par-lower](#par-lower), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [par-link](#par-link), [run](#run) |
-| `dataflow`: hybrid with loops rewritten for vectorizing | `--backend=hybrid --enable-dataflow` | yes | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [dataflow](#dataflow), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
+| `dataflow`: hybrid with loops rewritten for vectorizing | `--backend=hybrid --enable-dataflow` | yes | [front](#front), [rewrite](#rewrite), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [dataflow](#dataflow), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
 | `emit-llvm`: only the LLVM text | `emit-llvm X.lean`; ends at the edge `print`. Without an input it prints a fixed sample | only the fixed sample | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print) |
 | `lnir`: everything native, no stock C | `--backend=lnir`, and `build-exe` without `--backend`; refuses a program that does not lower whole | yes | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [whole](#whole), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [lnir-main](#lnir-main), [shims](#shims), [object](#object), [link](#link), [run](#run) |
 | `machine-code`: machine code from Lean, by hand | no command of `lean-native` goes this way. The packages in `verification/machine-code/` have own commands: `x86-entry offer`, `accept`, `check`, `arm64-code object`, `check` and `image object`, `check`. A person must link the program | no build. CI checks the manifests of the CPU models (`manifest.py`), not the theorems | [mc-gate](#mc-gate), [mc-compile](#mc-compile), [mc-entry](#mc-entry), [mc-link](#mc-link), [mc-load](#mc-load), [mc-word](#mc-word), [mc-call](#mc-call), [mc-wrapper](#mc-wrapper), [mc-cpu](#mc-cpu) |
@@ -143,17 +143,18 @@ Tests: `LeanNative/Tests/ToolchainExportHybridTests.lean` (in CI); `LeanNative/T
 
 ### rewrite
 
-elaborated environment → environment of the source with proved definitions for some functions. **validated**. Routes: `hybrid`, `hybrid-off`, `kernel`.
+elaborated environment → environment of the source with proved definitions for some functions. **validated**. Routes: `hybrid`, `hybrid-off`, `kernel`, `dataflow`.
 
 Done by:
 
-- `elaborate` in `LeanNative/Driver/SourceRewrite.lean`, called from `withElaboratedFile`: in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites`
-- `afterCommand` in `LeanNative/Driver/SourceRewrite.lean`, called from `loop`: looks at the functions of each command; the environment stays as it was where a rewrite fails
+- `elaborate` in `LeanNative/Driver/SourceRewrite.lean`, called from `withElaboratedFile`: in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites`, and only for a source that `wanted` takes
+- `afterCommand` in `LeanNative/Driver/SourceRewrite.lean`, called from `elaborate`: looks at the functions after each command with a fold; the environment stays as it was where a rewrite fails
 - `define?` in `LeanNative/Driver/SourceRewrite.lean`, called from `attempt`
-- `rewrite` in `LeanNative/Driver/FoldFusion.lean`, called from `define?`: proposes; not trusted
+- `rewrite` in `LeanNative/Driver/FoldFusion.lean`, called from `define?`: proposes, and names what it moves; not trusted for the equation, trusted to name all of it
 
 Checked by:
 
+- `wanted` in `LeanNative/Driver/SourceRewrite.lean`, for the source, before it is elaborated. Checker proved: no. Leaves every source to stock Lean that can give a function other code than its definition
 - `checked` in `LeanNative/Driver/SourceRewrite.lean`, for each rewrite. Checker proved: no. Lean's kernel checks `f = f._fused` at once, whatever options the source sets, and `define?` allows the three standard axioms only
 - `reach?` in `LeanNative/Driver/Silent.lean`, for each function that is moved. Checker proved: no. All code that it can run is known to be silent and to end
 - `isData` in `LeanNative/Driver/Silent.lean`, for each element and variable of a function that is moved. Checker proved: no. Refuses values that may hold code of the caller

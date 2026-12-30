@@ -310,12 +310,11 @@ def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `
   let src ← IO.FS.readFile filePath
   let opts : Lean.Options := {}
   let env? ← keepingFolder do
-    if let some out := rewrites then
-      let (done?, entries) ← SourceRewrite.elaborate src filePath modName opts
-      out.set (entries.toList.map (·.json.compress))
-      if let some env? := done? then return env?
-      unsafe Lean.enableInitializersExecution
-    Lean.Elab.runFrontend src opts filePath modName
+    let some out := rewrites | Lean.Elab.runFrontend src opts filePath modName
+    unless ← SourceRewrite.wanted src do return ← Lean.Elab.runFrontend src opts filePath modName
+    let (env?, entries) ← SourceRewrite.elaborate src filePath modName opts
+    out.set (entries.toList.map (·.json.compress))
+    return env?
   let some env := env? | throw <| IO.userError s!"[lean-native] elaboration failed for {filePath}"
   let ctx : Lean.Core.Context := { fileName := filePath, fileMap := src.toFileMap, options := opts }
   Prod.fst <$> act.toIO ctx { env := env }

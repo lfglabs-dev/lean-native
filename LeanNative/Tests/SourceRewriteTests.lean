@@ -41,8 +41,6 @@ inductive Want where
   | keeps (why : String)
   /-- no entry -/
   | nothing
-  /-- `run` calls this function -/
-  | calls (g : Name)
   /-- an entry says this -/
   | says (text : String)
   /-- nothing but the output -/
@@ -53,7 +51,6 @@ def Want.holds (pre : Name) (entries : Array Json) (calls : List Name) : Want �
   | .keeps why => !entries.isEmpty && !installed entries[0]! &&
       contains ((entries[0]!.getObjValAs? String "reason").toOption.getD "") why && calls.all fun c => !contains (toString c) "_fused"
   | .nothing => entries.isEmpty
-  | .calls g => calls.contains (pre ++ g)
   | .says text => entries.any fun e => contains (toString e) text
   | .output => true
 
@@ -89,10 +86,6 @@ run_cmd Elab.Command.liftCoreM <| check [
   (.keeps "dbgTrace", "@[noinline] def f (a : Array Nat) : Nat := (a.map fun x => dbgTrace \"m\" fun _ => x).foldl (· + ·) 0\n" ++ run, ""),
   (.keeps "Array.get!Internal", "def g (b : Array Nat) (i : Nat) : Nat := b[i]!\n" ++
     "@[noinline] def f (a : Array Nat) : Nat := (a.map (g a)).foldl (· + ·) 0\n" ++ run, ""),
-  (.keeps "implemented_by", "def g (x : Nat) : Nat := x\n@[implemented_by g] def h (x : Nat) : Nat := x + 0\n" ++
-    "@[noinline] def f (a : Array Nat) : Nat := (a.map h).foldl (· + ·) 0\n" ++ run, ""),
-  (.keeps "outside Lean", "@[extern \"c_g\"] def g (x : Nat) : Nat := x\n" ++
-    "@[noinline] def f (a : Array Nat) : Nat := (a.map g).foldl (· + ·) 0\n" ++ run, ""),
   (.keeps "opaque", "partial def g (x : Nat) : Nat := if x > 9 then g (x / 2) else x\n" ++
     "@[noinline] def f (a : Array Nat) : Nat := (a.map g).foldl (· + ·) 0\n" ++ run, ""),
   -- one task after the other instead of all at once
@@ -107,28 +100,35 @@ run_cmd Elab.Command.liftCoreM <| check [
     "def f (a : Array Nat) : Nat := @h ⟨fun x => dbgTrace s!\"c2 {x}\" fun _ => x⟩ a\ndef f' := f\n"),
   same "may hold code" "c3 3" ("@[noinline] def h (a : Array (Thunk Nat)) : Nat := (a.map fun t => t.get + 1).foldl (fun s _ => s) 0\n" ++
     "def f (a : Array Nat) : Nat := h (a.map fun x => Thunk.mk fun _ => dbgTrace s!\"c3 {x}\" fun _ => x)\ndef f' := f\n"),
-  -- from another equation of the program, for a function and for a helper that makes the array
-  same "dbgTrace" "c4" ("def g (x : Nat) := x + 1\ndef g' (x : Nat) := dbgTrace \"c4\" fun _ => x + 1\n@[csimp] theorem gg : @g = @g' := rfl\n" ++
-    "@[noinline] def f (a : Array Nat) : Nat := (a.map g).foldl (fun s _ => s) 0\ndef f' := f\n"),
-  (.nothing, "def g (a : Array Nat) := a.map (· + 1)\ndef g' (a : Array Nat) := dbgTrace \"c5\" fun _ => a.map (· + 1)\n" ++
-    "@[csimp] theorem gg : @g = @g' := rfl\n@[noinline] def f (a : Array Nat) : Nat := (g a).foldl (· + ·) 0\n" ++ run ++ "#eval f #[3, 4]\n", "c5"),
   -- work that others can see keeps its place: the array is made before `c`
   (.output, "@[noinline] def mk (n : Nat) : Array Nat := dbgTrace \"mk\" fun _ => Array.range n\n" ++
     "@[noinline] def f (n : Nat) : Nat := let b := (mk n).map (· + 1); let c := dbgTrace \"c\" fun _ => n; b.foldl (· + ·) c\n#eval f 3\n", "mk"),
   -- names of the source cannot meet ours
   (.output, "namespace A\ndef x._fused (_ : Array Nat) : Nat := 999\nend A\nnamespace B\n" ++
     "def x (a : Array Nat) : Nat := (a.map (· + 1)).foldl (· + ·) 0\nopen A\nprivate def t (a : Array Nat) : Nat := x._fused a\n#eval t #[1]\nend B\n", "999"),
-  -- a later mark of the source holds for the callers after it
-  (.calls `other, fold ++ "@[noinline] def other (a : Array Nat) : Nat := a.size\nattribute [implemented_by other] f\n" ++ run, ""),
-  (.calls `N.other, "namespace N\n" ++ fold ++ "@[noinline] def other (a : Array Nat) : Nat := a.size\n" ++
-    "attribute [implemented_by other] f\nend N\nopen N\n" ++ run, ""),
-  (.output, fold ++ "def f2 (_ : Array Nat) : Nat := 777\nattribute [implemented_by f2] f\n#eval f #[1]\n", "777")]
+  -- a proof can say what a type variable is
+  (.keeps "may hold code", "@[noinline] def h {β : Type} (e : β = (Nat → Nat)) (k : β) (a : Array Nat) : Nat := (a.map (cast e k)).foldl (fun n _ => n + 1) 0\n" ++
+    "@[noinline] def run (a : Array Nat) : Nat := h rfl (fun x => dbgTrace s!\"c6 {x}\" fun _ => x) a\n#eval run #[3]\n", "c6 3"),
+  (.keeps "may hold code", "structure Pack where\n  α : Type\n  val : α\n  eq : α = (Nat → Nat)\n" ++
+    "@[noinline] def h (a : List Pack) : Nat := (a.map fun p => (cast p.eq p.val) 3).foldl (fun s _ => s) 0\n" ++
+    "@[noinline] def run (_ : Array Nat) : Nat := h [⟨Nat → Nat, fun x => dbgTrace \"c7\" fun _ => x, rfl⟩]\n#eval run #[]\n", "c7"),
+  -- what is computed once to get the operator or the function of a producer stays one computation
+  (.keeps "done once", "@[noinline] def heavy (a : Array Nat) : Nat := dbgTrace \"c8\" fun _ => a.size\n@[noinline] def combine (k s x : Nat) := s + x + k\n" ++
+    "@[noinline] def f (a : Array Nat) : Nat := (a.map Nat.succ).foldl (combine (heavy a)) 0\n" ++ run ++ "#eval f #[1, 2, 3]\n", "c8"),
+  (.keeps "done once", "@[noinline] def heavy (a : Array Nat) : Nat := a.foldl Nat.add 0\ndef g (n : Nat) (a : Array Nat) := a.map (Nat.add n)\n" ++
+    "@[noinline] def f (a : Array Nat) : Nat := (g (heavy a) a).foldl Nat.add 0\n" ++ run, "")]
 
--- an instance of the program whose code is not its definition does not get into the joined loop
-run_cmd Elab.Command.liftCoreM <| check [
-  (.installs, "unsafe def bad (b : Bool) : Decidable (b = true) := unsafeCast (Bool.decEq b false)\n" ++
-    "@[implemented_by bad] def dec (b : Bool) : Decidable (b = true) := Bool.decEq b true\nattribute [instance 2000] dec\n" ++
-    "@[noinline] def f (a : Array Nat) : Nat := (a.filter fun x => Nat.beq x 1).foldl Nat.add 0\n" ++ run ++ "#eval s!\"sum {f #[1, 2]}\"\n", "sum 1")]
+-- a source that can give a function other code than its definition, or that has metaprograms, is left to stock Lean
+run_cmd Elab.Command.liftCoreM do
+  unless ← SourceRewrite.wanted (fold ++ run) do throwError "not wanted"
+  unless ← SourceRewrite.wanted ("import Std.Data.HashMap\n" ++ fold) do throwError "not wanted"
+  for src in ["def g (x : Nat) := x\n@[implemented_by g] def h (x : Nat) := x + 0\n", "@[extern \"c_g\"] def g (x : Nat) : Nat := x\n",
+      "theorem gg : @g = @g' := rfl\nattribute [local csimp] gg in\ndef h := g\n", "attribute [implemented_by other] f in\ndef h := f\n",
+      "macro \"mark\" : command => `(attribute [inline] f)\n", "@[export lean_nat_add] def g (a b : Nat) := a * b\n"] do
+    if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
+  for head in ["import Lean\n", "import Init\nimport Lean.Elab.Command\n", "import Mine\n"] do
+    if ← SourceRewrite.wanted (head ++ fold) then throwError "wanted: {head}"
+  if ← SourceRewrite.wanted "def f (a : Array Nat) : Nat := a.size\n" then throwError "wanted without a fold"
 
 run_cmd Elab.Command.liftCoreM do
   let count g := g ++ "@[noinline] def f (a : Array Nat) : Nat := (a.map g).foldl (fun n _ => n + 1) 0\n" ++ run
@@ -160,22 +160,29 @@ run_cmd Elab.Command.liftCoreM do
 
 run_cmd Elab.Command.liftCoreM do
   -- an error before the last command is an error
-  for src in ["def bad : Nat := true\n", "theorem bad : 1 = 2 := by decide\n"] do
-    let accepted ← try discard (build (src ++ fold ++ run)); pure true catch _ => pure false
+  for src in ["def bad : Nat := true\n" ++ fold ++ run, fold ++ "theorem bad : 1 = 2 := by decide\n" ++ run,
+      "local attribute [inline]\n" ++ fold ++ run, fold ++ run ++ "def bad : Nat := )\n"] do
+    let accepted ← try discard (build src); pure true catch _ => pure false
     if accepted then throwError "accepted: {src}"
+  -- also in the header, and the message is printed
+  let (text, accepted) ← IO.FS.withIsolatedStreams do try discard (SourceRewrite.elaborate ("import Std.Missing\n" ++ fold) "P" `Main {}) catch _ => pure ()
+  unless contains text "Missing" do throwError "no message: {text} {accepted}"
   -- without the toolchain's `Init` nothing is rewritten
   let (entries, _) ← build ("prelude\nimport Init.Data.Array.Lemmas\n" ++ fold ++ run)
   unless entries.isEmpty do throwError "{entries}"
-  -- a source that looks for our names and fails is built without them
-  let (entries, calls, _) ← build ("import Lean.Elab.Command\n" ++ fold ++ "run_cmd do\n  if (← Lean.getEnv).constants.map₂.toList.any " ++
-    "(toString ·.1 |>.contains \"_fused\") then\n    throwError \"found\"\n" ++ run)
-  unless (Want.keeps "has errors after a rewrite").holds .anonymous entries calls[0]! do throwError "{entries} {calls}"
+  -- an error after a rewrite is reported once, and each command ran once
+  let file ← IO.FS.withTempDir fun dir => do
+    let mark := dir / "ran"
+    let src := fold ++ s!"#eval (do (← IO.FS.Handle.mk {repr mark.toString} .append).putStrLn \"x\" : IO Unit)\ndef bad : Bool := 3\n"
+    if ← (try discard (build src); pure true catch _ => pure false) then throwError "accepted"
+    IO.FS.lines mark
+  unless file.size == 1 do throwError "{file}"
 
 -- a program without a rewrite is compiled as without this stage, down to the order in which it releases objects
 run_cmd Elab.Command.liftCoreM do
   let released (rewrites : Option (IO.Ref (List String))) : IO (List Name) := IO.FS.withTempDir fun dir => do
     let file := dir / "P.lean"
-    IO.FS.writeFile file ("@[noinline] def timed (x : Array Nat) (out : IO.Ref (Option Nat)) : IO Nat := do\n  out.set (some x.size)\n  return x.size\n" ++
+    IO.FS.writeFile file ("def sum (a : Array Nat) := a.foldl Nat.add 0\n@[noinline] def timed (x : Array Nat) (out : IO.Ref (Option Nat)) : IO Nat := do\n  out.set (some x.size)\n  return x.size\n" ++
       "def main (args : List String) : IO UInt32 := do\n  let [n, iters] := args.filterMap String.toNat? | return 2\n  let mut h := 0\n" ++
       "  let mut ns := 0\n  for k in [0:iters] do\n    let out ← IO.mkRef none\n    let dt ← timed (.range (n + k)) out\n" ++
       "    ns := if k == 1 then dt else ns + dt\n    let some r ← out.get | return 3\n    h := h * 31 + r\n  IO.println s!\"{n * iters} {h} {ns}\"\n  return 0\n")

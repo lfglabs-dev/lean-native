@@ -210,12 +210,11 @@ the runtime.
 ### Initializer execution for frontend elaboration
 
 - **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
-  `unsafe Lean.enableInitializersExecution` at four places, each directly before the step that needs
-  it: `withElaboratedFile` before it elaborates a user's `.lean` file, and again if the file has errors
-  after a rewrite and is elaborated without any, and `withImportedOlean` and `toolchainOnly`
-  before `Lean.importModules`. Each import that
+  `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
+  it: `withElaboratedFile` before it elaborates a user's `.lean` file, with `Lean.Elab.runFrontend` or
+  `SourceRewrite.elaborate`, and `withImportedOlean` and `toolchainOnly` before `Lean.importModules`. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
-  that loads extensions, only through these four. `KernelRoute.writeTable` and the replacement gate's
+  that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate's
   `accept` import with `loadExts := false`, which runs no initializer.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
@@ -336,22 +335,26 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 121 lines
+`LeanNative/Driver/Silent.lean`, 104 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
   `propext`, `Classical.choice` and `Quot.sound`. `Silent` decides what the equation does not say: whether anybody can see
-  that a function is called at another time, or not at all. It follows all code that the function can run, by definitions,
-  `implemented_by` and `csimp`, to C functions of the toolchain on numbers, strings and arrays.
+  that a function is called at another time, or not at all. It follows the definitions that the function can run, and in
+  the toolchain also `implemented_by` and `csimp`, to C functions of the toolchain on numbers, strings and arrays.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
   - A C function for which `isPureC` holds has no effect, does not panic and ends. So does the toolchain's code under a
     definition that Lean accepts without `partial_fixpoint`, and under the `implemented_by` functions that `step` follows.
   - A value of a type for which `isData` holds runs no code of its own.
-  - `define?`, `afterCommand` and `loop` (`LeanNative/Driver/SourceRewrite.lean`) install a theorem only after these checks,
-    end it when the source gives `f` a new mark, and otherwise elaborate the source as `Lean.Elab.runFrontend` does.
-- **Not tested:** Running out of memory or stack, which the new definition does at other sizes. A program that looks for
-  such names in its own environment can see the additions.
+  - The code of a function of the program is that of its definition. So `wanted` (`LeanNative/Driver/SourceRewrite.lean`) takes
+    only sources that import nothing but `Init` and `Std` and have none of its words anywhere, such as `implemented_by`,
+    `csimp`, `extern` and `macro`. All others go to `Lean.Elab.runFrontend`.
+  - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
+    `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
+    and keeps work that is done once out of the loop.
+- **Not tested:** Running out of memory or stack, which the new definition does at other sizes. Functions for debugging that show
+  whether an object is shared, such as `dbgTraceIfShared`, can print something else in the operator of a fold.
 
 ### Replacement gate
 

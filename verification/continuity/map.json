@@ -245,7 +245,8 @@
    "routes": [
     "hybrid",
     "hybrid-off",
-    "kernel"
+    "kernel",
+    "dataflow"
    ],
    "steps": [
     {
@@ -255,16 +256,16 @@
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "withElaboratedFile"
      },
-     "note": "in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites`"
+     "note": "in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites`, and only for a source that `wanted` takes"
     },
     {
      "file": "LeanNative/Driver/SourceRewrite.lean",
      "symbol": "afterCommand",
      "called_from": {
       "file": "LeanNative/Driver/SourceRewrite.lean",
-      "symbol": "loop"
+      "symbol": "elaborate"
      },
-     "note": "looks at the functions of each command; the environment stays as it was where a rewrite fails"
+     "note": "looks at the functions after each command with a fold; the environment stays as it was where a rewrite fails"
     },
     {
      "file": "LeanNative/Driver/SourceRewrite.lean",
@@ -281,10 +282,16 @@
       "file": "LeanNative/Driver/SourceRewrite.lean",
       "symbol": "define?"
      },
-     "note": "proposes; not trusted"
+     "note": "proposes, and names what it moves; not trusted for the equation, trusted to name all of it"
     }
    ],
    "checkers": [
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "wanted",
+     "when": "for the source, before it is elaborated",
+     "proved": "no. Leaves every source to stock Lean that can give a function other code than its definition"
+    },
     {
      "file": "LeanNative/Driver/SourceRewrite.lean",
      "symbol": "checked",
