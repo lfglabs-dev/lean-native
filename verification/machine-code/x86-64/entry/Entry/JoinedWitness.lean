@@ -161,8 +161,8 @@ theorem five_joined : Vec.Reaches host footprint (view v₀)
     (Q := fun x h => (∃ r, r ≠ 0#64 ∧ x = .word .usize r) ∧ h.lookup? 1 = some (arrayCell 1 #[3, 6, 9]) ∧
       h.lookup? 0 = some (arrayCell 1 five))
     rfl rfl (by unfold ArrayFits SizeFits; decide) one_free.2 feature (fun no => absurd ⟨by decide, by decide +kernel⟩ no)
-    (fun r hr => ⟨⟨r, hr, rfl⟩, by rw [lookup_write _ _ _ _ (Nat.le_refl 1), kept_five]; rfl,
-      by rw [lookup_write _ _ _ _ (Nat.le_refl 1)]; rfl⟩)
+    (fun r hr => ⟨⟨r, hr, rfl⟩, by rw [lookup_write _ _ _ (arrayCell 1 _) (Nat.le_refl 1), kept_five]; rfl,
+      by rw [lookup_write _ _ _ (arrayCell 1 _) (Nat.le_refl 1)]; rfl⟩)
     0 loaded 0x4000b8 footprint (view v₀) back start (memory twoData stack) here args hold
   rw [is_call] at r
   exact r
