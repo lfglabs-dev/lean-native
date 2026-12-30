@@ -4,7 +4,8 @@ import LeanNative.Semantics.Persistent
 /-!
 # What marking does (`LeanNative.Proofs.Persistent.Mark`)
 
-- `markPersistent_closed`: after it, `v` is marked, and what a marked cell points to is marked.
+- `markPersistent_closed`: after it, `v` is marked. If what a marked cell points to was marked before, it still is.
+  Without that premise it is false (`Witness.open_heap_stays_open`).
 - `markPersistent_cell`: a cell keeps its contents; at most it gets the mark.
 - `markPersistent_frame`: a cell that `v` does not reach is unchanged.
 - `markPersistent_total`: it succeeds on every heap without dangling pointers, so the fuel is enough.
@@ -88,7 +89,7 @@ theorem markAux_closed : ∀ (fuel : Nat) (h : Heap) (vs : List Val) (h' : Heap)
           (H b o' ho' hp' c hc).imp id fun h => by simpa using h) e
         exact ⟨h1, h2, fun b hb => h3 b (by simpa using hb)⟩
 
-/-- **Marking establishes the invariant**: what a persistent object points to is persistent. -/
+/-- **Marking keeps the invariant** that what a persistent object points to is persistent, and marks `v`. -/
 theorem markPersistent_closed {h h' : Heap} {v : Val} (H : h.PersClosed) (e : h.markPersistent v = some h') :
     h'.PersClosed ∧ (∀ a, h.Marked a → h'.Marked a) ∧ ∀ a, v = .ptr a → h'.Marked a := by
   obtain ⟨h1, h2, h3⟩ := markAux_closed _ h [v] h' (fun a o ho hp b hb => .inl (H a o ho hp b hb)) e
