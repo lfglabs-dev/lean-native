@@ -21,16 +21,14 @@ variable {ρ : AMap} {R : Heap → Heap → Prop}
     writing related cells to, or erasing, corresponding live addresses. -/
 def RcStable (ρ : AMap) (R : Heap → Heap → Prop) : Prop :=
   ∀ hR hO, R hR hO → LookRel ρ hR hO ∧ ∀ a b o, ρ a = some b → hR.lookup? a = some o →
-    (∀ c c', 1 ≤ c.rc → ObjRel ρ c c' → R (hR.writeCell a c) (hO.writeCell b c')) ∧
+    (∀ c c', c.minRc ≤ c.rc → ObjRel ρ c c' → R (hR.writeCell a c) (hO.writeCell b c')) ∧
       R (hR.eraseCell a) (hO.eraseCell b)
 
-theorem lookup_rc_pos {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) : 1 ≤ o.rc := by
-  unfold Heap.lookup? at hl
-  split at hl
-  · split at hl
-    · cases hl; assumption
-    · cases hl
-  · cases hl
+theorem lookup_rc_pos {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) : 1 ≤ o.rc :=
+  Heap.lookup?_pos hl
+
+theorem lookup_minRc {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) :
+    o.minRc ≤ o.rc := Heap.lookup?_minRc hl
 
 theorem heapRcInc_of (hS : RcStable ρ R) {hR hO : Heap} (H : R hR hO) {v w : Val} (hv : ValRel ρ v w)
     {n : Nat} {hR' : Heap} (hI : heapRcInc hR v n = some hR') :
@@ -50,10 +48,14 @@ theorem heapRcInc_of (hS : RcStable ρ R) {hR hO : Heap} (H : R hR hO) {v w : Va
       | none => simp [hl] at hI
       | some o =>
         obtain ⟨o', ho', hrel⟩ := (hS _ _ H).1 _ _ _ hab hl
-        simp only [hl, ho', Option.some.injEq] at hI ⊢
+        simp only [hl, ho', hrel.2.2.2.2] at hI ⊢
+        by_cases hp : o.pers = true
+        · simp only [hp, ↓reduceIte, Option.some.injEq] at hI ⊢; exact ⟨hO, rfl, hI ▸ H⟩
+        simp only [hp, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hI ⊢
         subst hI
-        have hpos : 1 ≤ o.rc := lookup_rc_pos hl
-        refine ⟨_, rfl, ((hS _ _ H).2 a b o hab hl).1 _ _ (by simp only; omega) ⟨?_, hrel.2.1, hrel.2.2.1, hrel.2.2.2⟩⟩
+        have hpos := Heap.lookup?_pos hl
+        refine ⟨_, rfl, ((hS _ _ H).2 a b o hab hl).1 _ _ (by simp [hp]; omega)
+          ⟨?_, hrel.2.1, hrel.2.2.1, hrel.2.2.2.1, rfl⟩⟩
         simp only [hrel.1]
     | word s x => rw [show w = _ from hv]; simp only [Option.some.injEq] at hI ⊢; exact ⟨hO, rfl, hI ▸ H⟩
     | imm k => rw [show w = _ from hv]; simp only [Option.some.injEq] at hI ⊢; exact ⟨hO, rfl, hI ▸ H⟩
@@ -103,20 +105,23 @@ theorem heapRcDecAux_rel_of (hS : RcStable ρ R) (f : Nat)
       | none => simp [hl] at hD
       | some o =>
         obtain ⟨o', ho', hrel⟩ := (hS _ _ H).1 _ _ _ hab hl
-        simp only [hl, ho', Option.bind_eq_bind, Option.bind_some, hrel.1] at hD ⊢
+        simp only [hl, ho', Option.bind_eq_bind, Option.bind_some, hrel.1, hrel.2.2.2.2] at hD ⊢
+        by_cases hp : o.pers = true
+        · simp only [hp, ↓reduceIte, Option.some.injEq] at hD ⊢; exact ⟨hO, rfl, hD ▸ H⟩
+        simp only [hp, Bool.false_eq_true, ↓reduceIte] at hD ⊢
         by_cases h1 : o.rc < k + 1
         · simp [h1] at hD
         · by_cases h2 : k + 1 < o.rc
           · simp only [h1, h2, ↓reduceIte, Option.some.injEq] at hD ⊢
             subst hD
-            exact ⟨_, rfl, ((hS _ _ H).2 a b o hab hl).1 _ _ (by simp only; omega)
-              ⟨rfl, hrel.2.1, hrel.2.2.1, hrel.2.2.2⟩⟩
+            exact ⟨_, rfl, ((hS _ _ H).2 a b o hab hl).1 _ _ (by simp [hp]; omega)
+              ⟨rfl, hrel.2.1, hrel.2.2.1, hrel.2.2.2.1, rfl⟩⟩
           · simp only [h1, h2, ↓reduceIte] at hD ⊢
             cases f with
             | zero => simp at hD
             | succ f' =>
               simp only at hD ⊢
-              exact hL f' rfl ((hS _ _ H).2 a b o hab hl).2 hrel.2.2.2 hD
+              exact hL f' rfl ((hS _ _ H).2 a b o hab hl).2 hrel.2.2.2.1 hD
     | word s x =>
       rw [show w = _ from hv]
       simp only [heapRcDecAux, Option.some.injEq] at hD ⊢
@@ -196,19 +201,19 @@ theorem heapReuse_rel {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {sR sO : Val} (
         cases hd : heapRcDecList hR.cells.length (hR.eraseCell a) o.objs with
         | none => simp [hd] at hU
         | some hD =>
-          obtain ⟨hD', hd', HD⟩ := heapRcDecList_rel _ (heapRel_erase H hab) hrel.2.2.2 hd
+          obtain ⟨hD', hd', HD⟩ := heapRcDecList_rel _ (heapRel_erase H hab) hrel.2.2.2.1 hd
           rw [← H.length_eq, hd']
           simp only [hd, Option.bind_some] at hU ⊢
           rw [all_wf_rel HD hobjs]
           by_cases hw : objs.all (valWellFormed hD) = true
           · simp only [hw, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hU ⊢
-            rw [hrel.2.2.1, valsRel_length hrel.2.2.2, valsRel_length hobjs]
+            rw [hrel.2.2.1, valsRel_length hrel.2.2.2.1, valsRel_length hobjs]
             by_cases hc : (o.objs.length == objs.length &&
                 (layoutScalars o.scalars).map Prod.fst == (layoutScalars scs).map Prod.fst) = true
             · simp only [hc, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hU ⊢
               obtain ⟨rfl, rfl⟩ := hU
               exact ⟨ρ, _, _, ⟨rfl, rfl⟩, aext_refl ρ, ⟨b, hab, rfl⟩,
-                heapRel_write HD hab (Nat.le_refl 1) ⟨rfl, rfl, rfl, hobjs⟩⟩
+                heapRel_write HD hab (HeapObj.minRc_new) ⟨rfl, rfl, rfl, hobjs, rfl⟩⟩
             · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hU ⊢
               exact heapAlloc_rel' HD hobjs hU
           · simp [hw] at hU

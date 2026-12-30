@@ -276,12 +276,12 @@ theorem Fewer.trans {h1 h2 h3 : Heap} (a : Fewer h1 h2) (b : Fewer h2 h3) : Fewe
 
 theorem fewer_refl (h : Heap) : Fewer h h := ⟨rfl, fun _ o ho => ⟨o, ho, rfl, rfl⟩⟩
 
-theorem fewer_rc {h : Heap} {a : Addr} {o : HeapObj} (ho : h.lookup? a = some o) {n : Nat} (hn : 1 ≤ n) :
+theorem fewer_rc {h : Heap} {a : Addr} {o : HeapObj} (ho : h.lookup? a = some o) {n : Nat} (hn : o.minRc ≤ n) :
     Fewer h (h.writeCell a { o with rc := n }) := by
   refine ⟨rfl, fun b o' ho' => ?_⟩
   by_cases e : a = b
   · subst e
-    rw [lookup_writeCell_self _ _ _ hn] at ho'; cases ho'
+    rw [lookup_writeCell_self _ _ _ (by exact hn)] at ho'; cases ho'
     exact ⟨o, ho, rfl, rfl⟩
   · rw [lookup_writeCell_ne _ _ e] at ho'; exact ⟨o', ho', rfl, rfl⟩
 
@@ -312,9 +312,12 @@ theorem fewer_decAux : ∀ (f : Nat) {h h' : Heap} {v : Val} {n : Nat},
       cases v <;> simp only [heapRcDecAux] at e
       case ptr a =>
         obtain ⟨o, ho, e⟩ := Option.bind_eq_some_iff.mp e
+        split at e
+        · cases e; exact fewer_refl h
+        rename_i hp
         repeat' split at e
         all_goals first | contradiction | cases e
-        exact fewer_rc ho (by omega)
+        exact fewer_rc ho (by simp [HeapObj.minRc, hp]; omega)
       all_goals cases e; exact fewer_refl h
   | succ f ih =>
     intro h h' v n e
@@ -325,9 +328,12 @@ theorem fewer_decAux : ∀ (f : Nat) {h h' : Heap} {v : Val} {n : Nat},
       case ptr a =>
         obtain ⟨o, ho, e⟩ := Option.bind_eq_some_iff.mp e
         split at e
+        · cases e; exact fewer_refl h
+        rename_i hp
+        split at e
         · contradiction
         split at e
-        · cases e; exact fewer_rc ho (by omega)
+        · cases e; exact fewer_rc ho (by simp [HeapObj.minRc, hp]; omega)
         · exact (fewer_erase h a).trans (fewer_decList ih e)
       all_goals cases e; exact fewer_refl h
 
@@ -346,7 +352,10 @@ theorem fewer_inc {h h' : Heap} {v : Val} {n : Nat} (e : heapRcInc h v n = some 
     · cases e; exact fewer_refl h
     · split at e
       · cases e
-      · rename_i ho; cases e; exact fewer_rc ho (by omega)
+      · rename_i ho
+        split at e
+        · cases e; exact fewer_refl h
+        · cases e; exact fewer_rc ho (Nat.le_trans (Heap.lookup?_minRc ho) (Nat.le_add_right _ _))
 
 theorem Fewer.alive {h h' : Heap} (a : Fewer h h') {v : Val} (hv : valWellFormed h' v = true) :
     valWellFormed h v = true := by
@@ -463,12 +472,14 @@ theorem heapRcInc_keep {h h' : Heap} {v : Val} {n : Nat} (hI : heapRcInc h v n =
       cases hb : h.lookup? b with
       | none => simp [hb] at hI
       | some ob =>
-        simp only [hb, Option.some.injEq] at hI
-        subst hI
+        simp only [hb] at hI
+        by_cases hp : ob.pers = true
+        · rw [if_pos hp] at hI; cases hI; exact ⟨o, ho, rfl, rfl, rfl⟩
+        rw [if_neg hp] at hI; cases hI
         by_cases e : b = a
         · subst e
           rw [hb] at ho; cases ho
-          exact ⟨_, lookup_writeCell_self _ _ _ (by dsimp only; omega), rfl, rfl, rfl⟩
+          exact ⟨_, lookup_writeCell_self _ _ _ (by simp [hp]; omega), rfl, rfl, rfl⟩
         · exact ⟨o, by rw [lookup_writeCell_ne _ _ e]; exact ho, rfl, rfl, rfl⟩
 
 theorem heapRcInc_sub {h h' : Heap} {v : Val} {n : Nat} (hI : heapRcInc h v n = some h') :
@@ -490,13 +501,15 @@ theorem heapRcInc_sub {h h' : Heap} {v : Val} {n : Nat} (hI : heapRcInc h v n = 
       cases hb : h.lookup? b with
       | none => simp [hb] at hI
       | some ob =>
-        simp only [hb, Option.some.injEq] at hI
-        subst hI
+        simp only [hb] at hI
+        by_cases hp : ob.pers = true
+        · rw [if_pos hp] at hI; cases hI; exact ⟨Nat.le_refl _, fun _ o' _ ho' => ⟨o', ho', rfl, rfl⟩⟩
+        rw [if_neg hp] at hI; cases hI
         refine ⟨Nat.le_refl _, fun a o' _ ho' => ?_⟩
         by_cases e : b = a
         · subst e
           have hpos : n ≠ 0 := fun e => hn (by simp [e])
-          rw [lookup_writeCell_self _ _ _ (by dsimp only; omega)] at ho'
+          rw [lookup_writeCell_self _ _ _ (by simp [hp]; omega)] at ho'
           cases ho'
           exact ⟨ob, hb, rfl, rfl⟩
         · rw [lookup_writeCell_ne _ _ e] at ho'
@@ -533,9 +546,9 @@ theorem heapReuse_cell {h h' : Heap} {slot : Val} {tag : Nat} {objs : List Val}
                 (heapRcDecList_sub (@heapRcDecAux_sub h.cells.length) o.objs hD).1
               have halive : a < h.nextAddr := hlive a (by simp [Heap.isLive, ho])
               refine ⟨a, hna.symm ▸ halive, rfl,
-                lookup_writeCell_self _ _ _ (Nat.le_refl 1), fun w hw' => ?_⟩
+                lookup_writeCell_self _ _ _ (HeapObj.minRc_new), fun w hw' => ?_⟩
               simp only [Bool.not_eq_true', List.all_eq_false, not_exists, not_and] at hw
-              exact valWellFormed_writeCell (Nat.le_refl 1) (by simpa using hw w hw')
+              exact valWellFormed_writeCell (HeapObj.minRc_new) (by simpa using hw w hw')
             · obtain ⟨e1, e2, e3⟩ := heapAlloc_cell hR
               exact ⟨_, heapAlloc_nextAddr_lt hR, e1, e2, e3⟩
       · cases hD : heapRcDec h (.ptr a) 1 with

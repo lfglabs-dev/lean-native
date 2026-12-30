@@ -29,8 +29,8 @@ theorem heapAlloc_inv {h h' : Heap} {tag : Nat} {objs : List Val}
     · intro b ob hb
       have hb' : (h.writeCell h.nextAddr
           { rc := 1, tag := tag, objs := objs, scalars := scs }).lookup? b = some ob := hb
-      rcases (lookup_writeCell_iff _ _ _ _ _ (Nat.le_refl 1)).1 hb' with ⟨-, rfl⟩ | ⟨-, hl⟩
-      · show (1 : Nat) < 2 ^ 31; decide
+      rcases (lookup_writeCell_iff _ _ _ _ _ (HeapObj.minRc_new)).1 hb' with ⟨-, rfl⟩ | ⟨-, hl⟩
+      · intro _; show (1 : Nat) < 2 ^ 31; decide
       · exact hR b ob hl
     · unfold KeysNodup at hK ⊢
       simp only [Heap.writeCell, List.map_cons, List.nodup_cons]

@@ -193,7 +193,7 @@ theorem wave4ApplyShim_overPosWitness :
   obtain ⟨hInc2, hDec2, hDecl2, hBind2⟩ := closure_over_chain
   refine ⟨by decide, ?_⟩
   exact Wave4ApplyFuel.over (fuel := 2) (a := 0)
-    (o := HeapObj.mk 1 closureTag [] (closureScalars 0 1))
+    (o := HeapObj.mk 1 closureTag [] (closureScalars 0 1) false)
     (fnIdx := 0) (arity := 1)
     (Qmid := fun v h => v = Val.ptr 1 ∧ h = satResult)
     (by decide) (by decide) (by decide) rfl rfl
@@ -267,7 +267,7 @@ theorem arityOffByOneApplyMutant_refuted :
   cases hl
   obtain ⟨rfl, rfl⟩ := closureObj_header_unique (f2 := 0) (a2 := 1) ho
     ⟨rfl, rfl, by decide, by decide, by decide, by decide⟩
-  let bad : HeapObj := ⟨1, closureTag, [], closureScalars 0 2⟩
+  let bad : HeapObj := ⟨1, closureTag, [], closureScalars 0 2, false⟩
   obtain ⟨hi, hd, _, _, hiEq, hdEq, ha, rfl, rfl⟩ := under_only (o := bad) (f := 0) (n := 2)
     rfl ⟨rfl, rfl, by decide, by decide, by decide, by decide⟩ (by decide) hs
   cases Option.some.inj (show some (overHeap.writeCell 0 bad) = some hi from hiEq)
@@ -289,7 +289,7 @@ theorem droppedCaptureApplyMutant_refuted :
       (fun v h => v = Val.imm 9 ∧ h = { cells := [], nextAddr := 2 }) := by
   rintro ⟨a, o, hcl, hl, hs⟩
   cases hcl; rw [satResult_closure.1] at hl; cases hl
-  let bad : HeapObj := ⟨1, closureTag, [], closureScalars 1 2⟩
+  let bad : HeapObj := ⟨1, closureTag, [], closureScalars 1 2, false⟩
   obtain ⟨hi, hd, _, _, hiEq, hdEq, ha, rfl, rfl⟩ := under_only (o := bad) (f := 1) (n := 2)
     rfl ⟨rfl, rfl, by decide, by decide, by decide, by decide⟩ (by decide) hs
   cases Option.some.inj (show some (satResult.writeCell 1 bad) = some hi from hiEq)

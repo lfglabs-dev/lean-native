@@ -471,7 +471,7 @@ theorem fold_sound {decls : List (Decl .impure)} {ext : Ext} {ap : Val → List 
   | inc h1 h2 h3 _ ih => exact .inc h1 h2 h3 ih
   | dec h1 h2 h3 _ ih => exact .dec h1 h2 h3 ih
   | decKnown h1 h2 h3 h4 _ ih => exact .decKnown h1 h2 h3 h4 ih
-  | delPtr h1 h2 _ ih => exact .delPtr h1 h2 ih
+  | delPtr h1 h2 h3 _ ih => exact .delPtr h1 h2 h3 ih
   | delScalar h1 _ ih => exact .delScalar h1 ih
   | oset h1 h2 h3 _ ih => exact .oset h1 h2 h3 ih
   | uset h1 h2 h3 h4 h5 _ ih => exact .uset h1 h2 h3 h4 h5 ih

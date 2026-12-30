@@ -29,7 +29,7 @@ theorem writeCell_writeCell (h : Heap) (a : Addr) (o1 o2 : HeapObj) :
   simp only [Heap.writeCell, List.filter_cons, bne_self_eq_false, Bool.false_eq_true, ite_false,
     List.filter_filter, Bool.and_self]
 
-theorem lookup_writeCell_self (h : Heap) (a : Addr) (o : HeapObj) (ho : 1 ≤ o.rc) :
+theorem lookup_writeCell_self (h : Heap) (a : Addr) (o : HeapObj) (ho : o.minRc ≤ o.rc) :
     (h.writeCell a o).lookup? a = some o := by
   simp [Heap.writeCell, Heap.lookup?, ho]
 
@@ -58,9 +58,16 @@ theorem heapRcInc_add {h h1 h2 : Heap} {v : Val} {n m : Nat}
     simp only at h1E h2E ⊢
     rcases ho : h.lookup? a with _ | o
     · rw [ho] at h1E; cases h1E
-    · rw [ho] at h1E; cases h1E
-      rw [lookup_writeCell_self _ _ _ (by simp only; omega)] at h2E
-      cases h2E
+    · simp only [ho] at h1E ⊢
+      by_cases hp : o.pers = true
+      · simp only [hp, ↓reduceIte, Option.some.injEq] at h1E ⊢
+        subst h1E
+        simpa only [ho, hp, ↓reduceIte, Option.some.injEq] using h2E
+      simp only [hp, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h1E ⊢
+      subst h1E
+      rw [lookup_writeCell_self _ _ _ (by simp [hp]; omega)] at h2E
+      simp only [hp, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h2E
+      subst h2E
       rw [writeCell_writeCell, Nat.add_assoc]
   | _ => simp_all
 

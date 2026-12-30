@@ -22,8 +22,8 @@ open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
 /-! ## Increments on the reference heap -/
 
 theorem heapRcInc_cases {h h' : Heap} {v : Val} {n : Nat} (hi : heapRcInc h v n = some h') :
-    (h' = h ∧ (n = 0 ∨ ∀ a, v ≠ .ptr a)) ∨
-      ∃ a o, v = .ptr a ∧ h.lookup? a = some o ∧ h' = h.writeCell a { o with rc := o.rc + n } := by
+    (h' = h ∧ (n = 0 ∨ ∀ a, v = .ptr a → persAt h a = true)) ∨
+      ∃ a o, v = .ptr a ∧ h.lookup? a = some o ∧ o.pers = false ∧ h' = h.writeCell a { o with rc := o.rc + n } := by
   unfold heapRcInc at hi
   split at hi
   · rename_i hn
@@ -38,23 +38,35 @@ theorem heapRcInc_cases {h h' : Heap} {v : Val} {n : Nat} (hi : heapRcInc h v n 
       split at hi
       · cases hi
       · rename_i o ho
-        cases hi; exact .inr ⟨a, o, rfl, ho, rfl⟩
+        split at hi
+        · rename_i hp
+          cases hi; exact .inl ⟨rfl, .inr (fun _ e => by cases e; rw [persAt_lookup ho]; exact hp)⟩
+        · rename_i hp
+          cases hi; exact .inr ⟨a, o, rfl, ho, by simpa using hp, rfl⟩
+
+theorem inc_minRc {h : Heap} {a : Addr} {o : HeapObj} (ho : h.lookup? a = some o) (n : Nat) :
+    HeapObj.minRc { o with rc := o.rc + n } ≤ HeapObj.rc { o with rc := o.rc + n } :=
+  Nat.le_trans (m := o.rc) (Heap.lookup?_minRc ho) (Nat.le_add_right o.rc n)
 
 theorem rcInv_inc {h h' : Heap} {v : Val} {n : Nat} {T : List Val} (hI : RcInv h T)
     (hi : heapRcInc h v n = some h') : RcInv h' (List.replicate n v ++ T) := by
-  rcases heapRcInc_cases hi with ⟨rfl, hn⟩ | ⟨a, o, rfl, ho, rfl⟩
-  · refine rcInv_sub hI (fun c => ?_)
-    rw [pc_append]
+  rcases heapRcInc_cases hi with ⟨rfl, hn⟩ | ⟨a, o, rfl, ho, hp, rfl⟩
+  · refine ⟨hI.1, hI.2.1, fun c hc => ?_⟩
+    have := hI.2.2 c hc
+    rw [pc_append, pc_replicate]
     rcases hn with rfl | hn
-    · simp [pc]
-    · rw [pc_nonptr hn c n]; omega
-  · have hpos := HeapRename.lookup_rc_pos ho
-    refine ⟨cellsPos_writeCell hI.1 a (by simp; omega), keysNodup_writeCell hI.2.1 a _, fun c => ?_⟩
+    · simp only [ite_self]; omega
+    · rw [if_neg (fun e => by rw [hn c e] at hc; cases hc)]; omega
+  · have hle : o.minRc ≤ o.rc + n := Nat.le_trans (Heap.lookup?_minRc ho) (Nat.le_add_right _ _)
+    refine ⟨cellsPos_writeCell hI.1 a hle, keysNodup_writeCell hI.2.1 a _, fun c hpc => ?_⟩
     rw [refs_write (o' := { o with rc := o.rc + n }) hI.2.1 ho rfl c, pc_append, pc_replicate]
-    have hc := hI.2.2 c
+    have hc := hI.2.2 c (by
+      by_cases e : a = c
+      · subst e; rw [persAt_lookup ho]; exact hp
+      · rwa [persAt_write_ne _ _ e] at hpc)
     by_cases e : a = c
     · subst e
-      rw [rcOf_write_self _ _ (by simp; omega), ← rcOf_lookup ho]
+      rw [rcOf_write_self _ _ (by exact hle), ← rcOf_lookup ho]
       simp only [↓reduceIte]; omega
     · rw [rcOf_write_ne _ _ e]
       have : (Val.ptr a = Val.ptr c) = False := by simp [e]
@@ -62,11 +74,11 @@ theorem rcInv_inc {h h' : Heap} {v : Val} {n : Nat} {T : List Val} (hI : RcInv h
 
 theorem inc_sameCell {h h' : Heap} {v : Val} {n : Nat} (hi : heapRcInc h v n = some h') {c : Addr}
     {o : HeapObj} (hc : h.lookup? c = some o) : SameCell h h' c := by
-  rcases heapRcInc_cases hi with ⟨rfl, -⟩ | ⟨a, o', rfl, ho, rfl⟩
+  rcases heapRcInc_cases hi with ⟨rfl, -⟩ | ⟨a, o', rfl, ho, -, rfl⟩
   · exact ⟨o, o, hc, hc, rfl, rfl, rfl⟩
   · by_cases e : a = c
     · subst e; rw [ho] at hc; cases hc
-      exact ⟨o, _, ho, HeapRename.lookup_writeCell_self _ _ _ (by simp; have := HeapRename.lookup_rc_pos ho; omega),
+      exact ⟨o, _, ho, HeapRename.lookup_writeCell_self _ _ _ (inc_minRc ho n),
         rfl, rfl, rfl⟩
     · exact ⟨o, o, hc, by rw [HeapRename.lookup_writeCell_ne _ _ e]; exact hc, rfl, rfl, rfl⟩
 
@@ -77,11 +89,11 @@ theorem pres_inc {h h' : Heap} {v : Val} {n : Nat} {T : List Val} (hI : RcInv h 
 theorem heapShaped_inc {h h' : Heap} {v : Val} {n : Nat} (hS : HeapShaped h)
     (hi : heapRcInc h v n = some h') : HeapShaped h' := by
   intro c o hl u hu
-  rcases heapRcInc_cases hi with ⟨rfl, -⟩ | ⟨a, o', rfl, ho, rfl⟩
+  rcases heapRcInc_cases hi with ⟨rfl, -⟩ | ⟨a, o', rfl, ho, -, rfl⟩
   · exact hS c o hl u hu
   · by_cases e : a = c
     · subst e
-      rw [HeapRename.lookup_writeCell_self _ _ _ (by simp; have := HeapRename.lookup_rc_pos ho; omega)] at hl
+      rw [HeapRename.lookup_writeCell_self _ _ _ (by exact inc_minRc ho n)] at hl
       cases hl; exact hS a o' ho u hu
     · rw [HeapRename.lookup_writeCell_ne _ _ e] at hl; exact hS c o hl u hu
 

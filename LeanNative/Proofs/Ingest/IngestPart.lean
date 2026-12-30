@@ -234,7 +234,7 @@ theorem lcnf_to_part {lp : LProg} {keep : List Lean.Name} {out : Lean.Name → B
   | dec h1 h2 h3 _ ih => exact .dec h1 h2 h3 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
   | decKnown h1 h2 h3 h4 _ ih =>
     exact .decKnown h1 h2 h3 h4 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
-  | delPtr h1 h2 _ ih => exact .delPtr h1 h2 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
+  | delPtr h1 h2 h3 _ ih => exact .delPtr h1 h2 h3 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
   | delScalar h1 _ ih => exact .delScalar h1 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
   | oset h1 h2 h3 _ ih => exact .oset h1 h2 h3 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
   | uset h1 h2 h3 h4 h5 _ ih => exact .uset h1 h2 h3 h4 h5 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)

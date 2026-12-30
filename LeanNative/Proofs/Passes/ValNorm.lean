@@ -192,7 +192,7 @@ theorem heapRcInc_norm {h h' : Heap} {v : Val} {n : Nat} (hH : HeapNorm h)
   repeat' split at hI
   all_goals (try (cases hI; exact hH))
   all_goals (try cases hI)
-  rename_i o hl
+  rename_i o hl _
   exact writeCell_norm hH (fun w hw => lookup_objs_norm hH hl w hw)
 
 theorem heapRcDec_norm_step (fuel : Nat)
@@ -217,6 +217,8 @@ theorem heapRcDec_norm_step (fuel : Nat)
     | .ptr a, n + 1 =>
       simp only [heapRcDecAux, Option.bind_eq_bind, Option.bind_eq_some_iff] at hD
       obtain ⟨o, hl, hD⟩ := hD
+      split at hD
+      · cases hD; exact hH
       split at hD
       · cases hD
       · split at hD

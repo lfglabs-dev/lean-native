@@ -396,6 +396,10 @@ theorem heapRcDecAux_sub :
         | none => simp [hb] at hD
         | some ob =>
           simp only [hb, Option.bind_some] at hD
+          by_cases hp : ob.pers = true
+          · simp only [hp, ↓reduceIte, Option.some.injEq] at hD; subst hD
+            exact ⟨rfl, fun _ o' ho' => ⟨o', ho', rfl, rfl⟩⟩
+          simp only [hp, Bool.false_eq_true, ↓reduceIte] at hD
           by_cases h1 : ob.rc < k + 1
           · simp [h1] at hD
           · by_cases h2 : k + 1 < ob.rc
@@ -404,7 +408,7 @@ theorem heapRcDecAux_sub :
               refine ⟨rfl, fun a o' ho' => ?_⟩
               by_cases e : b = a
               · subst e
-                rw [lookup_writeCell_self _ _ _ (by dsimp only; omega)] at ho'
+                rw [lookup_writeCell_self _ _ _ (by simp [hp]; omega)] at ho'
                 cases ho'
                 exact ⟨ob, hb, rfl, rfl⟩
               · rw [lookup_writeCell_ne _ _ e] at ho'
@@ -427,6 +431,10 @@ theorem heapRcDecAux_sub :
         | none => simp [hb] at hD
         | some ob =>
           simp only [hb, Option.bind_some] at hD
+          by_cases hp : ob.pers = true
+          · simp only [hp, ↓reduceIte, Option.some.injEq] at hD; subst hD
+            exact ⟨rfl, fun _ o' ho' => ⟨o', ho', rfl, rfl⟩⟩
+          simp only [hp, Bool.false_eq_true, ↓reduceIte] at hD
           by_cases h1 : ob.rc < k + 1
           · simp [h1] at hD
           · by_cases h2 : k + 1 < ob.rc
@@ -435,7 +443,7 @@ theorem heapRcDecAux_sub :
               refine ⟨rfl, fun a o' ho' => ?_⟩
               by_cases e : b = a
               · subst e
-                rw [lookup_writeCell_self _ _ _ (by dsimp only; omega)] at ho'
+                rw [lookup_writeCell_self _ _ _ (by simp [hp]; omega)] at ho'
                 cases ho'
                 exact ⟨ob, hb, rfl, rfl⟩
               · rw [lookup_writeCell_ne _ _ e] at ho'
@@ -503,7 +511,7 @@ theorem heapAlloc_older {h h' : Heap} {tag : Nat} {objs : List Val} {scs : List 
     have ho' : (h.writeCell h.nextAddr _).lookup? a = some o' := ho'
     rwa [lookup_writeCell_ne _ _ (Nat.ne_of_gt ha)] at ho'
 
-theorem valWellFormed_writeCell {h : Heap} {a : Addr} {o : HeapObj} (ho : 1 ≤ o.rc) :
+theorem valWellFormed_writeCell {h : Heap} {a : Addr} {o : HeapObj} (ho : o.minRc ≤ o.rc) :
     ∀ {w : Val}, valWellFormed h w = true → valWellFormed (h.writeCell a o) w = true
   | .ptr b, hw => by
     simp only [valWellFormed, Heap.isLive] at hw ⊢
@@ -524,11 +532,11 @@ theorem heapAlloc_cell {h h' : Heap} {tag : Nat} {objs : List Val} {scs : List (
   · rename_i hw
     simp only [Option.some.injEq, Prod.mk.injEq] at hA
     obtain ⟨rfl, rfl⟩ := hA
-    refine ⟨rfl, lookup_writeCell_self _ _ _ (Nat.le_refl 1), fun w hw' => ?_⟩
+    refine ⟨rfl, lookup_writeCell_self _ _ _ (HeapObj.minRc_new), fun w hw' => ?_⟩
     simp only [Bool.not_eq_true', List.all_eq_false, not_exists, not_and] at hw
     have := hw w hw'
     exact valWellFormed_writeCell (h := h) (a := h.nextAddr)
-      (o := { rc := 1, tag := tag, objs := objs, scalars := scs }) (Nat.le_refl 1)
+      (o := { rc := 1, tag := tag, objs := objs, scalars := scs }) (HeapObj.minRc_new)
       (by simpa using this)
 
 theorem heapAlloc_sub {h h' : Heap} {tag : Nat} {objs : List Val} {scs : List (ScalarTy × BitVec 64)}

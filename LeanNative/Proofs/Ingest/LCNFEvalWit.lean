@@ -94,7 +94,12 @@ def delHeap : Heap :=
 /-- Under `lean_del_object`, the projected field survives and is returned. -/
 theorem del_keeps_field (prog : LProg) :
     LCNFEval prog [(fvX, .ptr 0)] [] delHeap delBody (fun v _ => v = .ptr 1) :=
-  .oproj rfl rfl rfl rfl (.delPtr rfl rfl (.ret rfl (by decide) rfl))
+  .oproj rfl rfl rfl rfl (.delPtr rfl rfl rfl (.ret rfl (by decide) rfl))
+
+/-- A persistent cell is never deleted: C would free memory that other references still use. -/
+theorem del_persistent_none :
+    heapDelShallow { cells := [(0, { rc := 2, tag := 0, objs := [], scalars := [], pers := true })], nextAddr := 1 }
+      (.ptr 0) = none := rfl
 
 /-- The former `rcDec` translation also frees the field, so the same return is stuck. -/
 theorem del_as_rcDec_stuck (prog : ProgEnv) (Q : Val → Heap → Prop) :
