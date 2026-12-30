@@ -255,7 +255,7 @@
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "withElaboratedFile"
      },
-     "note": "in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites` and `--enable-dataflow`"
+     "note": "in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites`"
     },
     {
      "file": "LeanNative/Driver/SourceRewrite.lean",

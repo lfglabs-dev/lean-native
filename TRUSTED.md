@@ -339,7 +339,7 @@ the runtime.
 `LeanNative/Driver/Silent.lean`, 121 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
-  `--no-rewrites` and `--enable-dataflow` turn this off. Lean's kernel checks `f = f._fused`, with no axiom besides
+  `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
   `propext`, `Classical.choice` and `Quot.sound`. `Silent` decides what the equation does not say: whether anybody can see
   that a function is called at another time, or not at all. It follows all code that the function can run, by definitions,
   `implemented_by` and `csimp`, to C functions of the toolchain on numbers, strings and arrays.

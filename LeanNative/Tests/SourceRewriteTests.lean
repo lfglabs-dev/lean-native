@@ -171,6 +171,20 @@ run_cmd Elab.Command.liftCoreM do
     "(toString ·.1 |>.contains \"_fused\") then\n    throwError \"found\"\n" ++ run)
   unless (Want.keeps "has errors after a rewrite").holds .anonymous entries calls[0]! do throwError "{entries} {calls}"
 
+-- a program without a rewrite is compiled as without this stage, down to the variables
+run_cmd Elab.Command.liftCoreM do
+  let variables (rewrites : Option (IO.Ref (List String))) : IO (List Name) := IO.FS.withTempDir fun dir => do
+    let file := dir / "P.lean"
+    IO.FS.writeFile file ("def g (n : Nat) : Nat := n + 1\n@[noinline] def f (a : Array Nat) : Nat := a.foldl (· + ·) 0\n" ++ run)
+    BuildExe.withElaboratedFile file.toString `Main (rewrites := rewrites) do
+      (Compiler.LCNF.impureExt.getState (← getEnv)).toList.flatMapM fun (_, d) => do
+        let .code c := d.value | return []
+        return (← (c.forM fun
+          | .let l _ => modify (l.fvarId.name :: ·)
+          | _ => pure () : StateT (List Name) CoreM Unit).run []).2
+  let stock ← variables none
+  unless !stock.isEmpty && stock == (← variables (some (← IO.mkRef []))) do throwError "other variables than {stock}"
+
 -- no option of the source holds, so the kernel's refusal is an error
 run_cmd Elab.Command.liftCoreM do
   let wrong : Declaration := .thmDecl

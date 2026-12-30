@@ -147,7 +147,7 @@ elaborated environment → environment of the source with proved definitions for
 
 Done by:
 
-- `elaborate` in `LeanNative/Driver/SourceRewrite.lean`, called from `withElaboratedFile`: in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites` and `--enable-dataflow`
+- `elaborate` in `LeanNative/Driver/SourceRewrite.lean`, called from `withElaboratedFile`: in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites`
 - `afterCommand` in `LeanNative/Driver/SourceRewrite.lean`, called from `loop`: looks at the functions of each command; the environment stays as it was where a rewrite fails
 - `define?` in `LeanNative/Driver/SourceRewrite.lean`, called from `attempt`
 - `rewrite` in `LeanNative/Driver/FoldFusion.lean`, called from `define?`: proposes; not trusted

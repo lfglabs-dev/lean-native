@@ -165,7 +165,8 @@ def afterCommand (origins : IO.Ref (Option (Option Silent.Origins))) : StateT St
 def loop (src filePath : String) (modName : Name) (opts : Options) : IO (Option Environment × MessageLog × Array Entry) := do
   let input := Parser.mkInputContext src filePath
   let (header, parser, messages) ← Parser.parseHeader input
-  let opts := Elab.async.set opts false
+  -- as `runFrontend` does: it changes the variables that the compiler makes, and with them the order in which it releases objects
+  let opts := Elab.async.set opts true
   let (env, messages) ← processHeader header opts messages input (mainModule := modName)
   if messages.hasErrors then return (none, messages, #[])
   let mut front : Frontend.State := { commandState := Command.mkState env {} opts, parserState := parser, cmdPos := parser.pos }
