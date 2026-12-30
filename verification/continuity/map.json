@@ -4802,6 +4802,12 @@
     {
      "law": "run",
      "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.RcInv",
+     "type": "LeanNative.Proofs.Passes.Own.persAt h a = false"
+    },
+    {
+     "law": "run",
+     "name": "a",
      "in": "LeanNative.Proofs.Passes.Own.Pres",
      "type": "LeanNative.Proofs.Passes.Own.Reach R h c"
     },
@@ -10960,7 +10966,7 @@
   "LeanNative.Proofs.Lowering.ObjRel.HeapMem": {
    "says": "The bytes in memory represent the cells of the heap.",
    "package": "main",
-   "is": "fun φ h σ => (∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → φ a % 8 = 0 ∧ 0 < φ a ∧ φ a + LeanNative.Proofs.Lowering.ObjRel.objSize o < 2 ^ 63 ∧ o.objs.length < 2 ^ 8 ∧ o.tag < 244) ∧ (∀ (a b : LeanNative.IR.Addr) (oa ob : LeanNative.Semantics.HeapObj), h.lookup? a = some oa → h.lookup? b = some ob → a ≠ b → LeanNative.Backend.TargetIR.rangesDisjoint (φ a) (LeanNative.Proofs.Lowering.ObjRel.objSize oa) (φ b) (LeanNative.Proofs.Lowering.ObjRel.objSize ob) = true) ∧ (∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → ∃ w, σ.readBytesAt (φ a) 8 = LeanNative.Proofs.Lowering.ObjRel.bytes8 w ∧ LeanNative.Proofs.Lowering.ObjRel.hdrRc w = o.rc % 2 ^ 32 ∧ LeanNative.Proofs.Lowering.ObjRel.hdrOther w = o.objs.length % 2 ^ 8 ∧ LeanNative.Proofs.Lowering.ObjRel.hdrTag w = o.tag % 2 ^ 8 ∧ ∀ (i : Nat) (v : LeanNative.Semantics.Val), o.objs[i]? = some v → ∃ p, LeanNative.Proofs.Lowering.ObjRel.ValBits φ v p ∧ σ.readBytesAt (φ a + 8 + 8 * i) 8 = LeanNative.Proofs.Lowering.ObjRel.bytes8 p) ∧ ∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → φ a + LeanNative.Proofs.Lowering.ObjRel.objSize o ≤ σ.nextAlloc"
+   "is": "fun φ h σ => (∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → φ a % 8 = 0 ∧ 0 < φ a ∧ φ a + LeanNative.Proofs.Lowering.ObjRel.objSize o < 2 ^ 63 ∧ o.objs.length < 2 ^ 8 ∧ o.tag < 244) ∧ (∀ (a b : LeanNative.IR.Addr) (oa ob : LeanNative.Semantics.HeapObj), h.lookup? a = some oa → h.lookup? b = some ob → a ≠ b → LeanNative.Backend.TargetIR.rangesDisjoint (φ a) (LeanNative.Proofs.Lowering.ObjRel.objSize oa) (φ b) (LeanNative.Proofs.Lowering.ObjRel.objSize ob) = true) ∧ (∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → ∃ w, σ.readBytesAt (φ a) 8 = LeanNative.Proofs.Lowering.ObjRel.bytes8 w ∧ LeanNative.Proofs.Lowering.ObjRel.hdrRc w = LeanNative.Proofs.Lowering.ObjRel.rcWord o ∧ LeanNative.Proofs.Lowering.ObjRel.hdrOther w = o.objs.length % 2 ^ 8 ∧ LeanNative.Proofs.Lowering.ObjRel.hdrTag w = o.tag % 2 ^ 8 ∧ ∀ (i : Nat) (v : LeanNative.Semantics.Val), o.objs[i]? = some v → ∃ p, LeanNative.Proofs.Lowering.ObjRel.ValBits φ v p ∧ σ.readBytesAt (φ a + 8 + 8 * i) 8 = LeanNative.Proofs.Lowering.ObjRel.bytes8 p) ∧ ∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → φ a + LeanNative.Proofs.Lowering.ObjRel.objSize o ≤ σ.nextAlloc"
   },
   "LeanNative.Proofs.Lowering.ObjRel.HeapMemS": {
    "says": "The same, with room around each cell and the 8-byte header.",
@@ -10973,9 +10979,9 @@
    "is": "fun h => LeanNative.Proofs.Passes.HeapRename.CellsPos h ∧ LeanNative.Proofs.Passes.HeapRename.KeysNodup h ∧ (∀ (a : LeanNative.IR.Addr), h.isLive a = true → a < h.nextAddr) ∧ ∀ (a : LeanNative.IR.Addr) (o : LeanNative.Semantics.HeapObj), h.lookup? a = some o → ∀ (b : LeanNative.IR.Addr), LeanNative.Semantics.Val.ptr b ∈ o.objs → b < h.nextAddr"
   },
   "LeanNative.Proofs.Passes.HeapRename.CellsPos": {
-   "says": "Every cell has a positive reference count.",
+   "says": "Every cell has a reference count of at least 1, and of at least 2 if it has the mark `pers`.",
    "package": "main",
-   "is": "fun h => ∀ (c : LeanNative.IR.Addr × LeanNative.Semantics.HeapObj), c ∈ h.cells → 1 ≤ c.snd.rc"
+   "is": "fun h => ∀ (c : LeanNative.IR.Addr × LeanNative.Semantics.HeapObj), c ∈ h.cells → c.snd.minRc ≤ c.snd.rc"
   },
   "LeanNative.Proofs.Passes.Own.HeapShaped": {
    "says": "Every cell has the shape of its constructor.",

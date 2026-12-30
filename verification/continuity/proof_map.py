@@ -49,6 +49,7 @@ CLOSED_FORMS = {
         'Entry.Word β w',
         'fn ∈ T',
         'LeanNative.Proofs.Passes.Own.Reach R h c',
+        'LeanNative.Proofs.Passes.Own.persAt h a = false',
         'LeanNative.Proofs.Passes.Own.extConst r.fst args h Q',
         'LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q',
         'LeanNative.Semantics.LCNFImpure.bindL? d.params.toList args [] = some ρ',
