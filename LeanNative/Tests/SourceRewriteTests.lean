@@ -134,7 +134,8 @@ run_cmd Elab.Command.liftCoreM do
   -- a constant that is computed when the program starts, also if the source says so later; and lists that hide it
   for src in ["@[init g, noinline] def h : Nat := 0\n", "attribute [init g] f\n", "attribute [inline, init g] f\n", "attribute\n  [init g] f\n",
       "attribute /- ] -/ [init g] f\n", "@[inline /- ] -/, init g] def h : Nat := 0\n", "@[builtin_init g] def h : Nat := 0\n", "@[«init» g] def h : Nat := 0\n",
-      "@[computed_field] def h : Nat := 0\n"] do
+      "@[computed_field] def h : Nat := 0\n", "attribute [inherit_doc «x]», init g] f\n", "@[inline -- ]\n, init g] def h : Nat := 0\n",
+      "@[deprecated \"]\", init g] def h : Nat := 0\n", "@[never_extract] def h : Nat := 0\n"] do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
   for src in ["@[simp, inline] def h : Nat := 0\n", "attribute [local instance, -simp] h\n", "@[specialize 1] def h : Nat := 0\n"] do
     unless ← SourceRewrite.wanted (fold ++ src ++ run) do throwError "not wanted: {src}"
@@ -195,6 +196,28 @@ run_cmd Elab.Command.liftCoreM do
     if ← (try discard (build src); pure true catch _ => pure false) then throwError "accepted"
     IO.FS.lines mark
   unless file.size == 1 do throwError "{file}"
+
+-- what is computed once stays out of the code of the loop, also where Lean's compiler copies the value of a `let`
+run_cmd Elab.Command.liftCoreM do
+  let offset := "class Offset where\n  offset : Nat\n@[noinline] def heavy (n : Nat) : Offset := ⟨(List.range n).length⟩\n"
+  let move := "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n"
+  let add := "def add (k : Nat) (a : Array Nat) : Array Nat := a.map (· + k)\n"
+  let f body := s!"@[noinline] def f (n : Nat) (a : Array Nat) : Nat := {body}\n"
+  for src in [offset ++ move ++ f "(move (heavy n, 0) a).foldl (· + ·) 0", offset ++ add ++ f "let c := heavy n; let k := c.offset; (add k a).foldl (· + ·) 0",
+      offset ++ add ++ "@[inline] " ++ (f "(add n a).foldl (· + ·) 0").replace "@[noinline] def f" "def g" ++ f "g (heavy n).offset a"] do
+    IO.FS.withTempDir fun dir => do
+      IO.FS.writeFile (dir / "P.lean") src
+      let out ← IO.mkRef []
+      let users ← BuildExe.withElaboratedFile (dir / "P.lean").toString `Main (rewrites := some out) do
+        (Compiler.LCNF.impureExt.getState (← getEnv)).toList.filterMapM fun (n, d) => do
+          let .code c := d.value | return none
+          let calls := (← (c.forM fun
+            | .let l _ => match l.value with
+              | .fap g _ _ | .pap g _ _ => modify (g :: ·)
+              | _ => pure ()
+            | _ => pure () : StateT (List Name) CoreM Unit).run []).2
+          return if calls.contains `heavy then some n else none
+      unless users.all [`f, .num `f._fused 1].contains && contains (toString (← out.get)) "\"installed\":true" do throwError "{users} call heavy in {src}\n{← out.get}"
 
 -- a program without a rewrite is compiled as without this stage, down to the order in which it releases objects
 run_cmd Elab.Command.liftCoreM do

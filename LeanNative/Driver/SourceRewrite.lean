@@ -18,6 +18,7 @@ namespace LeanNative.Driver.SourceRewrite
 open Lean Meta Elab
 
 def fusedName (f : Name) : Name := .num (f ++ `_fused) 1
+def loopName (f : Name) (k : Nat) : Name := .num (f ++ `_loop) k
 def theoremName (f : Name) : Name := .num (f ++ `_fused_eq) 1
 
 /-- What became of one function. -/
@@ -67,11 +68,15 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
       return if r.left.isEmpty then none else some { fn := f, refused := some ("; ".intercalate r.left) }
     let fused := fusedName f
     let us := info.levelParams.map mkLevelParam
-    addDecl <| .defnDecl { info with
-      name := fused, value := ← instantiateMVars (← mkLambdaFVars xs r.new), hints := .abbrev, all := [fused] }
-    -- what the program asked for `f` holds for its replacement
-    if let some kind := Compiler.getInlineAttribute? env f then
-      setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) fused kind))
+    -- the proof is about `r.new`, and the new definition is that by unfolding
+    let loops ← IO.mkRef #[]
+    let value ← FoldFusion.apart (loopName f) info.levelParams loops (← IO.mkRef 0) r.new
+    addDecl <| .defnDecl { info with name := fused, value := ← instantiateMVars (← mkLambdaFVars xs value), hints := .abbrev, all := [fused] }
+    -- never part of a caller, which could have a `let` for what the loop reads
+    for g in (← loops.get).push fused do setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) g .noinline))
+    for g in ← loops.get do
+      Compiler.nospecializeAttr.setTag g
+      compileDecls #[g]
     if let some which := Compiler.specializeAttr.getParam? env f then
       setEnv (← ofExcept (Compiler.specializeAttr.setParam (← getEnv) fused which))
     compileDecls #[fused]
@@ -107,7 +112,7 @@ def compilerWords : List String := ["csimp", "implemented_by", "extern", "export
 program starts, or are not known here. -/
 def plainAttributes : List String := ["inline", "always_inline", "noinline", "inline_if_reduce", "specialize", "nospecialize", "simp", "ext",
   "grind", "reducible", "irreducible", "semireducible", "instance", "instance_reducible", "default_instance", "match_pattern",
-  "inherit_doc", "deprecated", "coe", "refl", "symm", "congr", "elab_as_elim", "class", "never_extract"]
+  "inherit_doc", "deprecated", "coe", "refl", "symm", "congr", "elab_as_elim", "class"]
 
 def mentions (text word : String) : Bool := (text.splitOn word).length > 1
 
@@ -118,8 +123,8 @@ def onlyPlainAttributes (src : String) : Bool :=
   let lists := (src.splitOn "@[").drop 1 ++ later.map (·.drop 1 |>.toString)
   later.all (·.startsWith "[") && lists.all fun text =>
     let list := (text.splitOn "]").head!
-    -- a comment or a string could hold the `]`
-    list != text && !["/-", "--", "\""].any (mentions list) && (list.splitOn ",").all fun item =>
+    -- a comment, a string or a name in quotes could hold the `]`, so none of their signs may be there
+    list != text && list.all (fun c : Char => c.isAlphanum || c.isWhitespace || "_.,-".contains c) && !mentions list "--" && (list.splitOn ",").all fun item =>
       let words := (item.split Char.isWhitespace).toList.map (·.toString) |>.filter fun w => !["", "local", "scoped"].contains w
       words.head?.any fun w => plainAttributes.contains ((w.dropPrefix "-").toString)
 
