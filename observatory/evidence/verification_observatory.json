@@ -200,7 +200,7 @@
       "Proofs.Ingest": 263,
       "Proofs.Lowering": 126,
       "Proofs.Passes": 1204,
-      "Proofs.Persistent": 38,
+      "Proofs.Persistent": 42,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -959,7 +959,7 @@
       "SPIRV.zeroWordCount_refuted": 1,
       "Semantics.ExternDet": 1,
       "Semantics.ExternSerial": 1,
-      "Semantics.LCNFImpure": 6,
+      "Semantics.LCNFImpure": 8,
       "Semantics.OmniEval": 3,
       "Semantics.RefinesOn": 4,
       "Semantics.ScalarLayout": 7,
@@ -1004,8 +1004,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 3504,
-    "pure_kernel_theorem_unique": 3504,
+    "pure_kernel_theorem_entries": 3510,
+    "pure_kernel_theorem_unique": 3510,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1025,7 +1025,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "70e3cde105cc47af0cefc61bb0e8d7aba8d78b5bcb28123efc604f8e260af1cf",
+  "continuity_tree_sha256": "4eb52462e72500b68e1998e7c1032925eded6f6d90b1fa8e82833d1e7d2f038d",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -2045,7 +2045,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "55639234412cea1c8b13b52fe6f2236bde2ebaa17679a21ca246fbf8e529c72c",
+  "evidence_tree_sha256": "75c0e5a08e70eb4952259cf43b9fe43f966d0e93f230ed84639e47ba7b4a4378",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2254,7 +2254,7 @@
       }
     ]
   },
-  "git_revision": "b01d844abc48c7a86e5ee8f2947fcd08a5c58be6",
+  "git_revision": "d0b5b8cdee62c510cf195c0de5dc2333306e6ebe",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
