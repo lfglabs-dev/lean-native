@@ -80,7 +80,7 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     `ObjExt`: a C function outside the module that is called with objects where its signature has them
     returns an object where the signature has one, and stores only objects in object fields. That the C
     code meets them is trusted here, not proved.
-    The theorem about the whole pipeline (`PipelineUp.optimizeModule_refinesUp`) assumes four more laws, also
+    The theorem about the whole pipeline (`PipelineUp.optimizeModule_refinesUp`) assumes five more laws, also
     not proved for the C code. Two are about the C functions that the module calls, on entry or after the first
     two stages: a call depends only on live cells (`ExtDeadOn`), and the result does not depend on the addresses
     of the objects (`ExtRenameOn`). The third is about every C function: if each word among the arguments and in
@@ -97,7 +97,18 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     trusted here. The fourth is about the setters
     `lean_native_rt_ctor_set_uint8`, `_uint16`, `_uint32` and `_uint64`: a store at an aligned offset of a
     fresh object takes a word of exactly the type of the field, changes that one field only and returns unit
-    (`SetterSpec`).
+    (`SetterSpec`). The fifth is about the eleven array shims `lean_native_rt_mk_empty_array_with_capacity`,
+    `_mk_array`, `_array_push`, `_array_fget`, `_array_fget_borrowed`, `_array_uget`, `_array_uget_borrowed`,
+    `_array_fset`, `_array_uset`, `_array_size` and `_array_get_size` (`ArrayShimSpec`, used by
+    `UnboxScalarArray` and `BitpackArray` and bypassed via `arrayRep_eq_of_idle` when neither stage changes
+    the module): allocation creates a fresh exclusive array of tagged immediate scalars, `array_push` on an
+    exclusive all-immediate array appends in place or reallocates freeing the old cell, `fget`/`uget` read
+    an immediate slot and `array_size`/`array_get_size` report `usize` or tagged length below 2^63 without
+    changing the heap, `array_fset` on any valid array yields an exclusive array whose target slot holds the
+    written immediate while preserving array length and all non-target slots (`fsetPost`, including shared or
+    persistent copy-on-write arrays and mixed pointer+immediate arrays) and on an exclusive array overwrites a
+    verified immediate slot in place (`fsetReplaceImm`), and
+    `array_uset` on an exclusive all-immediate array overwrites an in-bounds `usize` slot in place.
     A build runs the stage `UnpackLoops` before that pipeline (`UnpackLoopsPass.optimizeAll_refinesUp`). For a module
     that this stage changes, the theorem assumes one more law, and it assumes `ExtDeadOn` and `ExtRenameOn` also for
     `lean_native_rt_ctor_set`. The law is `ObjSetterSpec`: on a live constructor object (tag below 244) with one
@@ -219,7 +230,7 @@ the runtime.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
-  `PerceusReuse`, `WordPeephole`, `RangeSpec`, `LLVMLower`, `VeIRValidator`,
+  `PerceusReuse`, `WordPeephole`, `UnboxScalarArray`, `BitpackArray`, `RangeSpec`, `LLVMLower`, `VeIRValidator`,
   `FastCheck`, `Lint`) do not use `unsafe` or `partial`.
 - **Not tested:** Elaborating untrusted third-party metaprograms that execute arbitrary `IO` inside
   `initialize` blocks during compilation.
