@@ -32,6 +32,8 @@ structure Rules where
   helper : Name → Bool
   /-- why someone could see when, or whether, this function of a producer is called; `none` if nobody can -/
   quiet? : Expr → MetaM (Option String) := fun _ => return none
+  /-- why someone could see when this value is computed; `none` if nobody can -/
+  still? : Expr → MetaM (Option String) := fun _ => return none
 
 /-- The functions with a range as their last two arguments, and the number of all arguments. -/
 def ranged : List (Name × Nat) := [(``Array.foldl, 7), (``Array.filter, 5), (``Array.filterMap, 6)]
@@ -71,6 +73,44 @@ def list : Sequence where
 
 def sequences : List Sequence := [array, list]
 
+/-- How often the variable `x` is read: 0, 1, or 2 for more. The end `x.size` of a range over all of `x` does not count, it goes
+with the range. Shared parts of `e` are visited once. -/
+def reads (x : FVarId) (e : Expr) : Nat := ((go e).run {}).1
+where
+  once (e : Expr) (count : StateM (Std.HashMap Expr Nat) Nat) : StateM (Std.HashMap Expr Nat) Nat := do
+    unless e.hasFVar do return 0
+    if let some n := (← get)[e]? then return n
+    let n := min (← count) 2
+    modify (·.insert e n)
+    return n
+  go : Expr → StateM (Std.HashMap Expr Nat) Nat
+    | .fvar y => return if x == y then 1 else 0
+    | .app f a => once (.app f a) do
+      let n ← go f
+      if (whole? (.app f a)).isSome then return n else return n + (← go a)
+    -- below a binder a value could be computed many times
+    | .lam n t b i => once (.lam n t b i) do return 2 * ((← go t) + (← go b))
+    | .forallE n t b i => once (.forallE n t b i) do return 2 * ((← go t) + (← go b))
+    | .letE n t v b i => once (.letE n t v b i) do return (← go t) + (← go v) + (← go b)
+    | .mdata _ b | .proj _ _ b => go b
+    | _ => return 0
+
+/-- Computing it again, later or not at all costs nothing. -/
+def isAtom (e : Expr) : MetaM Bool := do
+  match e.consumeMData with
+  | .fvar _ | .lit _ | .sort _ | .lam .. | .forallE .. => return true
+  | .const c _ => return ((← getEnv).find? c).any fun i => i.isCtor || i.type.isForall
+  | e => return e.isRawNatLit || e.nat?.isSome || (← isProof e) || (← isType e) || (← isClass? (← inferType e)).isSome
+
+/-- The body of a helper with its arguments. An argument that takes work has to stay one computation: it is read once and not in a
+function, and nobody can see when it is computed. -/
+def expand? (rules : Rules) (value : Expr) (args : Array Expr) : MetaM (Option Expr) :=
+  lambdaBoundedTelescope value args.size fun xs body => do
+    unless xs.size == args.size do return none
+    for x in xs, a in args do
+      unless (← isAtom a) || (reads x.fvarId! body == 1 && (← rules.still? a).isNone) do return none
+    return some (body.replaceFVars xs args).headBeta
+
 /-- The producer behind `e`: below `mdata`, and in the body of a helper function of the program that is not recursive. A
 constant without parameters is no helper: it is computed once for the whole program. -/
 def producer? (rules : Rules) (s : Sequence) (e : Expr) (fuel : Nat := 8) : MetaM (Option (Stage × Expr × Expr)) := do
@@ -81,7 +121,8 @@ def producer? (rules : Rules) (s : Sequence) (e : Expr) (fuel : Nat := 8) : Meta
   unless rules.helper c && e.isApp do return none
   let some (.defnInfo d) := (← getEnv).find? c | return none
   if d.safety != .safe || (← isRecursiveDefinition c) then return none
-  producer? rules s ((d.value.instantiateLevelParams d.levelParams us).beta e.getAppArgs) fuel
+  let some body ← expand? rules (d.value.instantiateLevelParams d.levelParams us) e.getAppArgs | return none
+  producer? rules s body fuel
 
 /-- The step of the joined loop. A mapped element gets a `let`, so it is computed once also if `op` reads it twice. -/
 def join (stage : Stage) (g op elem acc : Expr) : MetaM Expr :=
@@ -133,7 +174,9 @@ def fuse? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
     if let some why ← rules.quiet? g then
       log.modify fun l => { l with left := why :: l.left }
       break
-    let next ← join stage g op (← inferType a).appArg! acc
+    -- the type of `a` can have another name
+    let .forallE _ elem _ _ ← whnf (← inferType g) | break
+    let next ← join stage g op elem acc
     let law ← mkConstWithFreshMVarLevels (s.law stage)
     let new ← whole next a
     let old ← whole op src
@@ -148,32 +191,10 @@ def fuse? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
   if stages.isEmpty then return none
   return some { stages, new := ← whole op src, proof }
 
-/-- How often the variable `x` is read: 0, 1, or 2 for more. The end `x.size` of a range over all of `x` does not count, it goes
-with the range. Shared parts of `e` are visited once. -/
-def reads (x : FVarId) (e : Expr) : Nat := ((go e).run {}).1
-where
-  once (e : Expr) (count : StateM (Std.HashMap Expr Nat) Nat) : StateM (Std.HashMap Expr Nat) Nat := do
-    unless e.hasFVar do return 0
-    if let some n := (← get)[e]? then return n
-    let n := min (← count) 2
-    modify (·.insert e n)
-    return n
-  go : Expr → StateM (Std.HashMap Expr Nat) Nat
-    | .fvar y => return if x == y then 1 else 0
-    | .app f a => once (.app f a) do
-      let n ← go f
-      if (whole? (.app f a)).isSome then return n else return n + (← go a)
-    -- below a binder a value could be computed many times
-    | .lam n t b i => once (.lam n t b i) do return 2 * ((← go t) + (← go b))
-    | .forallE n t b i => once (.forallE n t b i) do return 2 * ((← go t) + (← go b))
-    | .letE n t v b i => once (.letE n t v b i) do return (← go t) + (← go v) + (← go b)
-    | .mdata _ b | .proj _ _ b => go b
-    | _ => return 0
-
 /-- How deep `let`s are followed. -/
 def depth : Nat := 200
 
-/-- Put the value of a `let` in its place if it is a producer that is read once. -/
+/-- Put the value of a `let` in its place if it is a producer that is read once. What stands between is then computed before it. -/
 def inlineProducers (rules : Rules) (e : Expr) (fuel : Nat := depth) : MetaM Expr := do
   let fuel + 1 := fuel | return e
   match e with
@@ -183,7 +204,7 @@ def inlineProducers (rules : Rules) (e : Expr) (fuel : Nat := depth) : MetaM Exp
     let made ← sequences.anyM fun s => return (← producer? rules s v).isSome
     withLetDecl n t v (nondep := nondep) fun x => do
       let b' := b.instantiate1 x
-      if made && reads x.fvarId! b' == 1 then inlineProducers rules (b.instantiate1 v) fuel
+      if made && reads x.fvarId! b' == 1 && (← rules.still? v).isNone then inlineProducers rules (b.instantiate1 v) fuel
       else mkLetFVars #[x] (← inlineProducers rules b' fuel) (usedLetOnly := false) (generalizeNondepLet := false)
   | .lam .. => lambdaTelescope e fun xs b => do mkLambdaFVars xs (← inlineProducers rules b fuel)
   | _ => return e
