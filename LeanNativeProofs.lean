@@ -29,6 +29,7 @@ import LeanNative.Proofs.Passes.BitpackArrayProofs
 import LeanNative.Proofs.Passes.SinkBoxDropProofs
 import LeanNative.Proofs.Passes.OwnReject2
 import LeanNative.Proofs.Passes.CongruenceDagProofs
+import LeanNative.Proofs.Passes.WordAlgRules
 import LeanNative.Proofs.Passes.DagEmbedProofs
 import LeanNative.Proofs.Passes.DagLandProofs
 import LeanNative.Proofs.Passes.FirewallProofs
@@ -136,6 +137,10 @@ import LeanNative.Proofs.Dataflow.ProgressiveSoundness
 import LeanNative.Proofs.Dataflow.TiledMatmulSoundness
 import LeanNative.Proofs.Dataflow.GPUBridgeSoundness
 import LeanNative.Proofs.Dataflow.UnifiedAlgebraSoundness
+import LeanNative.Proofs.Dataflow.SegmentScanSoundness
+import LeanNative.Proofs.Dataflow.DomainPruneSoundness
+import LeanNative.Proofs.Dataflow.F2AffineSoundness
+import LeanNative.Proofs.Dataflow.TreeCatamorphismSoundness
 import LeanNative.Proofs.Par.Recognise
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof

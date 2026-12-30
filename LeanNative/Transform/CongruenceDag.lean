@@ -1,6 +1,7 @@
 import LeanNative.Analysis.AiPcc
 import LeanNative.Backend.VeIRValidator
 import LeanNative.Transform.CertifiedGate
+import LeanNative.Transform.WordAlg
 
 /-!
 # Two-Polarity E-Graph DAG Congruence Checker (`LeanNative.Transform.CongruenceDag`)
@@ -234,33 +235,19 @@ structure Fact where
   rhs : Nat
   deriving DecidableEq, Repr
 
-/-! ## Parameterized Algebraic Schema Descriptors -/
+/-! ## Parameterized Algebraic Schema Descriptors (Unified with `LeanNative.Transform.WordAlg`) -/
 
-/-- Right-unit operator family (`x ⊙ unit = x` at `.eqExact`). -/
-inductive RightIdOp where
-  | add | sub | bor | mul | shl | lshr
-  deriving DecidableEq, Repr
-
-def RightIdOp.dagOp : RightIdOp → DagOp
-  | .add => .add
-  | .sub => .sub
-  | .bor => .bor
-  | .mul => .mul
-  | .shl => .shl
-  | .lshr => .lshr
-
-def RightIdOp.unit : RightIdOp → BitVec 64
-  | .mul => 1
-  | .add | .sub | .bor | .shl | .lshr => 0
-
-/-- Idempotent binary operator family (`x ⊙ x = x` at `.eqExact`). -/
-inductive IdemOp where
-  | band | bor
-  deriving DecidableEq, Repr
-
-def IdemOp.dagOp : IdemOp → DagOp
-  | .band => .band
-  | .bor => .bor
+/-- Partial embedding of shared `WordAlg.WOp` binary operators into `CongruenceDag.DagOp`. -/
+def wopDagOp? : WordAlg.WOp → Option DagOp
+  | .add => some .add
+  | .sub => some .sub
+  | .mul => some .mul
+  | .band => some .band
+  | .bor => some .bor
+  | .bxor => some .bxor
+  | .shl => some .shl
+  | .lshr => some .lshr
+  | .udiv | .urem => none
 
 /-- Self-cancellation / annihilator operator family (requiring `nonPoison` at `.eqExact`). -/
 inductive EraseOp where
@@ -269,25 +256,6 @@ inductive EraseOp where
   | xorCancel
   | bandZeroLhs
   deriving DecidableEq, Repr
-
-/-- Associative constant-reassociation family (`(x ⊙ c₁) ⊙ c₂ = x ⊙ (c₁ ⊙ c₂)` at `.eqExact`). -/
-inductive AssocConstOp where
-  | add | mul | band | bor | bxor
-  deriving DecidableEq, Repr
-
-def AssocConstOp.dagOp : AssocConstOp → DagOp
-  | .add => .add
-  | .mul => .mul
-  | .band => .band
-  | .bor => .bor
-  | .bxor => .bxor
-
-def AssocConstOp.combine (w : IntWidth) : AssocConstOp → BitVec 64 → BitVec 64 → BitVec 64
-  | .add, v1, v2 => clampWidth w v1 + clampWidth w v2
-  | .mul, v1, v2 => clampWidth w v1 * clampWidth w v2
-  | .band, v1, v2 => clampWidth w v1 &&& clampWidth w v2
-  | .bor, v1, v2 => clampWidth w v1 ||| clampWidth w v2
-  | .bxor, v1, v2 => clampWidth w v1 ^^^ clampWidth w v2
 
 /-- Guarded freeze / shift-mask / low-mask elimination family. -/
 inductive GuardedOp where
@@ -333,10 +301,10 @@ inductive DagStep where
   distinct `freeze`s may pick different values for a poison operand, so merging them needs
   `nonPoison` of the operand. -/
   | cong (p : Polarity) (a b i j : Nat)
-  | rightId (op : RightIdOp) (a : Nat)
-  | idem (op : IdemOp) (a : Nat)
+  | rightId (op : WordAlg.WOp) (a : Nat)
+  | idem (op : WordAlg.WOp) (a : Nat)
   | erase (op : EraseOp) (p : Polarity) (a b : Nat)
-  | assocConst (op : AssocConstOp) (a b : Nat)
+  | assocConst (op : WordAlg.WOp) (a b : Nat)
   | guarded (op : GuardedOp) (a b : Nat)
   | mba (op : MbaOp) (a b : Nat)
   deriving DecidableEq, Repr
@@ -351,6 +319,7 @@ namespace DagStep
 @[match_pattern] abbrev add_zero (a : Nat) : DagStep := .rightId .add a
 @[match_pattern] abbrev sub_zero (a : Nat) : DagStep := .rightId .sub a
 @[match_pattern] abbrev or_zero (a : Nat) : DagStep := .rightId .bor a
+@[match_pattern] abbrev xor_zero (a : Nat) : DagStep := .rightId .bxor a
 @[match_pattern] abbrev mul_one (a : Nat) : DagStep := .rightId .mul a
 @[match_pattern] abbrev shl_zero (a : Nat) : DagStep := .rightId .shl a
 @[match_pattern] abbrev lshr_zero (a : Nat) : DagStep := .rightId .lshr a
@@ -387,11 +356,14 @@ def checkDagStep (dag : Dag) (ctx : List CtxFact) (facts : Array Fact) : DagStep
         (na.op.arity < 1 ∨ factAt facts i na.lhs nb.lhs p) ∧
         (na.op.arity < 2 ∨ factAt facts j na.rhs nb.rhs p) then some ⟨p, a, b⟩ else none
   | .rightId rop a => do
+    let some dop := wopDagOp? rop | none
+    let some u := rop.rightUnit? | none
     let some ⟨op, x, z⟩ := nodeAt dag a | none
-    if op = rop.dagOp ∧ opAt dag z = some (.const rop.unit) then some ⟨.eqExact, a, x⟩ else none
+    if op = dop ∧ opAt dag z = some (.const u) then some ⟨.eqExact, a, x⟩ else none
   | .idem iop a => do
+    let some dop := wopDagOp? iop | none
     let some ⟨op, x, y⟩ := nodeAt dag a | none
-    if op = iop.dagOp ∧ x = y then some ⟨.eqExact, a, x⟩ else none
+    if iop.selfLaw? = some .copy ∧ op = dop ∧ x = y then some ⟨.eqExact, a, x⟩ else none
   | .erase eop p a b =>
     match eop with
     | .xorSelf => do
@@ -412,13 +384,15 @@ def checkDagStep (dag : Dag) (ctx : List CtxFact) (facts : Array Fact) : DagStep
           ctxHolds dag ctx (.nonPoison y) then
         some ⟨.eqExact, a, b⟩ else none
   | .assocConst aop a b => do
+    let some dop := wopDagOp? aop | none
+    let some comb := aop.assocCombineMasked? (maskWidth dag.width) | none
     let some ⟨op1, s, c2⟩ := nodeAt dag a | none
     let some ⟨op2, x, c1⟩ := nodeAt dag s | none
     let some (.const v1) := opAt dag c1 | none
     let some (.const v2) := opAt dag c2 | none
     let some ⟨op3, x', k⟩ := nodeAt dag b | none
-    if op1 = aop.dagOp ∧ op2 = aop.dagOp ∧ op3 = aop.dagOp ∧ x' = x ∧
-        opAt dag k = some (.const (aop.combine dag.width v1 v2)) then
+    if op1 = dop ∧ op2 = dop ∧ op3 = dop ∧ x' = x ∧
+        opAt dag k = some (.const (comb v1 v2)) then
       some ⟨.eqExact, a, b⟩ else none
   | .guarded gop a b =>
     match gop with

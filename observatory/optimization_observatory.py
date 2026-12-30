@@ -132,7 +132,7 @@ def collect_consolidation_ledger(root: Path = REPO_ROOT) -> dict:
     str_proofs = len(re.findall(r'"private theorem lnir_', opt))
     mono_adm = max(0, len(re.findall(r"ModRefines\.mono_adm\b", pipe_ref)) - 1)
     islands = {
-        "word_peephole_monolithic": "def rewriteOp" in wp,
+        "word_peephole_monolithic": wp_arms > 0,
         "congruence_dag_ad_hoc_steps": dag_steps > 0,
         "optimize_raw_string_theorems": str_proofs > 0,
         "aipcc_fixed_64bit_nat_model": "def wordBits : Nat := 64" in ai and "((Tnum64.ofTnum a).and (Tnum64.ofTnum b)).toTnum" not in ai,
@@ -1173,7 +1173,8 @@ def run_self_test() -> None:
     assert d1 == d2, "non-deterministic snapshot"
     doc = json.loads(d1)
     assert doc["knowledge_tiers"]["empirically_profitable_transformations"] >= 1
-    assert doc["consolidation_ledger"]["word_peephole_op_dispatch_arms"] == 13
+    assert doc["consolidation_ledger"]["word_peephole_op_dispatch_arms"] == 0
+    assert doc["consolidation_ledger"]["active_algebra_islands"] == 1
     assert doc["consolidation_ledger"]["tcb_footprint"]["within_cap"] is True
     by_id = {r["id"]: r for r in doc["committed_survival_funnel"]}
     assert by_id["WL-CRYPTO-SIPROUND.optimize-pipeline"]["stage1_ir_fires"] is False

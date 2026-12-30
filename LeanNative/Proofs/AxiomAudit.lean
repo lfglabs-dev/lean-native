@@ -6,6 +6,10 @@ import LeanNative.Proofs.Dataflow.WireSoundness
 import LeanNative.Proofs.Dataflow.TiledMatmulSoundness
 import LeanNative.Proofs.Dataflow.GPUBridgeSoundness
 import LeanNative.Proofs.Dataflow.GpuProofs
+import LeanNative.Proofs.Dataflow.SegmentScanSoundness
+import LeanNative.Proofs.Dataflow.DomainPruneSoundness
+import LeanNative.Proofs.Dataflow.F2AffineSoundness
+import LeanNative.Proofs.Dataflow.TreeCatamorphismSoundness
 import LeanNative.Proofs.AxiomCone
 import LeanNative.Proofs.Persistent.AgreeSource
 import LeanNative.Proofs.Persistent.Witness
@@ -115,6 +119,7 @@ import LeanNative.Proofs.Passes.PipelineHeld
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
 import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.Passes.ValNormPost
+import LeanNative.Proofs.Passes.WordAlgRules
 import LeanNative.Proofs.Passes.WordPeepholeRules2
 import LeanNative.Proofs.Passes.WordPeepholeFacts
 import LeanNative.Proofs.Passes.PerceusRC
@@ -3823,6 +3828,87 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Transform.Decision.BitpackArray.traceDecl_fst
   , ``LeanNative.Transform.Eligible.UnboxScalarArray.complete
   , ``LeanNative.Transform.Eligible.BitpackArray.complete
+  -- Wave 11: Single Algebra Island (`WordAlg`), Homomorphism Lifting, Domain Pruning, `𝔽₂^64` Operators & Catamorphisms
+  , ``LeanNative.Proofs.Passes.WordAlgRules.wop_rightUnit_clamp_sound
+  , ``LeanNative.Proofs.Passes.WordAlgRules.wop_selfLaw_copy_sound
+  , ``LeanNative.Proofs.Passes.WordAlgRules.wop_selfLaw_zero_sound
+  , ``LeanNative.Proofs.Passes.WordAlgRules.frobenius_xorshiftLeft_clamp_inv
+  , ``LeanNative.Proofs.Passes.WordAlgRules.frobenius_xorshiftRight_clamp_inv
+  , ``LeanNative.Proofs.Passes.WordAlgRules.false_goal_frobenius_subHalfWidth_i8_refuted
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.matchXorshiftCancel_sound
+  , ``LeanNative.Proofs.Passes.CongruenceDagProofs.xor_zero_exact
+  , ``LeanNative.Dataflow.SegSummary.monoidLaw
+  , ``LeanNative.Dataflow.segSummary_append
+  , ``LeanNative.Dataflow.segSummary_total_eq_allSegmentsSpec
+  , ``LeanNative.Dataflow.segmentScan_eq_allSegmentsSpec
+  , ``LeanNative.Dataflow.pairPrefixScan_eq_upperPairsSpec
+  , ``LeanNative.Dataflow.segSummary_canonicalFold_eq_allSegmentsSpec
+  , ``LeanNative.Dataflow.kadaneLinear_sound
+  , ``LeanNative.Dataflow.kadaneParallelSummary_sound
+  , ``LeanNative.Dataflow.checkedSegmentSchedule_raw_sound
+  , ``LeanNative.Dataflow.false_goal_nonDistributive_segmentScan_refuted
+  , ``LeanNative.Dataflow.false_goal_unsoundPrefixOnly_kadane_refuted
+  , ``LeanNative.Dataflow.bisectFirstTrue_eq_linearFirstTrue
+  , ``LeanNative.Dataflow.monotoneCountTrue_eq_linearCountTrue
+  , ``LeanNative.Dataflow.bisectFirstTrueCosted_fst
+  , ``LeanNative.Dataflow.bisectFirstTrueCosted_probes_le
+  , ``LeanNative.Dataflow.range'_filter_eq_of_monotone
+  , ``LeanNative.Dataflow.monotoneFilterMapReduce_sound
+  , ``LeanNative.Dataflow.shell_divisor_unique
+  , ``LeanNative.Dataflow.divisorFoldSqrt_eq_divisorFoldLinear
+  , ``LeanNative.Dataflow.sigma1Sqrt_sound
+  , ``LeanNative.Dataflow.sigma0Sqrt_sound
+  , ``LeanNative.Dataflow.checkedDivisorSchedule_raw_sound
+  , ``LeanNative.Dataflow.false_goal_nonMonotone_bisect_refuted
+  , ``LeanNative.Dataflow.false_goal_divisorFold_doubleCounts_square_refuted
+  , ``LeanNative.Dataflow.false_goal_divisorFold_nonComm_refuted
+  , ``LeanNative.Dataflow.BitMat64.apply_linear
+  , ``LeanNative.Dataflow.BitMat64.ext_apply
+  , ``LeanNative.Dataflow.BitMat64.monoidLaw
+  , ``LeanNative.Dataflow.BitMat64.iter_eq_binPow
+  , ``LeanNative.Dataflow.BitMat64.pow_add
+  , ``LeanNative.Dataflow.f2NatLift_linear
+  , ``LeanNative.Dataflow.f2WordLinear_ext
+  , ``LeanNative.Dataflow.checkWordLinearBasis_sound
+  , ``LeanNative.Dataflow.F2Aff64.monoidLaw
+  , ``LeanNative.Dataflow.F2Aff64.iter_eq_binPow
+  , ``LeanNative.Dataflow.clmulFold_linear
+  , ``LeanNative.Dataflow.F2LaneOp.checkAgainst_sound
+  , ``LeanNative.Dataflow.F2Stream.run_closed
+  , ``LeanNative.Dataflow.checkF2Lanes_sound
+  , ``LeanNative.Dataflow.checkedF2StreamPlan_raw_sound
+  , ``LeanNative.Dataflow.F2LinearStep.composeChain_apply
+  , ``LeanNative.Dataflow.F2LinearStep.chainIsIdentity_sound
+  , ``LeanNative.Dataflow.F2LinearStep.xorshiftLeft_halfWidth_involution
+  , ``LeanNative.Dataflow.F2LinearStep.xorshiftRight_halfWidth_involution
+  , ``LeanNative.Dataflow.false_goal_integer_mul_not_f2Linear_refuted
+  , ``LeanNative.Dataflow.false_goal_f2Aff_nonCommutative_refuted
+  , ``LeanNative.Dataflow.false_goal_unchecked_f2StreamPlan_refuted
+  , ``LeanNative.Dataflow.false_goal_subHalfWidth_xorshift_not_involution_refuted
+  , ``LeanNative.Dataflow.foldWordsPair_eq_impl
+  , ``LeanNative.Dataflow.prodMonoidLaw
+  , ``LeanNative.Dataflow.prodCommMonoidLaw
+  , ``LeanNative.Dataflow.listFoldl_banana_split
+  , ``LeanNative.Dataflow.listFoldl_filter_banana_split
+  , ``LeanNative.Dataflow.listFoldl_homomorphism
+  , ``LeanNative.Dataflow.fusePair_sound
+  , ``LeanNative.Dataflow.checkedPairSchedule_raw_sound
+  , ``LeanNative.Dataflow.false_goal_pairKWay_nonComm_refuted
+  , ``LeanNative.Dataflow.TreeCata.cata_id
+  , ``LeanNative.Dataflow.TreeCata.mapTree_id
+  , ``LeanNative.Dataflow.TreeCata.mapTree_comp
+  , ``LeanNative.Dataflow.TreeCata.cata_mapTree
+  , ``LeanNative.Dataflow.TreeCata.iterate_mapTree
+  , ``LeanNative.Dataflow.TreeCata.cata_fusion
+  , ``LeanNative.Dataflow.TreeCata.cata_banana_split
+  , ``LeanNative.Dataflow.TreeCata.cata_zygo
+  , ``LeanNative.Dataflow.TreeCata.para_eq_zygo
+  , ``LeanNative.Dataflow.TreeCata.heightAndBalanced_sound
+  , ``LeanNative.Dataflow.TreeCata.weightAndDepthCost_sound
+  , ``LeanNative.Dataflow.TreeCata.checkedTreeBalanceSchedule_raw_sound
+  , ``LeanNative.Dataflow.TreeCata.false_goal_nonHomomorphic_postMap_refuted
+  , ``LeanNative.Dataflow.TreeCata.false_goal_zygo_swapped_child_summary_refuted
+  , ``LeanNative.Dataflow.TreeCata.false_goal_rootHeightOnly_unbalanced_refuted
   ]
 
 /-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law
