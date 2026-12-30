@@ -57,6 +57,14 @@ private def allocLoopDecl : LNIR0.Decl :=
   | some p => (RangeSpec.trDecl p allocLoopDecl).isOk
   | none => false
 
+-- Both arms are loops: a call of itself in the slow one would keep LLVM from inlining the function into its caller.
+#guard countCallsTo "allocLoop" allocLoopDecl.body == 1
+#guard match RangePlan.plan allocLoopDecl with
+  | some p => match RangeSpec.trDecl p allocLoopDecl with
+    | .ok c => countCallsTo "allocLoop" c == 0
+    | .error _ => false
+  | none => false
+
 -- 2b. Negative pin: closure-calling rounds (`lean_native_rt_apply_1`) remain refused with `.round`.
 private def applyLoopDecl : LNIR0.Decl :=
   { allocLoopDecl with
