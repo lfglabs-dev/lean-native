@@ -17,11 +17,13 @@ Undefined behaviour is not a stop. If C leaves a call undefined, then the LNIR0 
 `ext f vals h Q` is false for every `Q`, as it is for `unbox` of a pointer. LNIR0 then has no run that makes the call,
 and the theorems claim nothing. To put such a call into `Stops` would hide a wrong program behind the result "stopped".
 
-`Safe h` means that the reference counts of LNIR0 in `h` say the same as those of C. LNIR0 counts without a limit. C
-does not: `lean.h` never changes the count of a persistent object, and it stops to count above `2 ^ 31`. So C calls a
-persistent object shared for ever, and LNIR0 calls it exclusive after enough `rcDec`. The laws speak only about steps
+`Safe h` means that the reference counts of LNIR0 in `h` say the same as those of C. `lean.h` never changes the count of a
+persistent object, frees none and never calls one exclusive; its `m_rc` is 0. LNIR0 does the same with a cell that has the
+mark `pers`, so `Rel` for `lean.h` has to relate a marked cell to an object with `m_rc = 0`, and what it points to has to be
+marked too (`Heap.PersClosed`). A cell that stands for a persistent object and has no mark is counted by LNIR0, and is exclusive
+after enough `rcDec`. LNIR0 counts without a limit, and C stops to count above `2 ^ 31`. The laws speak only about steps
 whose heap after the step is `Safe`, and the theorem wants a run that stays in `Safe` (`Keeps`). For `lean.h`, `Safe h`
-is: every count is below `2 ^ 31`, and a cell that stands for a persistent object has a count of at least 2.
+is: every count of a cell without the mark is below `2 ^ 31`, and it is at least 2 if the cell stands for a persistent object.
 
 The laws of the field reads ask for a constructor object (`CtorObj`). LNIR0 has one kind of cell, and `projObj 0` of a cell
 that stands for an array is the first element. In C, `lean_ctor_get(o, 0)` of an array is its size field. So without this

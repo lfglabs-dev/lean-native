@@ -2537,6 +2537,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Lowering.PerceusExamples.exclusive_reuses
   , ``LeanNative.Proofs.Lowering.PerceusExamples.shared_allocates
   , ``LeanNative.Proofs.Lowering.PerceusExamples.fresh_allocates
+  , ``LeanNative.Proofs.Lowering.PerceusExamples.persistent_allocates
   , ``LeanNative.Proofs.Lowering.PerceusExamples.box_roundtrip
   , ``LeanNative.Proofs.Lowering.PerceusExamples.use_after_dec_rejected
   , ``LeanNative.Proofs.Lowering.PerceusExamples.aliased_reset_rejected
@@ -3225,6 +3226,10 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.RtWitness.append_tags
   , ``LeanNative.Proofs.Continuity.RtWitness.pair_ok
   , ``LeanNative.Proofs.Continuity.RtWitness.pair_emitted
+  , ``LeanNative.Proofs.Continuity.RtWitness.drops_stream
+  , ``LeanNative.Proofs.Continuity.RtWitness.all_raises
+  , ``LeanNative.Proofs.Continuity.RtWitness.all_tags
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_emitted_counts
   , ``LeanNative.Proofs.Continuity.RtWitness.counts_refuse_say
   , ``LeanNative.Proofs.Continuity.RtWitness.counts_refuse_small
   -- Wave 5: Relation-Parametric PassContract (`ModRefines` & `ModRefinesUp`)

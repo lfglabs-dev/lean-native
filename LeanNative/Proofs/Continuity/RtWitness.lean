@@ -225,10 +225,11 @@ theorem ext_meaning : ∀ f s, rtTable table f = some s → ∀ vs h Q, ext f vs
 /-- The oracle of the witness. -/
 def oracle : LeanNative.Proofs.Lowering.ObjRel.Oracle := model (rtTable table) meaning
 
-/-- The heaps whose counts say the same as those of `lean.h`. The streams at 0 and 1 are persistent objects: C never
-changes their count and never calls them exclusive, so LNIR0 must keep their count at 2 or more. A count of `2 ^ 31` does
-not fit into the `int` of C. The next free address is at most `2 ^ 60`. -/
-def Counts : SafeHeap := fun h => h.nextAddr ≤ 2 ^ 60 ∧ ∀ c ∈ h.cells, c.2.rc < 2 ^ 31 ∧ (c.1 < 2 → 2 ≤ c.2.rc)
+/-- The heaps whose counts say the same as those of `lean.h`. The streams at 0 and 1 are persistent objects and have the
+mark. The count of any other cell is below `2 ^ 31`: a greater one does not fit into the `int` of C. The next free address
+is at most `2 ^ 60`. -/
+def Counts : SafeHeap := fun h =>
+  h.nextAddr ≤ 2 ^ 60 ∧ ∀ c ∈ h.cells, (c.2.pers = false → c.2.rc < 2 ^ 31) ∧ (c.1 < 2 → c.2.pers = true)
 
 /-- **The laws of the calls hold** for `oracle` and `ext`, for all heaps, and no call may stop. -/
 theorem say_laws : RtLaws oracle (fun _ _ _ => False) Counts (Holds 2) (rtTable table) ext :=
@@ -250,10 +251,10 @@ def sayModule : Module := { moduleName := "say", decls := [sayDecl] }
 /-- The bytes of a string, as scalar fields. -/
 def bytes (xs : List (BitVec 8)) : List (ScalarTy × BitVec 64) := xs.map fun b => (.i8, b.setWidth 64)
 
-/-- The two streams at 0 and 1, with a count that never gets down to 1, and the strings `xs` and `ys` at 2 and 3. -/
+/-- The two streams at 0 and 1, which are persistent objects, and the strings `xs` and `ys` at 2 and 3. -/
 def heap (xs ys : List (BitVec 8)) : Heap :=
-  { cells := [(0, { rc := 2, tag := 0, objs := [], scalars := [(.i64, 1)] }),
-      (1, { rc := 2, tag := 0, objs := [], scalars := [(.i64, 2)] }),
+  { cells := [(0, { rc := 2, tag := 0, objs := [], scalars := [(.i64, 1)], pers := true }),
+      (1, { rc := 2, tag := 0, objs := [], scalars := [(.i64, 2)], pers := true }),
       (2, { rc := 1, tag := strTag, objs := [], scalars := bytes xs }),
       (3, { rc := 1, tag := strTag, objs := [], scalars := bytes ys })], nextAddr := 4 }
 
@@ -422,7 +423,7 @@ theorem say_adm (xs ys : List (BitVec 8)) (c : BitVec 8) :
     startsFrom 2 startAdm "say" sayDecl.params [] (env c) (heap xs ys) := by
   have hc : ∀ c ∈ (heap xs ys).cells, c.2.objs = [] := fun c h => (heap_cells h).2
   have hm : ∀ x ∈ sayDecl.params.map (·.id), x = 0 ∨ x = 1 ∨ x = 2 := by simp [sayDecl]
-  refine ⟨⟨fun x v hx => ?_, ⟨⟨by unfold CellsPos; intro c h; simp only [heap, List.mem_cons, List.not_mem_nil, or_false] at h; rcases h with rfl | rfl | rfl | rfl <;> exact Nat.succ_le_succ (Nat.zero_le _),
+  refine ⟨⟨fun x v hx => ?_, ⟨⟨by unfold CellsPos; intro c h; simp only [heap, List.mem_cons, List.not_mem_nil, or_false] at h; rcases h with rfl | rfl | rfl | rfl <;> exact Nat.le_refl _,
     by unfold KeysNodup; show [0, 1, 2, 3].Nodup; decide, fun a ha => ?_,
     fun a o ho b hb => ?_⟩, fun x a hx => ?_, by simp, ?_, ?_⟩, fun x hx => ?_, fun x hx => ?_, fun c h v hv => ?_⟩,
     show 2 ≤ 4 by decide⟩
@@ -621,9 +622,8 @@ theorem rejects_absent : emitsOK (oneFn (.ret 0)) ["g"] = false := by decide +ke
 theorem rejects_twice : emitsOK { moduleName := "m", decls := (oneFn (.ret 0)).decls ++ (oneFn (.ret 0)).decls } = false := by
   decide +kernel
 
-/-- The first call of `say` ends in a heap that the laws speak about. -/
-theorem counts_one : Counts ((heap [] []).writeCell 0 { rc := 3, tag := 0, objs := [], scalars := [(.i64, 1)] }) := by
-  simp [Counts, Heap.writeCell, heap]
+/-- The first call of `say` ends in the heap in which it began, and the laws speak about that. -/
+theorem counts_one : Counts (heap [] []) := by simp [Counts, heap]
 
 /-- An oracle without answers obeys no law that allows no stop. -/
 theorem rejects_silent : ¬ RtLaws (fun _ _ _ => none) (fun _ _ _ => False) Counts (Holds 2) (rtTable table) ext := fun C => by
@@ -648,12 +648,29 @@ theorem rejects_swapped (Stops : StopsAt) : ¬ RtLaws swapped Stops Counts (Hold
       exact absurd (hp.trans (congrArg (BitVec.ofNat 64) e)) (by decide)
   · cases h
 
-/-- A run that lowers the count of a stream to 1 leaves `Counts`: C would still not call the stream exclusive. -/
-theorem rejects_count (prog : ProgEnv) : ¬ Keeps Counts prog [(0, .ptr 0)] (heap [] []) (.rcDec 0 1 (.ret 0)) := by
+/-- A stream may be dropped any number of times: the run stays in `Counts`. -/
+theorem drops_stream (prog : ProgEnv) :
+    Keeps Counts prog [(0, .ptr 0)] (heap [] []) (.rcDec 0 1 (.rcDec 0 1 (.rcDec 0 1 (.ret 0)))) := by
+  have h1 : heapRcDec (heap [] []) (.ptr 0) 1 = some (heap [] []) := by
+    simp [heapRcDec, heapRcDecAux, Heap.lookup?, heap]
+  refine keepsN_keeps (n := 4) (.rcDec counts_one fun v h hv hd => ?_)
+  cases hv; cases h1.symm.trans hd
+  refine ⟨counts_one, .rcDec counts_one fun v h hv hd => ?_⟩
+  cases hv; cases h1.symm.trans hd
+  refine ⟨counts_one, .rcDec counts_one fun v h hv hd => ?_⟩
+  cases hv; cases h1.symm.trans hd
+  exact ⟨counts_one, .ret counts_one fun _ _ => trivial⟩
+
+/-- Without the mark the count of the stream gets down to 1, and that heap is not in `Counts`: LNIR0 calls such a cell
+exclusive, and C never does. -/
+theorem rejects_count (prog : ProgEnv) :
+    ¬ Keeps Counts prog [(0, .ptr 0)] ((heap [] []).writeCell 0 { rc := 2, tag := 0, objs := [], scalars := [(.i64, 1)] })
+      (.rcDec 0 1 (.ret 0)) := by
   rintro ⟨I, hI, h⟩
-  have h1 : heapRcDec (heap [] []) (.ptr 0) 1 =
-      some ((heap [] []).writeCell 0 { rc := 1, tag := 0, objs := [], scalars := [(.i64, 1)] }) := by
-    simp [heapRcDec, heapRcDecAux, Heap.lookup?, Heap.writeCell, heap]
+  have h1 : heapRcDec ((heap [] []).writeCell 0 { rc := 2, tag := 0, objs := [], scalars := [(.i64, 1)] }) (.ptr 0) 1 =
+      some (((heap [] []).writeCell 0 { rc := 2, tag := 0, objs := [], scalars := [(.i64, 1)] }).writeCell 0
+        { rc := 1, tag := 0, objs := [], scalars := [(.i64, 1)] }) := by
+    simp [heapRcDec, heapRcDecAux, Heap.lookup?, Heap.writeCell]
   exact absurd (((hI.safe (hI.rcDec h rfl h1).2).2 _ (List.mem_cons_self ..)).2 (by decide)) (by decide)
 
 /-- A start heap without the two streams is not allowed. -/

@@ -7,9 +7,11 @@ import LeanNative.Transform.UnpackLoops
 
 /-! The laws that the theorems assume of C functions, tested against the compiled runtime.
 
-`ExtRenameOn`, `ExtDeadOn`, `ExtNorm`, `ObjExt`, `SetterSpec`, `NatShimSpec` and `RangeShimSpec` are premises of
+`ExtRenameOn`, `ExtDeadOn`, `ExtNorm`, `ObjExt`, `SetterSpec` and `RangeShimSpec` are premises of
 `PipelineUp.optimizeModule_refinesUp` about functions written in C, and with `ObjSetterSpec` of
-`UnpackLoopsPass.optimizeAll_refinesUp`. **This is testing, not proof**: a law can still
+`UnpackLoopsPass.optimizeAll_refinesUp`. `NatShimSpec` is a premise of the theorem about the pass `NatCountdownSpec`, which
+the pipeline does not run. `Frame` is what the LNIR0 rules, and the laws `inc`, `dec` and
+`exclusive` of `RtLawsOn`, say of persistent objects. **This is testing, not proof**: a law can still
 be false for an input that is not among the cases, and a law allows a function to have several results while a run
 shows one. The table that this module prints says for each function and law how many cases ran; `notes` says what no
 column checks.
@@ -131,6 +133,12 @@ def objects : List V :=
     .ctor 'S' 1 [c, .str 'S' 0 "é"] [], .ctor 'P' 2 [c, .nat 'X' 0] [], .str 'X' 3 "abc", .arr 'X' 1 [c, .nat 'X' 7],
     .bytes 'S' 0 [1, 2], .floats 'X' 0 [2 ^ 62], .clo 'X' 2 2 [c], .ref 'X' c]
 
+/-- Persistent objects of every kind. `lean_mark_persistent` marks what they hold. -/
+def persistents : List V :=
+  let c := V.ctor 'X' 3 [.nat 'X' 5] [1, 2, 3, 4, 5, 6, 7, 8]
+  [.nat 'P' (2 ^ 64 + 5), .int 'P' (-(2 ^ 70)), .ctor 'P' 0 [] [1, 0, 0, 0, 0, 0, 0, 0], .ctor 'P' 1 [c, .str 'S' 0 "é"] [],
+    .str 'P' 3 "abc", .arr 'P' 1 [c, .arr 'X' 0 [c]], .bytes 'P' 0 [1, 2], .floats 'P' 0 [2 ^ 62], .clo 'P' 2 2 [c], .ref 'P' c]
+
 def withModes {α : Type} (l : List α) (f : Char → Nat → α → V) (more : List Char := []) : List V :=
   l.flatMap fun a => [f 'X' 0 a, f 'S' 0 a, f 'X' 3 a, f 'P' 1 a] ++ more.map (f · 2 a)
 
@@ -173,7 +181,7 @@ def Kind.pool (before : Array V) : Kind → IO (List V)
       ['X', 'S', 'P'].map fun m => l.foldr (fun c t => .ctor m 1 [.nat 'X' c.toNat, t] []) (.nat 'X' 0)
   | .list => return [[], [imm 1], objects.take 5].flatMap fun l =>
       ['X', 'S', 'P'].map fun m => l.foldr (fun c t => .ctor m 1 [c, t] []) (.nat 'X' 0)
-  | .ref => return objects.take 9 |>.flatMap fun v => [.ref 'X' v, .ref 'S' v]
+  | .ref => return objects.take 9 |>.flatMap fun v => [.ref 'X' v, .ref 'S' v, .ref 'P' v]
   | .below i w => do
     let n := (before[i]!.count).get!
     return ([0, n / 2, n - 1].eraseDups.filter (· < n)).map (if w then .word else .nat 'X')
@@ -187,6 +195,15 @@ def sample {α : Type} [Inhabited α] (l : Array α) (n : Nat) : IO (Array α) :
 /-- No signature gets more cases than this; one without an object gets a quarter of them. -/
 def limit := 400
 
+/-- An unmarked object is written into a persistent reference. C gives such an object a multi-threaded count, and there is no
+    model of that and no way for the driver to read it. -/
+def shares : List V → Bool
+  | .ref 'P' _ :: l => l.any fun
+    | .ctor 'P' .. => false
+    | .nat _ n => n ≥ 2 ^ 63
+    | _ => true
+  | _ => false
+
 /-- All combinations of the values, and those where two arguments are one object. -/
 def combine (f : String) (kinds : List Kind) : IO (Array (List V)) := do
   let mut rows : Array (Array V) := #[#[]]
@@ -199,6 +216,7 @@ def combine (f : String) (kinds : List Kind) : IO (Array (List V)) := do
       return vs.toArray.map r.push
     -- Many arguments: a sample at each step.
     rows ← sample rows (10 * limit)
+  if kinds.contains .any then rows := rows.filter (!shares ·.toList)
   let mut same := #[]
   if let [a, b] := kinds then if a == b && a.isObject && !huge then same := (← a.pool #[]).toArray.map fun v => [v, .same 0]
   return same ++ (← sample (rows.map (·.toList)) (if kinds.any (·.isObject) then limit - same.size else limit / 4))
@@ -335,10 +353,10 @@ def byHand (f : String) : IO (Option (String × Array (List V))) := do
   | "unbox_uint64" | "unbox_usize" => some' "b" <| (← (Kind.word 8).pool #[]).toArray.flatMap fun
     | .word n => #[[.ctor 'X' 0 [] (le 8 n)], [.ctor 'S' 0 [] (le 8 n)]]
     | _ => #[]
-  | "inc" | "is_exclusive_obj" | "obj_tag" => some' "b" (objects.toArray.map ([·]))
-  | "dec" => some' "o" (objects.toArray.map ([·]))
-  | "inc_ref" => some' "b" (heap.toArray.map ([·]))
-  | "dec_ref" => some' "o" (heap.toArray.map ([·]))
+  | "inc" | "is_exclusive_obj" | "obj_tag" => some' "b" ((objects ++ persistents).toArray.map ([·]))
+  | "dec" => some' "o" ((objects ++ persistents).toArray.map ([·]))
+  | "inc_ref" => some' "b" ((heap ++ persistents).toArray.map ([·]))
+  | "dec_ref" => some' "o" ((heap ++ persistents).toArray.map ([·]))
   | "del_object" =>
     let childA := V.ctor 'X' 2 [] [42, 0, 0, 0, 0, 0, 0, 0]
     let childB := V.ctor 'X' 4 [] [99, 1, 0, 0, 0, 0, 0, 0]
@@ -427,6 +445,8 @@ def function (decls : Std.HashMap String (Array Name)) (f : String) : MetaM Fn :
 
 inductive Law where
   | rename | dead | norm | objExt | setter | objSetter | delShallow | natShim | rangeShim
+  /-- `Frame`, for the objects with the persistent mark: they stay as they are. -/
+  | frame
   /-- No law: the memory of the test's allocator is as it left it. -/
   | memory
   /-- No law: the runtime said why it ended the process. -/
@@ -434,7 +454,8 @@ inductive Law where
   deriving BEq, Repr, Inhabited
 
 def laws : List (Law × String) := [(.rename, "Rename"), (.dead, "Dead"), (.norm, "Norm"), (.objExt, "ObjExt"),
-  (.setter, "Setter"), (.objSetter, "ObjSetter"), (.delShallow, "DelShallow"), (.natShim, "NatShim"), (.rangeShim, "RangeShim"), (.memory, "memory"), (.stops, "stops")]
+  (.setter, "Setter"), (.objSetter, "ObjSetter"), (.delShallow, "DelShallow"), (.natShim, "NatShim"),
+  (.rangeShim, "RangeShim"), (.frame, "Frame"), (.memory, "memory"), (.stops, "stops")]
 
 /-- What a law says of a call: the result, and that the heap is as before. -/
 inductive Want where
@@ -572,6 +593,7 @@ def speaks : Law → String → Bool
   | .delShallow, f => f == "lean_native_rt_del_object"
   | .natShim, f => (natShim f [.nat 'X' 0, .nat 'X' 0]).isSome
   | .rangeShim, f => LeanNative.Transform.RangeSpec.shims.contains f
+  | .frame, f => ["inc", "dec", "inc_ref", "dec_ref", "is_exclusive_obj"].any (f == "lean_native_rt_" ++ ·)
   | _, _ => false
 
 /-- What the driver says of a call that returned. -/
@@ -591,6 +613,8 @@ structure Done where
   made : String
   /-- Is the memory between the cells, and that of freed ones, as the allocator left it? -/
   intact : Bool
+  /-- Is every persistent object of the input in use, with the bytes that it had? `none`: the input has none. -/
+  kept : Option Bool
   deriving Inhabited
 
 /-- One call in one state of the memory. -/
@@ -612,10 +636,11 @@ def Outcome.read (line : String) : IO Outcome := do
     unless code == "1" do throw <| IO.userError s!"ended with {code} {" ".intercalate said}"
     return .stop (" ".intercalate (code :: said))
   | _ =>
-    let [a, result, heap, changes, [same, live, lost, made, intact]] := words.splitOn "|"
+    let [a, result, heap, changes, [same, live, lost, made, intact, kept]] := words.splitOn "|"
       | throw <| IO.userError s!"the driver printed {line}"
     return .done { addresses := a.filterMap (·.toNat?), result, heap, changes, live, lost, made,
-                   same := same == "same", intact := intact == "intact" }
+                   same := same == "same", intact := intact == "intact",
+                   kept := if kept == "-" then none else some (kept == "kept") }
 
 def Outcome.done? : Outcome → Option Done
   | .done d => some d
@@ -624,7 +649,7 @@ def Outcome.done? : Outcome → Option Done
 def Outcome.text : Outcome → String
   | .stop said => s!"stops: {said}"
   | .done d => " ".intercalate (d.result ++ ["|"] ++ d.heap ++ ["|"] ++ d.changes ++
-      ["|", s!"new {d.live}, lost {d.lost}, made {d.made}{if d.intact then "" else ", not intact"}"])
+      ["|", s!"new {d.live}, lost {d.lost}, made {d.made}{if d.intact then "" else ", not intact"}{if d.kept == some false then ", persistent object lost" else ""}"])
 
 /-- In what way a call breaks a law. -/
 inductive Why where
@@ -707,6 +732,10 @@ def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict :
           (d.intact, .memory)]
   | .natShim => wanted (natShim f.law args)
   | .rangeShim => wanted (rangeShim f.law args)
+  | .frame => if done.all (·.kept.isNone) then none else each fun d =>
+      -- The law `exclusive` of `RtLawsOn`: LNIR0 calls no marked cell exclusive.
+      let shared := f.law != "lean_native_rt_is_exclusive_obj" || d.result == ["w0"]
+      all [(d.kept == some true, .heap), (shared, .result)]
   | .memory => each fun d => all [(d.intact, .memory)]
   | .stops => if done.length == runs.length then none else some <| all [(runs.all fun
     | .stop said => tooLarge.contains said
@@ -741,6 +770,9 @@ something only of a call with a result, so there a stop does not count.
 The heap as before: each byte of each cell of the input, header, padding and unused capacity included, no field left
 out; and the call asked for no cell, not even one that is free again at its end. The digits of a big number are not in
 its cell but in memory that GMP takes with `malloc`. They are compared too, except space behind the last digit in use.
+Frame: each object of the input with the persistent mark (`m_rc = 0`) is in use after the call and has the bytes that it
+had, and `is_exclusive_obj` answers 0 for it. The number counts the cases with such an object. Before each call everything
+below an object that `lean_mark_persistent` marked is marked too. FAILS stands at the functions of `writers`.
 memory: no law. For every function, in each run that has a result, the memory of the test's allocator is as it left it:
 the size and the mark in front of each cell, the filling behind it, all bytes of freed cells, and up to 4096 bytes of
 free memory on each side; and no cell was freed twice. See below for what is not looked at.
@@ -784,21 +816,23 @@ def faults : List (String × String × List (Law × List Why)) := [
   ("box_memory", "box", [(.rangeShim, [.stop])]),
   -- With the tag 0 an array counts as a constructor, and the addresses in it as bytes.
   ("unbox_tag", "unbox",
-    [(.rename, [.address, .heap]), (.dead, [.address, .heap]), (.objExt, [.object]), (.rangeShim, [.heap])]),
-  ("unbox_rc", "unbox", [(.rename, [.address, .heap]), (.dead, [.address, .heap]), (.rangeShim, [.heap])]),
+    [(.rename, [.address, .heap]), (.dead, [.address, .heap]), (.objExt, [.object]), (.rangeShim, [.heap]), (.frame, [.heap])]),
+  ("unbox_rc", "unbox",
+    [(.rename, [.address, .heap]), (.dead, [.address, .heap]), (.rangeShim, [.heap]), (.frame, [.heap])]),
   ("is_scalar_tag", "is_scalar",
-    [(.rename, [.heap]), (.dead, [.heap]), (.objExt, [.object]), (.natShim, [.heap]), (.rangeShim, [.heap])]),
-  ("is_scalar_rc", "is_scalar", [(.natShim, [.heap]), (.rangeShim, [.heap])]),
+    [(.rename, [.heap]), (.dead, [.heap]), (.objExt, [.object]), (.natShim, [.heap]), (.rangeShim, [.heap]),
+      (.frame, [.heap])]),
+  ("is_scalar_rc", "is_scalar", [(.natShim, [.heap]), (.rangeShim, [.heap]), (.frame, [.heap])]),
   ("is_scalar_other", "is_scalar", [(.natShim, [.heap]), (.rangeShim, [.heap])]),
   ("obj_tag", "obj_tag", [(.memory, [.memory])]),
-  ("array_get_size", "array_get_size", [(.rangeShim, [.heap])]),
+  ("array_get_size", "array_get_size", [(.rangeShim, [.heap]), (.frame, [.heap])]),
   ("ctor_set_uint16", "ctor_set_uint16", [(.setter, [.heap])]),
   ("ctor_set_uint16_wide", "ctor_set_uint16", [(.setter, [.heap])]),
   ("ctor_set_uint16_temp", "ctor_set_uint16", [(.setter, [.allocation])]),
   ("ctor_set_uint8", "ctor_set_uint8", [(.setter, [.heap])]),
   ("ctor_set_uint32", "ctor_set_uint32", [(.setter, [.heap])]),
   ("ctor_set_uint64", "ctor_set_uint64", [(.setter, [.memory]), (.memory, [.memory])]),
-  ("ctor_set_inc", "ctor_set", [(.objSetter, [.heap, .memory]), (.memory, [.memory])]),
+  ("ctor_set_inc", "ctor_set", [(.objSetter, [.heap, .memory]), (.frame, [.heap]), (.memory, [.memory])]),
   ("ctor_set_dec", "ctor_set", [(.objSetter, [.heap])]),
   ("ctor_set_index", "ctor_set", [(.objSetter, [.heap])]),
   ("ctor_set_tag243", "ctor_set", [(.objSetter, [.heap])]),
@@ -810,8 +844,12 @@ def faults : List (String × String × List (Law × List Why)) := [
   ("string_length", "string_length", [(.dead, [.stop])]),
   ("uint32_complement", "uint32_complement", [(.stops, [.message])]),
   ("uint32_complement_free", "uint32_complement", [(.memory, [.memory])]),
+  ("dec_counts", "dec", [(.frame, [.heap])]),
+  ("dec_frees", "dec", [(.frame, [.heap])]),
+  ("is_exclusive_obj", "is_exclusive_obj", [(.frame, [.result])]),
+  ("array_pop_in_place", "array_pop", [(.frame, [.heap])]),
   ("unbox_uint32", "unbox_uint32", [(.rename, [.address]), (.dead, [.stop])]),
-  ("unbox_uint32_rc", "unbox_uint32", [(.rename, [.address, .heap]), (.dead, [.address, .heap])]),
+  ("unbox_uint32_rc", "unbox_uint32", [(.rename, [.address, .heap]), (.dead, [.address, .heap]), (.frame, [.heap])]),
   ("nat_log2", "nat_log2", [(.objExt, [.object])]),
   ("del_object_dec", "del_object", [(.delShallow, [.heap])])]
 
@@ -821,6 +859,14 @@ def faults : List (String × String × List (Law × List Why)) := [
 def known : List (String × Law × List Why × Nat) :=
   [("lean_native_rt_unbox", 21), ("lean_native_rt_unbox_uint32", 20)].flatMap fun (f, n) =>
     [(f, .rename, [.address], n), (f, .dead, [.address], n)]
+
+/-- The functions that write to a persistent object, with the number of cases. `ctor_set_tag` tests no count: its caller
+    must own the object alone, and LNIR0 has no rule for a marked one (`heapTagSet`). A persistent reference, such as one
+    that an `initialize` made, is still written by `put`, `swap` and `take`. So the premise of `OmniEval.frame` on declared
+    functions is false for these three in a heap with such a reference. No simulation proof has that premise. -/
+def writers : List (String × Law × List Why × Nat) :=
+  [("ctor_set_tag", 3), ("st_ref_swap", 33), ("st_ref_take", 9), ("st_ref_put", 33)].map fun (f, n) =>
+    ("lean_native_rt_" ++ f, .frame, [.heap], n)
 
 /-- Has the runtime a function of its own for this one, or does the emitter call that of `lean.h`? -/
 private def cName (symbol : String) : String :=
@@ -974,7 +1020,7 @@ run_cmd Elab.Command.liftTermElabM do
         else row := row ++ pad 11 (if ran == 0 then "." else toString ran)
       if isReal then
         table := table ++ pad 30 (f.symbol.drop 15).toString ++ row ++ "\n"
-        let expected := (known.filter (·.1 == f.symbol)).map (·.2)
+        let expected := ((known ++ writers).filter (·.1 == f.symbol)).map (·.2)
         -- Nothing but what is known, in no other way and in no other number of cases.
         unless failing == expected do h.fail s!"{f.symbol}: laws that fail: {plain failing}, known: {plain expected}"
       else
