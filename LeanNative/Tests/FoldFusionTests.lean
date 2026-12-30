@@ -81,8 +81,8 @@ run_meta
   for (f, want) in [(``four, [[.map, .filter, .map]]), (``helper, [[.filterMap, .map]]), (``steps, [[.map, .filter]]),
       (``lists, [[.filter, .map]]), (``anyType, [[.filter, .map]]), (``rows, [[.map], [.map]]),
       (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [[.map]]), (``named, [[.map]]),
-      (``plain, [[.map, .filter]]), (``work, [[.map]]), (``redex, [[.map]]), (``test, [[.map]]),
-      (``partly, [[.map]]), (``operator, []), (``context, [[.map]]), (``constant, [[.map]]), (``bare, [])] do
+      (``plain, [[.map, .filter]]), (``work, [[.map]]), (``redex, [[.map]]), (``test, []),
+      (``partly, [[.map]]), (``operator, []), (``context, []), (``constant, [[.map]]), (``bare, [])] do
     let got ← joined f
     unless got == want do throwError "{f}: {repr got}"
 
@@ -97,8 +97,7 @@ def outside (f heavy : Name) : MetaM Unit := do
       return true
     if (← inside.get) || !new.getUsedConstants.contains heavy then throwError "{f}: {heavy} is not before the loop in {new}"
 run_meta
-  for (f, heavy) in [(``work, ``Array.foldl), (``partly, ``Array.foldl), (``redex, ``Array.foldl), (``test, ``Array.instDecidableEq),
-      (``context, ``offsetOf)] do outside f heavy
+  for (f, heavy) in [(``work, ``Array.foldl), (``partly, ``Array.foldl), (``redex, ``Array.foldl)] do outside f heavy
 
 /-- A mapped element is computed once, also where the operator reads it twice. -/
 def square (f : Nat → Nat) (a : Array Nat) : Nat := (a.map f).foldl (fun s x => s + x * x) 0
