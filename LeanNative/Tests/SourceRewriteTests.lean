@@ -138,6 +138,9 @@ run_cmd Elab.Command.liftCoreM do
       "def g (a : Nat × Nat) := withPtrAddr a (fun _ => 0) (by intros; rfl)\n",
       "def g (a : Nat × Nat) := withIsExclusive a (fun b => if b then 0 else (panic! \"shared\" : Nat)) rfl\n",
       "def g (a b : IO.Ref Nat) : IO Bool := a.ptrEq b\n", "def g : IO Nat := IO.getNumHeartbeats\n",
+      -- its lookups are code of the program, and which of them run depends on that too
+      "def g (a : ShareCommon.StateFactoryImpl) := ShareCommon.StateFactory.mk a\n", "open ShareCommon in\ndef g (a : Nat) : ShareCommonM f Nat := shareCommonM a\n",
+
       "macro \"mark\" : command => `(attribute [inline] f)\n", "@[export lean_nat_add] def g (a b : Nat) := a * b\n"] do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
   -- a constant that is computed when the program starts, also if the source says so later; and lists that hide it
@@ -239,7 +242,11 @@ run_cmd Elab.Command.liftCoreM do
     (.installs, costly ++ "def tab : List Nat := (List.range 1000).map costly\n@[noinline] def f (n : Nat) : Nat := (tab.filter (· > n)).foldl Nat.add n\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f a.size\n", ""),
     (.keeps "computed once", costly ++ "def tab : List Nat := (List.range 1000).map costly\n@[noinline] def helper (_ : Nat) := (List.range 1000).map costly\n" ++
-      "@[noinline] def run (a : Array Nat) : Nat := (tab.filter (· > a.size)).foldl Nat.add 0 + (helper a.size).foldl Nat.add 0\n", "")]
+      "@[noinline] def run (a : Array Nat) : Nat := (tab.filter (· > a.size)).foldl Nat.add 0 + (helper a.size).foldl Nat.add 0\n", ""),
+    -- each constant reads the two before it: looked at once each, not once for each way to it
+    (.installs, "@[noinline] def mix (a b : Nat) := (a + b) % 10000\ndef c0 := (List.range 1000).length\ndef c1 := mix c0 1\n" ++
+      String.join ((List.range 40).map fun i => s!"def c{i + 2} := mix c{i + 1} c{i}\n") ++
+      "@[noinline] def f (a : Array Nat) : Nat := (a.map Nat.succ).foldl Nat.add c41\n" ++ run, "")]
 
 -- the new function has to borrow the same arguments, and Lean has to know the same about the values that it returns
 @[noinline] def borrows (a : Array Nat) : Nat := a.size
