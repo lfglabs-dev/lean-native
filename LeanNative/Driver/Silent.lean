@@ -197,12 +197,6 @@ inductive Key where
   | unknown
 deriving BEq, Hashable
 
-/-- In a term that is computed once: little work, or a range, which `new` may read where `f` reads another one. If `new` made it in each
-call, there would be more calls. -/
-def Key.cheap : Key → Bool
-  | .function n => [``List.range, ``Array.range, ``List.toArray].contains n
-  | k => k == .small
-
 instance : ToString Key where
   toString | .function n => s!"there would be more calls of {n}" | .small | .loops => "a call would take more steps" | .unknown => "there would be more calls of an argument"
 
@@ -210,6 +204,48 @@ instance : ToString Key where
 def origin (env : Environment) : Name → Name
   | n@(.str p _) | n@(.num p _) => if env.contains n then n else origin env p
   | .anonymous => .anonymous
+
+/-- Is `n` a part of the function `root`? Such a part has no name of its own; one that a rewrite made has a name with a number, which no
+source has. -/
+def isPart (env : Environment) (root n : Name) : Bool :=
+  match origin env n with | o@(.num p _) => o == root || root.isPrefixOf p | o => o == root
+
+open Compiler.LCNF in
+/-- What the code of `n` calls and reads, in its order. -/
+def values (n : Name) : CoreM (List (LetValue .impure)) := do
+  Core.checkSystem "SourceRewrite"
+  let some d := impureExt.getState (← getEnv) |>.find? n | return []
+  let .code c := d.value | return []
+  return (← (c.forM fun | .let l _ => modify (l.value :: ·) | _ => pure () : StateT (List (LetValue .impure)) CoreM Unit).run []).2.reverse
+
+open Compiler.LCNF in
+/-- Collect what is computed once for the program and read by `n` or a function that it can call. What a constant of the source reads
+belongs to that constant. -/
+partial def once (n : Name) : StateT (NameSet × List Name) CoreM Unit := do
+  if (← get).1.contains n then return
+  modify fun (seen, found) => (seen.insert n, found)
+  for v in ← values n do
+    match v with
+    | .fap g #[] _ => unless toolchain (← getEnv) g || (← get).1.contains g do
+      modify fun (seen, found) => (seen, found ++ [g])
+      if (← getEnv).contains g then modify fun (seen, found) => (seen.insert g, found) else once g
+    | .fap g _ _ | .pap g _ _ => once g
+    | _ => pure ()
+
+open Compiler.LCNF in
+/-- Does it take work to compute the constant `n`, or a constant that it reads? A range is no work here, however long: `new` may read
+another one than `f`. The parts of `root` are looked into, and each other function counts as work. -/
+partial def takesWork (root n : Name) : StateT NameSet CoreM Bool := do
+  if (← get).contains n then return false
+  modify (·.insert n)
+  let env ← getEnv
+  (← values n).anyM fun
+    | .fap g #[] _ => if toolchain env g then pure false else takesWork root g
+    | .fap g _ _ | .pap g _ _ =>
+      if small env g || [``List.range, ``Array.range, ``List.toArray].contains g then pure false
+      else if isPart env root g then takesWork root g else pure true
+    | .fvar .. => pure true
+    | _ => pure false
 
 /-- How often a function calls each other one. -/
 abbrev Calls := Std.HashMap Key Nat
@@ -219,18 +255,12 @@ structure Counting where
   root : Name
   /-- what to take of two branches: the most calls, the fewest, or the sum -/
   choose : Nat → Nat → Nat
-  /-- the calls of each function that was looked at, and what it reads that is computed once -/
-  known : NameMap (Calls × NameMap Bool) := {}
+  known : NameMap Calls := {}
   /-- the functions around the code that is looked at -/
   around : List Name := []
   loops : NameSet := {}
   /-- the loops of the toolchain of which Lean made versions for the program -/
   library : NameSet := {}
-  /-- what is computed once for the program, and whether that takes work -/
-  once : NameMap Bool := {}
-
-/-- What is computed once in `a` or in `b`. -/
-def both (a b : NameMap Bool) : NameMap Bool := b.foldl (init := a) fun a n work => a.insert n (work || (a.find? n).getD false)
 
 def Calls.plus (a b : Calls) (times : Nat := 1) : Calls := b.fold (init := a) fun a n k => a.insert n (a.getD n 0 + times * k)
 
@@ -240,9 +270,7 @@ mutual
 partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
   let s ← get
   Core.checkSystem "SourceRewrite"
-  if let some (calls, once) := s.known.find? n then
-    set { s with once := both s.once once }
-    return calls
+  if let some known := s.known.find? n then return known
   if s.around.contains n then
     set { s with loops := s.loops.insert n }
     return {}
@@ -251,35 +279,23 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
   let itself : Calls := {(if small env n then .small else .function (origin env n), 1)}
   let some d := impureExt.getState env |>.find? n | return itself
   let .code c := d.value | return itself
-  set { s with around := n :: s.around, once := {} }
+  set { s with around := n :: s.around }
   let mut calls ← callsIn {} c
   if (← get).loops.contains n then
     calls := Calls.plus {} calls 1000
     if toolchain env (origin env n) then
       calls := calls.plus {(.loops, 1)}
       modify fun t => { t with library := t.library.insert (origin env n) }
-  -- the parts of the function itself have no name of their own; those that a rewrite made have one with a number, which no source has
-  let made := match origin env n with | o@(.num p _) => o == s.root || s.root.isPrefixOf p | o => o == s.root
-  unless d.params.isEmpty || made do calls := calls.plus itself
-  modify fun t => { t with around := s.around, known := t.known.insert n (calls, t.once), once := both s.once t.once }
+  unless d.params.isEmpty || isPart env s.root n do calls := calls.plus itself
+  modify fun t => { t with around := s.around, known := t.known.insert n calls }
   return calls
 
 /-- `jumps` are the calls behind each join point. -/
 partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting CoreM Calls
   | .let l k => do
     let here ← match l.value with
-      | .fap g #[] _ => do
-        -- a constant is computed once
-        let once := (← get).once
-        unless toolchain (← getEnv) g || once.contains g do
-          modify ({ · with once := {} })
-          let calls ← callsOf g
-          let inside := (← get).once
-          let work := !calls.toList.all (·.1.cheap) || inside.any fun _ work => work
-          -- what a constant of the source reads belongs to it
-          let parts := if (← getEnv).contains g then {} else inside
-          modify ({ · with once := both (once.insert g work) parts })
-        pure {}
+      -- a constant is computed once
+      | .fap _ #[] _ => pure {}
       | .fap g _ _ => callsOf g
       -- a function for a loop of the toolchain
       | .pap g _ _ => return Calls.plus (← callsIn jumps k) (← callsOf g) 1000
@@ -308,14 +324,16 @@ something more often, on the longest or the shortest way through the code, or in
 or after its loop and take up to 100 small steps there. It may use another loop than the program, but not more loops. -/
 def moreWork? (own : List Name) (f new : Name) : CoreM (Option String) := do
   let env ← getEnv
+  let after := (← (once new).run ({}, [])).2.2
+  for n in (← (once f).run ({}, [])).2.2 do
+    unless env.contains n && after.contains n do
+      if ← (takesWork f n).run' {} then return some s!"{n} is computed once for the whole program"
   for choose in [max, min, (· + ·)] do
-    let (old, before) ← (callsOf f).run { root := f, choose }
-    let (calls, after) ← (callsOf new).run { root := f, choose }
-    for (n, work) in before.once.toList do
-      if work && !(env.contains n && after.once.contains n) then return some s!"{n} is computed once for the whole program"
+    let old ← (callsOf f).run' { root := f, choose }
+    let (calls, counted) ← (callsOf new).run { root := f, choose }
     for (n, k) in calls.toList do
       let free := match n with | .small => 100 | .function g => if own.contains g then 999 else 0 | _ => 0
-      let another := match n with | .function g => old.getD n 0 == 0 && after.library.contains g | _ => false
+      let another := match n with | .function g => old.getD n 0 == 0 && counted.library.contains g | _ => false
       if k > old.getD n 0 + free && !another then return some (toString n)
   return none
 
