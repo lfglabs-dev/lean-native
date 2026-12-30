@@ -363,7 +363,8 @@ the runtime.
     `csimp`, `extern` and `macro`, and whose attributes are all in `plainAttributes`. All others go to `Lean.Elab.runFrontend`.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
-    and keeps work that is done once before the loop, in a `let` that Lean's compiler leaves there.
+    `LeanNative/Driver/BucketTable.lean` all code of the loops that it replaces. Both leave work that belongs to a whole loop out of it,
+    the first in a `let` that Lean's compiler leaves before the loop.
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. Functions for debugging that show
   whether an object is shared, such as `dbgTraceIfShared`, can print something else in the operator of a fold.
 
