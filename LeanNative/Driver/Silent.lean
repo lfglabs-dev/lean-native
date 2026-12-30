@@ -151,7 +151,7 @@ def sameArguments (f new : Name) : CoreM Bool := do
 
 /-- Functions that take little work with arguments that are numbers of the source. -/
 def small (env : Environment) (n : Name) : Bool :=
-  (env.find? n).any (·.isCtor) || [``List.range, ``Array.range, ``Array.mkEmpty, ``Array.emptyWithCapacity, ``Array.push, ``Array.size, ``List.toArray].contains n ||
+  (env.find? n).any (·.isCtor) || [``List.range, ``Array.range, ``Array.mkEmpty, ``Array.emptyWithCapacity, ``Array.push, ``Array.size, ``Array.usize, ``List.toArray].contains n ||
     (toolchain env n && isExtern env n && isPureC n && ![`Array, `String, `Substring, `ByteArray, `FloatArray].contains n.getRoot)
 
 open Compiler.LCNF in
