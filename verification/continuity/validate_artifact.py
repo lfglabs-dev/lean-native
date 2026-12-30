@@ -114,6 +114,7 @@ X86_SIP_ROUND_V0_BYTES = bytes([
 NARROW_TY_SET = frozenset({'i1', 'i8', 'i16'})
 SCALAR_INT_TYS = ('i128', 'i256', 'i512', 'i16', 'i32', 'i64', 'i8', 'i1')
 EXT_ATTR_SET = frozenset({'zeroext', 'signext'})
+PARAM_ATTR_SET = frozenset({'zeroext', 'signext', 'noalias', 'noundef', 'readonly', 'writeonly', 'nocapture'})
 CALL_PREFIX_RE = re.compile(
     r'^(?:%[A-Za-z0-9_.]+\s*=\s*)?'
     r'(?:(?:tail|musttail|notail)\s+)?'
@@ -166,7 +167,8 @@ def _parse_llvm_type_prefix(text: str, depth: int = 0) -> tuple[str, str] | None
             return text[:consumed], rest[len(close_tok):]
     for open_ch, close_ch in (('[', ']'), ('<', '>')):
         if text.startswith(open_ch) and not text.startswith('<{'):
-            m_n = re.match(r'^[1-9][0-9]* x ', text[1:])
+            len_pat = r'^(?:0|[1-9][0-9]*) x ' if open_ch == '[' else r'^[1-9][0-9]* x '
+            m_n = re.match(len_pat, text[1:])
             if not m_n:
                 return None
             elem_start = 1 + m_n.end()
@@ -209,11 +211,14 @@ def _split_top_level_llvm_args(args_str: str) -> list[str]:
 
 
 def _ext_attr_ok_for_llvm_ty(ty_str: str, attrs: list[str]) -> bool:
-    """Mirror `AttrContinuity.extAttrOK`: narrow `i1`/`i8`/`i16` require `zeroext` or `signext`;
-    all other valid `LLVMType`s require zero extension attributes."""
+    """Mirror `AttrContinuity.extAttrOK`: narrow `i1`/`i8`/`i16` require exactly one of `zeroext` or
+    `signext`; all other valid `LLVMType`s require zero extension attributes."""
+    if any(a not in PARAM_ATTR_SET for a in attrs):
+        return False
+    ext_attrs = [a for a in attrs if a in EXT_ATTR_SET]
     if ty_str in NARROW_TY_SET:
-        return len(attrs) == 1 and attrs[0] in EXT_ATTR_SET
-    return len(attrs) == 0
+        return len(ext_attrs) == 1
+    return len(ext_attrs) == 0
 
 
 def check_llvm_call_ext_attrs(ll_text: str) -> None:
@@ -241,10 +246,9 @@ def check_llvm_call_ext_attrs(ll_text: str) -> None:
             violations.append(f'unparsed callee/arguments in call: {raw_line.strip()}')
             continue
         callee, args_str = m_call.group(1), m_call.group(2)
-        if callee.startswith('llvm.'):
-            continue
+        is_intrinsic = callee.startswith('llvm.')
         ret_attrs = [ret_attr] if ret_attr is not None else []
-        if not _ext_attr_ok_for_llvm_ty(ret_ty, ret_attrs):
+        if not is_intrinsic and not _ext_attr_ok_for_llvm_ty(ret_ty, ret_attrs):
             violations.append(raw_line.strip())
             continue
         try:
@@ -271,7 +275,10 @@ def check_llvm_call_ext_attrs(ll_text: str) -> None:
                 break
             val_tok = rest_toks[-1]
             attr_toks = rest_toks[:-1]
-            if val_tok in EXT_ATTR_SET or not _ext_attr_ok_for_llvm_ty(ty_tok, attr_toks):
+            if val_tok in PARAM_ATTR_SET or any(a not in PARAM_ATTR_SET for a in attr_toks):
+                arg_bad = True
+                break
+            if not is_intrinsic and not _ext_attr_ok_for_llvm_ty(ty_tok, attr_toks):
                 arg_bad = True
                 break
         if arg_bad:
@@ -1075,6 +1082,8 @@ def self_test() -> None:
         '  call void @f(i8 zeroext %x)\n',
         '  %r = tail call zeroext i8 @h(i64 %a, i1 signext %b, i16 zeroext 7) #0 ; trailing comment\n',
         '  %v = musttail call i64 @l_loop(i64 %x, ptr %p, <16 x i8> %vec)\n',
+        '  call void @f([0 x i8] %arr)\n',
+        '  %a = call [0 x i8] @f()\n',
         '  %intr = call i8 @llvm.ctpop.i8(i8 %x)\n',
     ]:
         check_llvm_call_ext_attrs(good_ir)
@@ -1090,6 +1099,13 @@ def self_test() -> None:
         '  call void @f(bogus %x)\n',
         '  %r = call bogus @f(i64 %x)\n',
         '  call void @f(void %x)\n',
+        '  call void @f([00 x i8] %x)\n',
+        '  call void @f(<0 x i8> %x)\n',
+        '  %r = call i8 @llvm.ctpop.i8(i08 %x)\n',
+        '  %r = call i8 @llvm.ctpop.i8(i016 %x)\n',
+        '  %r = call i8 @llvm.ctpop.i8(i10 %x)\n',
+        '  %r = call i8 @llvm.ctpop.i8(void %x)\n',
+        '  %r = call i8 @llvm.ctpop.i8(bogus %x)\n',
         '  %r = call zeroext i32 @g(i32 %x)\n',
         '  call void @g(i32 signext %x)\n',
         '  call void @g(i64 zeroext %x)\n',

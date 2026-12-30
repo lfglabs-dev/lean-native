@@ -230,7 +230,7 @@ the runtime.
   plays no part. The same test exempts toolchain modules from the library symbol collision check.
   An `unsafe` declaration is not lowered, with one closed exception (`LCNFIngest.loopTemplates`):
   the specialized `_at_` copies that the compiler makes of eight loop helpers of the toolchain —
-  `Lean.Loop.forIn.loop` (`Init.While.repeatM.erased` of `Init.While`),
+  `repeatM.erased` (of `Init.While`),
   `Array.foldlMUnsafe.fold`, `Array.foldrMUnsafe.fold`, `Array.forIn'Unsafe.loop`, `Array.mapMUnsafe.map`
   and `Array.anyMUnsafe.any` (of `Init.Data.Array.Basic`), and `ByteArray.forInUnsafe.loop` and
   `ByteArray.foldlMUnsafe.fold` (of `Init.Data.ByteArray.Basic`) — where they are code of a safe definition
