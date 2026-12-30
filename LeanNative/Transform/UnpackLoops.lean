@@ -605,11 +605,28 @@ def build (P : Plan) (m : Module) : Option Module := do
   let ws ← (P.workers.mapM (workerDecl P m)).toOption
   return { m with decls := m.decls.map (newDecl P m) ++ ws }
 
+/-- The names of `g` that calls inside `g` lead to from `seen`, with `seen`. -/
+def leadsTo (m : Module) (g : List String) : Nat → List String → List String
+  | 0, seen => seen
+  | n + 1, seen =>
+    let more := g.filter fun y => !seen.contains y && seen.any fun x => (m.findDecl? x).any (·.body.callees.contains y)
+    if more.isEmpty then seen else leadsTo m g n (more ++ seen)
+
+/-- Whether no two functions of `g` lead to each other. A function may still call itself. -/
+def onlySelfCycles (m : Module) (g : List String) : Bool :=
+  g.all fun x => (leadsTo m g g.length [x]).all fun y => x == y || !(leadsTo m g g.length [y]).contains x
+
+/-- **A loop keeps its constant stack.** The lowering writes `musttail` before a self call only (`LLVMLower.markFn`). Two
+    workers that call each other in turn would need stack for every round, where the old loop needed none. -/
+def stackKept (P : Plan) (m' : Module) : Bool :=
+  P.workers.all fun w => onlySelfCycles m' (w.fn :: (P.workers.filter (·.fn == w.fn)).map (·.name))
+
 /-- The pass. `plan` is untrusted. The code before and after must pass `ObjTypes.typed`, or the module stays as it is:
-    the check shows that the runtime's setter is handed nothing but objects. -/
+    the check shows that the runtime's setter is handed nothing but objects. `stackKept` is about the stack, of which
+    the theorems do not speak. -/
 def runModule (plan : Module → Plan) (m : Module) : Module :=
   match build (plan m) m with
-  | some m' => if Analysis.ObjTypes.typed m && Analysis.ObjTypes.typed m' then m' else m
+  | some m' => if Analysis.ObjTypes.typed m && Analysis.ObjTypes.typed m' && stackKept (plan m) m' then m' else m
   | none => m
 
 end LeanNative.Transform.UnpackLoops

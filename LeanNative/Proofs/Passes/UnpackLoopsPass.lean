@@ -80,7 +80,8 @@ theorem runModule_refines_at {ext : ExtOracle} {N : Nat → Prop} (hset : ObjSet
     dsimp only
     split
     · rename_i ty
-      rw [Bool.and_eq_true] at ty
+      rw [Bool.and_eq_true, Bool.and_eq_true] at ty
+      replace ty := ty.1
       intro fn d hd
       obtain ⟨d', hd', hp, hr⟩ := build_refines_at (wide_step hset) (fun n₀ hn => wide_local (hloc n₀ hn)) hb fn d hd
       refine ⟨d', hd', hp, fun roots env h Q hA hQ hE => ?_⟩

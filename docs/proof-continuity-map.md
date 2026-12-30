@@ -304,7 +304,9 @@ Not covered:
 - There is no form of the two ownership theorems with the weaker laws. `OwnHeldReject.perceus_own_needs_more` shows that `ExtRenameFrom` and the ownership check are not enough for the stage `PerceusReuse`.
 - When the check of the first stage refuses a module, nothing is inlined in the whole module, and the user is not told.
 - The theorems whose name begins with `optimizeModule` start behind `unpackLoops`; those with `optimizeAll` start at the module that ingestion made. The theorems about the printed text that use the ownership check (`pipeline_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`) have no form that starts there.
-- `unpackLoops` gives no record of what it did, so the file that `--opt-facts` writes does not name it. The command `lean-native optimize` does not run it.
+- `unpackLoops` gives no record of what it did, so the file that `--opt-facts` writes does not name it. The command `lean-native optimize` runs it too.
+- No theorem speaks of the stack that the code needs after `unpackLoops`. The lowering promises constant stack for self calls in tail position only (`LLVMLower.markFn`), so workers of one loop that call each other in turn would need stack in every round. The check `UnpackLoops.stackKept` in `runModule` refuses such a module; `UnpackLoopsTests` looks at the emitted calls.
+- The emission theorems that start before `unpackLoops` (`build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`) speak of `selected`, the choice of `--backend=hybrid`. They do not cover `--backend=lnir`, nor a build where `Par.unmark` changes the optimized module.
 
 Tests: `LeanNative/Tests/CountdownNoUnrollTests.lean` (in CI); `LeanNative/Tests/WordPeepholeExtTests.lean` (in CI); `LeanNative/Tests/WaveNext3PerceusSpecLock.lean` (in CI); `LeanNative/Tests/UnpackLoopsTests.lean` (in CI); `LeanNative/Tests/RuntimeLawTests.lean` (in CI).
 

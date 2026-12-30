@@ -84,6 +84,51 @@ def inWorker (after : Code → Code) : Option Nat := do
 #guard inWorker (fun k => .rcInc 4 1 (.rcDec 4 1 k)) == some 0
 end
 
+/-! A self call in tail position takes constant stack, and the lowering promises it for no other call. If the shape of the
+state changes from round to round, the workers would call each other in turn. Such a loop stays as it is. -/
+section
+open LeanNative.IR.LNIR0 LeanNative.Transform.UnpackLoops LeanNative.Analysis.UnpackPlan LeanNative.Proofs.Passes.UnpackLoopsPass
+open LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower
+
+/-- `loopModule` where the object of a round has the tag `next t` after a round with the tag `t`, for tags 0 to 2. -/
+def tagged (next : Nat → Nat) : LeanNative.IR.LNIR0.Module :=
+  let arm t : Alt Code := .ctorAlt t [] [] <| .letOp 1 (.scalar .i64) (.projScalar 0 .i64) [0] <| .rcDec 0 1 <|
+    .cases 1 [.litAlt (.word .i64 0) (.ret 1)] (some <|
+      .letLit 2 (.scalar .i64) (.word .i64 1) <| .letOp 3 (.scalar .i64) (.sub .i64) [1, 2] <|
+      .alloc 4 (next t) [] [(3, .i64)] <| .call 5 (.scalar .i64) "go" [4] <| .ret 5)
+  { loopModule with decls := loopModule.decls.map fun d =>
+      if d.name == "go" then { d with body := .cases 0 ((List.range 3).map arm) none } else d }
+
+/-- The number of workers that the search finds, and whether the loop keeps its constant stack with them. -/
+def searched (m : LeanNative.IR.LNIR0.Module) : Option (Nat × Bool) :=
+  let P := search m 200 [] ["go"]
+  (build P m).map fun m' => (P.workers.length, stackKept P m')
+
+/-- The calls among the functions of the module after the whole pipeline, each with whether it is a `musttail` call. -/
+def inner (m : LeanNative.IR.LNIR0.Module) : Option (List (String × String × Bool)) := do
+  let ll ← lowerModuleChecked (LeanNative.Transform.optimizeAll m)
+  return ll.fns.flatMap fun f => (f.blocks.flatMap (·.body)).filterMap fun
+    | .call _ _ g _ _ _ _ must => if g == f.name || (g.splitOn "go").length > 1 then some (f.name, g, must) else none
+    | _ => none
+
+/-- Every call in `go` or a worker of it is a self call that takes no stack, or starts a worker that never comes back. -/
+def constantStack (m : LeanNative.IR.LNIR0.Module) : Bool :=
+  (inner m).any fun cs => cs.all fun (f, g, must) => if f == g then must else !cs.any fun (a, b, _) => a == g && b == f
+
+-- One tag for ever, and a tag that settles after the first round: unpacked.
+#guard searched (tagged fun _ => 0) == some (1, true)
+#guard searched (tagged fun _ => 1) == some (2, true)
+#guard (LeanNative.Transform.unpackLoops (tagged fun _ => 1)).decls.length == 4
+-- Two tags in turn, and three: the workers fit, and the stage refuses them, from the search and from any other plan.
+#guard [fun t => 1 - t, fun t => (t + 1) % 3].all fun next =>
+  let m := tagged next
+  let P := { search m 200 [] ["go"] with wanted := [] }
+  (searched m).any (fun (n, kept) => n ≥ 2 && !kept) &&
+    (runModule (fun _ => P) m).decls.map (·.name) == ["go", "run"] &&
+    (LeanNative.Transform.unpackLoops m).decls.map (·.name) == ["go", "run"]
+#guard [fun _ => 0, fun _ => 1, fun t => 1 - t, fun t => (t + 1) % 3].all fun next => constantStack (tagged next)
+end
+
 /-- `dir/Main.lean` as stock Lean compiles and links it: `h.path out`. -/
 def stockBuild (h : Harness) (dir src out : String) : IO Unit := do
   let c := h.path s!"{out}.c"

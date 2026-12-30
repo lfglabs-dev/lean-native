@@ -12,7 +12,8 @@ premises are those of the old ones about `unpackLoops raw`, and `UnpackLawful` a
 
 The theorems that use the ownership check (`pipeline_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`) have no form
 here. They speak of a build where `unpackLoops raw = raw`, as it is for `SipRound` (`unpackLoops_sipRound`). For the
-optimizer alone, `UnpackOwn.lean` has the ownership theorems that start with `raw`.
+optimizer alone, `UnpackOwn.lean` has the ownership theorems that start with `raw`. The build here is `--backend=hybrid`
+where `Par.unmark` changes nothing.
 -/
 
 namespace LeanNative.Proofs.Continuity

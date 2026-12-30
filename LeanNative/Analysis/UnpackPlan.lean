@@ -265,8 +265,9 @@ def reach (ws : List Worker) (m : Module) : Nat → List String → List String
       (m.findDecl? f).any (·.body.callees.contains w.name)
     if more.isEmpty then seen else reach ws m n (more.map (·.name) ++ seen)
 
-/-- Whether the new code of the loop `f` never costs more cells in a round than the old code, and costs fewer in every
-    worker that can run more than once. `old` and `new` are the modules after the later stages, `m` is the new module
+/-- Whether, by the fewest and the most cells on the paths of a round, the new code of the loop `f` costs no more than the
+    old code, and whether the sum of the two is smaller in every worker that can run more than once. Single paths between the
+    two are not compared. `old` and `new` are the modules after the later stages, `m` is the new module
     before them. -/
 def gain (old new m : Module) (P : Plan) (f : String) : Bool :=
   let oldRound := roundCost old (· == f) f
@@ -294,7 +295,7 @@ def prune (P : Plan) (m : Module) : Plan :=
   let seen := reach P.workers m P.workers.length decls
   { P with decls, wanted := [], workers := P.workers.filter fun w => seen.contains w.name }
 
-/-- Searches again without the loops that show no gain. -/
+/-- Searches again without the loops that show no gain or would need more stack. -/
 def settle (later : Module → Module) (m : Module) : Nat → List String → Plan
   | 0, _ => {}
   | n + 1, wanted =>
@@ -309,7 +310,8 @@ def settle (later : Module → Module) (m : Module) : Nat → List String → Pl
       | some m' =>
         let old := later m
         let new := later m'
-        let bad := (P.workers.map (·.fn)).eraseDups.filter fun f => !gain old new m' P f
+        let bad := (P.workers.map (·.fn)).eraseDups.filter fun f =>
+          !(gain old new m' P f && stackKept { P with workers := P.workers.filter (·.fn == f) } m')
         if bad.isEmpty then P else settle later m n (wanted.filter fun f => !bad.contains f)
 
 /-- `later` are the stages that run on the result. -/
