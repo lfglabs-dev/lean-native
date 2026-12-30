@@ -106,6 +106,13 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     an immediate slot and `array_size`/`array_get_size` report `usize` or tagged length below 2^63 without
     changing the heap, `array_fset` on an exclusive array overwrites a verified immediate slot in place, and
     `array_uset` on an exclusive all-immediate array overwrites an in-bounds `usize` slot in place.
+    A build runs the stage `UnpackLoops` before that pipeline (`UnpackLoopsPass.optimizeAll_refinesUp`). For a module
+    that this stage changes, the theorem assumes one more law, and it assumes `ExtDeadOn` and `ExtRenameOn` also for
+    `lean_native_rt_ctor_set`. The law is `ObjSetterSpec`: on a live constructor object (tag below 244) with one
+    reference and at most 255 fields, `lean_native_rt_ctor_set` with an index in range stores the object in that
+    field, changes no count and nothing else, and returns unit. It holds also for a pointer to an object that is gone
+    or to the object itself. `RuntimeLawTests` tests it; it is not proved for the C code. For a module that the stage
+    leaves as it is, nothing is added.
   - The 12 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before

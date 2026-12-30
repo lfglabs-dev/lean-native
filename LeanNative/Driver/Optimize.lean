@@ -858,7 +858,7 @@ def runOptimizeWith (srcFile : String) (outDir : System.FilePath) (runs : Nat)
   --    Declarations with non-`i64` parameters or results (`obj` / `ByteArray` / `Nat` / `Int`) are
   --    proposed too, on their internal straight-line `i64` sub-cones, which FastCheck samples directly.
   let proposed0 := proposeDagModule producer [] rawMod
-  let opt0 := Transform.optimizeModuleCore proposed0
+  let opt0 := Transform.optimizeAll proposed0
   let dagNames := rawMod.decls.filterMap fun d =>
     match proposed0.findDecl? d.name with
     | some p => if Code.exactEq p.body d.body then none else some d.name
@@ -871,7 +871,7 @@ def runOptimizeWith (srcFile : String) (outDir : System.FilePath) (runs : Nat)
       else !proposalSampled (fastCheckSubCones producer dRef.body)
     | _, _ => true
   let candRaw := if refuted.isEmpty then proposed0 else proposeDagModule producer refuted rawMod
-  let optMod := if refuted.isEmpty then opt0 else Transform.optimizeModuleCore candRaw
+  let optMod := if refuted.isEmpty then opt0 else Transform.optimizeAll candRaw
 
   -- 3. Pair each decl with its proposed + 4-pass counterpart and run `<1 ms` FastCheck once per decl
   let mut checkedTriples : List (Decl × Decl × FastCheckResult String) := []
@@ -966,7 +966,7 @@ def runOptimizeWith (srcFile : String) (outDir : System.FilePath) (runs : Nat)
           (gate.passed && benchmarked) rawMod
       if !gate.passed || !benchmarked || candidates.isEmpty then
         return (curRaw, "", "", [])
-      let curOpt := Transform.optimizeModuleCore curRaw
+      let curOpt := Transform.optimizeAll curRaw
       let mut seenClean : List String := []
       let mut activeTriples : List (Decl × Decl × FastCheckResult String) := []
       let mut newlyDropped : List String := []

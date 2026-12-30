@@ -251,7 +251,7 @@ private def checkRandomConesFuzz (root : System.FilePath) : IO Unit := do
     genRandomFuzzCones 300 0x7F4A7C159E3779B9 "s0" ++
     genRandomFuzzCones 300 2222 "s2222"
   let fuzzMod : LNIR0.Module := { moduleName := "FuzzCertFixture", decls := fuzzDecls }
-  let fuzzOptMod := optimizeModuleCore (proposeDagModule DagLand.produce [] fuzzMod)
+  let fuzzOptMod := optimizeAll (proposeDagModule DagLand.produce [] fuzzMod)
   let fuzzTriples := fuzzDecls.filterMap fun dRef =>
     (fuzzOptMod.findDecl? dRef.name).bind fun dOpt =>
       let fc := fastCheckDeclPair dRef dOpt fuzzDecls fuzzOptMod.decls

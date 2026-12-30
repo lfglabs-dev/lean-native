@@ -43,6 +43,7 @@ CLOSED_FORMS = {
     'run': {
         '(LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? name = none',
         "(d, d') ∈ m.decls.zip ds",
+        '(fun x => x ∈ LeanNative.Proofs.Passes.UnpackLoopsPass.loopFns) fn',
         '(fun x => x ∈ S) fn',
         'Entry.Word α n',
         'Entry.Word β m',
@@ -116,6 +117,9 @@ CLOSED_FORMS = {
             "(Entry.multiplesOf3 xs) v h' → LeanNative.Semantics.OmniEval P (env.bind dst v) jps h' rest Q"),
         ("∀ (v : LeanNative.Semantics.Val) (h' : LeanNative.Semantics.Heap), LeanNative.Replace.Gives w.owned h a rc xs "
             "(f xs) v h' → LeanNative.Semantics.OmniEval P (env.bind dst v) jps h' rest Q"),
+        ('LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf '
+            'LeanNative.Proofs.Passes.UnpackLoopsPass.model2 LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule) env [] h d.body Q'),
+        'List.find? (fun x => x.name == fn) LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule.decls = some d',
     },
     'step': {
         'ArmLower.compile k = some (Installed.bits code)',
@@ -169,6 +173,9 @@ CLOSED_FORMS = {
         ('4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf '
             '(LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn '
             '(LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k'),
+        ('4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf '
+            '(LeanNative.Transform.optimizeAll raw) (LeanNative.Proofs.Lowering.LowerSim.closeOver fn '
+            '(LeanNative.Transform.optimizeAll raw)))).length + 4096 ≤ k'),
         '4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ m).length + 4096 ≤ k',
         'k₀ ≤ k',
     },
@@ -249,6 +256,7 @@ DATA_TYPES = {
     'LeanNative.IR.LNIR0.Code',
     'LeanNative.IR.LNIR0.Decl',
     'LeanNative.IR.LNIR0.Module',
+    'LeanNative.IR.LNIR0.Module → LeanNative.Transform.UnpackLoops.Plan',
     'LeanNative.IR.TargetArch',
     'LeanNative.IR.VarId',
     'LeanNative.Loop.K',

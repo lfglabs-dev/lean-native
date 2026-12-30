@@ -195,11 +195,11 @@
       "LL.threads_ok_fold": 1,
       "LL.threads_ok_orc": 1,
       "Loop.Mach": 3,
-      "Proofs.Continuity": 318,
+      "Proofs.Continuity": 324,
       "Proofs.Equivalence": 6,
       "Proofs.Ingest": 266,
       "Proofs.Lowering": 126,
-      "Proofs.Passes": 1214,
+      "Proofs.Passes": 1203,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -960,36 +960,14 @@
       "Semantics.ExternSerial": 1,
       "Semantics.LCNFImpure": 6,
       "Semantics.OmniEval": 3,
-      "Semantics.QuerySim": 2,
       "Semantics.RefinesOn": 4,
-      "Semantics.RepIso": 3,
       "Semantics.ScalarLayout": 7,
-      "Semantics.StepSim": 1,
       "Semantics.Wave1Specs": 96,
       "Semantics.Wave2Specs": 43,
-      "Semantics.aliased_escape_breaks_rep_iso": 1,
-      "Semantics.bitSlicedSum8_lane_eq": 1,
-      "Semantics.bitSlicedSum8_trace_witness": 1,
-      "Semantics.bitpackDecode_bitpackEncode": 1,
-      "Semantics.bitpackGet_bitpackSet_ne": 1,
-      "Semantics.bitpackGet_bitpackSet_self": 1,
-      "Semantics.bitpack_get_sim": 1,
-      "Semantics.bitpack_set_sim": 1,
-      "Semantics.bitpack_unmasked_write_corrupts_neighbor": 1,
-      "Semantics.decodeScalarWords_encodeScalarWords": 1,
-      "Semantics.eq2Mask64_lane_eq": 1,
-      "Semantics.eq3Mask64_lane_eq": 1,
-      "Semantics.equivOn_of_repIso": 1,
-      "Semantics.leBytes_get_sim": 1,
-      "Semantics.leBytes_set_sim": 1,
-      "Semantics.leBytes_word_roundtrip": 1,
-      "Semantics.lifeStepMask64_lane_eq": 1,
-      "Semantics.refinesOn_of_repIso": 1,
-      "Semantics.threePlane_sum8_collides_zero_and_eight": 1,
       "Tests.RV32Anf": 13,
       "Transform.CopyForward": 1,
-      "Transform.Decision": 15,
-      "Transform.Eligible": 15,
+      "Transform.Decision": 13,
+      "Transform.Eligible": 13,
       "Transform.FoldScalarInit": 2,
       "Transform.InlineCases": 1,
       "Transform.NatCountdownSpec": 3,
@@ -1025,8 +1003,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 3503,
-    "pure_kernel_theorem_unique": 3503,
+    "pure_kernel_theorem_entries": 3469,
+    "pure_kernel_theorem_unique": 3469,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1046,7 +1024,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "6ed32048e801d3d1dde2c6fa5ba25c2a0e00bc829a8a6559cb5f50ddd7580ba6",
+  "continuity_tree_sha256": "9d587344684f1d0a89fc6a80f76b934a9eabe50b8bf10beefe5ea61a08716e49",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1856,7 +1834,7 @@
         },
         "opt": {
           "conditional": true,
-          "contract_theorem_count": 4,
+          "contract_theorem_count": 7,
           "contract_theorems": [
             {
               "module": "LeanNative/Transform/Pipeline.lean",
@@ -1873,11 +1851,23 @@
             {
               "module": "LeanNative/Proofs/Passes/PipelineUp.lean",
               "theorem": "optimizeModule_refinesUpFrom"
+            },
+            {
+              "module": "LeanNative/Proofs/Passes/UnpackWitness.lean",
+              "theorem": "optimizeAll_refinesUpFrom"
+            },
+            {
+              "module": "LeanNative/Proofs/Passes/UnpackOwn.lean",
+              "theorem": "optimizeAll_modRefinesOn_own"
+            },
+            {
+              "module": "LeanNative/Proofs/Passes/UnpackOwn.lean",
+              "theorem": "optimizeAll_modRefinesOn_own_ranges"
             }
           ],
           "denominator": "selected SipRound slice cone (arbitrary 64-bit UInt64 pairs for pipeOwnOK/pipeOwnAdm)",
           "implementation": "LeanNative/Transform/Pipeline.lean",
-          "mechanism": "Pure-kernel optimizeModule_modRefinesOn_own instantiated on sipRoundRawModule",
+          "mechanism": "Pure-kernel optimizeModule_modRefinesOn_own instantiated on sipRoundRawModule, which the stage before it (unpackLoops) leaves as it is (unpackLoops_sipRound)",
           "observed_offline": false,
           "requires": "ExtRename, ExtNorm, InitOK (setter law or unchanged initializer composition), ExtOwnSig, ExternDet, pipeOwnOK, pipeOwnAdm and ObsClosed",
           "risk": "high",
@@ -1914,7 +1904,7 @@
         },
         "print": {
           "conditional": true,
-          "contract_theorem_count": 4,
+          "contract_theorem_count": 5,
           "contract_theorems": [
             {
               "module": "LeanNative/Proofs/IngestAndLoweringProofs.lean",
@@ -1931,6 +1921,10 @@
             {
               "module": "LeanNative/Proofs/Continuity/EmitContinuity.lean",
               "theorem": "pipeline_emit_llvm_sim_fn_from"
+            },
+            {
+              "module": "LeanNative/Proofs/Continuity/UnpackEmit.lean",
+              "theorem": "build_emit_llvm_sim_fn_from"
             }
           ],
           "denominator": "selected SipRound slice cone (universal LLVMAst.execFn == spec for all 2^128 pairs)",
@@ -2055,7 +2049,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "43e2e56f6b0c6555514d908a83912c9980d80431315c87d28d8362238537bc69",
+  "evidence_tree_sha256": "1dc16f5946a0f92affa2e586efc55ed1cd9ae42739842b4400cb0d99a5eaba88",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2264,7 +2258,7 @@
       }
     ]
   },
-  "git_revision": "63f43a7045c8d9e16c35fa904374fc79e1d1bf88",
+  "git_revision": "2d6a8c87fb59797968032a79d4ad85ee54954c3f",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
