@@ -6,8 +6,8 @@ import LeanNative.Proofs.Passes.WordClamp
 # Shared `WordAlg` Law Soundness, Characterization Equations & Multi-Width Frobenius Involution (`WordAlgRules`)
 
 Pure-kernel proofs (`0 sorry`, `0 bv_decide`, `0 native_decide`) establishing:
-1. Shared `WordAlg.WOp` descriptor laws across all `ScalarTy` widths (`WOp.rightUnit_clamp_sound`,
-   `WOp.selfLaw_copy_sound`, `WOp.selfLaw_zero_sound`).
+1. Shared `WordAlg.WOp` descriptor laws across all `ScalarTy` widths (`wop_rightUnit_clamp_sound`,
+   `wop_selfLaw_copy_sound`, `wop_selfLaw_zero_sound`).
 2. Characterization equations (`rewriteOp_add` .. `rewriteOp_ne`) connecting `WordAlg.classify` +
    `rewriteBinAlg` to per-operator semantics with zero duplication.
 3. Multi-width Frobenius `𝔽₂`-linear involution laws (`frobenius_xorshiftLeft_clamp_inv`,
@@ -408,7 +408,7 @@ theorem rewriteOp_not (wenv : WordEnv) (s : ScalarTy) (a : VarId) :
         match lookupFact? wenv a with
         | some (.bitNot s' x) => if s == s' then .op .copy [x] else .op (.not s) [a]
         | _ => .op (.not s) [a] := by
-  simp only [rewriteOp, classify, rewriteUnaryInvAlg, UnaryInv.evalConst]
+  simp only [rewriteOp, classify, rewriteUnaryInvAlg, UnaryInv.evalConst, WordFact.unaryInv?]
   rcases lookupConst? wenv a s with _ | ca <;>
     rcases lookupFact? wenv a with _ | f <;> (try cases f) <;> rfl
 
@@ -420,7 +420,7 @@ theorem rewriteOp_neg (wenv : WordEnv) (s : ScalarTy) (a : VarId) :
         match lookupFact? wenv a with
         | some (.arithNeg s' x) => if s == s' then .op .copy [x] else .op (.neg s) [a]
         | _ => .op (.neg s) [a] := by
-  simp only [rewriteOp, classify, rewriteUnaryInvAlg, UnaryInv.evalConst]
+  simp only [rewriteOp, classify, rewriteUnaryInvAlg, UnaryInv.evalConst, WordFact.unaryInv?]
   rcases lookupConst? wenv a s with _ | ca <;>
     rcases lookupFact? wenv a with _ | f <;> (try cases f) <;> rfl
 

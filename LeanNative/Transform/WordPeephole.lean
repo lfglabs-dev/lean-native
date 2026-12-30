@@ -105,6 +105,13 @@ def lookupAnyConst? (wenv : WordEnv) (x : VarId) : Option (ScalarTy × BitVec 64
   let (s, t) ← lookupAnyTnum? wenv x
   t.isConst?.map fun c => (s, c)
 
+/-- Project an involutive unary `WordFact` into `(WordAlg.UnaryInv, ScalarTy, src)` so
+`rewriteUnaryInvAlg` cancels double involutions via equality without per-operator arms. -/
+def WordFact.unaryInv? : WordFact → Option (WordAlg.UnaryInv × ScalarTy × VarId)
+  | .bitNot s x => some (.bitNot, s, x)
+  | .arithNeg s x => some (.arithNeg, s, x)
+  | _ => none
+
 /-- Exact base-2 logarithm `k` (`1 ≤ k < s.bits`) when `c` is an exact power of two `1 <<< k`. -/
 def exactPow2Shift? (s : ScalarTy) (c : BitVec 64) : Option Nat :=
   let cc := s.clamp c
@@ -397,10 +404,9 @@ def rewriteUnaryInvAlg (wenv : WordEnv) (s : ScalarTy) (uop : WordAlg.UnaryInv)
   match lookupConst? wenv a s with
   | some ca => .lit (.word s (uop.evalConst s ca))
   | none =>
-    match uop, lookupFact? wenv a with
-    | .bitNot, some (.bitNot s' x) => if s == s' then .op .copy [x] else fb
-    | .arithNeg, some (.arithNeg s' x) => if s == s' then .op .copy [x] else fb
-    | _, _ => fb
+    match (lookupFact? wenv a).bind WordFact.unaryInv? with
+    | some (uop', s', x) => if uop == uop' && s == s' then .op .copy [x] else fb
+    | none => fb
 
 /-- `Tnum64`-driven `select` peephole. -/
 def rewriteSelectAlg (wenv : WordEnv) (c t e : VarId) (fb : RewrittenStep) : RewrittenStep :=

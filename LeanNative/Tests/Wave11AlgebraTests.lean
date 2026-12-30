@@ -178,6 +178,12 @@ def main : IO Unit := do
   IO.println s!\"{a},{b}\"
 "
 
+private def lastBxorDst? : Code → Option VarId
+  | .letOp dst _ (.bxor _) _ k => (lastBxorDst? k).orElse (fun _ => some dst)
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k
+  | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k | .jp _ _ _ k => lastBxorDst? k
+  | _ => none
+
 open Lean Elab Command in
 run_cmd liftTermElabM do
   let dir ← IO.FS.createTempDir
@@ -193,12 +199,14 @@ run_cmd liftTermElabM do
       for sym in ["l_frob64Left", "l_frob32Right"] do
         let some dRaw := mRaw.findDecl? sym
           | throwError s!"missing raw {sym}"
+        let some finalDst := lastBxorDst? dRaw.body
+          | throwError s!"expected raw {sym} to end with .bxor, got {repr dRaw.body}"
         let some d := mOpt.findDecl? sym
           | throwError s!"missing {sym} in {mOpt.decls.map (·.name)}"
-        unless Eligible.hit (fun | .letOp _ _ .copy [0] _ => true | _ => false) d.body && !Decl.exactEq dRaw d do
-          throwError s!"expected {sym} final xorshift to fold to copy [0], got {repr d.body}"
-        unless wpSites.any (fun r => r.decl == sym && r.why?.isNone) do
-          throwError s!"expected Applied word-peephole Decision on {sym}"
+        unless Eligible.hit (fun | .letOp dst _ .copy [0] _ => dst == finalDst | _ => false) d.body && !Decl.exactEq dRaw d do
+          throwError s!"expected {sym} final .bxor dst {finalDst} to fold to copy [0], got {repr d.body}"
+        unless wpSites.any (fun r => r.decl == sym && r.site == finalDst && r.why?.isNone) do
+          throwError s!"expected Applied word-peephole Decision at site {finalDst} on {sym}"
     let (nativeMod, _, _) ← buildExecutable file.toString bin.toString .hybrid (ltoMode := "off")
     for sym in ["l_frob64Left", "l_frob32Right"] do
       unless (nativeMod.findDecl? sym).isSome do

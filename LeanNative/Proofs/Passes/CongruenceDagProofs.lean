@@ -50,7 +50,7 @@ theorem withFallback_sound {α ω : Type} (g : CertifiedGate α ω) (R : α → 
 
 /-! ## Evaluation invariants -/
 
-/--Every DAG value is poison or a clamped word of the DAG's width. -/
+/-- Every DAG value is poison or a clamped word of the DAG's width. -/
 def WordWf (w : IntWidth) : VeIRWord → Prop
   | .poison => True
   | .bits w' b => w' = w ∧ clampWidth w b = b

@@ -1,4 +1,5 @@
 import LeanNative.Dataflow.F2Affine
+import LeanNative.Semantics.HeapAndPrim
 import LeanNative.Proofs.Dataflow.UnifiedAlgebraSoundness
 import LeanNative.Proofs.Passes.F2SimdProofs
 
@@ -600,6 +601,45 @@ theorem ofMaskedLNIR64Xorshift_eval (isRight : Bool) (shiftWord x : F2Word) :
   dsimp only [ofMaskedLNIR64Xorshift]
   cases isRight <;>
     simp only [Bool.false_eq_true, ↓reduceIte, eval, hk, BitVec.shiftLeft_eq', BitVec.ushiftRight_eq']
+
+/-- Direct `LNIR0` `Semantics.evalPrimOp` corollary: evaluating `.shl .i64` / `.lshr .i64` followed
+by `.bxor .i64` in any heap `h` yields `some (.word .i64 ((ofMaskedLNIR64Xorshift isRight shiftWord).eval x))`
+for ALL 64-bit words `x` and `shiftWord`. -/
+theorem ofMaskedLNIR64Xorshift_evalPrimOp (isRight : Bool) (shiftWord x : F2Word)
+    (h : LeanNative.Semantics.Heap) :
+    (do
+      let sh ← LeanNative.Semantics.evalPrimOp
+        (if isRight then .lshr .i64 else .shl .i64)
+        [.word .i64 x, .word .i64 shiftWord] h
+      LeanNative.Semantics.evalPrimOp (.bxor .i64) [.word .i64 x, sh] h) =
+      some (.word .i64 ((ofMaskedLNIR64Xorshift isRight shiftWord).eval x)) := by
+  have hcl : ∀ w : BitVec 64, LeanNative.IR.ScalarTy.i64.clamp w = w := fun w => by
+    change w &&& BitVec.allOnes 64 = w
+    exact BitVec.and_allOnes
+  rw [ofMaskedLNIR64Xorshift_eval]
+  cases isRight
+  · have h1 : LeanNative.Semantics.evalPrimOp (.shl .i64)
+        [.word .i64 x, .word .i64 shiftWord] h =
+        some (.word .i64 (x <<< (shiftWord &&& LeanNative.IR.ScalarTy.i64.shiftMask64))) := by
+      dsimp only [LeanNative.Semantics.evalPrimOp]
+      rw [hcl, hcl]; rfl
+    change (LeanNative.Semantics.evalPrimOp (.shl .i64)
+      [.word .i64 x, .word .i64 shiftWord] h).bind
+      (fun sh => LeanNative.Semantics.evalPrimOp (.bxor .i64) [.word .i64 x, sh] h) = _
+    rw [h1]
+    dsimp only [Option.bind, LeanNative.Semantics.evalPrimOp]
+    rw [hcl]; rfl
+  · have h1 : LeanNative.Semantics.evalPrimOp (.lshr .i64)
+        [.word .i64 x, .word .i64 shiftWord] h =
+        some (.word .i64 (x >>> (shiftWord &&& LeanNative.IR.ScalarTy.i64.shiftMask64))) := by
+      dsimp only [LeanNative.Semantics.evalPrimOp]
+      rw [hcl, hcl]; rfl
+    change (LeanNative.Semantics.evalPrimOp (.lshr .i64)
+      [.word .i64 x, .word .i64 shiftWord] h).bind
+      (fun sh => LeanNative.Semantics.evalPrimOp (.bxor .i64) [.word .i64 x, sh] h) = _
+    rw [h1]
+    dsimp only [Option.bind, LeanNative.Semantics.evalPrimOp]
+    rw [hcl]; rfl
 
 /-- Bridge theorem connecting `WordAlg.validFrobeniusXorshift .i64 k = true` directly to
 2-step `F2LinearStep.evalChain` involution cancellation in both directions. -/

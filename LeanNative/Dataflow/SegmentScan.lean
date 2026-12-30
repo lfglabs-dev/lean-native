@@ -16,7 +16,7 @@ algebra island):
    directly compatible with `Recurrence.MonoidLaw` and parallel `canonicalFold`.
 3. **$O(n^2) \to O(n)$ Upper-Triangular Pairwise Prefix Lifting (`pairPrefixScan` vs `upperPairsSpec`)**:
    Collapses quadratic `⊕_{0 ≤ i < j < n} f(x_i) ⊗ g(x_j)` into a 2-register single-pass scan.
-4. **Live Instantiations**:
+4. **Verified `Dataflow` Instantiations**:
    - `TropMaxInt` (`ℤ ∪ {-∞}`, `⊕ = max`, `⊗ = +`): derives Kadane's signed `O(n)` and parallel
      divide-and-conquer Maximum Contiguous Subarray algorithm (`kadaneLinear`) directly from the
      general semiring theorem.

@@ -16,7 +16,7 @@ sublinear `O(log n)` or `O(√n)` loops under structural domain invariants:
    `divisorFoldSqrt op e f n` folds over `1 ≤ d ≤ ⌊√n⌋` (`d * d ≤ n`), pairing each divisor `d`
    with its involutive quotient `n / d` (and guarding the fixed point `d == n / d` at perfect
    squares), computing the exact `O(n)` full-range trial-division fold `divisorFoldLinear op e f n`.
-3. **Live Consumers & `CertifiedGate`**:
+3. **Verified `Dataflow` Specializations & `CertifiedGate`**:
    - `sigma1Sqrt` / `sigma0Sqrt` and `monotoneCountTrue` / `monotoneFilterMapReduce`
    - Witness-bounded `DivisorSchedule` gate rejecting unverified domain leaps.
 -/
@@ -146,14 +146,14 @@ where
         go fuel (d + 1) acc'
       else acc
 
-/-- Live Consumer #1: `O(√n)` sum-of-divisors arithmetic function `σ₁(n)` on `UInt64`. -/
+/-- Specialization #1: `O(√n)` sum-of-divisors arithmetic function `σ₁(n)` on `UInt64`. -/
 def sigma1Linear (n : Nat) : UInt64 :=
   divisorFoldLinear ReduceOp.u64Add.eval 0 UInt64.ofNat n
 
 def sigma1Sqrt (n : Nat) : UInt64 :=
   divisorFoldSqrt ReduceOp.u64Add.eval 0 UInt64.ofNat n
 
-/-- Live Consumer #2: `O(√n)` divisor-count arithmetic function `σ₀(n)` on `UInt64`. -/
+/-- Specialization #2: `O(√n)` divisor-count arithmetic function `σ₀(n)` on `UInt64`. -/
 def sigma0Linear (n : Nat) : UInt64 :=
   divisorFoldLinear ReduceOp.u64Add.eval 0 (fun _ => 1) n
 

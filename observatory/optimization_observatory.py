@@ -123,11 +123,12 @@ def collect_consolidation_ledger(root: Path = REPO_ROOT) -> dict:
     join_args = "".join((root / f"LeanNative/Transform/{n}.lean").read_text() for n in ("ScalarJoinArgs", "JoinSink"))
     countdown = (root / "LeanNative/Transform/NatCountdownSpec.lean").read_text()
 
-    # Scan the entire pure rewrite section (from RewrittenStep through opFacts), including all helpers,
-    # so helper splits cannot hide per-operator dispatch arms outside rewriteOp.
+    # Scan the entire pure rewrite section (from RewrittenStep through opFacts), including binary,
+    # unary-involution (bitNot/arithNeg), ternary, and comparison (eq/ne) operator arms across helpers.
     rewrite_op_block = wp.split("inductive RewrittenStep", 1)[1].split("def opFacts", 1)[0]
-    wp_arms = len(re.findall(r"^\s*\|\s*\.(add|sub|mul|udiv|urem|band|bor|bxor|shl|lshr|not|neg|select)\b",
-                             rewrite_op_block, flags=re.M))
+    wp_arms = len(re.findall(
+        r"^\s*\|\s*\.(add|sub|mul|udiv|urem|band|bor|bxor|shl|lshr|not|neg|select|eq|ne|bitNot|arithNeg)\b",
+        rewrite_op_block, flags=re.M))
     dag_block = cd.split("inductive DagStep where", 1)[1].split("def factAt", 1)[0]
     dag_steps = len([l for l in re.findall(r"^\s*\|\s*([a-zA-Z0-9_]+)", dag_block, flags=re.M)
                      if l not in ("refl", "symm", "trans", "cong")])
