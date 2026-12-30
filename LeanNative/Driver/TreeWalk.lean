@@ -33,9 +33,9 @@ def rounds? (e : Expr) : MetaM (Option (Expr × Expr × Expr × Option Name)) :=
   match e.getAppFnArgs, (whole? e).map (·.getAppArgs) with
   | (``Nat.fold, #[_, n, step, t]), _ => withLocalDeclD `i (mkConst ``Nat) fun i => do
     let f := (mkApp step i).headBeta
-    let .lam _ _ (.lam x α body b) _ := f | return none
-    if body.hasLooseBVar 1 || f.containsFVar i.fvarId! then return none
-    return some (.lam x α (body.lowerLooseBVars 2 1) b, n, t, none)
+    let .lam _ _ g _ := f | return none
+    if g.hasLooseBVar 0 || g.containsFVar i.fvarId! then return none
+    return some (g.lowerLooseBVars 1 1, n, t, none)
   | (``Nat.repeat, #[_, f, n, t]), _ => return some (f, n, t, some ``WalkLaws.repeated)
   | (``List.foldl, #[_, _, step, t, r]), _ => if r.isAppOfArity ``List.range 1 then element step r.appArg! t ``WalkLaws.list else return none
   | (``Array.foldl, _), some #[_, _, step, t, r] => if r.isAppOfArity ``Array.range 1 then element step r.appArg! t ``WalkLaws.array else return none
@@ -203,7 +203,7 @@ def define (s : Shape) (fn n : Expr) (slots : Name → Option (Array Slot)) : Me
         mkLambdaFVars ys (mkAppN (s.ctor c) (fields.map fun | .inl j => mkApp walk ys[j]! | .inr e => e)))
     mkLambdaFVars (params.push x) r
   let d : Elab.PreDefinition := {
-    ref := .missing, kind := .def, levelParams := [], modifiers := {}, declName := name, binders := .missing
+    ref := .missing, kind := .def, levelParams := [], modifiers := { attrs := #[{ name := `nospecialize }] }, declName := name, binders := .missing
     type := ← mkForallFVars params arrow, value, termination := .none }
   -- as for a definition in the source: Lean finds the recursion, compiles it, and the kernel checks it
   withLCtx {} {} <| Elab.Term.TermElabM.run' <| Elab.structuralRecursion ({}, {}) #[d] #[none]

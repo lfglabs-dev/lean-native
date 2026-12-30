@@ -51,6 +51,18 @@ def applied (k : Nat) (a : Array Nat) := (fun n => a.map (fun x => n + x)) k
 def redex (a : Array Nat) : Nat := (applied (a.foldl max 0) a).foldl (· + ·) 0
 def when {p : Prop} (d : Decidable p) (a : Array Nat) : Array Nat := a.map fun x => @ite _ p d (x + 1) x
 def test (b c a : Array Nat) : Nat := (when (inferInstance : Decidable (b = c)) a).foldl (· + ·) 0
+/-- Not every number or instance is a value. -/
+@[reducible] def zero (a : Array Nat) : OfNat Nat 0 := ⟨a.foldl max 0⟩
+def literal (a : Array Nat) : Nat := (add (@OfNat.ofNat Nat (nat_lit 0) (id (zero a))) a).foldl (· + ·) 0
+def inOperator (a : Array Nat) : Nat := (a.map (· + 1)).foldl (combine (@OfNat.ofNat Nat (nat_lit 0) (OfNat.mk (a.foldl max 0)))) 0
+/-- Lean's compiler would copy the test and the instance into the loop. -/
+def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x
+def equal (b c a : Array Nat) : Nat := (pick (b = c) a).foldl (· + ·) 0
+def movePair (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)
+def pair (n : Nat) (a : Array Nat) : Nat := (movePair (offsetOf n, 0) a).foldl (· + ·) 0
+def named' (b c a : Array Nat) : Nat := let t := decide (b = c); (pick t a).foldl (· + ·) 0
+def matched (b c a : Array Nat) : Nat := match decide (b = c), a with | t, a => (pick t a).foldl (· + ·) 0
+def bound (b c a : Array Nat) : Nat := Id.run do let t ← pure (decide (b = c)); return (pick t a).foldl (· + ·) 0
 def bare (a : Array Nat) : Nat := a.foldl (· + ·) 0
 
 /-- Under `Elab.async` a refusal of the kernel would only be logged. -/
@@ -82,22 +94,30 @@ run_meta
       (``lists, [["filter", "map"]]), (``anyType, [["filter", "map"]]), (``rows, [["map"], ["map"]]),
       (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [["map"]]), (``named, [["map"]]),
       (``plain, [["map", "filter"]]), (``work, [["map"]]), (``redex, [["map"]]), (``test, []),
-      (``partly, [["map"]]), (``operator, []), (``context, []), (``constant, [["map"]]), (``bare, [])] do
+      (``partly, [["map"]]), (``operator, []), (``context, []), (``constant, [["map"]]), (``bare, []),
+      (``literal, [["map"]]), (``inOperator, []), (``equal, [["map"]]), (``pair, [["map"]]), (``named', [["map"]]), (``matched, [["map"]]), (``bound, [["map"]])] do
     let got ← joined f
     unless got == want do throwError "{f}: {repr got}"
 
-/-- What takes work and does not depend on the element stays before the loop: no function of the new body contains it. -/
-def outside (f heavy : Name) : MetaM Unit := do
+/-- What takes work and does not depend on the element stays before the loop: no function of the new body contains it, and the
+loop is a function of its own. -/
+def outside (f heavy : Name) : MetaM Unit := checked do
   let d ← getConstInfoDefn f
-  lambdaTelescope d.value fun _ body => do
-    let { new, .. } ← rewrite rules body
+  lambdaTelescope d.value fun xs body => do
+    let made ← IO.mkRef #[]
+    let { new := joined, .. } ← rewrite rules body
+    let new ← apart (.num (f ++ `loop)) d.levelParams made (← IO.mkRef 0) joined
+    check (← mkLambdaFVars xs new)
+    unless (← made.get).size == 1 && (← isDefEq joined new) do throwError "{f}: {new}"
+    if (← getConstInfoDefn (.num (f ++ `loop) 0)).value.getUsedConstants.contains heavy && heavy != ``Array.foldl then throwError "{f}: {heavy} is in the loop"
     let inside ← IO.mkRef false
     new.forEach' fun e => do
       if e.isLambda && e.getUsedConstants.contains heavy then inside.set true
       return true
     if (← inside.get) || !new.getUsedConstants.contains heavy then throwError "{f}: {heavy} is not before the loop in {new}"
 run_meta
-  for (f, heavy) in [(``work, ``Array.foldl), (``partly, ``Array.foldl), (``redex, ``Array.foldl)] do outside f heavy
+  for (f, heavy) in [(``work, ``Array.foldl), (``partly, ``Array.foldl), (``redex, ``Array.foldl), (``literal, ``zero),
+    (``equal, ``Decidable.decide), (``pair, ``offsetOf), (``named', ``Decidable.decide), (``matched, ``Decidable.decide), (``bound, ``Decidable.decide)] do outside f heavy
 
 /-- A mapped element is computed once, also where the operator reads it twice. -/
 def square (f : Nat → Nat) (a : Array Nat) : Nat := (a.map f).foldl (fun s x => s + x * x) 0
