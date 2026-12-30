@@ -102,7 +102,7 @@ def program():
     return data
 
 
-TREE = '9060cebfa0645cc3bb1a9fb0747d523bb010046d829993719b7714378fc90a90'
+TREE = '5bb0e06ac2cce45974a842c63851a032286052683e3595b35b581a36d1852e8e'
 MACHINE_TREE = '4413067f247e4ef134a5c3effd515e6ebe1178956bcc10515eca6fd8b4a909b1'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -140,8 +140,11 @@ REQUIRED = {
     },
     'opt': {
         'Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom',
+        'Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom',
         'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own',
         'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges',
+        'Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own',
+        'Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges',
         'Transform.optimizeModuleCore_eq',
     },
     'cone': {
@@ -187,6 +190,7 @@ REQUIRED = {
         'Proofs.Continuity.execution_eq',
     },
     'print': {
+        'Proofs.Continuity.build_emit_llvm_sim_fn_from',
         'Proofs.Continuity.pipeline_emit_llvm_sim_fn_from',
         'Backend.LLVMAst.ppModule_roundtrip',
         'Proofs.Continuity.pipeline_emit_llvm_sim_fn',
@@ -316,7 +320,7 @@ EDGES = [
      'Connect ingest_sound_final to production-ingested SipRound declarations and widen the conforming fragment.'),
     ('opt', ['ingest'], PIPE, 'optimizeModuleCore', 'LNIR0 / OmniEval', 'optimized LNIR0 / OmniEval',
      'ExtRename, ExtNorm, InitOK (setter law or unchanged initializer composition), ExtOwnSig, ExternDet, pipeOwnOK, pipeOwnAdm and ObsClosed',
-     'Pure-kernel optimizeModule_modRefinesOn_own instantiated on sipRoundRawModule', 'kernel', 'high',
+     'Pure-kernel optimizeModule_modRefinesOn_own instantiated on sipRoundRawModule, which the stage before it (unpackLoops) leaves as it is (unpackLoops_sipRound)', 'kernel', 'high',
      'Generalize automatic pipeOwnAdm discharge beyond scalar and 2-cell boxed entries.'),
     ('cone', ['opt'], DRIVER, 'closeNativeCone', 'optimized LNIR0 / OmniEval', 'selected LNIR0',
      'Root retained; resolution of local, runtime, constant, indirect and external calls',
@@ -564,7 +568,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '65ba6a8177bf103b1bef3834f32a6c0edfaafe10e898cb92f42a2749567b3e11'
+TRUSTED_TEXT = '574b106c5b2db46d1b5d935665f3840deb72b9b2b59629ad3aa1c8c4e396bf4b'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.

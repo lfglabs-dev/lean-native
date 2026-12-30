@@ -19,6 +19,7 @@ open LeanNative.Proofs.Lowering.LowerSim LeanNative.Proofs.Lowering.ObjRel LeanN
 open LeanNative.Proofs.Passes.ExtOn LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlineDupReject
 open LeanNative.Proofs.Passes.InlFoldRc LeanNative.Proofs.Passes
 open LeanNative.Proofs.Passes.InlineFold (inlineModule)
+open LeanNative.Proofs.Passes.UnpackLoopsPass (UnpackLawful)
 
 abbrev Source := Lean.Compiler.LCNF.Decl .impure
 abbrev Callees := List (Lean.Name × CalleeInfo)
@@ -83,6 +84,38 @@ def optOK (A : String → Bool) (m : Module) : Bool :=
 example {A : String → Bool} {m : Module} (h : optOK A m = true) : LeanNative.Proofs.Passes.PipelineUp.callsLawful A m := by
   rwa [optOK, Bool.or_eq_true] at h
 
+def sameDecls : List LNIR0.Decl → List LNIR0.Decl → Bool
+  | [], [] => true
+  | a :: as, b :: bs => a.exactEq b && sameDecls as bs
+  | _, _ => false
+
+theorem sameDecls_eq : ∀ {as bs : List LNIR0.Decl}, sameDecls as bs = true → as = bs
+  | [], [], _ => rfl
+  | [], _ :: _, h | _ :: _, [], h => by simp [sameDecls] at h
+  | a :: as, b :: bs, h => by
+    simp only [sameDecls, Bool.and_eq_true] at h
+    rw [Decl.exactEq_sound h.1, sameDecls_eq h.2]
+
+/-- Whether the stage `unpackLoops` leaves the module as it is. -/
+def unchanged (m : Module) : Bool :=
+  let m' := unpackLoops m
+  m'.moduleName == m.moduleName && sameDecls m'.decls m.decls && m'.externSigs == m.externSigs && m'.constReads == m.constReads
+
+theorem unchanged_eq {m : Module} (h : unchanged m = true) : unpackLoops m = m := by
+  simp only [unchanged, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  have e : ∀ a b : Module, a.moduleName = b.moduleName → a.decls = b.decls → a.externSigs = b.externSigs →
+      a.constReads = b.constReads → a = b := by rintro ⟨⟩ ⟨⟩ rfl rfl rfl rfl; rfl
+  exact e _ _ h1 (sameDecls_eq h2) h3 h4
+
+/-- The premise `UnpackLawful` of `optimizeAll_refinesUp`, without the contract of the setter. -/
+def unpackOK (A : String → Bool) (m : Module) : Bool := unchanged m || A UnpackLoops.setter && extCallsIn A m
+
+example {A : String → Bool} {ext : _} {m : Module} (hs : LeanNative.Proofs.Passes.UnpackExt.ObjSetterSpec ext)
+    (h : unpackOK A m = true) : UnpackLawful A ext m := by
+  simp only [unpackOK, Bool.or_eq_true, Bool.and_eq_true] at h
+  exact h.imp unchanged_eq fun h => ⟨hs, h⟩
+
 /-- The conditions of `lower_sim_callJ_closed` and `superset_execFn_eq` for the functions `T` that a function reaches.
 `opt` is the optimized module, `sel` the part of it that becomes native. -/
 def wordsOK (opt sel : Module) (T : List String) : Bool :=
@@ -139,6 +172,8 @@ def Row.has (r : Row) (name : String) : Bool := !r.missing.contains name
 /-- `opt` speaks about the whole module: the theorem does. -/
 structure Answer where
   file : String
+  /-- The declarations that the stage `unpackLoops` changes or adds. -/
+  unpacked : List String
   opt : List String
   /-- The same condition with the weaker laws, which `get_stdout` can meet (`allowedFrom`). -/
   optFrom : List String
@@ -184,8 +219,12 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
   let (raw, fallbacks) ← Driver.BuildExe.ingestValidatedForMode file .hybrid (loops := loops)
   let (ds, callees) ← IngestValidate.localImpureSources pkgPfx loops
   let arch := TargetArch.x86_64
-  let opt := optimizeModuleCore raw
-  let sel := selected file raw fallbacks arch
+  -- Behind the stage `unpackLoops`. The ownership theorems about the build check the module that the stage returns. Those
+  -- about the emitted text ("objects") have no form that starts before the stage, so they count only where it changes nothing.
+  let mid := unpackLoops raw
+  let same := unchanged raw
+  let opt := optimizeModuleCore mid
+  let sel := selected file mid fallbacks arch
   let emits := (Backend.ExtAttrs.emitModuleLLVMExtAttr? sel arch).isSome
   let fromMain := closeOver (mangleDeclName pkgPfx `main) opt
   let sig := tableSig table
@@ -195,7 +234,7 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
       if d.params.isEmpty then none else
       let sym := mangleDeclName pkgPfx d.name
       let names := reached ds 1000000 [d.name]
-      let S := closeOver sym raw
+      let S := closeOver sym mid
       let T := closeOver sym opt
       let words := wordsOK opt sel T
       some {
@@ -206,20 +245,21 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
         missing := failing [
           ("native", (sel.findDecl? sym).isSome), ("ingest", closedPartOKW pkgPfx callees ds names raw.decls), ("words", words),
           ("emission", emissionOK emits opt sel sym),
-          ("objects", !words && (pipeLowerFnObjOK sig raw S sym ||
-            pipeLowerFnObjCallsOK sig raw S sym (T.filter (· != sym)) arch)),
-          ("ownership", pipeOwnOK sig raw S), ("ownership, empty table", pipeOwnOK (tableSig []) raw S),
-          ("ownership, loop passes may act", pipeOwnFrontOK sig raw S),
-          ("ownership, loop passes may act, empty table", pipeOwnFrontOK (tableSig []) raw S),
-          ("ownership at entry", ownClosed sig raw S), ("ownership at entry, empty table", ownClosed (tableSig []) raw S)] }
+          ("objects", !words && same && (pipeLowerFnObjOK sig mid S sym ||
+            pipeLowerFnObjCallsOK sig mid S sym (T.filter (· != sym)) arch)),
+          ("ownership", pipeOwnOK sig mid S), ("ownership, empty table", pipeOwnOK (tableSig []) mid S),
+          ("ownership, loop passes may act", pipeOwnFrontOK sig mid S),
+          ("ownership, loop passes may act, empty table", pipeOwnFrontOK (tableSig []) mid S),
+          ("ownership at entry", ownClosed sig mid S), ("ownership at entry, empty table", ownClosed (tableSig []) mid S)] }
   return {
     file, functions
-    own := ownFailuresOfModule raw
-    opt := failing [("callsLawful", optOK allowed raw)]
-    optFrom := failing [("callsLawful", optOK (allowedFrom raw callees) raw)]
-    optFromStrict := failing [("callsLawful", optOK (allowedFromStrict raw) raw)]
+    own := failing [("UnpackLawful", unpackOK allowed raw)] ++ ownFailuresOfModule mid
+    unpacked := (mid.decls.filter fun d => !(raw.decls.any (·.exactEq d))).map (·.name)
+    opt := failing [("callsLawful", optOK allowed mid), ("UnpackLawful", unpackOK allowed raw)]
+    optFrom := failing [("callsLawful", optOK (allowedFrom raw callees) mid), ("UnpackLawful", unpackOK (allowedFrom raw callees) raw)]
+    optFromStrict := failing [("callsLawful", optOK (allowedFromStrict raw) mid), ("UnpackLawful", unpackOK (allowedFromStrict raw) raw)]
     refused := ((raw.decls.flatMap (calleesC ·.body)).eraseDups).filter fun fn => !declOr (allowedFrom raw callees) raw fn
-    inlines := InlineGuard.inlineForwardOK raw }
+    inlines := InlineGuard.inlineForwardOK mid }
 
 def share (rows : List Row) (p : Row → Bool) : Json :=
   let rows := rows.filter p
@@ -232,7 +272,7 @@ def Answer.json (a : Answer) : Json :=
   let emission := fun r : Row => a.optFrom.isEmpty && native r && r.has "emission"
   Json.mkObj [("schema", "continuity.measure.v1"), ("file", a.file),
     ("fails_for_module", Json.mkObj [("opt", toJson a.opt), ("opt_from", toJson a.optFrom),
-      ("opt_from_strict", toJson a.optFromStrict), ("ownership", toJson a.own)]), ("inlines", a.inlines), ("refused_calls", toJson a.refused),
+      ("opt_from_strict", toJson a.optFromStrict), ("ownership", toJson a.own)]), ("inlines", a.inlines), ("unpacked", toJson a.unpacked), ("refused_calls", toJson a.refused),
     ("total", share fun _ => true), ("native", share native),
     ("ingest", share fun r => native r && r.has "ingest"), ("words", share fun r => native r && r.has "words"),
     ("objects", share fun r => native r && r.has "objects"),

@@ -238,7 +238,7 @@ def reportRejected {α : Type} (cmd : String) : Except (List String) α → IO (
     instead of a fresh `ingestLocalImpureModule`. -/
 def censusOfValidated (moduleName : String) (roundtrip : Bool) (rawMod : LNIR0.Module)
     (initFbs : List (String × String)) : Census.Result :=
-  let optMod := LeanNative.Transform.optimizeModuleCore rawMod
+  let optMod := LeanNative.Transform.optimizeAll rawMod
   let moduleOk (m : LNIR0.Module) : Bool :=
     if roundtrip then (lowerModuleChecked m .x86_64).isSome
     else (assembleModule m .x86_64).isSome

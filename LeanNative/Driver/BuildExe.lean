@@ -800,7 +800,7 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     (arch : TargetArch := .x86_64) (ltoMode : String := "off")
     (enableDataflow : Bool := false) (dataflowCands : List (String × Lean.Expr) := [])
     (unmark : LNIR0.Module → LNIR0.Module := id) (facts : Option OptFacts.Sink := none) : IO (LNIR0.Module × BackendReceipt) := do
-  let optimize := Transform.Decision.optimizeWith facts.isSome
+  let optimize := fun m => Transform.Decision.optimizeWith facts.isSome (Transform.unpackLoops m)
   let report (final : LNIR0.Module) (stages : List Transform.Decision.Stage) (unreached : List (String × String))
       (backend : List BackendDeclSummary) : IO Unit :=
     facts.forM fun sink => sink.text.set (OptFacts.text (OptFacts.render filePath final stages unreached backend))

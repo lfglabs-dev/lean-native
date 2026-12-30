@@ -41,7 +41,7 @@ def Construct.all : List Construct :=
 
 /-- No body with one of these is in the fragment. `ofFile` checks that on every body where the others can be judged. -/
 def Construct.outside : List Construct :=
-  [.persistent, .closureMade, .stringLit, .bigNat, .del, .reset, .decForm]
+  [.persistent, .closureMade, .stringLit, .bigNat, .reset, .decForm]
 
 def Construct.text : Construct → String
   | .persistent => "count of a persistent object"

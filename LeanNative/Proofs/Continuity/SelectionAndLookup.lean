@@ -43,7 +43,8 @@ theorem cone_sublist (arch : TargetArch) (sigs : List (String × List LNIRType �
             exact List.filter_sublist.trans List.filter_sublist
     · exact (ih _ _).trans List.filter_sublist
 
-/-- `BuildExe`'s hybrid cone keeps an ordered subsequence of `(optimizeModule raw).1.decls`. -/
+/-- `BuildExe`'s hybrid cone keeps an ordered subsequence of `(optimizeModule raw).1.decls`, where `raw` is the module that
+`unpackLoops` gives. -/
 theorem hybrid_sublist (arch : TargetArch) (raw : LNIR0.Module) (fb : List (String × String)) :
     let m := optimizeModuleCore raw
     List.Sublist (closeNativeCone arch m.externSigs
@@ -53,7 +54,8 @@ theorem hybrid_sublist (arch : TargetArch) (raw : LNIR0.Module) (fb : List (Stri
   rw [← optimizeModuleCore_eq]
   exact cone_sublist _ _ _ _ _ _
 
-/-- Pure `closedMod` constructed by the `.hybrid` branch of `BuildExe.classifyFromIngested`. -/
+/-- Pure `closedMod` constructed by the `.hybrid` branch of `BuildExe.classifyFromIngested`, if `Par.unmark` changes nothing.
+A build runs `unpackLoops` first, so its `closedMod` is `selected` of `unpackLoops raw`. -/
 def selected (filePath : String) (raw : LNIR0.Module) (fb : List (String × String))
     (arch : TargetArch := .x86_64) : LNIR0.Module :=
   let m := optimizeModuleCore raw

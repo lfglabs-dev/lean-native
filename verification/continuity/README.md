@@ -107,7 +107,9 @@ Maturity levels are strictly separated:
   `print`, connecting universal 64-bit `SipRound` source specifications and `LNIR0`
   `OmniEval` through `optimizeModuleCore`, `BuildExe.closeNativeCone` (`selected`),
   DAG `.jp`/`.jmp` + default-`cases` SSA lowering, `ExtAttrs.emitModuleLLVMExtAttr?`, and
-  `LLVMAst.parseModule` to `LLVMAst.execFn` for all `2^128` 64-bit input pairs).
+  `LLVMAst.parseModule` to `LLVMAst.execFn` for all `2^128` 64-bit input pairs). A build runs
+  the stage `unpackLoops` before `optimizeModuleCore`; `unpackLoops_sipRound` proves that it
+  leaves this module as it is.
 - **L4**: Validated final executable artifact bound to exact SHA-256 digests and an
   explicitly bounded TCB (`lnir0_to_validated_x86_64_elf`, awarded **only** when
   `validate_artifact.py` produces a `continuity.artifact.v1` receipt).
