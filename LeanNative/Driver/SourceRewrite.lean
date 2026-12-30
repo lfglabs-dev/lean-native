@@ -151,8 +151,10 @@ def attempt (f : Name) (early : Bool) : CoreM (Option Entry) := do
     fun e => do failed (← e.toMessageData.toString)
 
 /-- Words with which a source can give a function other code than its definition, or hide that it does; and those for effects in code
-that says it has none, which Lean's compiler moves about in the callers of a function by what it knows of that. -/
-def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro", "dbg", "unsafe", "markLinear"]
+that says it has none, which Lean's compiler moves about in the callers of a function by what it knows of that. The last line are those
+with which a caller sees which values are one object in memory, or how many were made: an equation does not say that. -/
+def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro", "dbg", "unsafe", "markLinear",
+  "Ptr", "ptrEq", "Exclusive", "Heartbeats", "allocprof"]
 
 /-- A command without any of these words defines no function for a rule: the folds, `Nat.repeat`, and the outer loops of a table. -/
 def loopWords : List String := ["fold", "repeat", "range", "ofFn"]

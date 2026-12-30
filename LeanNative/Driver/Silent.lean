@@ -181,9 +181,9 @@ def sameToCallers (f new : Name) : CoreM Bool :=
     let returns (n : Name) := (UnreachableBranches.getFunctionSummary? env n).getD .top
     return old.params.map (·.borrow) == now.params.map (·.borrow) && returns f == returns new
 
-/-- Functions that take little work with arguments that are numbers of the source. -/
+/-- Functions that take little work with any argument. -/
 def small (env : Environment) (n : Name) : Bool :=
-  (env.find? n).any (·.isCtor) || [``List.range, ``Array.range, ``Array.mkEmpty, ``Array.emptyWithCapacity, ``Array.push, ``Array.size, ``Array.usize, ``ByteArray.size, ``Array.getInternal, ``Array.set, ``List.toArray].contains n ||
+  (env.find? n).any (·.isCtor) || [``Array.mkEmpty, ``Array.emptyWithCapacity, ``Array.push, ``Array.size, ``Array.usize, ``ByteArray.size, ``Array.getInternal, ``Array.set].contains n ||
     (toolchain env n && isExtern env n && isPureC n && ![`Array, `String, `Substring, `ByteArray, `FloatArray].contains n.getRoot)
 
 /-- What is counted. The names are the program's and the toolchain's, so they can not meet the others. -/
@@ -196,6 +196,12 @@ inductive Key where
   /-- a function that came in as a value -/
   | unknown
 deriving BEq, Hashable
+
+/-- In a term that is computed once: little work, or a range, which `new` may read where `f` reads another one. If `new` made it in each
+call, there would be more calls. -/
+def Key.cheap : Key → Bool
+  | .function n => [``List.range, ``Array.range, ``List.toArray].contains n
+  | k => k == .small
 
 instance : ToString Key where
   toString | .function n => s!"there would be more calls of {n}" | .small | .loops => "a call would take more steps" | .unknown => "there would be more calls of an argument"
@@ -262,11 +268,13 @@ partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting
     let here ← match l.value with
       | .fap g #[] _ => do
         -- a constant is computed once
-        unless toolchain (← getEnv) g || (← get).once.contains g do
-          modify fun s => { s with once := s.once.insert g false }
-          let s ← get
-          let (calls, inside) ← (callsOf g).run { s with known := {}, constant := true }
-          modify fun s => { s with once := inside.once.insert g (!calls.toList.all (·.1 == .small)) }
+        let s ← get
+        unless toolchain (← getEnv) g || s.once.contains g do
+          let (calls, inside) ← (callsOf g).run { s with once := {}, known := {}, constant := true }
+          let work := !calls.toList.all (·.1.cheap) || inside.once.any fun _ work => work
+          -- what a constant of the source reads belongs to it
+          let parts := if (← getEnv).contains g then {} else inside.once
+          set { s with once := parts.foldl (·.insert) (s.once.insert g work) }
         pure {}
       | .fap g _ _ => callsOf g
       -- a function for a loop of the toolchain
