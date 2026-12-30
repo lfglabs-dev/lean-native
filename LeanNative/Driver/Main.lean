@@ -576,7 +576,7 @@ def runMain (args : List String) : IO UInt32 := do
         !useSimd && !rest.contains KernelRoute.offFlag && ((← IO.getEnv "LEAN_NATIVE_INGEST_MUTANT").getD "").isEmpty
       let why ← IO.mkRef (none : Option String)
       let rewrites ← IO.mkRef []
-      let rewrite := mode == .hybrid && !rest.contains "--no-rewrites"
+      let rewrite := mode == .hybrid && fromOlean?.isNone && !rest.contains "--no-rewrites"
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) => sequential
         | none =>

@@ -46,9 +46,9 @@ def step (env : Environment) (n : Name) : Except String (List Name) := do
   -- functions by `partial_fixpoint`, which need not end
   if (`Lean.Order).isPrefixOf n then throw s!"{n} may not end"
   let info := env.find? n
-  -- a type or a statement, such as `x < y`, leaves no code, nor does an instance that only gives statements
+  -- a type or a statement, such as `x < y`, leaves no code, nor does an instance that is a statement at once
   if let some (.defnInfo c) := info then
-    if c.type.getForallBody.isSort || [``LT, ``LE].contains c.type.getForallBody.getAppFn.constName then return []
+    if c.type.getForallBody.isSort || [``LT.mk, ``LE.mk].any c.value.getLambdaBody.getAppFn.isConstOf then return []
   let other := (Compiler.CSimp.ext.getState env).map.find? n |>.map (·.toDeclName) |>.filter (· != n) |>.toList
   if let some (.opaqueInfo _) := info then unless isExtern env n do throw s!"{n} is opaque or partial"
   if isExtern env n then
@@ -261,6 +261,8 @@ structure Counting where
   /-- the functions around the code that is looked at -/
   around : List Name := []
   loops : NameSet := {}
+  /-- those of `around` that the function called again: until they are done, its own calls are not known -/
+  again : NameSet := {}
 
 def Calls.plus (a b : Calls) (times : Nat := 1) : Calls := b.fold (init := a) fun a n k => a.insert n (a.getD n 0 + times * k)
 
@@ -272,18 +274,20 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
   Core.checkSystem "SourceRewrite"
   if let some known := s.known.find? n then return known
   if s.around.contains n then
-    set { s with loops := s.loops.insert n }
+    set { s with loops := s.loops.insert n, again := s.again.insert n }
     return {}
   let env ← getEnv
   -- a function of the toolchain has no code here
   let itself : Calls := {(if small env n then .small else .function (origin env n), 1)}
   let some d := impureExt.getState env |>.find? n | return itself
   let .code c := d.value | return itself
-  set { s with around := n :: s.around }
+  set { s with around := n :: s.around, again := {} }
   let mut calls ← callsIn {} c
   if (← get).loops.contains n then calls := Calls.plus {} calls 1000
   unless d.params.isEmpty || isPart env s.root n do calls := calls.plus itself
-  modify fun t => { t with around := s.around, known := t.known.insert n calls }
+  modify fun t =>
+    let again := t.again.erase n
+    { t with around := s.around, again := again.foldl .insert s.again, known := if again.isEmpty then t.known.insert n calls else t.known }
   return calls
 
 /-- `jumps` are the calls behind each join point. -/
@@ -314,6 +318,50 @@ partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting
     callsIn jumps k
 end
 
+open Compiler.LCNF in
+/-- The functions of the program that the functions `todo` can call, with these. -/
+partial def reached (seen : NameSet) : List Name → CoreM NameSet
+  | [] => return seen
+  | n :: todo => do
+    if seen.contains n then reached seen todo else
+    reached (seen.insert n) <| (← values n).filterMap (fun | .fap g .. | .pap g .. => some g | _ => none) ++ todo
+
+open Compiler.LCNF in
+/-- What the code of `n` calls and could share with other code. That is not so for a call of the library with a parameter of the loop `n`
+that is another one in each round, such as the list that the loop makes. -/
+def shareable (n : Name) : CoreM (List Name) := do
+  let env ← getEnv
+  let all ← values n
+  let params := ((impureExt.getState env |>.find? n).map (·.params)).getD #[]
+  let changing := params.zipIdx.filterMap fun (p, i) =>
+    if all.any fun | .fap g as _ => g == n && (match as[i]? with | some (.fvar x) => x != p.fvarId | _ => true) | _ => false then some p.fvarId else none
+  return all.filterMap fun
+    | .fap _ #[] _ => none
+    | .fap g as _ | .pap g as _ =>
+      let own := as.any fun | .fvar x => changing.contains x | _ => false
+      if toolchain env g && (own || isExtern env g || (env.find? g).any (·.isCtor)) then none else some g
+    | _ => none
+
+open Compiler.LCNF in
+/-- A function that takes work and that two of the functions call which Lean's compiler makes of `new`, such as two loops, or a loop
+and the code around it. Of equal calls in one function Lean makes one, but not of these. In `f` they can have been in one, and the count
+does not tell if `new` drops other calls of the same function. -/
+partial def twice? (f new : Name) : CoreM (Option Name) := do
+  let env ← getEnv
+  let rec parts (seen : List (Name × List Name)) : List Name → CoreM (List (Name × List Name))
+    | [] => return seen
+    | n :: todo => do
+      if seen.any (·.1 == n) then parts seen todo else
+      let (own, others) := (← shareable n).partition fun g => (impureExt.getState env |>.find? g).isSome && (isPart env f g || toolchain env (origin env g))
+      parts ((n, others) :: seen) (own ++ todo)
+  let all ← parts [] [new]
+  for (n, called) in all do
+    for (m, others) in all do
+      if n != m then
+        let others ← reached {} others
+        if let some g := called.find? others.contains then return some g
+  return none
+
 /-- Why a call of `new` can take more work than one of `f`. Either `f` reads something that takes work and that Lean computes once for the
 program: this can be a part of what a rule moves. A constant of the source that can hold no function is no part of it, but `new` has to read
 it too. Or `new` calls something more often, on the longest or the shortest way through the code, or in all branches together. -/
@@ -327,6 +375,6 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
     let calls ← (callsOf new).run' { root := f, choose }
     for (n, k) in calls.toList do
       if k > old.getD n 0 then return some (toString n)
-  return none
+  return (← twice? f new).map (s!"{·} is called in two parts of the new code")
 
 end LeanNative.Driver.Silent

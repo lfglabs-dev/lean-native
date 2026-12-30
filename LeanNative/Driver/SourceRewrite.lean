@@ -145,7 +145,7 @@ def attempt (f : Name) (early : Bool) : CoreM (Option Entry) := do
 that says it has none, which Lean's compiler moves about in the callers of a function by what it knows of that. The last line are those
 with which a caller sees which values are one object in memory, or how many were made: an equation does not say that. -/
 def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro", "dbg", "unsafe", "markLinear",
-  "Ptr", "ptrEq", "Exclusive", "ShareCommon", "shareCommon", "Heartbeats", "allocprof"]
+  "Ptr", "ptrEq", "Exclusive", "ShareCommon", "shareCommon", "Heartbeats", "allocprof", "initialize"]
 
 /-- The attributes that leave a function the code of its definition. Others do not, such as `init`, which computes a constant when the
 program starts, or are not known here. -/
@@ -198,7 +198,7 @@ def afterCommand : StateT State Command.CommandElabM Unit := do
   let fresh := (IR.declMapExt.getEntries env).takeWhile (some ·.name != last) |>.map (·.name) |>.reverse
   for f in fresh do
     -- `where` and `mutual`, or a command that does not say `foldl`
-    let early := fresh.any fun g => g != f && ((env.find? g).bind (·.value?)).any (·.getUsedConstants.contains f)
+    let early := fresh.any fun g => g != f && ((env.find? g).bind (·.value? (allowOpaque := true))).any (·.getUsedConstants.contains f)
     if let some e ← Command.liftCoreM (attempt f early) then
       modify fun s => { s with entries := s.entries.push e }
   let env ← getEnv

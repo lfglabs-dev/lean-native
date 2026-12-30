@@ -358,6 +358,8 @@ the runtime.
   that they return, for by these it drops and moves work in a caller. `f` may not read anything that takes work and that Lean
   computes once for the program, but for constants of the source that hold no function and that `f._fused` reads too; a range is no work here, however long. And `f._fused` may not call anything more
   often, on the longest or the shortest way through the code or in all branches together, where a call in a loop counts as 1000.
+  Two functions that Lean's compiler makes of `f._fused`, such as two loops, may not both call the same function that takes work: `f` could have
+  shared the call (`twice?`; not for C functions, nor for a library function called with what a loop changes in each round).
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
   - A C function for which `isPureC` holds has no effect, does not panic and ends, but for memory that runs out (read from the calls in the runtime library of Lean 4.37.1). So does the toolchain's code under a
@@ -365,7 +367,7 @@ the runtime.
   - A value of a type for which `isData` holds runs no code of its own.
   - The code of a function of the program is that of its definition. So `wanted` (`LeanNative/Driver/SourceRewrite.lean`) takes
     only sources that import nothing but `Init` and `Std`, have none of its words anywhere, such as `implemented_by`,
-    `csimp`, `extern`, `macro`, `dbg`, `unsafe`, `markLinear`, `Ptr`, `Exclusive` and `ShareCommon`, that say `inline` in attributes only, whose attributes are all in `plainAttributes`, and that set no option of the compiler. All
+    `csimp`, `extern`, `macro`, `dbg`, `unsafe`, `markLinear`, `Ptr`, `Exclusive`, `ShareCommon` and `initialize`, that say `inline` in attributes only, whose attributes are all in `plainAttributes`, and that set no option of the compiler. All
     others go to `Lean.Elab.runFrontend`.
   - A program sees only through these words which values are one object in memory, or how many were made (`withPtrEq`, `withPtrAddr`,
     `withIsExclusive`, `ptrEq` of references, `ShareCommon`, heartbeats): `f._fused` can return one object where `f` returns two that are equal. The
