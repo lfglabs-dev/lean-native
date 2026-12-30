@@ -58,7 +58,7 @@ private def allocLoopDecl : LNIR0.Decl := allocLoop "lean_native_rt_nat_add"
   | some p => (RangeSpec.trDecl p allocLoopDecl).isOk
   | none => false
 
--- Neither arm calls the function itself, which would keep LLVM from inlining it into its caller.
+-- The one returned call of itself is a jump in both arms.
 #guard countCallsTo "allocLoop" allocLoopDecl.body == 1
 #guard match RangePlan.plan allocLoopDecl with
   | some p => match RangeSpec.trDecl p allocLoopDecl with
@@ -75,7 +75,34 @@ private def backToTests (d : LNIR0.Decl) : Option Bool :=
 #guard backToTests allocLoopDecl == some false
 -- A countdown without other work does: from `2 ^ 63 + 1` LLVM finds a closed form for the rest.
 #guard backToTests (RangeSpecWitness.countdown id) == some true
--- With other work in each round it would not end anyway, and the way back would only cost time.
+-- What it does after the last round changes nothing: a call or an allocation.
+private def leaving (exit : Code) : LNIR0.Decl :=
+  { RangeSpecWitness.countdown id with
+    body := match (RangeSpecWitness.countdown id).body with
+      | .letLit a ta la (.call d ty f xs (.cases x (.litAlt w _ :: as) df)) =>
+        .letLit a ta la (.call d ty f xs (.cases x (.litAlt w exit :: as) df))
+      | c => c }
+#guard backToTests (leaving (.call 10 (.scalar .i64) "g" [1] (.ret 10))) == some true
+#guard backToTests (leaving (.alloc 10 1 [0] [] (.ret 1))) == some true
+-- A value can take any number of join points to the next round.
+private def chained (n : Nat) : LNIR0.Decl :=
+  let step (i : Nat) (k : Code) : Code :=
+    .jp i [⟨20 + i, "x", .obj, false⟩] (if i == 0 then .call 9 (.scalar .i64) "f" [20, 1] (.ret 9) else .jmp (i - 1) [20 + i]) k
+  { RangeSpecWitness.countdown id with
+    body :=
+      .letLit 2 .obj (.imm 0) <| .call 3 (.scalar .i8) "lean_native_rt_nat_dec_eq" [0, 2] <|
+      .cases 3 [.litAlt (.word .i8 1) (.ret 1), .litAlt (.word .i8 0) <|
+        .letLit 4 .obj (.imm 1) <| .call 5 .obj "lean_native_rt_nat_sub" [0, 4] <|
+        (List.range (n + 1)).foldr (fun i k => step i k) (.jmp n [5])] none }
+#guard (let d := chained 12; (RangePlan.scan "f" {} d.body).again (RangePlan.round "f" [] d.body) d.params)
+-- An inner loop that allocates is work of a round only if it leads to the next round.
+private def inner (exit : Code) : Code :=
+  .jp 0 [⟨10, "x", .scalar .i64, false⟩]
+    (.cases 10 [.litAlt (.word .i64 0) exit] (some (.alloc 11 1 [0] [] (.jmp 0 [1])))) (.jmp 0 [1])
+#guard !(RangePlan.round "f" [] (leaving (inner (.ret 10))).body).work
+#guard (RangePlan.round "f" [] (inner (.call 9 (.scalar .i64) "f" [0, 10] (.ret 9)))).work
+-- With other work in each round it would not end anyway, and the way back would only cost time. (These two loops only show
+-- what the planner takes: the first does not end, the second divides by 1.)
 #guard backToTests (allocLoop "lean_native_rt_nat_sub") == some false
 -- One division can be enough, so there it does go back.
 #guard backToTests (allocLoop "lean_native_rt_nat_div") == some true

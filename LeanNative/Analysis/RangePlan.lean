@@ -25,8 +25,6 @@ structure Scan where
   projs  : List (VarId × VarId × Nat) := []
   /-- Results that can be much smaller than an operand, and if one step can be enough for that: `/` and `%`, not `-`. -/
   drops  : List (VarId × Bool) := []
-  /-- Does the code allocate, or call more than arithmetic, comparisons, conversions and sizes? -/
-  work   : Bool := false
   deriving Inhabited
 
 def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List VarId) : Scan :=
@@ -40,12 +38,11 @@ def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List V
   else if (ofNat.lookup f).isSome then
     { s with nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats }
   else if (toNat.lookup f).isSome || (sizes.lookup f).isSome then s
-  else { s with opaq := if ty == .obj then d :: s.opaq else s.opaq, work := true }
+  else { s with opaq := if ty == .obj then d :: s.opaq else s.opaq }
 
 mutual
 def scan (fn : String) (s : Scan) : Code → Scan
-  | .letLit _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => scan fn s k
-  | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => scan fn { s with work := true } k
+  | .letLit _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => scan fn s k
   | .letOp d ty op args k =>
     scan fn { s with
       opaq := if ty == .obj then d :: s.opaq else s.opaq
@@ -67,7 +64,7 @@ def scanOpt (fn : String) (s : Scan) : Option Code → Scan
   | some c => scan fn s c
 end
 
-/-- Values that flow into a wanted parameter are wanted too. -/
+/-- Values that flow into a wanted parameter are wanted too. This follows three steps from one parameter to the next. -/
 def flow (s : Scan) (ps : List Param) (want : List VarId) : List VarId :=
   let add (ps : List Param) (args : List VarId) (w : List VarId) :=
     (ps.zip args).foldl (fun w (p, a) => if w.contains p.id && !w.contains a then a :: w else w) w
@@ -75,15 +72,6 @@ def flow (s : Scan) (ps : List Param) (want : List VarId) : List VarId :=
     s.jumps.foldl (fun w (i, args) => match s.joins.lookup i with | some ps => add ps args w | none => w)
       (s.tails.foldl (fun w args => add ps args w) w)
   once (once (once want))
-
-/-- Is it of use to test again after a round of the slow arm? Only if a parameter gets a value that can have become small,
-    by `/`, `%` or `-`; other calls that can make a value small are not looked at. With `-` it mostly takes many rounds. A
-    countdown from above `2 ^ 63` still has `2 ^ 63` rounds left when it gets into the fast loop, so it ends only if LLVM
-    finds a closed form for that, which it does not if the loop does other work. The way back to the tests is not free: it
-    puts the fast loop into an outer loop, and on x86-64 `lower_bound`, `matmul` and `max_subarray` were slower with it. -/
-def Scan.again (s : Scan) (ps : List Param) : Bool :=
-  let next := flow s ps (ps.filterMap fun p => if p.ty == .obj then some p.id else none)
-  s.drops.any fun (x, quick) => next.contains x && (quick || !s.work)
 
 /-- A size small enough that a product of two and a sum still fit. -/
 def small : Nat := 2 ^ 31 - 1
@@ -213,33 +201,50 @@ end
 
 /-- Does a path come back to the start of the loop (either a self-tail-call or a cyclic `.jp` latch), does such a path
     call a closure (`applies`) or allocate/reuse a constructor (`allocs`), how many costly calls does the longest one
-    make, and does one store an element? Allocating rounds still admit register-only (`Fact.fld`-free) plans because
-    `RangeSpec.tr` clears heap field facts via `calm` across `.alloc`/`.reuse`. -/
+    make, and does one store an element? `self` and `work` look only at paths to a self-tail-call: is there one, and does one
+    allocate or call more than arithmetic, comparisons, conversions and sizes (`cheap`)? Allocating rounds still
+    admit register-only (`Fact.fld`-free) plans because `RangeSpec.tr` clears heap field facts via `calm` across
+    `.alloc`/`.reuse`. -/
 structure Round where
   back    : Bool := false
   applies : Bool := false
   allocs  : Bool := false
   calls   : Nat := 0
   store   : Bool := false
+  self    : Bool := false
+  work    : Bool := false
   deriving Repr, Inhabited
 
+/-- Arithmetic, a comparison, a conversion or a size: no other work for a round. -/
+def cheap (f : String) : Bool :=
+  isOp f || (toNat.lookup f).isSome || (sizes.lookup f).isSome
+
 def Round.or (a b : Round) : Round :=
-  ⟨a.back || b.back, a.applies || b.applies, a.allocs || b.allocs, max a.calls b.calls, a.store || b.store⟩
-def Round.payApply (r : Round) : Round := { r with applies := r.applies || r.back }
-def Round.payAlloc (r : Round) : Round := { r with allocs := r.allocs || r.back }
+  ⟨a.back || b.back, a.applies || b.applies, a.allocs || b.allocs, max a.calls b.calls, a.store || b.store,
+    a.self || b.self, a.work || b.work⟩
+def Round.payApply (r : Round) : Round := { r with applies := r.applies || r.back, work := r.work || r.self }
+def Round.payAlloc (r : Round) : Round := { r with allocs := r.allocs || r.back, work := r.work || r.self }
 def Round.spend (r : Round) (f : String) : Round :=
-  if !r.back then r else { r with calls := if costly f then r.calls + 1 else r.calls, store := r.store || stores f }
+  if !r.back then r else { r with
+    calls := if costly f then r.calls + 1 else r.calls
+    store := r.store || stores f
+    work := r.work || (r.self && !cheap f) }
 
 mutual
 def round (fn : String) (js : List (JoinPointId × Round)) : Code → Round
   | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => round fn js k
   | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => (round fn js k).payAlloc
   | .call d _ f _ k =>
-    if f == fn && isRet d k then { back := true }
+    if f == fn && isRet d k then { back := true, self := true }
     else if f.startsWith "lean_native_rt_apply" then (round fn js k).payApply else (round fn js k).spend f
   | .cases _ as df => (roundAlts fn js as).or (roundOpt fn js df)
   | .jp i _ b k =>
-    let rb := if reachesJp i [] b then round fn ((i, { back := true }) :: js) b else round fn js b
+    let rb :=
+      if reachesJp i [] b then
+        let r := round fn ((i, { back := true }) :: js) b
+        -- A way round the inner loop is part of a path to the self-tail-call only if that loop leads to one.
+        if r.self then round fn ((i, { back := true, self := true }) :: js) b else r
+      else round fn js b
     round fn ((i, rb) :: js) k
   | .jmp i _ => (js.lookup i).getD {}
   | .guard _ a b => (round fn js a).or (round fn js b)
@@ -253,6 +258,18 @@ def roundOpt (fn : String) (js : List (JoinPointId × Round)) : Option Code → 
   | none => {}
   | some c => round fn js c
 end
+
+/-- Is it of use to test again after a round `r` of the slow arm? Only if a parameter gets a value that can have become
+    small: one that is itself the result of `/`, `%` or `-`. Other calls that can make a value small are not looked at, nor
+    is a sum with such a result. With `-` it mostly takes many rounds. A countdown from above `2 ^ 63` still has `2 ^ 63`
+    rounds left when it gets into the fast loop, so it ends only if LLVM finds a closed form for that, which it does not if
+    a round does other work. What the function does after its last round does not count. The way back to the tests is not free: it puts the fast loop into an outer loop, and on x86-64
+    `lower_bound`, `matmul` and `max_subarray` were slower with it. -/
+def Scan.again (s : Scan) (r : Round) (ps : List Param) : Bool :=
+  -- Each turn that finds something finds a value, so this many follow a value through any chain of join points.
+  let turns := s.joins.foldl (fun n (_, ps) => n + ps.length) 1
+  let next := Nat.repeat (flow s ps) turns (ps.filterMap fun p => if p.ty == .obj then some p.id else none)
+  s.drops.any fun (x, quick) => next.contains x && (quick || !r.work)
 
 /-- Each list of tests inside the loop that is tried has at most this many: `plans` cuts it in `start`, through which
     every list goes. Without a limit the time to plan grows with the cube of their number. -/
@@ -420,7 +437,7 @@ def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
         s.subs.eraseDups.filterMap fun (a, b) => if a != b && xs.contains a && xs.contains b then some (.le a b 0) else none
       let cert := flds ++ pGuess
       let loop : Loop := { fn := d.name, id := d.body.maxJp + 1, params := d.params, cert }
-      (settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert, again := s.again d.params }).filter fun p =>
+      (settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert, again := s.again r d.params }).filter fun p =>
         flds.all fun f => p.cfg.loop.any (·.cert.contains f)
     let start := startWith [small, 2 ^ 32, 2 ^ 40, wide, 2 ^ 63 - 1]
     let carried (p : Plan) := match p.cfg.loop with
