@@ -672,11 +672,12 @@ def collect_composed_workloads(cont) -> dict:
         },
         "inc64": {
             "span": "LCNF ingest -> LCNFEval/OmniEval simulation -> LLVM emit, end to end",
-            "denominator": "the inc64 declaration (positive) and del (rejection witness)",
+            "denominator": "the inc64 declaration (positive), shallow del (accepted witness), and strLit (rejection witness)",
             "theorems": [
                 "LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end",
                 "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn",
-                "LeanNative.Proofs.Continuity.del_lcnf_rejected_both",
+                "LeanNative.Proofs.Continuity.del_lcnf_accepted_both",
+                "LeanNative.Proofs.Continuity.strLit_lcnf_rejected_both",
             ],
             "evidence": [
                 "LeanNative/Proofs/Continuity/IngestEmitContinuity.lean",
@@ -1329,7 +1330,7 @@ def collect_external_bridges() -> dict:
     packages = []
     if verification_dir.is_dir():
         for child in sorted(verification_dir.iterdir()):
-            if not child.is_dir():
+            if not child.is_dir() or child.name == "__pycache__" or child.name.startswith("."):
                 continue
             kind = VERIFICATION_PACKAGE_KINDS.get(child.name, "discovered_package")
             packages.append({

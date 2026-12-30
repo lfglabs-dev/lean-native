@@ -26,7 +26,8 @@ Supported subset (`IngestValidate.normCode`): `return`, `unreach`, `inc` / `dec`
 `jmp`, `oset` / `uset` / `sset` / `setTag`, and `let` of a literal (fixed-width uint, small `Nat`),
 `erased`, `oproj` / `uproj` / `sproj`, `isShared`, `box` / `unbox`, `ctor`, `reset` / `reuse` (the
 reuse slot is the in-scope reset's source, else the slot variable itself), `pap`, `fvar`
-application and `fap` (scalar primitive, local or extern callee, runtime shim). `del`, string and
+application, `fap` (scalar primitive, local or extern callee, runtime shim), and shallow `del`
+(`lean_native_rt_del_object`). String and
 large `Nat` literals, and any other form have no normal form, so validation is `false` on them.
 -/
 

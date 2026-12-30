@@ -195,11 +195,11 @@
       "LL.threads_ok_fold": 1,
       "LL.threads_ok_orc": 1,
       "Loop.Mach": 3,
-      "Proofs.Continuity": 317,
+      "Proofs.Continuity": 318,
       "Proofs.Equivalence": 6,
-      "Proofs.Ingest": 263,
+      "Proofs.Ingest": 266,
       "Proofs.Lowering": 126,
-      "Proofs.Passes": 1174,
+      "Proofs.Passes": 1175,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -1003,8 +1003,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 3430,
-    "pure_kernel_theorem_unique": 3430,
+    "pure_kernel_theorem_entries": 3435,
+    "pure_kernel_theorem_unique": 3435,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1024,13 +1024,13 @@
       }
     }
   },
-  "continuity_tree_sha256": "dda48b4921a70f1a743d72f48081841c147d1e4276e98b5e92d6e994d35962c5",
+  "continuity_tree_sha256": "68ca1b8c090298ab6dd2dae0a7618c3db9f28d513792317981b3625e45562f96",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
       "denominator_kind": "end_to_end_semantic_spans",
       "inc64": {
-        "denominator": "the inc64 declaration (positive) and del (rejection witness)",
+        "denominator": "the inc64 declaration (positive), shallow del (accepted witness), and strLit (rejection witness)",
         "evidence": [
           "LeanNative/Proofs/Continuity/IngestEmitContinuity.lean",
           "LeanNative/Tests/IngestEmitSpecLock.lean"
@@ -1039,7 +1039,8 @@
         "theorems": [
           "LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end",
           "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn",
-          "LeanNative.Proofs.Continuity.del_lcnf_rejected_both"
+          "LeanNative.Proofs.Continuity.del_lcnf_accepted_both",
+          "LeanNative.Proofs.Continuity.strLit_lcnf_rejected_both"
         ]
       },
       "note": "These are the only end-to-end semantic spans. Each states its own denominator; none may be derived by combining stage percentages.",
@@ -1603,7 +1604,7 @@
           "observed_offline": false,
           "requires": "Mangling, erased arguments, signatures, layouts, closed constants and failed declarations",
           "risk": "critical",
-          "slice_instance_theorem_count": 5,
+          "slice_instance_theorem_count": 6,
           "slice_instance_theorems": [
             {
               "module": "LeanNative/Proofs/Ingest/IngestCert.lean",
@@ -1623,7 +1624,11 @@
             },
             {
               "module": "LeanNative/Proofs/Continuity/IngestEmitContinuity.lean",
-              "theorem": "del_lcnf_rejected_both"
+              "theorem": "del_lcnf_accepted_both"
+            },
+            {
+              "module": "LeanNative/Proofs/Continuity/IngestEmitContinuity.lean",
+              "theorem": "strLit_lcnf_rejected_both"
             }
           ],
           "slice_level_offline": "L1",
@@ -1829,7 +1834,7 @@
         },
         "opt": {
           "conditional": true,
-          "contract_theorem_count": 3,
+          "contract_theorem_count": 4,
           "contract_theorems": [
             {
               "module": "LeanNative/Transform/Pipeline.lean",
@@ -1838,6 +1843,10 @@
             {
               "module": "LeanNative/Proofs/Passes/InlComp.lean",
               "theorem": "optimizeModule_modRefinesOn_own"
+            },
+            {
+              "module": "LeanNative/Proofs/Passes/InlComp.lean",
+              "theorem": "optimizeModule_modRefinesOn_own_ranges"
             },
             {
               "module": "LeanNative/Proofs/Passes/PipelineUp.lean",
@@ -2024,7 +2033,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "f2d48b6cec7025acb1e808de9588b033405c9bb6312a8d0274d8a9a987f619af",
+  "evidence_tree_sha256": "b1b68f8f91af8bb4f4f2082cc042757a0809f9bf88c81b542b5d3ab3649430ac",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2233,7 +2242,7 @@
       }
     ]
   },
-  "git_revision": "8cf65c54bb36a6511183cf64ae8227973886891c",
+  "git_revision": "63233844542d8bc7f9e3b97dfd3eb5588dd46420",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3224,15 +3233,15 @@
     },
     "trusted_file_entries": [
       {
-        "lines": 570,
+        "lines": 577,
         "path": "runtime/lean_native_rt.c"
       },
       {
-        "lines": 1153,
+        "lines": 1203,
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1437,
+        "lines": 1465,
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {

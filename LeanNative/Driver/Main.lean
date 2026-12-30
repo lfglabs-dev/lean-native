@@ -98,9 +98,8 @@ private def runNatCountdown (workDir : System.FilePath) : IO Bool := do
      "def main (args : List String) : IO Unit := do\n" ++
      "  for arg in args do IO.println (count arg.toNat! 9)\n")
   let (mod, recp, stockC) ← classifyAndEmitSource src .hybrid TargetArch.hostDefault (pure "off")
-  let guarded := mod.decls.any fun d => d.name == "l_count" && match d.body with
-    | .call _ _ "lean_native_rt_is_scalar" _ _ => true
-    | _ => false
+  let guarded := mod.decls.any fun d =>
+    d.name == "l_count" && d.body.callees.contains "lean_native_rt_is_scalar"
   unless guarded && recp.compiledDecls.contains "l_count" do
     IO.eprintln "[self-test] FAIL: Nat countdown was not specialized natively"
     return false

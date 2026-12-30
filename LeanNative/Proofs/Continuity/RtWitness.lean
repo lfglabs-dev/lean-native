@@ -157,7 +157,6 @@ theorem ext_laws (m : Module) : RuntimeLawsFrom (fun _ => true) ext 2 m :=
     calls := .inl (extCallsIn_all _)
     norm := withHeld_norm strExt_norm
     setter := withHeld_setter strExt_setter
-    nat := by constructor <;> intros <;> rfl
     range := withHeld_range strExt_range rfl rfl rfl
     objects := withHeld_objExt (strExt_objects _) }
 
@@ -391,6 +390,14 @@ theorem say_reads {o : Module} (ho : o.decls.map (·.name) = ["say"]) (xs ys : L
   rw [ho, List.mem_singleton] at h1
   rw [← h2, h1] at hf
   exact absurd hf (by decide)
+
+/-- The conversion of an `i64` is in the fragment, to the same width and to a narrower one. From another type it is not. -/
+example : rtCode ⟨fun _ => none, fun _ => none⟩ (.scalar .usize) [(0, .scalar .i64)] []
+      (.letOp 1 (.scalar .usize) (.trunc .i64 .usize) [0] (.ret 1)) = true ∧
+    rtCode ⟨fun _ => none, fun _ => none⟩ (.scalar .i8) [(0, .scalar .i64)] []
+      (.letOp 1 (.scalar .i8) (.trunc .i64 .i8) [0] (.ret 1)) = true ∧
+    rtCode ⟨fun _ => none, fun _ => none⟩ (.scalar .i8) [(0, .scalar .i32)] []
+      (.letOp 1 (.scalar .i8) (.trunc .i32 .i8) [0] (.ret 1)) = false := by decide +kernel
 
 /-- The decided conditions of the theorem. -/
 theorem say_ok : rtEmitOK "say" sayModule [] ["say"] table .x86_64 = true := by decide +kernel

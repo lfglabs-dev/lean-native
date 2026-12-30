@@ -90,10 +90,12 @@ theorem shimNames_ne : ∀ s ∈ CexWorld.shimNames, s ≠ "lean_native_rt_nat_a
 theorem s_shim : ShimAgree progNS := by
   refine ⟨?_, fun _ _ _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)),
     fun _ _ _ _ _ _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)), ?_,
-    fun _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide))⟩
+    fun _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)),
+    fun _ _ _ _ _ _ => (fun he _ => absurd he (by decide))⟩
   · intro s hs
     have hpre : s ∈ CexWorld.shimNames := by
-      rcases hs with rfl | rfl | rfl | ⟨ty, sw, hsh⟩
+      rcases hs with rfl | rfl | rfl | rfl | ⟨ty, sw, hsh⟩
+      · simp [CexWorld.shimNames]
       · simp [CexWorld.shimNames]
       · simp [CexWorld.shimNames]
       · simp [CexWorld.shimNames]

@@ -61,9 +61,10 @@ def simFrag (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (Le
     | .sset _ i off _ ty k => scalarOffsetOK i off ty && simFrag decls callees fuel k
     | .setTag _ c k => decide (c < 244) && simFrag decls callees fuel k
     | .inc _ _ _ _ k
-    | .dec _ _ _ _ _ k => simFrag decls callees fuel k
+    | .dec _ _ _ _ _ k
+    | .del _ k => simFrag decls callees fuel k
     | .jmp _ _ | .return _ | .unreach _ => true
-    | .del .. | .fun .. => false
+    | .fun .. => false
 
 /-- `simFrag` with world tokens: a `let` or a join-point parameter may have the type `lcVoid`. -/
 def simFragW (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (Lean.Name × CalleeInfo)) :
@@ -89,9 +90,10 @@ def simFragW (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (L
     | .sset _ i off _ ty k => scalarOffsetOK i off ty && simFragW decls callees fuel k
     | .setTag _ c k => decide (c < 244) && simFragW decls callees fuel k
     | .inc _ _ _ _ k
-    | .dec _ _ _ _ _ k => simFragW decls callees fuel k
+    | .dec _ _ _ _ _ k
+    | .del _ k => simFragW decls callees fuel k
     | .jmp _ _ | .return _ | .unreach _ => true
-    | .del .. | .fun .. => false
+    | .fun .. => false
 
 theorem simFragW_of_simFrag {decls callees} : ∀ (f : Nat) (c : Lean.Compiler.LCNF.Code .impure),
     simFrag decls callees f c = true → simFragW decls callees f c = true
@@ -117,9 +119,9 @@ theorem simFragW_of_simFrag {decls callees} : ∀ (f : Nat) (c : Lean.Compiler.L
       simp only [simFrag, Bool.and_eq_true] at h
       simp only [simFragW, Bool.and_eq_true]
       exact ⟨h.1, ih _ h.2⟩
-    | inc | dec => simp only [simFrag] at h; simp only [simFragW]; exact ih _ h
+    | inc | dec | del => simp only [simFrag] at h; simp only [simFragW]; exact ih _ h
     | jmp | «return» | unreach => simp [simFragW]
-    | del | «fun» => simp [simFrag] at h
+    | «fun» => simp [simFrag] at h
 
 theorem shim_none_of_12 {fn : Lean.Name} (h1 : matchRuntimeShimFap? fn 1 = none)
     (h2 : matchRuntimeShimFap? fn 2 = none) : ∀ m, matchRuntimeShimFap? fn m = none := by

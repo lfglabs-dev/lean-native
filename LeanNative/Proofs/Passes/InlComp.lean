@@ -6,7 +6,8 @@ import LeanNative.Proofs.Passes.PipelineRefines
 # The default pipeline on the ownership fragment (`InlComp`)
 
 `optimizeModule` runs `InlineCases` (= `foldModule ∘ inlineModule`), two copy/unbox rounds,
-`PerceusReuse` and `WordPeephole`, in that order. `PipelineRefines.optimizeModule_refines` needs
+`PerceusReuse`, the four passes of `PipelineRefines.postPerceus`, `RangeSpec` and
+`SignedDivBranch`, in that order. `PipelineRefines.optimizeModule_refines` needs
 an InlineCases admission and `LocalUnique` for the module Perceus receives. This file composes the
 per-declaration ownership theorems instead, and leaves that theorem unchanged.
 
@@ -15,11 +16,13 @@ per-declaration ownership theorems instead, and leaves that theorem unchanged.
 3. forwarding and unboxing: `twoRounds_refines` (whole module);
 4. Perceus: `sinkBoxDrop_passSound` (whole module), then `perceus_modRefinesOn_of_ownClosed`
    (`ownClosed` of the module that is fused);
-5. word peephole: `wordPeephole_passSound` (whole module);
-6. arbitrary external oracles: check that no countdown specialization fires.
+5. the passes after Perceus: `postPerceus_contract` (whole module);
+6. `RangeSpec`: either a check that it does not change the module
+   (`optimizeModule_modRefinesOn_own`), or the laws `RangeShimSpec` and `ObjExt` of the
+   functions outside the module (`optimizeModule_modRefinesOn_own_ranges`).
 
 The per-stage fragment conditions are bundled into one Boolean check on the input module,
-`pipeOwnOK extSig m S`. It evaluates the passes, so `ownClosed` after inlining and unboxing is a
+`pipeOwnOK extSig m S` or `pipeOwnFrontOK extSig m S`. It evaluates the passes, so `ownClosed` after inlining and unboxing is a
 checked condition rather than a proved preservation lemma. The oracle hypotheses are those of
 `optimizeModule_refines` plus `ExtOwnSig` and `ExternDet` (for `ExtSelf`, via `extSelf_of`). The address law is asked
 only of the external functions `A` that `m` calls (`extCallsIn A m`).
@@ -41,6 +44,8 @@ open LeanNative.Proofs.Passes.InlFoldRc (ReuseFree fold_modRefinesR)
 open LeanNative.Proofs.Passes.InlineDupReject (NamesNodup)
 open LeanNative.Proofs.Passes.PipelineRefines (unboxAdm_wpAdm optimizeModule_fst twoRounds twoRounds_refines
   initOK_extOn)
+open LeanNative.Proofs.Passes.ObjTypes (ObjExt)
+open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec entryAdm)
 
 /-! ## `ModRefinesOn` algebra -/
 
@@ -73,34 +78,34 @@ theorem ModRefines.toOn {P : String → Prop} {ext : ExtOracle} {Adm : DeclAdmit
     folding and peephole admissions). -/
 def pipeOwnAdm : DeclAdmitted := fun fn ps roots env h => callAdm fn ps roots env h ∧ UnboxSim.unboxAdm fn ps roots env h
 
-/-- **The checked fragment of the composed theorem**, one condition per stage, each on the
-    module that stage receives. -/
-def pipeOwnOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
+/-- The checked conditions of the first twelve stages, one per stage, each on the module that stage receives. -/
+def pipeOwnFrontOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
   decide (NamesNodup m) && ownClosed extSig m S && decide (ReuseFree (inlineModule m)) &&
-    ownClosed extSig (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))) S &&
-    !NatCountdownSpec.enabled (PipelineRefines.beforeCountdown m) &&
+    ownClosed extSig (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))) S
+
+/-- **The checked fragment of the composed theorem**: the conditions of the first twelve stages, and that
+    `RangeSpec` does not change the module. -/
+def pipeOwnOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
+  pipeOwnFrontOK extSig m S &&
     RangeSpecRules.idle LeanNative.Analysis.RangePlan.plan (PipelineRefines.beforeCountdown m)
 
-/-- **End-to-end per-declaration refinement of the default pipeline on the ownership fragment.** -/
-theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
+/-- The first twelve stages on the ownership fragment. -/
+theorem beforeCountdown_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
     (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : PipelineRefines.InitOK ext (InlineGuard.runModule m))
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
-    (hC : pipeOwnOK extSig m S = true) :
-    ModRefinesOn (· ∈ S) ext pipeOwnAdm m (optimizeModule m).1 := by
+    (hC : pipeOwnFrontOK extSig m S = true) :
+    ModRefinesOn (· ∈ S) ext pipeOwnAdm m (PipelineRefines.beforeCountdown m) := by
   refine modRefinesOn_of_extOn hCalls ?_
   replace hX := fun n₀ => extRename_extOn (hX n₀)
   replace hN := extNorm_extOn A hN
   replace hSet := initOK_extOn A hSet
   replace hE := extOwnSig_extOn A hE
   replace hD := externDet_extOn A hD
-  simp only [pipeOwnOK, Bool.and_eq_true, decide_eq_true_eq] at hC
-  obtain ⟨⟨⟨⟨⟨hNd, hS1⟩, hRF⟩, hS2⟩, off⟩, idle⟩ := hC
-  simp only [Bool.not_eq_true'] at off
-  rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
-  simp only [Bool.false_eq_true, ↓reduceIte]
-  rw [RangeSpecRules.runModule_idle idle, PipelineRefines.beforeCountdown]
+  simp only [pipeOwnFrontOK, Bool.and_eq_true, decide_eq_true_eq] at hC
+  obtain ⟨⟨⟨hNd, hS1⟩, hRF⟩, hS2⟩ := hC
+  rw [PipelineRefines.beforeCountdown]
   have h1 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (inline_modRefinesOn_own (ext := extOn A ext) S hNd (extOwn_of_sig hE m) (extSelf_of (hX 0 m) (hD m)) hS1)
   have h2 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm (inlineModule m) (foldModule (inlineModule m)) :=
@@ -122,11 +127,43 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.2)
       (ModRefines.toOn ((PipelineRefines.postPerceus_contract hN (fun _ => True)
         (PerceusReuse.runModule (twoRounds (InlineGuard.runModule m))) trivial).2))
-  have h6 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ :=
-    ModRefines.toOn (SignedDivBranchProofs.signedDivBranch_passSound (extOn A ext) _
-      (PipelineRefines.postPerceus (PerceusReuse.runModule (twoRounds (InlineGuard.runModule m)))) trivial).2
   exact ModRefinesOn.trans h2
-    (ModRefinesOn.trans h3 (ModRefinesOn.trans hs (ModRefinesOn.trans h4 (ModRefinesOn.trans h5 h6))))
+    (ModRefinesOn.trans h3 (ModRefinesOn.trans hs (ModRefinesOn.trans h4 h5)))
+
+/-- **End-to-end per-declaration refinement of the default pipeline on the ownership fragment.** -/
+theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
+    (hSet : PipelineRefines.InitOK ext (InlineGuard.runModule m))
+    (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
+    (hC : pipeOwnOK extSig m S = true) :
+    ModRefinesOn (· ∈ S) ext pipeOwnAdm m (optimizeModule m).1 := by
+  simp only [pipeOwnOK, Bool.and_eq_true] at hC
+  obtain ⟨front, idle⟩ := hC
+  rw [optimizeModule_fst, RangeSpecRules.runModule_idle idle]
+  exact ModRefinesOn.trans (beforeCountdown_modRefinesOn_own S hX hCalls hN hSet hE hD front)
+    (ModRefines.toOn (SignedDivBranchProofs.signedDivBranch_passSound ext _ (PipelineRefines.beforeCountdown m) trivial).2)
+
+/-- **The same when `RangeSpec` changes the module.** Instead of the idle check this assumes the
+    laws of the runtime functions that `RangeSpec` puts in, and that a run starts as `RangeSpec` needs it. -/
+theorem optimizeModule_modRefinesOn_own_ranges {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
+    (hSet : PipelineRefines.InitOK ext (InlineGuard.runModule m))
+    (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
+    (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext)
+    (hC : pipeOwnFrontOK extSig m S = true) :
+    ModRefinesOn (· ∈ S) ext
+      (fun f ps r e h => pipeOwnAdm f ps r e h ∧ entryAdm f ps r e h)
+      m (optimizeModule m).1 := by
+  have hObj : ObjExt (PipelineRefines.beforeCountdown m).externSigs ext := by
+    rw [PipelineRefines.beforeCountdown_externSigs]; exact objects
+  rw [optimizeModule_fst]
+  exact ModRefinesOn.trans
+    (ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.1)
+      (beforeCountdown_modRefinesOn_own S hX hCalls hN hSet hE hD hC))
+    (ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.2)
+      (ModRefines.toOn (PipelineRefines.afterCountdown_contract range _ hObj).2))
 
 /-! ## Non-vacuity -/
 

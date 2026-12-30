@@ -32,7 +32,7 @@ Deterministic, fuel-bounded (zero `partial`) 1-to-1 lowering from upstream
   (toolchain `@[extern]` callees through `lean_native_rt_*` shims, project FFI directly);
   a nullary non-extern callee is a C data global or once-cell, read through the
   `__lnir_const_<sym>` wrapper recorded in `Module.constReads`
-- `Code.{inc,dec}` → `LNIR0.Code.{rcInc,rcDec}`; `Code.del` requires stock C
+- `Code.{inc,dec}` → `LNIR0.Code.{rcInc,rcDec}`; `Code.del` → `lean_native_rt_del_object`
 - `Code.cases` → `LNIR0.Code.cases`; `Code.{jp,jmp}` → `LNIR0.Code.{jp,jmp}`
 - `Code.{return,unreach}` → `LNIR0.Code.{ret,unreachable}`
 - `LetValue.pap` → `PrimOp.fnAddr` + `lean_native_rt_alloc_closure` + `lean_native_rt_closure_set`
@@ -404,11 +404,12 @@ def lowerImpureCode : Nat → IngestCtx → Lean.Compiler.LCNF.Code .impure → 
         | .error s!"unbound dec variable {repr fv}"
       let (k', ctx') ← lowerImpureCode fuel ctx k
       .ok (.rcDec vid n k', ctx')
-    | .del .. =>
-      -- Reset has transferred ownership of the fields. Unlike `lean_del_object`,
-      -- `rcDec` can release those fields again. Keep the whole declaration in C.
-      -- Reject before inlining so callers cannot inherit an invalid decrement.
-      .error "unsupported LCNF del: requires shallow constructor deletion"
+    | .del fv k => do
+      let some (vid, _) := ctx.lookupVar? fv
+        | .error s!"unbound del variable {repr fv}"
+      let (unitV, ctx1) := ctx.allocTemp
+      let (k', ctx2) ← lowerImpureCode fuel ctx1 k
+      .ok (.call unitV .unit "lean_native_rt_del_object" [vid] k', ctx2)
     | .jp funDecl k =>
       match funDecl with
       | .mk jpFv _ params _ jpBody => do
@@ -807,13 +808,22 @@ def clashesWithPool (sym : String) (params : List LNIRType) (retTy : LNIRType) :
   poolSyms.any fun (s, n) =>
     s == sym && !(params == List.replicate n (.scalar .i64) && retTy == .scalar .i64)
 
-/-! ### The toolchain's `while` loop
+/-! ### Toolchain loop templates (`while` and pure `Array`/`ByteArray` loops)
 
-`repeatM.erased` of `Init/While.lean` runs every `while` and `repeat`. It is a `partial def`, so the compiler marks it and
-the copies that `@[specialize]` makes of it for each loop as unsafe. -/
+`repeatM.erased` of `Init/While.lean` (`partial def`) and the `@[specialize]` array/byte-array loop helpers of
+`Init/Data/Array/Basic.lean` and `Init/Data/ByteArray/Basic.lean` are marked unsafe by Lean's compiler, and so are the
+copies that `@[specialize]` makes of them. `BuildExe.whileCopies` admits a copy only when a fresh compile of a safe
+definition in a clean toolchain-only environment produces the exact same normalized code and loop template identity. -/
 
 /-- `repeatM.erased` of the module `Init.While`. -/
 def whileName : Lean.Name := Lean.mkPrivateNameCore `Init.While `repeatM.erased
+
+/-- A closed toolchain loop template whose specialized `_at_` copies may be admitted after fresh-compile verification. -/
+structure LoopTemplate where
+  name : Lean.Name
+  modName : Lean.Name
+  expectedCode : Lean.Expr
+  deriving BEq
 
 /-- The code of `fn` that the compiler keeps and copies when it specializes, with the type. Two such terms are equal
     when they differ only in the names of variables. -/
@@ -846,12 +856,49 @@ where
     | _ => mkConst ``Level.zero
 
 open Lean in
-/-- `baseCode?` of `whileName` in the toolchain that builds this compiler. A test compares it with the source text. -/
-local elab "expected_while_code" : term => do
-  let some e := (baseCode? (← getEnv) whileName).bind quoteCode? | throwError "the toolchain has no code for {whileName}"
+/-- `baseCode?` of a public toolchain loop constant in the toolchain that builds this compiler. -/
+local elab "expected_public_loop_code " fn:ident : term => do
+  let n := fn.getId
+  let some e := (baseCode? (← getEnv) n).bind quoteCode? | throwError "the toolchain has no code for {n}"
   return e
 
-def expectedWhileCode : Lean.Expr := expected_while_code
+open Lean in
+/-- `baseCode?` of a module-private toolchain loop constant in the toolchain that builds this compiler. -/
+local elab "expected_private_loop_code " mod:ident fn:ident : term => do
+  let n := Lean.mkPrivateNameCore mod.getId fn.getId
+  let some e := (baseCode? (← getEnv) n).bind quoteCode? | throwError "the toolchain has no code for {n}"
+  return e
+
+def expectedWhileCode : Lean.Expr := expected_private_loop_code Init.While repeatM.erased
+
+def whileTemplate : LoopTemplate :=
+  { name := whileName, modName := `Init.While, expectedCode := expectedWhileCode }
+
+/-- Closed registry of toolchain loop templates admitted under fresh-compile provenance verification. -/
+def loopTemplates : List LoopTemplate :=
+  [ whileTemplate
+  , { name := Lean.mkPrivateNameCore `Init.Data.Array.Basic `Array.foldlMUnsafe.fold
+      modName := `Init.Data.Array.Basic
+      expectedCode := expected_private_loop_code Init.Data.Array.Basic Array.foldlMUnsafe.fold }
+  , { name := Lean.mkPrivateNameCore `Init.Data.Array.Basic `Array.foldrMUnsafe.fold
+      modName := `Init.Data.Array.Basic
+      expectedCode := expected_private_loop_code Init.Data.Array.Basic Array.foldrMUnsafe.fold }
+  , { name := Lean.mkPrivateNameCore `Init.Data.Array.Basic `Array.forIn'Unsafe.loop
+      modName := `Init.Data.Array.Basic
+      expectedCode := expected_private_loop_code Init.Data.Array.Basic Array.forIn'Unsafe.loop }
+  , { name := Lean.mkPrivateNameCore `Init.Data.Array.Basic `Array.mapMUnsafe.map
+      modName := `Init.Data.Array.Basic
+      expectedCode := expected_private_loop_code Init.Data.Array.Basic Array.mapMUnsafe.map }
+  , { name := Lean.mkPrivateNameCore `Init.Data.Array.Basic `Array.anyMUnsafe.any
+      modName := `Init.Data.Array.Basic
+      expectedCode := expected_private_loop_code Init.Data.Array.Basic Array.anyMUnsafe.any }
+  , { name := `ByteArray.forInUnsafe.loop
+      modName := `Init.Data.ByteArray.Basic
+      expectedCode := expected_public_loop_code ByteArray.forInUnsafe.loop }
+  , { name := `ByteArray.foldlMUnsafe.fold
+      modName := `Init.Data.ByteArray.Basic
+      expectedCode := expected_public_loop_code ByteArray.foldlMUnsafe.fold }
+  ]
 
 /-- Why a call of `fn` can run other code than its own. -/
 def redirection? (env : Lean.Environment) (fn : Lean.Name) : Option String :=
@@ -860,15 +907,18 @@ def redirection? (env : Lean.Environment) (fn : Lean.Name) : Option String :=
   else if (Lean.Compiler.CSimp.ext.getState env).map.contains fn then some "csimp"
   else none
 
-/-- Why `whileName` is not the toolchain's loop as this compiler knows it. -/
-def whileRefusal? : Lean.CoreM (Option String) := do
+/-- Why `t` is not the toolchain's loop template as this compiler knows it. -/
+def loopRefusal? (t : LoopTemplate) : Lean.CoreM (Option String) := do
   let env ← getEnv
-  let some idx := env.getModuleIdxFor? whileName | return some "loop: not imported"
+  let some idx := env.getModuleIdxFor? t.name | return some "loop: not imported"
   let modName := env.header.moduleNames[idx.toNat]!
-  if modName != `Init.While then return some "loop: another module"
+  if modName != t.modName then return some "loop: another module"
   if !(← isToolchainModule modName) then return some "loop: not in the toolchain"
-  if baseCode? env whileName != some expectedWhileCode then return some "loop: other code"
-  return (redirection? env whileName).map ("loop: " ++ ·)
+  if baseCode? env t.name != some t.expectedCode then return some "loop: other code"
+  return (redirection? env t.name).map ("loop: " ++ ·)
+
+/-- Why `whileName` is not the toolchain's loop as this compiler knows it. -/
+def whileRefusal? : Lean.CoreM (Option String) := loopRefusal? whileTemplate
 
 /-- A name that lambda lifting or argument reduction gives to a part: `_redArg`, or `_lam_` and a number. -/
 def isPartName (s : String) : Bool :=

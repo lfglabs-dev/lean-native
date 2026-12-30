@@ -624,10 +624,11 @@ private partial def localDefinitions (env base : Lean.Environment) (isStock : Le
   modify fun s => (s.1.insert name, s.2)
   match ci with
   | .defnInfo { safety := .safe, .. } | .thmInfo _ =>
-    -- `casesOn` comes with its type
+    -- `casesOn` comes with its type, as a recursor does
     if let .str t "casesOn" := name then if agreed? env t matches some (.inductInfo _) then return ← localDefinitions env base isStock t
     for n in ci.getUsedConstantsAsSet do localDefinitions env base isStock n
   | .ctorInfo c => return ← localDefinitions env base isStock c.induct
+  | .recInfo { all := t :: _, .. } => return ← localDefinitions env base isStock t
   | .inductInfo { isUnsafe := false, all, .. } =>
     modify fun s => (all.foldl (·.insert ·) s.1, s.2)
     for t in all do
@@ -637,14 +638,22 @@ private partial def localDefinitions (env base : Lean.Environment) (isStock : Le
   | _ => throw name
   modify fun s => (s.1, s.2.push ci)
 
-/-- Whether `name` is a copy of the toolchain's `while` loop, or a part of one: a name that the compiler makes from the loop's, and
-    not from that of another definition. -/
-def isWhileCopy (env : Lean.Environment) (name : Lean.Name) : Bool :=
-  !env.contains name && (name == LCNFIngest.whileName ++ `_at_ || match name with
-    | .str p _ | .num p _ => isWhileCopy env p
-    | .anonymous => false)
+/-- Which toolchain `LoopTemplate` `name` is a specialized `_at_` copy (or lifted part) of, when `name` is not itself a
+    declared constant in `env`. -/
+def loopTemplateOfCopy? (env : Lean.Environment) (name : Lean.Name) : Option LCNFIngest.LoopTemplate :=
+  if env.contains name then none
+  else match LCNFIngest.loopTemplates.find? fun t => name == t.name ++ `_at_ with
+    | some t => some t
+    | none => match name with
+      | .str p _ | .num p _ => loopTemplateOfCopy? env p
+      | .anonymous => none
 
-/-- The copies of the `while` loop, and their parts, that the code of `name` reaches without another definition of the file. -/
+/-- Whether `name` is a copy of a registered toolchain loop template, or a part of one: a name that the compiler makes
+    from the loop's, and not from that of another definition. -/
+def isWhileCopy (env : Lean.Environment) (name : Lean.Name) : Bool :=
+  (loopTemplateOfCopy? env name).isSome
+
+/-- The copies of toolchain loops, and their parts, that the code of `name` reaches without another definition of the file. -/
 private partial def reachedCopies (env : Lean.Environment) (name : Lean.Name) : StateM Lean.NameSet Unit := do
   let some { value := .code code, .. } := (Lean.Compiler.LCNF.impureExt.getState env).find? name | return
   for n in LCNFIngest.collectCalleeNames 16384 code do
@@ -652,24 +661,39 @@ private partial def reachedCopies (env : Lean.Environment) (name : Lean.Name) : 
       modify (·.insert n)
       reachedCopies env n
 
-/-- Every copy of the toolchain's `while` loop in the file, with its parts, and why it stays refused as `unsafe`; `none` when it
-    is code of a safe definition. Then the toolchain, in a fresh environment with its own modules, that definition and
+/-- Every copy of a registered toolchain loop template in the file, with its parts, and why it stays refused as `unsafe`;
+    `none` when it is code of a safe definition. Then the toolchain, in a fresh environment with its own modules, that definition and
     those of the file that it uses, with their marks for inlining and specialization, gives the code that stock C holds, as
-    for `stockCandidates`, and where the code reaches a copy or a part of one, the fresh compile made one there, too. So nothing
-    that the file does to the compiler is in it, such as a `@[csimp]` theorem or `implemented_by`, and no code of an `unsafe`
-    function. What a fresh compile cannot take is refused: a use of a `partial`, recursive or `@[extern]` function of the file,
-    for example. `match` functions have no code of their own and are unfolded. Nothing is assumed about whether the loop ends. -/
+    for `stockCandidates`, and where the code reaches a copy or a part of one, the fresh compile made a copy of the exact same
+    template there, too. So nothing that the file does to the compiler is in it, such as a `@[csimp]` theorem or `implemented_by`,
+    and no code of an `unsafe` function. What a fresh compile cannot take is refused: a use of a `partial`, recursive or `@[extern]`
+    function of the file, for example. `match` functions have no code of their own and are unfolded. A match with a case for all
+    other constructors calls a function that Lean makes for it and marks: the compiler takes the cases from its type and does not
+    look at its value. So the mark is set again only if Lean, asked there for the same constructors, makes the same type and value;
+    the list of constructors is read from the file's own table, and a wrong one gives another function. A marked function that is not
+    in this table, such as `T.b.elim` for a constructor `T.b`, gets no mark and is compiled from its value, like any other.
+    Nothing is assumed about whether the loop ends. -/
 def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
   let env ← Lean.getEnv
   let table := (Lean.Compiler.LCNF.impureExt.getState env).toList
   let impure := table.map (·.1)
+  let templatePrefixOf? (n : Lean.Name) : Option LCNFIngest.LoopTemplate :=
+    LCNFIngest.loopTemplates.find? fun t => (t.name ++ `_at_).isPrefixOf n
   -- both names of an entry: ingest reads the second one
-  let copies := (table.flatMap fun (n, d) => if n == d.name then [n] else [n, d.name]).eraseDups.filter fun n => (LCNFIngest.whileName ++ `_at_).isPrefixOf n && !(n matches .str _ "_boxed")
+  let copies := (table.flatMap fun (n, d) => if n == d.name then [n] else [n, d.name]).eraseDups.filter fun n =>
+    (templatePrefixOf? n).isSome && !(n matches .str _ "_boxed")
   if copies.isEmpty then return []
   let all (reason : String) := copies.map (·, some reason)
   if let some problem := IR.ConstFold.misplaced? env then return all s!"copy: {problem}"
   if LCNFIngest.isHydrated env then return all "copy: from a compiled module"
-  if let some r ← LCNFIngest.whileRefusal? then return all r
+  let mut templateRefusals : List (Lean.Name × Option String) := []
+  for t in LCNFIngest.loopTemplates do
+    if copies.any fun n => (t.name ++ `_at_).isPrefixOf n then
+      templateRefusals := (t.name, ← LCNFIngest.loopRefusal? t) :: templateRefusals
+  let refusalForCopy? (n : Lean.Name) : Option String :=
+    (templatePrefixOf? n).bind fun t => (templateRefusals.lookup t.name).join
+  if copies.all fun n => (refusalForCopy? n).isSome then
+    return copies.map fun n => (n, refusalForCopy? n)
   let toolchain ← env.header.moduleNames.filterM (IR.isToolchainModule ·)
   if !toolchain.contains `Init then return all "copy: without `Init`"
   let base ← toolchainOnly toolchain
@@ -677,11 +701,16 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
   let foreign := (env.header.moduleNames.zip env.header.moduleData).foldl (init := ({} : Lean.NameSet)) fun s (m, d) =>
     if toolchain.contains m then s else d.constNames.foldl (·.insert ·) s
   let isStock (n : Lean.Name) := base.contains n && !foreign.contains n
+  let shape? (n : Lean.Name) := if Lean.isSparseCasesOn env n then Lean.Meta.getSparseCasesOnInfoCore env n else none
   let mut fresh := base
   let mut found : Lean.NameMap (Option String) := {}
+  for n in copies do
+    if let some r := refusalForCopy? n then
+      found := found.insert n (some r)
   for name in impure do
     unless (agreed? env name matches some (.defnInfo { safety := .safe, .. })) do continue
-    let reached := ((reachedCopies env name).run {}).2.toList.filter fun n => copies.contains n && isWhileCopy env n
+    let reached := ((reachedCopies env name).run {}).2.toList.filter fun n =>
+      copies.contains n && isWhileCopy env n && (refusalForCopy? n).isNone
     if reached.all fun n => (found.find? n).any (·.isNone) then continue
     let mut reason := none
     match (localDefinitions env base isStock name).run ({}, #[]) with
@@ -693,10 +722,17 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
           if (← Lean.getEnv).contains ci.name then continue
           match ci with
           | .defnInfo d =>
+            if let some shape := shape? d.name then
+              let own ← Lean.withoutModifyingEnv do
+                Lean.getConstInfoDefn (← (Lean.Meta.mkSparseCasesOn shape.indName shape.insterestingCtors).run')
+              unless own.levelParams == d.levelParams && own.type == d.type && own.value == d.value do throwError "not what Lean makes"
+              Lean.addDecl (.defnDecl d)
+              Lean.modifyEnv (Lean.markSparseCasesOn · d.name)
+              continue
             let value ← Lean.Core.transform d.value (pre := fun e => do
               let .const n us := e.getAppFn | return .continue
               let some (.defnInfo m) := needed.find? (·.name == n) | return .continue
-              if impure.contains n then return .continue
+              if impure.contains n || (shape? n).isSome then return .continue
               return .visit ((m.value.instantiateLevelParams m.levelParams us).beta e.getAppArgs))
             Lean.addDecl (.defnDecl { d with value })
             if let some mark := Lean.Compiler.getInlineAttribute? env d.name then
@@ -724,7 +760,9 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
         fresh := env'
         let (code, names) ← reachedCode name
         if want != code then reason := some s!"copy: {name} compiles to other code"
-        else if (names.zip made).any fun (n, m) => isWhileCopy env n && !isWhileCopy env' m then
+        else if (names.zip made).any fun (n, m) =>
+            let tn := loopTemplateOfCopy? env n
+            tn.isSome && tn != loopTemplateOfCopy? env' m then
           reason := some s!"copy: {name} reaches other code under a name of the loop"
       catch _ => reason := some s!"copy: {name} does not compile alone"
     for n in reached do

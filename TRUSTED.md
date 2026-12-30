@@ -42,17 +42,19 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
 
 ### `lean.h` ABI forwarding shim and Stage C1 scalar pool
 
-`runtime/lean_native_rt.c`, 570 lines
+`runtime/lean_native_rt.c`, 577 lines
 
-- **Does:** Exports 165 non-inline C symbols (`lean_native_rt_*`) in 1-to-1 bijection with
+- **Does:** Exports 168 non-inline C symbols (`lean_native_rt_*`) in 1-to-1 bijection with
   `LeanNative/Backend/RuntimeAbi.lean` forwarding `static inline` helpers from Lean 4's `<lean/lean.h>`
   (scalar boxing/unboxing, reference-count `lean_inc`/`lean_dec`, tagged-scalar-safe exclusivity probe
   `lean_native_rt_is_exclusive_obj`, constructor allocation, Perceus in-place conditional slot reuse
   `lean_native_rt_reuse_or_alloc_ctor`, `uint8`/`uint16`/`uint32`/`uint64` field getters/setters,
-  closures, and `Nat`/`Int`/`String`/`Array`/`ByteArray`/`ST.Ref`/`IO` primitives) so `LLVMAst`
+  closures, shallow constructor cell deletion `lean_native_rt_del_object`, array linearity propagation
+  `lean_native_rt_array_propagate_mark`, and `Nat`/`Int`/`String`/`Array`/`ByteArray`/`ST.Ref`/`IO`
+  primitives) so `LLVMAst`
   modules emitted by `LeanNative.Backend.LLVMLower` link cleanly against Lean's runtime ABI. It
-  declares the prototypes of 11 `libleanshared` exports that `lean.h` does not declare
-  (`lean_byte_array_copy_slice`, `lean_get_stdout`/`stderr`, `lean_io_getenv`, `lean_io_rename`,
+  declares the prototypes of 12 `libleanshared` exports that `lean.h` does not declare
+  (`lean_byte_array_copy_slice`, `lean_get_stdin`/`stdout`/`stderr`, `lean_io_getenv`, `lean_io_rename`,
   `lean_io_mono_ms_now`/`nanos_now`, `lean_st_ref_ptr_eq`, `lean_string_to_utf8`,
   `lean_string_validate_utf8`, `lean_string_from_utf8_unchecked`). `BuildExe` compiles
   `runtime/lean_native_rt.c` to bitcode. `BuildExe.compileWithRuntime` links the bitcode with the
@@ -67,13 +69,13 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     in `LeanNative/Backend/RuntimeAbi.lean` (checked in CI by `scripts/check_runtime_abi_sync.py`).
     The Wave 1 shims' slot types were read from each `@[extern]` declaration's impure signature in
     the 4.37 toolchain, the same signature `LCNFIngest` lowers the call site from.
-  - Two proved loop passes state what they need from these primitives as hypotheses. `NatShimSpec`
-    (`NatCountdownSpec`): `unbox`, equality, subtraction and conversion to a word, on `Nat`s below 2^63.
-    `RangeShimSpec` (`RangeSpec`): `box`, `unbox`, `Nat` arithmetic
+  - The proved loop pass `RangeSpec` states what it needs from these primitives as `RangeShimSpec`
+    (`NatCountdownSpec` and its narrower `NatShimSpec` remain in the proof library as standalone material,
+    retired from `defaultPasses`): `box`, `unbox`, `Nat` arithmetic
     and comparison with arguments and result below 2^63, conversions between words and `Nat`s below 2^63
     (nothing is assumed about a word of 2^63 or more, for which the C code allocates), and sizes: an array
     has at most 2^61 - 1 elements, a byte array or string at most 2^63 - 1 bytes (the allocator gives no
-    larger object on the supported 64-bit systems). Both assume the scalar test for objects only (small and
+    larger object on the supported 64-bit systems). It assumes the scalar test for objects only (small and
     big `Nat`s, pointers): it reads the lowest bit, so for a word or `box(0)` as unit nothing is assumed.
     `ObjExt`: a C function outside the module that is called with objects where its signature has them
     returns an object where the signature has one, and stores only objects in object fields. That the C
@@ -86,9 +88,9 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     leaves in an object field (`ExtNorm`; it says nothing about scalar fields). `ExtDeadOn` is false for functions
     that look at addresses, and `ExtRenameOn` for `lean_native_rt_unbox` and `_unbox_uint32` on a pointer;
     `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` names these functions. Read literally, both laws are also false
-    for `lean_native_rt_get_stdout` and `_get_stderr`: they return the address of an object that the Lean
+    for `lean_native_rt_get_stdin`, `_get_stdout` and `_get_stderr`: they return the address of an object that the Lean
     runtime holds, and the laws also speak of heaps in which that object has another address. So the theorem
-    does not apply as stated to a module that calls one of the two both on entry and after the first two
+    does not apply as stated to a module that calls one of the three both on entry and after the first two
     stages, as a program with `IO.println` in it normally does. No wrong output from this is known; that such a
     module is compiled correctly is trusted here. `optimizeModule_refinesUpFrom` covers such a module if the two
     laws hold for all renamings that keep the objects held before the start; that the C code meets these laws is
@@ -96,7 +98,7 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     `lean_native_rt_ctor_set_uint8`, `_uint16`, `_uint32` and `_uint64`: a store at an aligned offset of a
     fresh object takes a word of exactly the type of the field, changes that one field only and returns unit
     (`SetterSpec`).
-  - The 11 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
+  - The 12 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before
     reading `m_rc`, matching `OmniEval`'s `evalPrimOp .isShared` and `evalGuard .isUniqueObj` on
@@ -106,13 +108,15 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     heap `m_rc` branches), and `ctor_get_uint64`/`ctor_set_uint64` bodies are proved in
     `RuntimeShimLLVMProofs`. `ParsedObjRuntime` models the 8-byte `HeapMemS` header (unconstrained
     `m_cs_sz`), fresh allocation and single-threaded RC fast path. Heap stays L2: C forwarders
-    delegate to the linked Lean runtime; linked allocation and recursive `lean_del_object` remain trusted.
+    delegate to the linked Lean runtime; linked allocation, shallow constructor cell deletion
+    `lean_del_object` (`ShimAgree.del`: no-op on tagged scalars, `lean_free_object` on exclusive
+    constructor cells without decrementing fields), and recursive `lean_dec` / `lean_dec_ref` remain trusted.
 - **Not tested:** Concurrent multi-threaded `m_rc < 0` (`MT`) atomic reference-count transitions
   inside `OmniEval`, which models single-threaded positive reference counts (`rc ≥ 1`).
 
 **Scalar pool (same runtime file).**
 
-`ln_pool_sumsq` is a separate hybrid project entry, outside the 165 lean.h
+`ln_pool_sumsq` is a separate hybrid project entry, outside the 168 lean.h
 forwarders. Trust its 17 UInt64 arguments (n, W and 15 padded interior cuts),
 its unsigned square/add loop and ordered slot reduction at L1 only. Trust POSIX
 `pthread_create`/`pthread_join`, the OS online CPU count and scheduler, and C11
@@ -128,7 +132,7 @@ and parent `lean_dec_ref` only after all joins. No shared RC proof is assumed.
 
 **Equal-work pool (same runtime file).**
 
-`ln_pool_eqwork` is a second separate hybrid project entry, again outside the 165
+`ln_pool_eqwork` is a second separate hybrid project entry, again outside the 168
 lean.h forwarders. Trust its 17 `UInt64` arguments (n, W and 15 padded interior
 cuts), the `__attribute__((noinline, used))` SplitMix64 chunk kernel
 `ln_eqwork_chunk` with its `#pragma clang loop vectorize(disable)` loop, and the
@@ -209,15 +213,15 @@ the runtime.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
-  `PerceusReuse`, `WordPeephole`, `NatCountdownSpec`, `RangeSpec`, `LLVMLower`, `VeIRValidator`,
+  `PerceusReuse`, `WordPeephole`, `RangeSpec`, `LLVMLower`, `VeIRValidator`,
   `FastCheck`, `Lint`) do not use `unsafe` or `partial`.
 - **Not tested:** Elaborating untrusted third-party metaprograms that execute arbitrary `IO` inside
   `initialize` blocks during compilation.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1153 lines\
-`LeanNative/Driver/BuildExe.lean`, 1437 lines
+`LeanNative/IR/LCNFIngest.lean`, 1203 lines\
+`LeanNative/Driver/BuildExe.lean`, 1475 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -225,18 +229,27 @@ the runtime.
   toolchain is called directly by its C name. A module belongs to the toolchain if its resolved
   `.olean` lies under `<sysroot>/lib/lean`, decided by `LeanNative/IR/ToolchainOrigin.lean`; its name
   plays no part. The same test exempts toolchain modules from the library symbol collision check.
-  An `unsafe` declaration is not lowered, with one exception: the copies that the compiler makes of the
-  toolchain's `while` loop, `repeatM.erased` of `Init/While.lean`, where they are code of a safe definition.
-  `BuildExe.whileCopies` compiles that definition again in the fresh environment described below, after the
+  An `unsafe` declaration is not lowered, with one closed exception (`LCNFIngest.loopTemplates`):
+  the specialized `_at_` copies that the compiler makes of eight loop helpers of the toolchain —
+  `repeatM.erased` (of `Init.While`),
+  `Array.foldlMUnsafe.fold`, `Array.foldrMUnsafe.fold`, `Array.forIn'Unsafe.loop`, `Array.mapMUnsafe.map`
+  and `Array.anyMUnsafe.any` (of `Init.Data.Array.Basic`), and `ByteArray.forInUnsafe.loop` and
+  `ByteArray.foldlMUnsafe.fold` (of `Init.Data.ByteArray.Basic`) — where they are code of a safe definition
+  (the pure `Array`/`ByteArray` functions reach their helpers through the toolchain's own `@[implemented_by]`
+  bridges, whose semantic equivalence to the safe specifications is part of the trusted toolchain above).
+  `BuildExe.whileCopies` compiles that safe definition again in the fresh environment described below, after the
   definitions, theorems and types of the file that it uses, and accepts the copies that it reaches only if stock's
-  code is the same and each of them stands where the fresh compile made a copy or a part of that loop. Everything
+  normalized LCNF code is identical and each copy stands at a position where the fresh compile made a copy or a part
+  of the same `LoopTemplate` identity (`loopTemplateOfCopy?`). Everything
   else that the definition uses must come from a module of the toolchain and from no other. A definition of the file under
   a name that the toolchain has, too, is refused: a `module` file does not see the private names of `Init` and can
   declare them itself. So is a type whose `casesOn` is not the one that Lean makes for it, and a constant for which
-  the table that Lean's compiler reads holds something else than the kernel's. It also
-  asks for the module `Init.While` in the toolchain, for the code this compiler was built with, and for no
-  `implemented_by`, `extern` or `csimp` on the loop. It refuses every copy that comes from a compiled module, also
-  of the program itself. The compiler's table must hold each piece of code under that code's own name,
+  the table that Lean's compiler reads holds something else than the kernel's. For each template `LCNFIngest.loopRefusal?`
+  asks for its expected toolchain module (`Init.While`, `Init.Data.Array.Basic` or `Init.Data.ByteArray.Basic`) in the
+  toolchain, for the exact template code this compiler was built with (`expected_*_loop_code`), and for no
+  `implemented_by`, `extern` or `csimp` redirection on the template itself. It refuses every unspecialized template
+  and every copy that comes from a compiled `.olean` module, also of the program itself, or from a definition without a
+  safe origin. The compiler's table must hold each piece of code under that code's own name,
   once, and where a lookup finds it: otherwise ingestion stops the build, because the check looks code up by its name
   and ingestion takes all that the table lists.
   The code of the copy is then read and checked like any other. The proofs speak about runs that end; for a loop that does not end they say nothing.
@@ -265,7 +278,7 @@ the runtime.
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
   `BuildExe.toolchainOnly` does so before it imports the toolchain's modules alone, to compile a
   definition again with the toolchain's own passes: for dataflow and the replacement gate below
-  (`stockCandidates`), and for `while` loops (`whileCopies`).
+  (`stockCandidates`), and for the eight toolchain loop templates (`whileCopies`).
 - **Trusted:**
   - Lean's compiler puts code into a definition only along the steps that `policyDecls` follows. This was read off the
     sources of the pinned toolchain, and nothing proves it. What can deceive the check: a compiler pass of the program or
@@ -298,10 +311,17 @@ the runtime.
     interferes. Its comparison with the code stock C is printed from leaves out what `EmitC` does not
     print: names of variables, names of the helpers (numbered by first use), level parameters and the
     inline mark. It also leaves out the order of the parameters of a join point, which the compiler takes from
-    a hash table: both sides list them by first use, at the join point and at each jump. For a `while` loop the
+    a hash table: both sides list them by first use, at the join point and at each jump. For the eight toolchain loop
+    templates (`whileCopies`) the
     definition may use others of the file; they are compiled there first, with their marks for inlining and
-    specialization and no other attribute, and definitions that have no code of their own, such as `match` functions, are unfolded. It includes the attributes `EmitC` reads for each of these functions and for each
-    toolchain function they call, except the export name of the candidate itself.
+    specialization, and definitions that have no code of their own, such as `match` functions, are unfolded. The
+    only other mark set there is Lean's `markSparseCasesOn`, for the function that Lean makes for a match with a case
+    for all other constructors: the compiler reads the cases from its type and ignores its value. It is set if
+    `Lean.Meta.mkSparseCasesOn`, run there, makes the same universe parameters, type and value. A marked function that
+    Lean's table of such functions does not have, such as the eliminator of one constructor, is compiled there from its
+    value, without the mark. The comparison
+    includes the attributes `EmitC` reads for each of these functions and for each toolchain function they call,
+    except the export name of the candidate itself.
   - With ThinLTO an object holds machine code and bitcode, both from one run of `clang`. The symbol checks read
     the machine code and LLD links the bitcode: both name the same symbols.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
