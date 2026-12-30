@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Classify CI path sets: docs-only allowlist and transitive opt-in cones.
-``--tests PART`` prints the test modules that one of the two parts of the blocking gate builds.
+``--tests PART`` prints the test modules that one of the two parts of the blocking gate builds;
+``--modules PART`` prints the paths of these modules and of all modules here that they import.
 
 Stdlib only. Changed paths come from
 ``git diff -z --no-renames --name-only <base> HEAD`` so a rename reports both
@@ -17,7 +18,7 @@ import sys
 from collections import deque
 from pathlib import Path
 
-IMPORT_RE = re.compile(r"^(?:(?:public|private|meta)\s+)*import(?:\s+all)?\s+([A-Za-z0-9_'.]+)", re.MULTILINE)
+IMPORT_RE = re.compile(r"^[ \t]*(?:(?:public|private|meta)\s+)*import(?:\s+all)?\s+([A-Za-z0-9_'.]+)", re.MULTILINE)
 
 OPTIN_ROOTS = {
     "amdgpu": "LeanNativeAMDGPU",
@@ -325,7 +326,7 @@ def self_test(root: Path) -> None:
     )
     if not deleted_dep["optin_embedded"]:
         raise SystemExit(f"deleted imported dep: {deleted_dep}")
-    sample = "public import Foo.Bar\nprivate meta import all Foo.Baz\n"
+    sample = "  public import Foo.Bar\nprivate meta import all Foo.Baz\n"
     extracted = [module_to_rel(m.group(1)) for m in IMPORT_RE.finditer(sample)]
     if extracted != ["Foo/Bar.lean", "Foo/Baz.lean"]:
         raise SystemExit(f"IMPORT_RE extracted {extracted}")
@@ -345,6 +346,13 @@ def self_test(root: Path) -> None:
     on_disk = sorted(p.relative_to(root).as_posix() for p in (root / "LeanNative/Tests").rglob("*.lean"))
     if not all(split.values()) or sorted(split["proofs"] + split["programs"]) != on_disk:
         raise SystemExit("split_tests: a part is empty, or a test is in no part or in both")
+    # The gate builds the test modules by name. A copy in the cache could stand in for a deleted one, and
+    # `tier0-together` compiles this file without the options of the package: so only plain imports of tests here.
+    listing = (root / "LeanNativeTests.lean").read_text(encoding="utf-8").splitlines()
+    for line in filter(None, listing):
+        match = re.fullmatch(r"import (LeanNative\.Tests\.[A-Za-z0-9_.]+)", line)
+        if not match or module_to_rel(match.group(1)) not in on_disk:
+            raise SystemExit(f"LeanNativeTests.lean: not an import of a test that exists: {line}")
     print("ci_classify self-test OK")
 
 
@@ -352,6 +360,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--tests", choices=("proofs", "programs"), help="print the test modules of this part")
+    parser.add_argument("--modules", choices=("proofs", "programs"), help="print these tests and what they import, as paths")
     parser.add_argument("--root", default=".", help="repository root")
     parser.add_argument("--event", default=os.environ.get("EVENT_NAME", "pull_request"))
     parser.add_argument("--base", default=os.environ.get("BASE_SHA", ""))
@@ -365,6 +374,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.tests:
         for rel in split_tests(graph)[args.tests]:
             print(rel.removesuffix(".lean").replace("/", "."))
+        return 0
+    if args.modules:
+        for rel in sorted(transitive_closure(graph, split_tests(graph)[args.modules]) & graph.keys()):
+            print(rel.removesuffix(".lean"))
         return 0
     if args.files is not None and len(args.files) > 0:
         files = args.files

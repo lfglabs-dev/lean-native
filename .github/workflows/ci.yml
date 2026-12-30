@@ -314,7 +314,9 @@ jobs:
           if [ "$PART" = proofs ]; then
             find .lake -type d -path '*/build/lib/lean' -prune -print > "$RUNNER_TEMP/pack"
           else
-            python3 scripts/ci_classify.py --tests programs | sed 's|[.]|/|g; s|^|.lake/build/lib/lean/|; s|$|.olean|' > "$RUNNER_TEMP/pack"
+            # The tests with everything they import. Unpacked last, these replace what the other part has only from the cache.
+            modules="$(python3 scripts/ci_classify.py --modules programs)"
+            while read -r module; do ls ".lake/build/lib/lean/$module.olean"; done <<< "$modules" > "$RUNNER_TEMP/pack"
           fi
           test -s "$RUNNER_TEMP/pack"
           tar -chf - -T "$RUNNER_TEMP/pack" | gzip -1 > "$RUNNER_TEMP/modules-$PART.tar.gz"
@@ -438,7 +440,8 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-lean-native-elan-v1-${{ hashFiles('lean-toolchain') }}
 
   tier0-together:
-    # Fails if an import of `LeanNativeTests.lean` does not exist or two of the modules clash. It uses the modules that the two parts compiled in this run.
+    # Fails if two of the modules that `LeanNativeTests.lean` imports clash. It uses the modules that the two parts compiled in this run.
+    # `scripts/ci_classify.py --self-test` checks that the file holds only imports of tests that exist. So no option of the package matters here.
     name: Tier-0 LeanNativeTests.lean (imports tests of both parts)
     needs: tier0
     if: always() && !cancelled() && needs.tier0.result != 'skipped'
@@ -488,14 +491,7 @@ jobs:
           for part in proofs programs; do tar -xzf "$RUNNER_TEMP/modules/modules-$part.tar.gz"; done
           LEAN_PATH="$(find "$PWD/.lake" -type d -path '*/build/lib/lean' -prune -print | paste -sd :)"
           export LEAN_PATH
-          # Without Lake, `lean` does not know the options of the package: take them from the lakefile, and fail if one is not understood.
-          sed -n '/^package /,/^$/p' lakefile.lean > "$RUNNER_TEMP/package"
-          mapfile -t options < <(sed -nE 's/^ *⟨`([A-Za-z.]+), ([A-Za-z0-9]+)⟩,?$/-D\1=\2/p' "$RUNNER_TEMP/package")
-          test "${#options[@]}" -gt 0
-          test "${#options[@]}" -eq "$(grep -o '⟨' "$RUNNER_TEMP/package" | wc -l)"
-          # A compiled module without a source must not satisfy an import.
-          sed -n 's/^import \(LeanNative.*\)$/\1/p' LeanNativeTests.lean | tr . / | while read -r module; do ls "$module.lean" > /dev/null; done
-          lean "${options[@]}" LeanNativeTests.lean
+          lean LeanNativeTests.lean
 
   turbo-lean-audit:
     name: Tier-0 turbo-lean audit-spec (cached)
