@@ -1104,28 +1104,31 @@ theorem heapRcDecList_allImm (f : Nat) (h : Heap) :
     simp only [heapRcDecList, heapRcDecAux, Option.bind_eq_bind, Option.bind_some]
     exact heapRcDecList_allImm f h (fun x hx => hAll x (List.mem_cons_of_mem _ hx))
 
-theorem ghostHole_writeSelf {n₀ : Nat} {σ : AMap} {g : Addr} {cell cell' : HeapObj}
-    {h1 h : Heap} (hrc : 1 ≤ cell'.rc)
-    (G : GhostHoleRel n₀ σ g cell h1 h) :
-    GhostHoleRel n₀ σ g cell' (h1.writeCell g cell') h := by
+theorem ghostHole_writeSelf {n₀ : Nat} {g : Addr} {cell' : HeapObj}
+    {h1 hO : Heap} (hgGe : hO.nextAddr ≤ g) (hrc : 1 ≤ cell'.rc)
+    (hRel : HeapRel n₀ (idBelow hO.nextAddr) (h1.eraseCell g) hO)
+    (hgLt : g < h1.nextAddr) (hPos : CellsPos h1) (hNod : KeysNodup h1) :
+    GhostHoleRel n₀ (idBelow hO.nextAddr) g cell' (h1.writeCell g cell') hO := by
   have hrcNe : cell'.rc ≠ 0 := by omega
+  have hIdNone : idBelow hO.nextAddr g = none := by
+    unfold idBelow; simp [Nat.not_lt.mpr hgGe]
   have hSame : ∀ x, ((h1.writeCell g cell').eraseCell g).lookup? x = (h1.eraseCell g).lookup? x := by
     intro x
     by_cases hx : x = g
     · subst hx; rw [lookup_eraseCell_self, lookup_eraseCell_self]
     · rw [lookup_eraseCell_ne _ (Ne.symm hx), lookup_writeCell_ne' _ _ _ _ hx,
         lookup_eraseCell_ne _ (Ne.symm hx)]
-  have hPos' : CellsPos (h1.writeCell g cell') := cellsPos_writeCell G.2.2.2.2.1 g hrc
-  have hNodup' : KeysNodup (h1.writeCell g cell') := keysNodup_writeCell G.2.2.2.2.2 g cell'
-  obtain ⟨hInj, hFix, hnR, hnO, hBnd, hLR, hLO, hCorr, _, hPosO, _, hNodO⟩ := G.1
-  have hRel' : HeapRel n₀ σ ((h1.writeCell g cell').eraseCell g) h :=
+  have hPos' : CellsPos (h1.writeCell g cell') := cellsPos_writeCell hPos g hrc
+  have hNodup' : KeysNodup (h1.writeCell g cell') := keysNodup_writeCell hNod g cell'
+  obtain ⟨hInj, hFix, hnR, hnO, hBnd, hLR, hLO, hCorr, _, hPosO, _, hNodO⟩ := hRel
+  have hRel' : HeapRel n₀ (idBelow hO.nextAddr) ((h1.writeCell g cell').eraseCell g) hO :=
     ⟨hInj, hFix, hnR, hnO, hBnd,
       fun a hl => hLR a (by simpa [Heap.isLive, hSame a] using hl),
       hLO,
       fun a b hab => by rw [hSame a]; exact hCorr a b hab,
       cellsPos_eraseCell hPos' g, hPosO,
       keysNodup_eraseCell hNodup' g, hNodO⟩
-  exact ⟨hRel', G.2.1, lookup_writeCell_pos h1 g cell' hrcNe, G.2.2.2.1, hPos', hNodup'⟩
+  exact ⟨hRel', hIdNone, lookup_writeCell_pos h1 g cell' hrcNe, hgLt, hPos', hNodup'⟩
 
 theorem ghostHole_relocate {n₀ : Nat} {g : Addr} {cell : HeapObj} {elems' : List Val}
     {h1 hO : Heap} (hgGe : hO.nextAddr ≤ g)
@@ -1355,7 +1358,8 @@ theorem dropLocalChain_sound_aux {n₀ : Nat} {prog : ProgEnv}
                           rw [lookup_bind_ne _ _ hxd]
                           exact hEnv x hxOld
                         exact dropLocalChain_sound_aux hX hS hNoPush hNoFset fuel hD hgGe
-                          (ghostHole_writeSelf (Nat.le_refl 1) G) hAll' (by simp [hLen])
+                          (ghostHole_writeSelf hgGe (Nat.le_refl 1) G.1 G.2.2.2.1 G.2.2.2.2.1 G.2.2.2.2.2)
+                          hAll' (by simp [hLen])
                           hEnv' hUnused' hJ (by simp [lookup_bind])
                           (immsOK_erase hImms d (.ptr g))
                           (boxesOK_erase hBoxes d (.ptr g))
@@ -1439,7 +1443,8 @@ theorem dropLocalChain_sound_aux {n₀ : Nat} {prog : ProgEnv}
                                 rw [lookup_bind_ne _ _ hxd]
                                 exact hEnv x hxOld
                               refine dropLocalChain_sound_aux hX hS hNoPush hNoFset fuel hD hgGe
-                                (ghostHole_writeSelf (Nat.le_refl 1) G) hAll'
+                                (ghostHole_writeSelf hgGe (Nat.le_refl 1) G.1 G.2.2.2.1 G.2.2.2.2.1 G.2.2.2.2.2)
+                                hAll'
                                 (by simp [hLen]) hEnv' (fun x hx => ?_) hJ
                                 (by simp [lookup_bind])
                                 (immsOK_erase hImms d (.ptr g))
