@@ -101,21 +101,47 @@ private def chained (n : Nat) : LNIR0.Decl :=
     body :=
       .letLit 2 .obj (.imm 0) <| .call 3 (.scalar .i8) "lean_native_rt_nat_dec_eq" [0, 2] <|
       .cases 3 [.litAlt (.word .i8 1) (.ret 1), .litAlt (.word .i8 0) <|
-        .letLit 4 .obj (.imm 1) <| .call 5 .obj "lean_native_rt_nat_sub" [0, 4] <|
+        .letLit 4 .obj (.imm 2) <| .call 5 .obj "lean_native_rt_nat_div" [0, 4] <| .alloc 6 1 [0] [] <|
         (List.range (n + 1)).foldr (fun i k => step i k) (.jmp n [5])] none }
-#guard (let d := chained 12; (RangePlan.scan "f" {} d.body).again (RangePlan.round "f" [] d.body) d.params)
--- Arithmetic after the subtraction, and a shift.
+#guard (let d := chained 12
+  let r := RangePlan.round "f" [] d.body
+  r.work && (RangePlan.scan "f" {} d.body).again r d.params)
+-- Arithmetic after the subtraction, and a shift: no other work, so these go back whatever the arithmetic is.
 #guard backToTests (shrinking "lean_native_rt_nat_sub" "lean_native_rt_nat_add") == some true
 #guard backToTests (shrinking "lean_native_rt_nat_shiftr" "lean_native_rt_nat_add") == some true
-#guard backToTests (shrinking "lean_native_rt_nat_add" "lean_native_rt_nat_add") == some false
--- An inner loop that allocates is work of a round only if it leads to the next round.
+-- An inner loop that allocates is not looked at, only the ways past it.
 private def inner (exit : Code) : Code :=
   .jp 0 [⟨10, "x", .scalar .i64, false⟩]
     (.cases 10 [.litAlt (.word .i64 0) exit] (some (.alloc 11 1 [0] [] (.jmp 0 [1])))) (.jmp 0 [1])
-#guard !(RangePlan.round "f" [] (leaving (inner (.ret 10))).body).work
-#guard (RangePlan.round "f" [] (inner (.call 9 (.scalar .i64) "f" [0, 10] (.ret 9)))).work
--- With other work in its rounds a countdown from above `2 ^ 63` does not end in either form. (These two loops only show
--- what the planner takes: the first does not end, the second divides by 1.)
+private def idle (c : Code) : Bool := let r := RangePlan.round "f" [] c; r.self && !r.work
+private def next : Code := .call 9 (.scalar .i64) "f" [0, 10] (.ret 9)
+#guard idle (leaving (inner (.ret 10))).body
+#guard idle (inner next)
+#guard !idle (inner (.alloc 12 1 [0] [] next))
+-- Work on one way is enough. Conversions and sizes are none; another function or an element is.
+#guard !idle (.cases 1 [.litAlt (.word .i8 0) (.alloc 12 1 [0] [] next)] (some next))
+#guard ["array_size", "sarray_size", "uint32_to_usize", "nat_to_int", "nat_shiftl", "uint32_complement"].all fun f =>
+  idle (.call 12 (.scalar .i64) ("lean_native_rt_" ++ f) [0] next)
+#guard ["lean_native_rt_array_get", "lean_native_rt_array_push", "g"].all fun f => !idle (.call 12 .obj f [0] next)
+-- The time to look at nested inner loops does not double with each level.
+private def nested : Nat → Code
+  | 0 => .call 9 (.scalar .i64) "f" [0, 1] (.ret 9)
+  | n + 1 => .jp n [] (.cases 1 [.litAlt (.word .i64 0) (.jmp n [])] (some (nested n))) (.jmp n [])
+#guard (RangePlan.round "f" [] (nested 60)).self
+-- The ids of the two loops, `L.id` and `L.id + 1`, may not be ids of join points of the body: this one has the join point 7.
+private def joined : LNIR0.Decl :=
+  { RangeSpecWitness.countdown id with
+    body :=
+      .letLit 2 .obj (.imm 0) <| .call 3 (.scalar .i8) "lean_native_rt_nat_dec_eq" [0, 2] <|
+      .cases 3 [.litAlt (.word .i8 1) (.ret 1), .litAlt (.word .i8 0) <|
+        .letLit 4 .obj (.imm 1) <| .call 5 .obj "lean_native_rt_nat_sub" [0, 4] <|
+        .jp 7 [⟨20, "x", .obj, false⟩] (.call 9 (.scalar .i64) "f" [20, 1] (.ret 9)) (.jmp 7 [5])] none }
+#guard (RangePlan.plan joined).map (fun p => (p.again, p.cfg.loop.map (·.id), p.cfg.loop.map (·.outer.id))) == some (true, some 8, some 9)
+#guard (RangePlan.plan joined).map (fun p => [5, 6, 7, 8].map fun i =>
+    (RangeSpec.trDecl { p with cfg := { p.cfg with loop := p.cfg.loop.map ({ · with id := i }) } } joined).isOk) ==
+  some [true, false, false, true]
+-- With other work in its rounds a countdown from above `2 ^ 63` does not go back. (These two loops only show what the
+-- planner takes: the first does not end, the second divides by 1.)
 #guard backToTests (allocLoop "lean_native_rt_nat_sub") == some false
 -- One division can be enough, so there it does go back.
 #guard backToTests (allocLoop "lean_native_rt_nat_div") == some true

@@ -446,8 +446,8 @@ def Cfg.slow (cfg : Cfg) (L : Loop) : Cfg := { cfg with loop := some L.outer, bo
 /-- Rewrite a declaration by a plan: test the parameters, then enter the loop with the certificate or the slow arm. That
     runs the original code, where each call of itself that is returned at once is a jump: with `again` back to the tests,
     so the fast loop starts once all of them hold, else to the start of the slow arm, which never tests again.
-    A call of itself is left where a test inside the fast loop fails and the certificate does not hold, or where it
-    is not returned at once. -/
+    A call of itself can be left where it is not returned at once, and in the fast arm where the certificate may
+    not hold for the next round. -/
 def trDecl (p : Plan) (d : Decl) : Out Code :=
   let M := p.cfg.M
   let own (x : VarId) := (objParams d.params).contains x
