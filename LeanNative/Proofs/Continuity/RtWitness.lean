@@ -661,8 +661,8 @@ theorem drops_stream (prog : ProgEnv) :
   cases hv; cases h1.symm.trans hd
   exact ⟨counts_one, .ret counts_one fun _ _ => trivial⟩
 
-/-- Without the mark the count of the stream gets down to 1, and that heap is not in `Counts`: LNIR0 calls such a cell
-exclusive, and C never does. -/
+/-- A stream without the mark is not in `Counts`, before the step or after it. The step shows why it must not be: the count
+gets from 2 down to 1, and LNIR0 calls such a cell exclusive, which C never does. -/
 theorem rejects_count (prog : ProgEnv) :
     ¬ Keeps Counts prog [(0, .ptr 0)] ((heap [] []).writeCell 0 { rc := 2, tag := 0, objs := [], scalars := [(.i64, 1)] })
       (.rcDec 0 1 (.ret 0)) := by

@@ -49,7 +49,7 @@ def tables : List String :=
 def names : List String := tables.filter fun f => !excluded.any (·.1 == f)
 
 /-- An argument. The character is what the object is to others: `X` exclusive, `S` also held by the harness,
-    `P` persistent, `L` an array with the linearity mark. -/
+    `P` persistent, `L` an array with the linearity mark, `E` a persistent reference whose value was taken out. -/
 inductive V where
   | nat (mode : Char) (n : Nat)
   | int (mode : Char) (n : Int)
@@ -198,7 +198,7 @@ def limit := 400
 /-- An unmarked object is written into a persistent reference. C gives such an object a multi-threaded count, and there is no
     model of that and no way for the driver to read it. -/
 def shares : List V → Bool
-  | .ref 'P' _ :: l => l.any fun
+  | .ref 'P' _ :: l | .ref 'E' _ :: l => l.any fun
     | .ctor 'P' .. => false
     | .nat _ n => n ≥ 2 ^ 63
     | _ => true
@@ -217,6 +217,8 @@ def combine (f : String) (kinds : List Kind) : IO (Array (List V)) := do
     -- Many arguments: a sample at each step.
     rows ← sample rows (10 * limit)
   if kinds.contains .any then rows := rows.filter (!shares ·.toList)
+  -- `lean_st_ref_put` asserts that a persistent reference is empty, as `take` leaves it.
+  if f == "st_ref_put" then rows := rows.map (·.map fun | .ref 'P' v => .ref 'E' v | v => v)
   let mut same := #[]
   if let [a, b] := kinds then if a == b && a.isObject && !huge then same := (← a.pool #[]).toArray.map fun v => [v, .same 0]
   return same ++ (← sample (rows.map (·.toList)) (if kinds.any (·.isObject) then limit - same.size else limit / 4))
@@ -865,7 +867,7 @@ def known : List (String × Law × List Why × Nat) :=
     that an `initialize` made, is still written by `put`, `swap` and `take`. So the premise of `OmniEval.frame` on declared
     functions is false for these three in a heap with such a reference. No simulation proof has that premise. -/
 def writers : List (String × Law × List Why × Nat) :=
-  [("ctor_set_tag", 3), ("st_ref_swap", 33), ("st_ref_take", 9), ("st_ref_put", 33)].map fun (f, n) =>
+  [("ctor_set_tag", 3), ("st_ref_swap", 33), ("st_ref_take", 9), ("st_ref_put", 36)].map fun (f, n) =>
     ("lean_native_rt_" ++ f, .frame, [.heap], n)
 
 /-- Has the runtime a function of its own for this one, or does the emitter call that of `lean.h`? -/
