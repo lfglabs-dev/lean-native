@@ -1,24 +1,21 @@
 import LeanNative.Transform.WordPeephole
 import LeanNative.Transform.Eligible.Scan
 
-/-! # `word-peephole` changes nothing in a body without an operation that has a rule. -/
+/-! # `word-peephole` changes nothing in a body without an operation classified by `WordAlg`. -/
 
 namespace LeanNative.Transform.Eligible.WordPeephole
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Transform.WordPeephole
 
 def shape : Code → Bool
-  | .letOp _ _ op _ _ =>
-    match op with
-    | .add _ | .sub _ | .mul _ | .udiv _ | .urem _ | .band _ | .bor _ | .bxor _ | .shl _ | .lshr _
-    | .not _ | .neg _ | .select _ | .eq _ | .ne _ => true
-    | _ => false
+  | .letOp _ _ op _ _ => WordAlg.isEligibleOp op
   | _ => false
 
 def eligible (d : Decl) : Bool := hit shape d.body
 
 theorem rewriteOp_same (w : WordEnv) (d : VarId) (t : LNIRType) (op : PrimOp) (args : List VarId) (k : Code)
     (h : shape (.letOp d t op args k) = false) : rewriteOp w op args = .op op args := by
-  cases op <;> simp only [shape, reduceCtorEq] at h <;> simp only [rewriteOp]
+  cases op <;> simp only [shape, WordAlg.isEligibleOp, WordAlg.classify, reduceCtorEq] at h <;>
+    simp only [rewriteOp, WordAlg.classify]
 
 mutual
 theorem peepholeAlt_same (w : WordEnv) (n : Nat) : ∀ a, hitAlt shape a = false → peepholeAlt w n a = (a, n)
