@@ -328,7 +328,7 @@ class ContinuityTests(unittest.TestCase):
             with self.subTest(count=count), self.assertRaisesRegex(ValueError, f'BuildExe.lean has {size} lines'):
                 report.check_trusted_files(bad, sources)
         with self.assertRaisesRegex(ValueError, 'text of TRUSTED.md changed'):
-            report.check_trusted_files(text.replace('Exports 165 ', 'Exports 166 '), sources)
+            report.check_trusted_files(text.replace('Exports 168 ', 'Exports 169 '), sources)
         # A fixture that production reaches, directly or through a test module, is not a fixture.
         for via in ('LeanNative.Tests.AxiomConeTests', 'LeanNativeTests'):
             root, _, tail = via.partition('.')

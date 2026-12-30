@@ -112,6 +112,7 @@ X86_SIP_ROUND_V0_BYTES = bytes([
 ])
 
 NARROW_TY_RE = re.compile(r'\bi(?:1|8|16)\b')
+UNANNOTATED_NARROW_ARG_RE = re.compile(r'\bi(?:1|8|16)\b(?!\s+(?:zeroext|signext)\b)')
 
 
 def sha256_file(path: Path) -> str:
@@ -231,13 +232,18 @@ def check_c_and_ir_abi(stock_c: str, ll_text: str, compiled_decls: list[str]) ->
         stripped = line.strip()
         if 'call ' not in stripped:
             continue
-        m = re.search(r'\bcall\s+(?:ccc\s+|fastcc\s+)?([^\s@]+)\s+@([A-Za-z0-9_.]+)\((.*)\)$', stripped)
+        m = re.search(
+            r'\bcall\s+(?:ccc\s+|fastcc\s+)?((?:(?:zeroext|signext)\s+)?[^\s@]+)\s+@([A-Za-z0-9_.]+)\((.*)\)$',
+            stripped,
+        )
         if not m:
             continue
-        ret_ty, callee, args_str = m.group(1), m.group(2), m.group(3)
+        ret_spec, callee, args_str = m.group(1), m.group(2), m.group(3)
         if callee.startswith('llvm.'):
             continue
-        if NARROW_TY_RE.search(ret_ty) or NARROW_TY_RE.search(args_str):
+        ret_bad = bool(NARROW_TY_RE.search(ret_spec)) and not ret_spec.startswith(('zeroext ', 'signext '))
+        arg_bad = bool(UNANNOTATED_NARROW_ARG_RE.search(args_str))
+        if ret_bad or arg_bad:
             narrow_call_violations.append(stripped)
     if narrow_call_violations:
         raise ValueError(f'callSiteExtAttrSafe violated in .lnir.ll: {narrow_call_violations[:3]}')

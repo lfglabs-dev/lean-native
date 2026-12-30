@@ -483,6 +483,13 @@ inductive LCNFEval (prog : LProg) :
         h body Q →
       LCNFEval prog ρ jps h (.jmp fid args) Q
 
+/-- Shallow constructor cell deletion (`lean_del_object`): erases a live heap cell without
+    recursively decrementing its projected fields, and leaves tagged scalars (`.imm`) untouched. -/
+def heapDelShallow (h : Heap) : Val → Option Heap
+  | .ptr a => (h.lookup? a).map fun _ => h.eraseCell a
+  | .imm _ => some h
+  | _ => none
+
 /-- Postcondition monotonicity of `LCNFEval`. -/
 theorem LCNFEval.mono {prog : LProg} {ρ : LEnv} {jps : List LJPEntry} {h : Heap} {c : Code .impure}
     {Q1 Q2 : Val → Heap → Prop}
@@ -568,8 +575,6 @@ def isResetValue : LetValue .impure → Bool
 
 /-- Fuel-bounded fragment check, threading the live `reset` tokens (`ResetDisciplined`: a token is
     only used as a `reuse` slot or by `dec`). Beyond brief §1 it rejects, with the reason:
-    - `del` (`lean_del_object` frees a cell *without* decrementing its fields; ingest rejects it
-      because the former `rcDec` translation decremented them; counterexample in `LCNFEvalWit`);
     - `dec` with `n ≠ 1` (`EmitC` asserts `n = 1`), and `dec` with `objs? = some _` that is checked
       (`EmitC` ignores `check` there) or releases a `reset` token;
     - persistent `inc`/`dec` (a no-op in `EmitC`; the shared heap has no persistent objects);
@@ -595,7 +600,7 @@ def inFragAux : Nat → List Lean.FVarId → Code .impure → Bool
     | .inc y _ _ p k => !p && tokFree toks y && inFragAux fuel toks k
     | .dec y n chk p objs? k =>
       !p && n == 1 && (objs?.isNone || (!chk && tokFree toks y)) && inFragAux fuel toks k
-    | .del .. => false
+    | .del y k => tokFree toks y && inFragAux fuel toks k
     | .fun .. => false
 
 /-- The impure LCNF fragment of brief §1, code level (with the exclusions documented on `inFragAux`).

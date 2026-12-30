@@ -331,6 +331,11 @@ def byHand (f : String) : IO (Option (String × Array (List V))) := do
   | "dec" => some' "o" (objects.toArray.map ([·]))
   | "inc_ref" => some' "b" (heap.toArray.map ([·]))
   | "dec_ref" => some' "o" (heap.toArray.map ([·]))
+  | "del_object" =>
+    let delPool : List V :=
+      ((edges.filter (· < 2 ^ 63)).map (V.nat 'X')) ++
+        (ctors.filter fun | V.ctor 'X' .. => true | _ => false)
+    some' "o" (delPool.toArray.map ([·]))
   | "ctor_num_objs" => some' "b" (ctors.toArray.map ([·]))
   | "ctor_set_tag" => some' "b1" (ctors.toArray.flatMap fun c => #[[c, .word 0], [c, .word 9], [c, .word 243]])
   | "ctor_get" => some' "b4" <| Id.run do
@@ -619,7 +624,7 @@ def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict :
 def untestable (f : Fn) : Law → Option String
   | .rename | .dead =>
     if ["io_mono_nanos_now", "io_mono_ms_now"].any (f.law == "lean_native_rt_" ++ ·) then some "time"
-    else if ["get_stdout", "get_stderr"].any (f.law == "lean_native_rt_" ++ ·) then some "global" else none
+    else if ["get_stdin", "get_stdout", "get_stderr"].any (f.law == "lean_native_rt_" ++ ·) then some "global" else none
   | .norm => some (if f.ret == 'v' || f.ret == 'o' then "no word" else "type")
   | .objExt => if f.ret == 'o' || f.takesHeap then none else some "no object"
   | _ => none

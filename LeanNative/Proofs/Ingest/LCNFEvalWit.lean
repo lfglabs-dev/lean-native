@@ -119,11 +119,14 @@ theorem del_as_rcDec_stuck (prog : ProgEnv) (Q : Val → Heap → Prop) :
         cases hx
         exact absurd hwf (by decide)
 
-/-- The projection succeeds but ingest rejects the following shallow deletion. -/
-theorem del_ingest_rejected :
+/-- Shallow deletion lowers to an explicit `lean_native_rt_del_object` call (never `rcDec`) and
+    is accepted by `inFragAux`. -/
+theorem del_ingest_lowered :
     lowerImpureCode 16384 { vars := [(fvX, 0, .obj)], nextVar := 1 } delBody =
-      .error "unsupported LCNF del: requires shallow constructor deletion" := by
-  rfl
+      .ok (.letOp 1 .obj (.projObj 0) [0] (.call 2 .unit "lean_native_rt_del_object" [0] (.ret 1)),
+        { vars := [(fvY, 1, .obj), (fvX, 0, .obj)], nextVar := 3 }) ∧
+    inFragAux 16384 [] delBody = true :=
+  ⟨rfl, rfl⟩
 
 /-! ## `dec` with known fields -/
 

@@ -307,7 +307,10 @@ def litRule (M : Nat) (d : VarId) (ty : LNIRType) (l : Lit) : Step :=
   match l with
   | .imm n =>
     if n < 2 ^ 63 then
-      (fun k => .letLit d ty l (.letLit (M + d) i64 (.word .i64 (BitVec.ofNat 64 n)) k), [.nat d, .rng d n n])
+      (fun k =>
+        .letLit (M + d) i64 (.word .i64 (BitVec.ofNat 64 n))
+          (if k.usesVar d then .letLit d ty l k else k),
+       [.nat d, .rng d n n])
     else (.letLit d ty l, [])
   | .word s w => (.letLit d ty l, [.rng d (s.clamp w).toNat (s.clamp w).toNat])
   | .unit => (.letLit d ty l, [])
@@ -445,7 +448,7 @@ def trDecl (p : Plan) (d : Decl) : Out Code :=
   | some L =>
     if L.fn == d.name && decide (L.params = d.params) && certOk M d.params L.cert then do
       let fast ← loopOf p.cfg true L (testFacts p.tests) d
-      return branch M p.tests fast (← loopOf p.cfg false { L with cert := [], dropped := [] } [] d)
+      return branch M p.tests fast (← tr { p.cfg with loop := none, boxRet := false } false [] [] d.body)
     else .error (none, [])
 
 def runDecl (plan : Decl → Option Plan) (d : Decl) : Decl :=

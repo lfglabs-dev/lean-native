@@ -51,15 +51,17 @@ def pY : Lean.Compiler.LCNF.Param .impure := ⟨fy, `y, tObj, false⟩
 /-- The runtime-shim symbols `ShimAgree.ext` keeps free of declarations. -/
 def shimNames : List String :=
   ["lean_native_rt_ctor_set", "lean_native_rt_ctor_set_usize", "lean_native_rt_ctor_set_tag",
+   "lean_native_rt_del_object",
    "lean_native_rt_ctor_set_uint8", "lean_native_rt_ctor_set_uint16", "lean_native_rt_ctor_set_uint32",
    "lean_native_rt_ctor_set_uint64"]
 
 theorem shimAgree_true (ds : List LNIR0.Decl) (hds : ∀ d ∈ ds, d.name ∉ shimNames) :
     ShimAgree { decls := ds, extCall := fun _ _ _ _ => True } := by
-  refine ⟨?_, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial⟩
+  refine ⟨?_, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial⟩
   intro s hs
   have hpre : s ∈ shimNames := by
-    rcases hs with rfl | rfl | rfl | ⟨ty, sw, hsh⟩
+    rcases hs with rfl | rfl | rfl | rfl | ⟨ty, sw, hsh⟩
+    · simp [shimNames]
     · simp [shimNames]
     · simp [shimNames]
     · simp [shimNames]

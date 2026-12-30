@@ -220,11 +220,13 @@ theorem fetched_once :
       [some (true, [8]), some (false, [3]), some (false, [3])] := by
   decide +kernel
 
-/-- In a short body the default planner tests the bound, variable 3, at the start of a round. If the body is long, it
-    tests the next `i`, variable 11, at the end, so that only the tail call is there twice. -/
+/-- In a short body the default planner tests the bound, variable 3, at the start of a round (and with dead boxed
+    `.imm` literals elided by `litRule`, 25 dead-object literals still fit inside the early-test budget). Once the body
+    is genuinely long (`n = 55`), it tests the next `i`, variable 11, at the end, so that only the tail call is there
+    twice. -/
 theorem fetched_planned :
-    [0, 25].map (fun n => (LeanNative.Analysis.RangePlan.plan (fetched n)).map (·.cfg.hints.map (·.1))) =
-      [some [3], some [11]] := by
+    [0, 25, 55].map (fun n => (LeanNative.Analysis.RangePlan.plan (fetched n)).map (·.cfg.hints.map (·.1))) =
+      [some [3], some [3], some [11]] := by
   decide +kernel
 
 /-- The checker decides this, not the planner: does it take the bound on field 0 of `r` as an invariant? The sum,

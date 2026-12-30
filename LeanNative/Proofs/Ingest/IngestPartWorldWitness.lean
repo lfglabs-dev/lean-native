@@ -165,7 +165,8 @@ theorem tgt_shim : ShimAgree tgt where
       simp only [tgt, List.mem_cons, List.not_mem_nil, or_false] at hd
       rcases hd with rfl | rfl | rfl | rfl <;> simp [n1, n2, n3, n4]
     rw [beq_iff_eq.1 hb] at hn
-    rcases hs with rfl | rfl | rfl | ⟨ty, sw, hsw⟩
+    rcases hs with rfl | rfl | rfl | rfl | ⟨ty, sw, hsw⟩
+    · exact absurd hn (by decide)
     · exact absurd hn (by decide)
     · exact absurd hn (by decide)
     · exact absurd hn (by decide)
@@ -174,6 +175,7 @@ theorem tgt_shim : ShimAgree tgt where
   uset := wit_shim.uset
   sset := wit_shim.sset
   setTag := wit_shim.setTag
+  del := wit_shim.del
 
 theorem run_entry (x : BitVec 64) :
     LCNFEval src [(fvW, .unit), (fvA, .word .i64 x)] [] {}

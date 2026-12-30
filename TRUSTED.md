@@ -42,9 +42,9 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
 
 ### `lean.h` ABI forwarding shim and Stage C1 scalar pool
 
-`runtime/lean_native_rt.c`, 570 lines
+`runtime/lean_native_rt.c`, 577 lines
 
-- **Does:** Exports 165 non-inline C symbols (`lean_native_rt_*`) in 1-to-1 bijection with
+- **Does:** Exports 168 non-inline C symbols (`lean_native_rt_*`) in 1-to-1 bijection with
   `LeanNative/Backend/RuntimeAbi.lean` forwarding `static inline` helpers from Lean 4's `<lean/lean.h>`
   (scalar boxing/unboxing, reference-count `lean_inc`/`lean_dec`, tagged-scalar-safe exclusivity probe
   `lean_native_rt_is_exclusive_obj`, constructor allocation, Perceus in-place conditional slot reuse
@@ -215,8 +215,8 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1153 lines\
-`LeanNative/Driver/BuildExe.lean`, 1440 lines
+`LeanNative/IR/LCNFIngest.lean`, 1203 lines\
+`LeanNative/Driver/BuildExe.lean`, 1465 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`

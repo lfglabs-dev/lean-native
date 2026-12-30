@@ -94,7 +94,9 @@ theorem inFragAux_succ : ∀ (n : Nat) (toks : List FVarId) (c : Lean.Compiler.L
     | dec _ _ _ _ _ k =>
       simp only [inFragAux, Bool.and_eq_true] at h ⊢
       exact ⟨h.1, ih _ _ h.2⟩
-    | del _ _ => simp [inFragAux] at h
+    | del _ k =>
+      simp only [inFragAux, Bool.and_eq_true] at h ⊢
+      exact ⟨h.1, ih _ _ h.2⟩
     | «fun» _ _ _ => simp [inFragAux] at h
 
 theorem inFragAux_mono {n m : Nat} (hnm : n ≤ m) {toks : List FVarId} {c : Lean.Compiler.LCNF.Code .impure}
@@ -134,7 +136,12 @@ theorem inFrag_dec {n : Nat} {toks} {y m ch p objs k}
   simp [inFragAux] at h
   exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
 
-theorem inFrag_del {n : Nat} {toks} {y k} : inFragAux n toks (.del y k) = false := by
+theorem inFrag_del {n : Nat} {toks} {y k}
+    (h : inFragAux (n + 1) toks (.del y k) = true) :
+    tokFree toks y = true ∧ inFragAux n toks k = true := by
+  simpa [inFragAux] using h
+
+theorem inFrag_fun {n : Nat} {toks} {fd k pf} : inFragAux n toks (.fun fd k pf) = false := by
   cases n <;> simp [inFragAux]
 
 /-- Fragment code never contains `pap` (closures are phase 2). -/
