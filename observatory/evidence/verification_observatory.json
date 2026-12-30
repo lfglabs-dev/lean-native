@@ -1035,9 +1035,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 5,
+        "trusted_file_entries": 4,
         "trusted_sections": 3,
-        "trusted_subsections": 5
+        "trusted_subsections": 4
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -1048,7 +1048,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "582a98437706a75370420a1f7e6c70fd6d7f1e8b5f256c4b057ee2f34d35e266",
+  "continuity_tree_sha256": "c4183737f09182f3f5971e593ce1c3c6b034c36f17cc7e83e57c29e07c9c0d4a",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -2073,7 +2073,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "4c7d477ea43c75adab612f6e2527f70be4c03258e4b91f3a9bbf582e139e869e",
+  "evidence_tree_sha256": "30505195c54f1062e54378d1e80177887e2d2e0bab74dee40757f9caee88ad47",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2282,7 +2282,7 @@
       }
     ]
   },
-  "git_revision": "a3fff42513ffc830730ab8da90d217cb4df3e434",
+  "git_revision": "be8ea7cfe0e407badbcd575c868101b93326d50b",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3259,9 +3259,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 5,
+        "trusted_file_entries": 4,
         "trusted_sections": 3,
-        "trusted_subsections": 5
+        "trusted_subsections": 4
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -3281,12 +3281,8 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1475,
+        "lines": 1465,
         "path": "LeanNative/Driver/BuildExe.lean"
-      },
-      {
-        "lines": 104,
-        "path": "LeanNative/Driver/Silent.lean"
       },
       {
         "lines": 1020,
@@ -3302,7 +3298,6 @@
       "`lean.h` ABI forwarding shim and Stage C1 scalar pool",
       "Initializer execution for frontend elaboration",
       "Constant reads, project FFI calls, toolchain modules and their second compile",
-      "Rewrites of definitions",
       "Replacement gate"
     ]
   }

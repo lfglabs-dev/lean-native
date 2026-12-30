@@ -61,6 +61,8 @@ def equal (b c a : Array Nat) : Nat := (pick (b = c) a).foldl (· + ·) 0
 def movePair (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)
 def pair (n : Nat) (a : Array Nat) : Nat := (movePair (offsetOf n, 0) a).foldl (· + ·) 0
 def named' (b c a : Array Nat) : Nat := let t := decide (b = c); (pick t a).foldl (· + ·) 0
+def matched (b c a : Array Nat) : Nat := match decide (b = c), a with | t, a => (pick t a).foldl (· + ·) 0
+def bound (b c a : Array Nat) : Nat := Id.run do let t ← pure (decide (b = c)); return (pick t a).foldl (· + ·) 0
 def bare (a : Array Nat) : Nat := a.foldl (· + ·) 0
 
 /-- Under `Elab.async` a refusal of the kernel would only be logged. -/
@@ -93,7 +95,7 @@ run_meta
       (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [[.map]]), (``named, [[.map]]),
       (``plain, [[.map, .filter]]), (``work, [[.map]]), (``redex, [[.map]]), (``test, []),
       (``partly, [[.map]]), (``operator, []), (``context, []), (``constant, [[.map]]), (``bare, []),
-      (``literal, [[.map]]), (``inOperator, []), (``equal, [[.map]]), (``pair, [[.map]]), (``named', [[.map]])] do
+      (``literal, [[.map]]), (``inOperator, []), (``equal, [[.map]]), (``pair, [[.map]]), (``named', [[.map]]), (``matched, [[.map]]), (``bound, [[.map]])] do
     let got ← joined f
     unless got == want do throwError "{f}: {repr got}"
 
@@ -115,7 +117,7 @@ def outside (f heavy : Name) : MetaM Unit := checked do
     if (← inside.get) || !new.getUsedConstants.contains heavy then throwError "{f}: {heavy} is not before the loop in {new}"
 run_meta
   for (f, heavy) in [(``work, ``Array.foldl), (``partly, ``Array.foldl), (``redex, ``Array.foldl), (``literal, ``zero),
-    (``equal, ``Decidable.decide), (``pair, ``offsetOf), (``named', ``Decidable.decide)] do outside f heavy
+    (``equal, ``Decidable.decide), (``pair, ``offsetOf), (``named', ``Decidable.decide), (``matched, ``Decidable.decide), (``bound, ``Decidable.decide)] do outside f heavy
 
 /-- A mapped element is computed once, also where the operator reads it twice. -/
 def square (f : Nat → Nat) (a : Array Nat) : Nat := (a.map f).foldl (fun s x => s + x * x) 0
