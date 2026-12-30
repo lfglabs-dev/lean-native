@@ -142,10 +142,19 @@ def atom (e : Expr) (fuel : Nat := 16) : StateT (Std.HashSet Expr) MetaM Bool :=
 def isAtom (e : Expr) : MetaM Bool := (atom e).run' {}
 
 /-- Can the function `f` stand in a loop that calls it, or does the program compute something once to get `f`? As in
-`foldl (combine (heavy a))`, where `heavy a` is computed once. -/
+`foldl (combine (heavy a))`, where `heavy a` is computed once. A call can stand there if it still waits for an argument, or if it takes a
+function out of an instance. Any other call computes the function, such as `choose n` with `choose : (n : Nat) → α` and a function type `α`. -/
 def settled (f : Expr) : MetaM Bool := do
   let f := f.consumeMData
-  return (← isAtom f) || (f.getAppFn.isConst && (← f.getAppArgs.allM (isAtom ·)))
+  if ← isAtom f then return true
+  let .const c _ := f.getAppFn | return false
+  let env ← getEnv
+  let waits := match env.getProjectionFnInfo? c, env.find? c with
+    | some p, _ => p.fromClass && f.getAppNumArgs == p.numParams + 1
+    | _, some (.ctorInfo i) => f.getAppNumArgs < i.numParams + i.numFields
+    | _, some (.defnInfo d) => f.getAppNumArgs < d.value.getNumHeadLambdas
+    | _, _ => false
+  return waits && (← f.getAppArgs.allM (isAtom ·))
 
 /-- The body of the function `f` with its arguments, for `act`. An argument that is not a value yet becomes a `let`, which `act` gets
 in `lets`: so it stays one computation, before the body. `none` if somebody can see when it is computed, or if it would not stay there. -/
@@ -374,7 +383,7 @@ def apart (name : Nat → Name) (levels : List Name) (made : IO.Ref (Array Name)
   | .app .. => do
     let head := e.getAppFn
     let round := loops.any head.isConstOf
-    let new := mkAppN (← if head.isLambda then within head lets else pure head) (← e.getAppArgs.mapM (within · lets round))
+    let new := mkAppN (← if head.isConst || head.isFVar then pure head else within head lets) (← e.getAppArgs.mapM (within · lets round))
     unless [``Array.foldl, ``List.foldl, ``Nat.fold].any head.isConstOf && new.hasAnyFVar lets.contains do return new
     let vars ← (collectFVars {} new).addDependencies
     let params := ((← getLCtx).sortFVarsByContextOrder vars.fvarIds).map mkFVar
