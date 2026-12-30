@@ -23,6 +23,8 @@ structure Scan where
   joins  : List (JoinPointId × List Param) := []
   /-- `(d, x, i)`: `d` is field `i` of `x`. -/
   projs  : List (VarId × VarId × Nat) := []
+  /-- `(d, x)`: `d` is a copy of `x`. An inner copy comes before the one it copies. -/
+  copies : List (VarId × VarId) := []
   /-- Results that can be much smaller than an operand after one step: of `/`, `%` and `shrinks`, not of `-`. -/
   drops  : List VarId := []
   deriving Inhabited
@@ -52,7 +54,8 @@ def scan (fn : String) (s : Scan) : Code → Scan
   | .letOp d ty op args k =>
     scan fn { s with
       opaq := if ty == .obj then d :: s.opaq else s.opaq
-      projs := match op, args with | .projObj i, [x] => (d, x, i) :: s.projs | _, _ => s.projs } k
+      projs := match op, args with | .projObj i, [x] => (d, x, i) :: s.projs | _, _ => s.projs
+      copies := match op, args with | .copy, [x] => (d, x) :: s.copies | _, _ => s.copies } k
   | .call d ty f args k =>
     if f == fn && isRet d k then { s with tails := args :: s.tails } else scan fn (s.call d ty f args) k
   | .cases _ as df => scanOpt fn (scanAlts fn s as) df
@@ -270,15 +273,17 @@ end
     all inner loops and no such path does other work than `cheap` calls: often LLVM then finds a closed form for the fast loop,
     so that even a countdown from above `2 ^ 63` ends once it gets there. With other
     work `2 ^ 63` rounds mostly do not end in either form, and it is of use only if a parameter gets a value that can have
-    become small at once, by `/`, `%` or one of `shrinks`. Other ways to a small value are not looked at: more arithmetic
-    after these, a constant, another parameter, results of other functions and values read from memory. The way back to the
-    tests is not free: it puts the fast loop into an outer loop, and on x86-64 `lower_bound`, `matmul` and `max_subarray`
-    were slower with it. -/
+    become small at once, by `/`, `%` or one of `shrinks`, also through copies and join points. Other ways to a small value
+    are not looked at: more arithmetic after these, a constant, another parameter, results of other functions and values read
+    from memory. The way back to the tests is not free: it puts the fast loop into an outer loop, and on x86-64 `lower_bound`,
+    `matmul` and `max_subarray` were slower with it. -/
 def Scan.again (s : Scan) (r : Round) (ps : List Param) : Bool :=
   -- Until nothing new is found, each turn finds the argument for one more parameter, so this many follow a value through any chain.
   let turns := s.joins.foldl (fun n (_, ps) => n + ps.length) (ps.length + 1)
-  let next := Nat.repeat (flow s ps) turns (ps.filterMap fun p => if p.ty == .obj then some p.id else none)
-  (r.self && !r.work) || s.drops.any next.contains
+  let turn (w : List VarId) :=
+    s.copies.foldl (fun w (d, x) => if w.contains d && !w.contains x then x :: w else w) (flow s ps w)
+  (r.self && !r.work) || (!s.drops.isEmpty &&
+    s.drops.any (Nat.repeat turn turns (ps.filterMap fun p => if p.ty == .obj then some p.id else none)).contains)
 
 /-- Each list of tests inside the loop that is tried has at most this many: `plans` cuts it in `start`, through which
     every list goes. Without a limit the time to plan grows with the cube of their number. -/
@@ -439,6 +444,7 @@ def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
   let group (held : List (VarId × VarId × Nat)) : List Plan :=
     let flds := (held.map fun (_, x, i) => Fact.fld x i small).eraseDups
     let hints := ((opaq.filter fun y => !held.any (·.1 == y)).take maxOps).map (·, small)
+    let again := s.again r d.params
     let startWith (bounds : List Nat) (hints : List (VarId × Nat)) : Option Plan :=
       let xs := d.params.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
       let pGuess := xs.flatMap (fun x => .nat x :: bounds.map (.rng x 0 ·) ++
@@ -446,7 +452,7 @@ def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
         s.subs.eraseDups.filterMap fun (a, b) => if a != b && xs.contains a && xs.contains b then some (.le a b 0) else none
       let cert := flds ++ pGuess
       let loop : Loop := { fn := d.name, id := d.body.maxJp + 1, params := d.params, cert }
-      (settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert, again := s.again r d.params }).filter fun p =>
+      (settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert, again }).filter fun p =>
         flds.all fun f => p.cfg.loop.any (·.cert.contains f)
     let start := startWith [small, 2 ^ 32, 2 ^ 40, wide, 2 ^ 63 - 1]
     let carried (p : Plan) := match p.cfg.loop with

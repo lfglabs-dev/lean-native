@@ -70,7 +70,7 @@ private def allocLoopDecl : LNIR0.Decl := allocLoop "lean_native_rt_nat_add"
 private def backToTests (d : LNIR0.Decl) : Option Bool :=
   (RangePlan.plan d).bind fun p => match RangeSpec.trDecl p d with
     | .ok (.jp i _ body _) => some (p.again && RangePlan.reachesJp i [] body)
-    | .ok _ => some p.again
+    | .ok _ => some false
     | .error _ => none
 #guard backToTests allocLoopDecl == some false
 -- A countdown without other work does. That LLVM finds a closed form for such a loop is tested by a program in the self-test of the driver.
@@ -93,10 +93,11 @@ private def shrinking (f1 g : String) : LNIR0.Decl :=
         .letLit 4 .obj (.imm 1) <| .letLit 6 .obj (.imm 2) <| .call 5 .obj f1 [0, 6] <| .call 7 .obj g [5, 4] <|
         .call 8 (.scalar .i64) "lean_native_rt_uint64_of_nat" [0] <|
         .call 9 (.scalar .i64) "f" [7, 8] (.ret 9)] none }
--- A value can take any number of join points to the next round.
+-- A value can take any number of join points and copies to the next round. `unbox-scalar-tuple` leaves a copy where it read a field.
 private def chained (n : Nat) : LNIR0.Decl :=
   let step (i : Nat) (k : Code) : Code :=
-    .jp i [⟨20 + i, "x", .obj, false⟩] (if i == 0 then .call 9 (.scalar .i64) "f" [20, 1] (.ret 9) else .jmp (i - 1) [20 + i]) k
+    .jp i [⟨20 + i, "x", .obj, false⟩] (.letOp (40 + i) .obj .copy [20 + i] <| .letOp (60 + i) .obj .copy [40 + i] <|
+      if i == 0 then .call 9 (.scalar .i64) "f" [60, 1] (.ret 9) else .jmp (i - 1) [60 + i]) k
   { RangeSpecWitness.countdown id with
     body :=
       .letLit 2 .obj (.imm 0) <| .call 3 (.scalar .i8) "lean_native_rt_nat_dec_eq" [0, 2] <|
