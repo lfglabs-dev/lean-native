@@ -112,17 +112,73 @@ X86_SIP_ROUND_V0_BYTES = bytes([
 ])
 
 NARROW_TY_SET = frozenset({'i1', 'i8', 'i16'})
+SCALAR_INT_TYS = ('i128', 'i256', 'i512', 'i16', 'i32', 'i64', 'i8', 'i1')
 EXT_ATTR_SET = frozenset({'zeroext', 'signext'})
-CALL_LINE_RE = re.compile(
+CALL_PREFIX_RE = re.compile(
     r'^(?:%[A-Za-z0-9_.]+\s*=\s*)?'
     r'(?:(?:tail|musttail|notail)\s+)?'
     r'call\s+'
-    r'(?:(?:ccc|fastcc)\s+)?'
+    r'(?:(?:ccc|fastcc|coldcc|amdgpu_kernel)\s+)?'
     r'(?:(zeroext|signext)\s+)?'
-    r'([^\s@(]+)\s+'
-    r'@([A-Za-z0-9_.]+)\((.*)\)'
+    r'(.*)$'
+)
+CALLEE_CALL_RE = re.compile(
+    r'^@([A-Za-z0-9_.]+)\((.*)\)'
     r'(?:\s+(?:#\d+|![A-Za-z0-9_.]+(?:\s+![0-9]+)?))*$'
 )
+
+
+def _parse_llvm_type_prefix(text: str, depth: int = 0) -> tuple[str, str] | None:
+    """Closed recursive parser matching `LeanNative.Backend.LLVMAst.PP.parseType`."""
+    if depth > 32:
+        return None
+    for tok in ('void', 'float', 'double'):
+        if text.startswith(tok) and (len(text) == len(tok) or text[len(tok)] in ' ,]}>'):
+            return tok, text[len(tok):]
+    for itok in SCALAR_INT_TYS:
+        if text.startswith(itok) and (len(text) == len(itok) or text[len(itok)] in ' ,]}>'):
+            return itok, text[len(itok):]
+    m_as = re.match(r'^ptr addrspace\((0|[1-9][0-9]*)\)', text)
+    if m_as:
+        end = m_as.end()
+        if end == len(text) or text[end] in ' ,]}>':
+            return text[:end], text[end:]
+    if text.startswith('ptr') and (len(text) == 3 or text[3] in ' ,]}>'):
+        return 'ptr', text[3:]
+    for open_tok, close_tok in (('{ ', ' }'), ('<{ ', ' }>')):
+        if text.startswith(open_tok + close_tok.lstrip()):
+            full = open_tok + close_tok.lstrip()
+            return full, text[len(full):]
+        if text.startswith(open_tok):
+            rest = text[len(open_tok):]
+            first = _parse_llvm_type_prefix(rest, depth + 1)
+            if first is None:
+                return None
+            _, rest = first
+            while rest.startswith(', '):
+                nxt = _parse_llvm_type_prefix(rest[2:], depth + 1)
+                if nxt is None:
+                    return None
+                _, rest = nxt
+            if not rest.startswith(close_tok):
+                return None
+            consumed = len(text) - (len(rest) - len(close_tok))
+            return text[:consumed], rest[len(close_tok):]
+    for open_ch, close_ch in (('[', ']'), ('<', '>')):
+        if text.startswith(open_ch) and not text.startswith('<{'):
+            m_n = re.match(r'^[1-9][0-9]* x ', text[1:])
+            if not m_n:
+                return None
+            elem_start = 1 + m_n.end()
+            elem = _parse_llvm_type_prefix(text[elem_start:], depth + 1)
+            if elem is None:
+                return None
+            _, rest = elem
+            if not rest.startswith(close_ch):
+                return None
+            consumed = len(text) - (len(rest) - 1)
+            return text[:consumed], rest[1:]
+    return None
 
 
 def _split_top_level_llvm_args(args_str: str) -> list[str]:
@@ -133,10 +189,10 @@ def _split_top_level_llvm_args(args_str: str) -> list[str]:
     cur: list[str] = []
     depth = 0
     for ch in s:
-        if ch in '(<[':
+        if ch in '(<[{':
             depth += 1
             cur.append(ch)
-        elif ch in ')>]':
+        elif ch in ')>]}':
             depth -= 1
             if depth < 0:
                 raise ValueError(f'unbalanced delimiters in LLVM call arguments: {args_str}')
@@ -154,7 +210,7 @@ def _split_top_level_llvm_args(args_str: str) -> list[str]:
 
 def _ext_attr_ok_for_llvm_ty(ty_str: str, attrs: list[str]) -> bool:
     """Mirror `AttrContinuity.extAttrOK`: narrow `i1`/`i8`/`i16` require `zeroext` or `signext`;
-    all other types require zero extension attributes."""
+    all other valid `LLVMType`s require zero extension attributes."""
     if ty_str in NARROW_TY_SET:
         return len(attrs) == 1 and attrs[0] in EXT_ATTR_SET
     return len(attrs) == 0
@@ -167,15 +223,28 @@ def check_llvm_call_ext_attrs(ll_text: str) -> None:
         code = raw_line.split(';', 1)[0].strip()
         if not code or not re.search(r'\bcall\b', code):
             continue
-        m = CALL_LINE_RE.match(code)
-        if not m:
+        m_pre = CALL_PREFIX_RE.match(code)
+        if not m_pre:
             violations.append(f'unparsed call syntax: {raw_line.strip()}')
             continue
-        ret_attr, ret_ty, callee, args_str = m.group(1), m.group(2), m.group(3), m.group(4)
+        ret_attr, after_attr = m_pre.group(1), m_pre.group(2)
+        parsed_ret = _parse_llvm_type_prefix(after_attr)
+        if parsed_ret is None:
+            violations.append(f'invalid LLVM return type in call: {raw_line.strip()}')
+            continue
+        ret_ty, after_ret_ty = parsed_ret
+        if not after_ret_ty.startswith(' '):
+            violations.append(f'unparsed call syntax after return type: {raw_line.strip()}')
+            continue
+        m_call = CALLEE_CALL_RE.match(after_ret_ty.lstrip())
+        if not m_call:
+            violations.append(f'unparsed callee/arguments in call: {raw_line.strip()}')
+            continue
+        callee, args_str = m_call.group(1), m_call.group(2)
         if callee.startswith('llvm.'):
             continue
         ret_attrs = [ret_attr] if ret_attr is not None else []
-        if ret_ty in EXT_ATTR_SET or not _ext_attr_ok_for_llvm_ty(ret_ty, ret_attrs):
+        if not _ext_attr_ok_for_llvm_ty(ret_ty, ret_attrs):
             violations.append(raw_line.strip())
             continue
         try:
@@ -188,20 +257,15 @@ def check_llvm_call_ext_attrs(ll_text: str) -> None:
             if not item:
                 arg_bad = True
                 break
-            if item.startswith('<'):
-                end_vec = item.find('>')
-                if end_vec < 0:
-                    arg_bad = True
-                    break
-                ty_tok = item[:end_vec + 1]
-                rest_toks = item[end_vec + 1:].strip().split()
-            else:
-                toks = item.split()
-                if len(toks) < 2:
-                    arg_bad = True
-                    break
-                ty_tok = toks[0]
-                rest_toks = toks[1:]
+            parsed_arg_ty = _parse_llvm_type_prefix(item)
+            if parsed_arg_ty is None:
+                arg_bad = True
+                break
+            ty_tok, after_arg_ty = parsed_arg_ty
+            if ty_tok == 'void' or not after_arg_ty.startswith(' '):
+                arg_bad = True
+                break
+            rest_toks = after_arg_ty.strip().split()
             if not rest_toks:
                 arg_bad = True
                 break
@@ -1010,7 +1074,7 @@ def self_test() -> None:
     for good_ir in [
         '  call void @f(i8 zeroext %x)\n',
         '  %r = tail call zeroext i8 @h(i64 %a, i1 signext %b, i16 zeroext 7) #0 ; trailing comment\n',
-        '  %v = musttail call i64 @l_loop(i64 %x, i8* %p)\n',
+        '  %v = musttail call i64 @l_loop(i64 %x, ptr %p, <16 x i8> %vec)\n',
         '  %intr = call i8 @llvm.ctpop.i8(i8 %x)\n',
     ]:
         check_llvm_call_ext_attrs(good_ir)
@@ -1019,6 +1083,13 @@ def self_test() -> None:
         '  call void @f(i8 %x) #0\n',
         '  call void @f(i8 %x) ; comment\n',
         '  %r = call i8 @f(i64 %x)\n',
+        '  %r = call i08 @f(i64 %x)\n',
+        '  %r = call zeroext i08 @f(i64 %x)\n',
+        '  call void @f(i08 %x)\n',
+        '  call void @f(i016 %x)\n',
+        '  call void @f(bogus %x)\n',
+        '  %r = call bogus @f(i64 %x)\n',
+        '  call void @f(void %x)\n',
         '  %r = call zeroext i32 @g(i32 %x)\n',
         '  call void @g(i32 signext %x)\n',
         '  call void @g(i64 zeroext %x)\n',
