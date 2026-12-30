@@ -33,18 +33,17 @@ abbrev Source := Lean.Compiler.LCNF.Decl .impure
 abbrev Callees := List (Lean.Name × CalleeInfo)
 
 inductive Construct where
-  | persistent | closureCall | closureMade | stringLit | bigNat | del | reset | decForm | refused | notLowered
+  | closureCall | closureMade | stringLit | bigNat | del | reset | decForm | refused | notLowered
   deriving BEq, Repr
 
 def Construct.all : List Construct :=
-  [.persistent, .closureCall, .closureMade, .stringLit, .bigNat, .del, .reset, .decForm, .refused]
+  [.closureCall, .closureMade, .stringLit, .bigNat, .del, .reset, .decForm, .refused]
 
 /-- No body with one of these is in the fragment. `ofFile` checks that on every body where the others can be judged. -/
 def Construct.outside : List Construct :=
-  [.persistent, .closureMade, .stringLit, .bigNat, .del, .reset, .decForm]
+  [.closureMade, .stringLit, .bigNat, .del, .reset, .decForm]
 
 def Construct.text : Construct → String
-  | .persistent => "count of a persistent object"
   | .closureCall => "call of a closure outside the rule for it"
   | .closureMade => "closure made"
   | .stringLit => "string literal"
@@ -73,10 +72,9 @@ partial def without (gone : Construct → Bool) : Lean.Compiler.LCNF.Code .impur
   | .uset y i z k => .uset y i z (without gone k)
   | .sset y i o z ty k => .sset y i o z ty (without gone k)
   | .setTag y c k => .setTag y c (without gone k)
-  | .inc y n c p k => .inc y n c (p && !gone .persistent) (without gone k)
+  | .inc y n c p k => .inc y n c p (without gone k)
   | .dec y n c p objs k =>
-    let p := p && !gone .persistent
-    if (n != 1 || (objs.isSome && c)) && gone .decForm then .dec y 1 c p none (without gone k)
+    if (n != 1 || (objs.isSome && c && !p)) && gone .decForm then .dec y 1 c p none (without gone k)
     else .dec y n c p objs (without gone k)
   | .del y k => if gone .del then without gone k else .del y (without gone k)
   | c => c
