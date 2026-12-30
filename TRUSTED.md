@@ -346,7 +346,7 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 329 lines
+`LeanNative/Driver/Silent.lean`, 346 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
@@ -356,7 +356,7 @@ the runtime.
   `f` has to pass, not only what the rewrite moves. `Silent` also reads what Lean's compiler made of `f` and `f._fused`. To a
   caller both have to look the same: they use the same parameters, borrow the same ones, and Lean knows the same about the values
   that they return, for by these it drops and moves work in a caller. `f` may not read anything that takes work and that Lean
-  computes once for the program, but for constants of the source that `f._fused` reads too. And `f._fused` may not call anything more
+  computes once for the program, but for constants of the source that `f._fused` reads too; a range is no work here, however long. And `f._fused` may not call anything more
   often, on the longest or the shortest way through the code or in all branches together, where a call in a loop counts as 1000.
   Free are up to 100 small steps outside loops and one call of what a rule names itself (`BucketTable.once`), and a loop of the
   toolchain may stand in place of another one. If a rule put a loop inside of the function that it called (`TreeWalk`), the calls of

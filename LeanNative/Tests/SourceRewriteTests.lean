@@ -197,6 +197,8 @@ run_cmd Elab.Command.liftCoreM do
   let heavy := "@[noinline] def heavy (a : Array Nat) : Nat := dbgTrace \"heavy\" fun _ => a.size\n"
   let sum := "sum (use : Bool) (k : Nat) (a : Array Nat) := if use then (a.map Nat.succ).foldl Nat.add k else 0\n"
   let costly := "@[noinline] def costly (x : Nat) := (List.range x).foldl Nat.add 0\n"
+  let mutually := "mutual\n@[noinline] def first : Nat → Nat\n  | 0 => (List.range 1000).foldl Nat.add 0\n  | k + 1 => second k + 1\n" ++
+    "@[noinline] def second : Nat → Nat\n  | 0 => 0\n  | k + 1 => first k + 2\nend\ndef tab := first 3\n"
   let caller := "@[noinline] def run (a : Array Nat) : Nat := g (heavy a) a\n#eval run #[1, 2, 3]\n"
   let table (f : String) := s!"@[noinline] def {f} (a : Array Nat) : Nat := (helper a.size).foldl Nat.add a.size\n"
   check [
@@ -243,6 +245,9 @@ run_cmd Elab.Command.liftCoreM do
       "@[noinline] def run (a : Array Nat) : Nat := f a.size\n", ""),
     (.keeps "computed once", costly ++ "def tab : List Nat := (List.range 1000).map costly\n@[noinline] def helper (_ : Nat) := (List.range 1000).map costly\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := (tab.filter (· > a.size)).foldl Nat.add 0 + (helper a.size).foldl Nat.add 0\n", ""),
+    -- the recursion comes to the same term from both sides, once inside of a constant and once outside, in either order
+    (.keeps "computed once", mutually ++ "@[noinline] def run (a : Array Nat) : Nat := tab + second a.size + (a.map Nat.succ).foldl Nat.add 0\n", ""),
+    (.keeps "computed once", mutually ++ "@[noinline] def run (a : Array Nat) : Nat := second a.size + tab + (a.map Nat.succ).foldl Nat.add 0\n", ""),
     -- each constant reads the two before it: looked at once each, not once for each way to it
     (.installs, "@[noinline] def mix (a b : Nat) := (a + b) % 10000\ndef c0 := (List.range 1000).length\ndef c1 := mix c0 1\n" ++
       String.join ((List.range 40).map fun i => s!"def c{i + 2} := mix c{i + 1} c{i}\n") ++
