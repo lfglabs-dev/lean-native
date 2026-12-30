@@ -11,6 +11,8 @@ import LeanNative.Transform.Decision.SelectConvert
 import LeanNative.Transform.Decision.SignedDivBranch
 import LeanNative.Transform.Decision.SimdLoopSpecialize
 import LeanNative.Transform.Decision.UnboxScalarTuple
+import LeanNative.Transform.Decision.UnboxScalarArray
+import LeanNative.Transform.Decision.BitpackArray
 import LeanNative.Transform.Decision.WordPeephole
 
 /-!
@@ -88,6 +90,20 @@ def unboxScalarTuple : RecordedPass where
   same := overDecls_fst UnboxScalarTuple.traceDecl_fst
   listed _ := listed_overDecls _ _
 
+def unboxScalarArray : RecordedPass where
+  pass := { name := "unbox-scalar-array", runModule := Transform.UnboxScalarArray.runModule }
+  reasons := Explains.codes Transform.UnboxScalarArray.Reason
+  trace m := overDecls (UnboxScalarArray.traceDecl (Transform.UnboxScalarArray.shimsClear m.decls)) m
+  same m := overDecls_fst (UnboxScalarArray.traceDecl_fst (Transform.UnboxScalarArray.shimsClear m.decls)) m
+  listed _ := listed_overDecls _ _
+
+def bitpackArray : RecordedPass where
+  pass := { name := "bitpack-array", runModule := Transform.BitpackArray.runModule }
+  reasons := Explains.codes Transform.BitpackArray.Reason
+  trace m := overDecls (BitpackArray.traceDecl (Transform.BitpackArray.shimsClear m.decls)) m
+  same m := overDecls_fst (BitpackArray.traceDecl_fst (Transform.BitpackArray.shimsClear m.decls)) m
+  listed _ := listed_overDecls _ _
+
 def perceusReuse : RecordedPass where
   pass := { name := "perceus-reuse", runModule := PerceusReuse.runModule }
   reasons := Explains.codes PerceusReuse.Reason
@@ -150,9 +166,10 @@ def signedDivBranch : RecordedPass where
 
 /-- The passes of `defaultPasses`, in their order. -/
 def recordedPasses : List RecordedPass :=
-  [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple, copyForward
-  , unboxScalarTuple, perceusReuse, kWayLoopReassoc, simdLoopSpecialize, selectConvert
-  , wordPeephole, rangeSpec, signedDivBranch ]
+  [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple
+  , unboxScalarArray, bitpackArray, copyForward, unboxScalarTuple, perceusReuse
+  , kWayLoopReassoc, simdLoopSpecialize, selectConvert, wordPeephole, rangeSpec
+  , signedDivBranch ]
 
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
 theorem recordedPasses_eq : recordedPasses.map (·.pass) = defaultPasses := rfl

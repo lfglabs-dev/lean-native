@@ -305,16 +305,19 @@ def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `
   let sysroot ← resolveLeanSysroot
   let extra ← oleanSearchDirs
   Lean.initSearchPath sysroot (dirs ++ extra)
-  -- Re-enable initializers in case a preceding `importModules` attempt cleared the runtime flag.
-  unsafe Lean.enableInitializersExecution
   let src ← IO.FS.readFile filePath
   let opts : Lean.Options := {}
-  let env? ← keepingFolder do
-    let some out := rewrites | Lean.Elab.runFrontend src opts filePath modName
-    unless ← SourceRewrite.wanted src do return ← Lean.Elab.runFrontend src opts filePath modName
-    let (env?, entries) ← SourceRewrite.elaborate src filePath modName opts
+  let frontend (rewrites : Option (IO.Ref (List String))) : IO (Option (Option Lean.Environment)) := do
+    -- Re-enable initializers in case a preceding `importModules` attempt cleared the runtime flag.
+    unsafe Lean.enableInitializersExecution
+    let some out := rewrites | return some (← Lean.Elab.runFrontend src opts filePath modName)
+    let some (env?, entries) ← SourceRewrite.elaborate src filePath modName opts | return none
     out.set (entries.toList.map (·.json.compress))
-    return env?
+    return some env?
+  let env? ← keepingFolder do
+    if rewrites.isSome && (← SourceRewrite.wanted src) then
+      if let some env? ← frontend rewrites then return env?
+    return (← frontend none).join
   let some env := env? | throw <| IO.userError s!"[lean-native] elaboration failed for {filePath}"
   let ctx : Lean.Core.Context := { fileName := filePath, fileMap := src.toFileMap, options := opts }
   Prod.fst <$> act.toIO ctx { env := env }

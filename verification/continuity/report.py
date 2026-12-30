@@ -102,7 +102,7 @@ def program():
     return data
 
 
-TREE = 'f9ca3a41d04afce62b1ceefad01a1c65d501a3c4e63a4fe739e185a960c83b65'
+TREE = '3873aa00b483b463c41099860c036e0eb02ef210c7b620536e8c441efa2f0ce2'
 MACHINE_TREE = '4226298903957a26f050dc32d6ca4743dc565473fdda89cb5fc2a1dae1dd500d'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -569,7 +569,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '6cfb4627428586cd7c3b89630e0cc7c6c615fdb594379c5f3c92ae8a2db4cdbd'
+TRUSTED_TEXT = '83138221f7e005dcbd4a2df54a7617a61242c835e908a68eda4afcd10c594525'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -911,6 +911,8 @@ def report(artifact_receipt: dict | None = None):
         ('fold-scalar-init', 'FoldScalarInit.runModule'),
         ('scalar-join-args', 'ScalarJoinArgs.factorModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
+        ('unbox-scalar-array', 'UnboxScalarArray.runModule'),
+        ('bitpack-array', 'BitpackArray.runModule'),
         ('copy-forward', 'CopyForward.runModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
         ('perceus-reuse', 'PerceusReuse.runModule'),

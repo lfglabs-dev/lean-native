@@ -62,34 +62,6 @@ def Inner.with (l : Inner) (step start : Expr) : MetaM Expr := do
   else if l.law == ``BucketLaws.list then mkAppM ``List.foldl #[step, start, l.source]
   else mkAppOptM ``Array.foldl #[none, none, step, start, l.source, mkNatLit 0, ← mkAppM ``Array.size #[l.source]]
 
-/-- The body of a helper of the program for `e`, if `e` calls one. An argument that takes work becomes a `let`. -/
-def unfold? (rules : Rules) (e : Expr) : MetaM (Option Expr) := do
-  let .const c us := e.getAppFn | return none
-  unless rules.helper c && e.isApp do return none
-  let some (.defnInfo d) := (← getEnv).find? c | return none
-  if d.safety != .safe || (← isRecursiveDefinition c) then return none
-  let rec go (f : Expr) : List Expr → MetaM Expr
-    | [] => return f
-    | a :: rest => do
-      if (← isAtom a) then go (f.beta #[a]) rest
-      else withLetDecl `x (← inferType a) a fun x => do mkLetFVars #[x] (← go (f.beta #[x]) rest)
-  go (d.value.instantiateLevelParams d.levelParams us) e.getAppArgs.toList
-
-/-- Open the `let`s and helpers around `e` until `stop` accepts it; `act` gets the variables of the `let`s and the rest. -/
-def opened {α : Type} (rules : Rules) (stop : Expr → Bool) (e : Expr) (act : Array Expr → Expr → MetaM (Option α))
-    (lets : Array Expr := #[]) (fuel : Nat := 32) : MetaM (Option α) := do
-  let fuel + 1 := fuel | return none
-  let e := e.consumeMData.headBeta
-  if stop e then return ← act lets e
-  if let .letE n t v b _ := e then
-    return ← withLetDecl n t v fun x => opened rules stop (b.instantiate1 x) act (lets.push x) fuel
-  let some body ← unfold? rules e | return none
-  opened rules stop body act lets fuel
-
-/-- Put the values of `lets` in their place. -/
-def inlined (lets : Array Expr) (e : Expr) : MetaM Expr :=
-  lets.foldrM (init := e) fun x e => do return e.replaceFVar x ((← x.fvarId!.getValue?).getD x)
-
 /-- The sides of an equation behind the condition `p`, and a proof of `p ↔ x = y`. -/
 def sides? (rules : Rules) (p : Expr) (fuel : Nat := 8) : MetaM (Option (Expr × Expr × Expr)) := do
   let fuel + 1 := fuel | return none
@@ -104,10 +76,10 @@ def sides? (rules : Rules) (p : Expr) (fuel : Nat := 8) : MetaM (Option (Expr ×
     let some (x, y, proof) ← sides? rules q fuel | return none
     return some (x, y, ← mkAppM ``Iff.trans #[← mkAppOptM ``decide_eq_true_iff #[q, none], proof])
   | _ =>
-    let some l ← unfold? rules l | return none
-    if l.isLet then return none
-    let some (x, y, proof) ← sides? rules (← mkEq l r) fuel | return none
-    return some (x, y, ← mkExpectedTypeHint proof (mkIff p (← mkEq x y)))
+    opened rules (fun l => l.isAppOf ``BEq.beq || l.isAppOf ``Decidable.decide) (lets := #[]) (e := l) fun lets l => do
+      unless lets.isEmpty do return none
+      let some (x, y, proof) ← sides? rules (← mkEq l r) fuel | return none
+      return some (x, y, ← mkExpectedTypeHint proof (mkIff p (← mkEq x y)))
 
 /-- The key types besides `Nat`: the function from a number, to a number, the law, and the number of values. -/
 def words : List (Name × Name × Name × Name × Nat) := [
@@ -130,7 +102,7 @@ def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) :=
   unless e.hasFVar && (e.isAppOf ``Array.map || e.isAppOf ``List.map || e.isAppOf ``Array.ofFn) do return none
   withLocalDeclD `b (mkConst ``Nat) fun b => do
   let some (outer, m, round) ← outer? e b | return none
-  opened rules (inner? · |>.isSome) (← inlineProducers rules round) fun outside loop => do
+  opened rules (inner? · |>.isSome) (lets := #[]) (e := ← inlineProducers rules (← IO.mkRef 0) round) fun outside loop => do
   -- a `filter` that picks the bucket becomes the test of the loop
   let fused ← fuse? rules (← IO.mkRef {}) loop
   let some inner := inner? (fused.elim loop (·.new)) | return none
@@ -139,7 +111,7 @@ def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) :=
   forallBoundedTelescope (← inferType inner.step) (some inner.arity) fun xs _ => do
   unless xs.size == inner.arity do return none
   let (state, vars) := if inner.arity == 3 then (xs[2]!, xs.pop) else (xs[0]!, xs.drop 1)
-  opened rules (·.isAppOfArity ``ite 5) (mkAppN inner.step xs) fun inside choice => do
+  opened rules (·.isAppOfArity ``ite 5) (lets := #[]) (e := mkAppN inner.step xs) fun inside choice => do
   let #[_, test, dec, yes, no] := choice.getAppArgs | return none
   -- the values that belong to one bucket; the others stay as they are in the new loop
   let mut perBucket := #[b] ++ outside
@@ -201,6 +173,6 @@ def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) :=
   return some { rule := "bucket-table", parts := [toString buckets], new, proof := ← mkExpectedTypeHint proof (← mkEq e new) }
 
 /-- Put a table in the place of every such pair of loops in `body`. -/
-def rewrite (rules : Rules) (body : Expr) : MetaM Result := everywhere (table? rules) body
+def rewrite (rules : Rules) (body : Expr) : MetaM Result := do everywhere (table? rules) (← IO.mkRef 0) body body
 
 end LeanNative.Driver.BucketTable
