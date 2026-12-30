@@ -231,8 +231,19 @@ run_cmd Elab.Command.liftCoreM do
     (.keeps "more", costly ++ "@[noinline] def run (a : Array Nat) : Nat :=\n  if a.size % 3 == 0 then a.foldl (fun s x => s + costly x + costly (x + 1) + x + x) 0\n" ++
       "  else if a.size % 3 == 1 then (a.map costly).foldl Nat.add 0 + (a.map costly).foldl Nat.max 0 else 0\n", ""),
     -- a call that the rule drops hides one that is made twice, before the loop and as its first value
-    (.keeps "two parts", "@[noinline] def tag (n : Nat) := n % 7\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let e := tag n; " ++
+    (.keeps "two places", "@[noinline] def tag (n : Nat) := n % 7\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let e := tag n; " ++
       "(a.map fun x => (x + e, List.range x)).foldl (fun s q => s + q.1 + (List.range n).length) (List.range n).length\n@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    (.keeps "two places", costly ++ "@[noinline] def left (n : Nat) := costly n + 1\n@[noinline] def right (n : Nat) := costly n + 2\n" ++
+      "@[noinline] def f (a b : List Nat) : Nat := (a.map left).foldl Nat.add 0 + (b.map right).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList [a.size]\n", ""),
+    -- in `f` both helpers become the same call; a loop that is a function of its own does not know `u` and `v`
+    (.keeps "two places", costly ++ "@[inline_if_reduce] def left (b : Bool) (n : Nat) : Nat := match b with | true => costly n | false => 0\n" ++
+      "@[inline_if_reduce] def right (b : Bool) (n : Nat) : Nat := match b with | true => costly n | false => 0\n" ++
+      "@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n  if n == 0 then 0 else\n  let u := true; let v := true\n" ++
+      "  ((a.map fun x => (x + 1, left (x == x) x + right (x == x) (x + 1))).map (·.1)).foldl Nat.add (left u n) + (a.map (· + 1)).foldl Nat.add (right v n)\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- a function in a pair
+    (.keeps "a stored function", costly ++ "@[noinline] def pack (n : Nat) : Nat × (Nat → Nat) := (n, fun m => costly (m + n))\n@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n" ++
+      "  if n == 0 then 0 else\n  let p := pack n\n  ((a.map fun x => (x + 1, (pack x).2 x + (pack x).2 (x + 1))).map (·.1)).foldl Nat.add (p.2 n) + p.2 n\n@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
     -- a relation can be made by code that panics or does not end
     (.keeps "Array.get!Internal", "instance : Inhabited (LT Nat) := ⟨⟨Nat.lt⟩⟩\n@[noinline] def bad (a : Array Nat) : LT Nat := (Array.mkEmpty a.size : Array (LT Nat))[0]!\n" ++
       "@[noinline] def test (a : Array Nat) : Decidable (((Array.mkEmpty (a.size + 1) : Array (LT Nat)).push (bad a)).size = 1) := inferInstance\n" ++
@@ -283,14 +294,18 @@ run_cmd Elab.Command.liftCoreM do
 
 -- two functions that call each other: what one calls does not depend on which was looked at before
 run_cmd Elab.Command.liftCoreM <| IO.FS.withTempDir fun dir => do
-  IO.FS.writeFile (dir / "P.lean") ("@[noinline] def h (n : Nat) := n * n\nmutual\n@[noinline] def g : Nat → Nat → Nat\n  | 0, _ => 0\n  | n + 1, m => k n m + 1\n" ++
-    "@[noinline] def k : Nat → Nat → Nat\n  | 0, m => h m\n  | n + 1, m => g n m + 2\nend\n")
+  IO.FS.writeFile (dir / "P.lean") ("@[noinline] def h (n : Nat) := n * n\nmutual\n@[noinline] def g : Nat → Nat → Nat\n  | 0, m => h m\n  | n + 1, m => k n m + k n (m + 1)\n" ++
+    "@[noinline] def k : Nat → Nat → Nat\n  | 0, _ => 0\n  | n + 1, m => g n m + 2\nend\n@[noinline] def own : Nat → Nat → Nat\n  | 0, m => h m\n  | n + 1, m => own n m + 1\n")
   BuildExe.withElaboratedFile (dir / "P.lean").toString `Main do
-    let count (first : List Name) : CoreM Nat := do
+    let tangled ← Silent.tangled [`g, `own]
+    let count (first : List Name) (n : Name) : CoreM Silent.Calls := do
       let act := do for n in first do discard (Silent.callsOf n)
-                    return (← Silent.callsOf `g).getD (.function `h) 0
-      act.run' { root := `f, choose := max }
-    unless (← count []) == (← count [`k]) && (← count []) > 0 do throwError "{← count []}, {← count [`k]}"
+                    Silent.callsOf n
+      act.run' { root := `f, choose := max, tangled }
+    for n in [`g, `k] do
+      let (a, b, c) := (← count [] n, ← count [`g] n, ← count [`k] n)
+      unless a.toList == b.toList && a.toList == c.toList && a.getD (.function n) 0 == 1 do throwError "{n}: {a.toList}, {b.toList}, {c.toList}"
+    unless (← count [] `own).getD (.function `h) 0 == 1000 do throwError "{(← count [] `own).toList}"
 
 -- `f` uses its array up, so Lean computes `k` in `run` before the test; also with the new function, which would only borrow it
 run_cmd Elab.Command.liftCoreM do

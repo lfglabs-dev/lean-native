@@ -358,8 +358,10 @@ the runtime.
   that they return, for by these it drops and moves work in a caller. `f` may not read anything that takes work and that Lean
   computes once for the program, but for constants of the source that hold no function and that `f._fused` reads too; a range is no work here, however long. And `f._fused` may not call anything more
   often, on the longest or the shortest way through the code or in all branches together, where a call in a loop counts as 1000.
-  Two functions that Lean's compiler makes of `f._fused`, such as two loops, may not both call the same function that takes work: `f` could have
-  shared the call (`twice?`; not for C functions, nor for a library function called with what a loop changes in each round).
+  Functions that call each other count as one step each. And two places in different functions that Lean's compiler makes of `f._fused`, such as
+  two loops, may not be able to run the same function of the program, for `f` could have shared the call; if a loop became a function of its
+  own (`_loop`), no two places at all (`twice?`). A call of a stored function counts as any. Of the library only direct calls are compared, and not C
+  functions or calls with what a loop changes in each round.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
   - A C function for which `isPureC` holds has no effect, does not panic and ends, but for memory that runs out (read from the calls in the runtime library of Lean 4.37.1). So does the toolchain's code under a
