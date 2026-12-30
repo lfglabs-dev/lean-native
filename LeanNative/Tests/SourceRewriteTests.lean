@@ -171,19 +171,22 @@ run_cmd Elab.Command.liftCoreM do
     "(toString ·.1 |>.contains \"_fused\") then\n    throwError \"found\"\n" ++ run)
   unless (Want.keeps "has errors after a rewrite").holds .anonymous entries calls[0]! do throwError "{entries} {calls}"
 
--- a program without a rewrite is compiled as without this stage, down to the variables
+-- a program without a rewrite is compiled as without this stage, down to the order in which it releases objects
 run_cmd Elab.Command.liftCoreM do
-  let variables (rewrites : Option (IO.Ref (List String))) : IO (List Name) := IO.FS.withTempDir fun dir => do
+  let released (rewrites : Option (IO.Ref (List String))) : IO (List Name) := IO.FS.withTempDir fun dir => do
     let file := dir / "P.lean"
-    IO.FS.writeFile file ("def g (n : Nat) : Nat := n + 1\n@[noinline] def f (a : Array Nat) : Nat := a.foldl (· + ·) 0\n" ++ run)
+    IO.FS.writeFile file ("@[noinline] def timed (x : Array Nat) (out : IO.Ref (Option Nat)) : IO Nat := do\n  out.set (some x.size)\n  return x.size\n" ++
+      "def main (args : List String) : IO UInt32 := do\n  let [n, iters] := args.filterMap String.toNat? | return 2\n  let mut h := 0\n" ++
+      "  let mut ns := 0\n  for k in [0:iters] do\n    let out ← IO.mkRef none\n    let dt ← timed (.range (n + k)) out\n" ++
+      "    ns := if k == 1 then dt else ns + dt\n    let some r ← out.get | return 3\n    h := h * 31 + r\n  IO.println s!\"{n * iters} {h} {ns}\"\n  return 0\n")
     BuildExe.withElaboratedFile file.toString `Main (rewrites := rewrites) do
       (Compiler.LCNF.impureExt.getState (← getEnv)).toList.flatMapM fun (_, d) => do
         let .code c := d.value | return []
         return (← (c.forM fun
-          | .let l _ => modify (l.fvarId.name :: ·)
+          | .dec x .. => modify (x.name :: ·)
           | _ => pure () : StateT (List Name) CoreM Unit).run []).2
-  let stock ← variables none
-  unless !stock.isEmpty && stock == (← variables (some (← IO.mkRef []))) do throwError "other variables than {stock}"
+  let stock ← released none
+  unless !stock.isEmpty && stock == (← released (some (← IO.mkRef []))) do throwError "another order than {stock}"
 
 -- no option of the source holds, so the kernel's refusal is an error
 run_cmd Elab.Command.liftCoreM do
