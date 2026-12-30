@@ -1,0 +1,295 @@
+import LeanNative.Tests.StockCodegenPrograms
+import LeanNative.Proofs.Passes.UnpackWitness
+
+/-!
+# Unpacked loops against stock Lean
+
+Each program prints what stock's prints, to both streams, with the same exit code, and the LLVM text shows which loops got a
+worker. `sign` is a part of the output that shows that the interesting code ran.
+-/
+namespace LeanNative.Tests.UnpackLoops
+open Lean LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
+
+/-! `OmniEval` has no types, so the theorem about the stage says nothing of the types that a plan gives to a worker.
+The lowering compares each call, jump and return with the signature. -/
+section
+open LeanNative.Proofs.Passes.UnpackLoopsPass LeanNative.Transform.UnpackLoops LeanNative.Backend.LLVMLower
+
+/-- Does the stage make a worker with these types, and does the lowering take the module? -/
+def typed (pats : List Pat) (retTy : Option LeanNative.IR.LNIRType) : Bool × Bool :=
+  match build { loopPlan with workers := [{ name := "go.w", fn := "go", pats, retTy }] } loopModule with
+  | some m => (true, (lowerModuleChecked m).isSome)
+  | none => (false, false)
+
+#guard typed [.cell 0 [] [.i64]] none == (true, true)
+#guard typed [.any .obj] none == (true, true)
+#guard typed [.any (.scalar .i64)] none == (true, false)
+#guard typed [.cell 0 [] [.i64]] (some .obj) == (true, false)
+
+/-! The search splits a loop only if a round then makes fewer cells, counted after the later stages. With stages that
+remove every cell of the old code themselves there is nothing to save, and the plan is empty though the same workers fit. -/
+section
+open LeanNative.IR.LNIR0 LeanNative.Analysis.UnpackPlan
+open LeanNative.Transform (optimizeModuleCore)
+
+def noCells : Code → Code
+  | .alloc _ _ _ _ k => noCells k
+  | .letLit x t l k => .letLit x t l (noCells k)
+  | .letOp x t op as k => .letOp x t op as (noCells k)
+  | .rcDec x n k => .rcDec x n (noCells k)
+  | .cases x as (some d) => .cases x as (some (noCells d))
+  | c => c
+
+/-- Whether the search finds workers that fit, and whether the plan has some. -/
+def split (later : LeanNative.IR.LNIR0.Module → LeanNative.IR.LNIR0.Module) : Bool × Bool :=
+  let P := search loopModule 200 [] ["go"]
+  (!P.workers.isEmpty && (build P loopModule).isSome, !(plan later loopModule).workers.isEmpty)
+
+#guard split optimizeModuleCore == (true, true)
+#guard split (fun m => { m with decls := m.decls.map fun d => { d with body := noCells d.body } }) == (true, false)
+end
+end
+
+/-! An object that leaves the loop is built again, right where it leaves. In these variants of `loopModule` the object of a
+round goes somewhere else too: `after` is the code between the allocation and the next round. The premise of the theorem
+about calls speaks only of objects in the heap, so a call must get a real one. -/
+section
+open LeanNative.IR.LNIR0 LeanNative.Transform.UnpackLoops LeanNative.Proofs.Passes.UnpackLoopsPass
+
+/-- The body of `go` in `loopModule` with `after` between the allocation of the object 4 and the call with it. -/
+def round (after : Code → Code) : Code :=
+  .letOp 1 (.scalar .i64) (.projScalar 0 .i64) [0] <| .rcDec 0 1 <|
+  .cases 1 [.litAlt (.word .i64 0) (.ret 1)] (some <|
+    .letLit 2 (.scalar .i64) (.word .i64 1) <| .letOp 3 (.scalar .i64) (.sub .i64) [1, 2] <|
+    .alloc 4 0 [] [(3, .i64)] <| after <| .call 5 (.scalar .i64) "go" [4] <| .ret 5)
+
+def leaves (after : Code → Code) : LeanNative.IR.LNIR0.Module :=
+  { loopModule with decls := loopModule.decls.map fun d => if d.name == "go" then { d with body := round after } else d }
+
+/-- The allocations in the worker, if the plan fits. -/
+def inWorker (after : Code → Code) : Option Nat := do
+  let m ← build loopPlan (leaves after)
+  return allocs (← m.findDecl? "go.w").body
+
+-- Nothing leaves: no object.
+#guard inWorker id == some 0
+-- Passed to an outside function.
+#guard inWorker (.call 6 .obj "lean_native_rt_look" [4]) == some 1
+-- Stored in an object that itself leaves, while the next round gets a new one.
+#guard inWorker (fun k => .alloc 6 1 [4] [] (.call 7 .obj "lean_native_rt_look" [6] (.alloc 4 0 [] [(3, .i64)] k))) == some 2
+-- An object with two references is never built, so the plan does not fit and the module stays as it is.
+#guard inWorker (fun k => .rcInc 4 1 (.call 6 .obj "lean_native_rt_look" [4] k)) == none
+#guard inWorker (fun k => .rcInc 4 1 (.alloc 6 1 [4] [] (.call 7 .obj "lean_native_rt_look" [6] k))) == none
+-- Counted twice and given back: no one sees it.
+#guard inWorker (fun k => .rcInc 4 1 (.rcDec 4 1 k)) == some 0
+end
+
+/-- `dir/Main.lean` as stock Lean compiles and links it: `h.path out`. -/
+def stockBuild (h : Harness) (dir src out : String) : IO Unit := do
+  let c := h.path s!"{out}.c"
+  let r ← IO.Process.output { cmd := h.lean, env := h.env, args := #["-R", dir, src, "-c", c] }
+  unless r.exitCode == 0 do throw <| IO.userError s!"stock, {src}: {r.stdout}{r.stderr}"
+  let l ← IO.Process.output { cmd := s!"{← resolveLeanSysroot}/bin/leanc", env := h.env, args := #["-o", h.path out, c] }
+  unless l.exitCode == 0 do throw <| IO.userError s!"stock, {src}: {l.stdout}{l.stderr}"
+
+/-- Loops over numbers in registers. The state is a tuple in the compiled code, and no round makes a call that stays. -/
+def program := "
+def next (s : UInt64) : UInt64 := s * 6364136223846793005 + 1442695040888963407
+
+def two (n : UInt64) : UInt64 × UInt64 := Id.run do
+  let mut a : UInt64 := 0
+  let mut s : UInt64 := 1
+  let mut i := n
+  while i != 0 do
+    s := next s
+    a := a + i * (s >>> 60)
+    i := i - 1
+  return (a, s)
+
+def skips (n : UInt64) : UInt64 := Id.run do
+  let mut a : UInt64 := 0
+  let mut b : UInt64 := 1
+  let mut i := n
+  while i != 0 do
+    i := i - 1
+    if i % 4 == 1 then continue
+    (a, b) := (b, a + b + i)
+    if a > 5000 then break
+  return a * 3 + b
+
+def early (n want : UInt64) : Option UInt64 := Id.run do
+  let mut seen : UInt64 := 0
+  let mut sum : UInt64 := 7
+  let mut i := n
+  while i != 0 do
+    sum := next sum + i
+    if sum % 11 == want then return some (i + 1000 * seen)
+    if sum % 2 == 0 then seen := seen + 1
+    i := i - 1
+  return none
+
+def nested (n : UInt64) : UInt64 × UInt64 := Id.run do
+  let mut total : UInt64 := 0
+  let mut mix : UInt64 := 5
+  let mut i := n
+  while i != 0 do
+    let mut j := i
+    let mut acc : UInt64 := 0
+    while j != 0 do
+      acc := acc + j * mix
+      j := j &&& (j - 1)
+    total := total + acc
+    mix := mix * 31 + total
+    i := i - 1
+  return (total, mix)
+
+def widths (n : UInt8) : UInt8 × UInt16 × UInt32 × Bool := Id.run do
+  let mut a := n
+  let mut b : UInt16 := 65000
+  let mut c : UInt32 := 4294967000
+  let mut d := false
+  while a != 0 do
+    b := b + 100
+    c := c + 77
+    d := !d
+    a := a - 1
+  return (a, b, c, d)
+
+def carried (n : UInt64) (name : String) : String × UInt64 := Id.run do
+  let mut text := name
+  let mut old := \"none\"
+  let mut i := n
+  while i != 0 do
+    (text, old) := (old, text)
+    i := i - 1
+  return (text ++ old, i)
+
+def main : IO Unit := do
+  for n in ([0, 1, 2, 3, 8, 200] : List UInt64) do
+    IO.println s!\"{two n} {skips n} {early n 3} {nested n} {widths n.toUInt8} {carried n \"x\"}\"
+"
+
+/-- Loops whose state leaves them: returned, returned from the middle, passed to a call, stored, or shared. `peek` is a call
+that stays, and all the objects are printed later, so a wrong object or a wrong count would show. Only `returned` gets a
+worker: it builds the pair at its end. -/
+def leaving := "
+@[noinline] def peek (p : UInt64 × UInt64) : UInt64 := p.1 * 10 + p.2
+
+def returned (n : UInt64) : UInt64 × UInt64 := Id.run do
+  let mut p := 0
+  let mut q := 1
+  let mut i := n
+  while i != 0 do
+    (p, q) := (q, p + i)
+    i := i - 1
+  return (p, q)
+
+def cut (n stop : UInt64) : Option (UInt64 × UInt64) := Id.run do
+  let mut a := 0
+  let mut b := 1
+  let mut k := n
+  while k != 0 do
+    (a, b) := (b, a + k * 3)
+    if a > stop then return some (a, b)
+    k := k - 1
+  return none
+
+def seen (n : UInt64) : UInt64 := Id.run do
+  let mut c := 0
+  let mut d := 1
+  let mut l := n
+  while l != 0 do
+    (c, d) := (d, c + l * 5)
+    if l == 3 then d := d + peek (c, d)
+    l := l - 1
+  return c
+
+def stored (n : UInt64) : Array (UInt64 × UInt64) := Id.run do
+  let mut e := 0
+  let mut f := 1
+  let mut out := #[]
+  let mut m := n
+  while m != 0 do
+    (e, f) := (f, e + m * 7)
+    if m % 3 == 0 then out := out.push (e, f)
+    m := m - 1
+  return out
+
+def inRef (n : UInt64) (r : IO.Ref (UInt64 × UInt64)) : IO UInt64 := do
+  let mut g := 0
+  let mut h := 1
+  let mut o := n
+  while o != 0 do
+    (g, h) := (h, g + o * 9)
+    if o % 2 == 1 then r.set (g, h)
+    o := o - 1
+  return g
+
+def twice (n : UInt64) : List (UInt64 × UInt64) × (UInt64 × UInt64) := Id.run do
+  let mut s : UInt64 × UInt64 := (0, 1)
+  let mut t := [s, s]
+  let mut u := n
+  while u != 0 do
+    s := (s.2, s.1 + u * 11)
+    t := [s, s] ++ t.take 1
+    u := u - 1
+  return (t, s)
+
+def main : IO Unit := do
+  let r ← IO.mkRef ((7, 7) : UInt64 × UInt64)
+  for n in ([0, 1, 2, 3, 6, 9] : List UInt64) do
+    IO.println s!\"{returned n} {cut n 14} {seen n} {stored n} {← inRef n r} {← r.get} {twice n}\"
+"
+
+/-- The attribute gives `f` another implementation before `f` exists, so the compiled code is not that of the definition.
+The second one has the name of a worker of `k`. -/
+def later :=
+  let loop (f : String) := s!"def {f} (n : UInt64) : UInt64 × UInt64 := Id.run do
+  let mut a : UInt64 := 0
+  let mut b : UInt64 := 1
+  let mut i := n
+  while i != 0 do
+    (a, b) := (b, a + b)
+    i := i - 1
+  return (a, b)
+"
+  "import Lean\nopen Lean Compiler\ndef g (_ : UInt64) : UInt64 × UInt64 := (777, 0)\n" ++
+  "run_cmd modifyEnv fun env => (implementedByAttr.setParam env `f `g).toOption.getD env\n" ++ loop "k" ++
+  "run_cmd modifyEnv fun env => (implementedByAttr.setParam env (.str `k \"_unpacked0\") `g).toOption.getD env\n" ++
+  loop "f" ++ "def main : IO Unit := IO.println s!\"{f 10} {k 10}\"\n"
+
+/-- Builds `text` with both compilers and compares. The LLVM text has a worker for each of `workers` and for none of `whole`,
+and the functions `callers` call a worker. -/
+def compare (h : Harness) (label out text sign : String) (workers : List String) (whole callers : List String := []) :
+    IO Unit := do
+  let dir := h.path s!"{out}-src"
+  IO.FS.createDirAll dir
+  let src := s!"{dir}/Main.lean" -- both compilers take the name of the module from here
+  IO.FS.writeFile src text
+  stockBuild h dir src s!"{out}-stock"
+  let r ← h.build [src] out (dataflow := false)
+  unless r.exitCode == 0 do h.fail s!"{label}: {r.stderr.take 2000}"; return
+  let quiet := #[("LEAN_BACKTRACE", some "0")] -- addresses differ
+  let a ← IO.Process.output { cmd := h.path out, env := quiet }
+  let b ← IO.Process.output { cmd := h.path s!"{out}-stock", env := quiet }
+  unless a.exitCode == b.exitCode && a.stdout == b.stdout && a.stderr == b.stderr do
+    h.fail s!"{label}: {a.exitCode} {a.stdout}{a.stderr}\nstock: {b.exitCode} {b.stdout}{b.stderr}"
+  unless ((b.stderr ++ b.stdout).splitOn sign).length > 1 do h.fail s!"{label}: the program does not show it: {b.stderr}{b.stdout}"
+  let ll ← IO.FS.readFile (h.path s!"{out}.lnir.ll")
+  let made := (ll.splitOn "\n").filter fun l => l.startsWith "define" && (l.splitOn "._unpacked").length > 1
+  for w in workers do
+    unless made.any fun l => (l.splitOn w).length > 1 do h.fail s!"{label}: no worker for {w}: {made}"
+  for w in whole do
+    if made.any fun l => (l.splitOn w).length > 1 then h.fail s!"{label}: a worker for {w}: {made}"
+  for f in callers do
+    let body := ((ll.splitOn s!"@{f}(").filterMap fun p =>
+      let head := (p.splitOn "\n").headD ""
+      if head.endsWith "\u007b" then (p.splitOn "\n}").head? else none).headD ""
+    unless (body.splitOn "._unpacked").length > 1 do h.fail s!"{label}: {f} calls no worker: {body}"
+
+run_cmd withHarness fun h => do
+  compare h "program" "program" program "(0, (19464, (15104, false)))" ["_00nested_"] ["_00carried_"]
+  compare h "leaving" "leaving" leaving "(some (18, 16))" ["_00returned_"] ["_00cut_", "_00seen_", "_00stored_", "_00inRef_", "_00twice_"]
+  compare h "a name of the future" "later" later "(777, 0) (55, 89)" ["_00k_"]
+
+end LeanNative.Tests.UnpackLoops

@@ -594,8 +594,9 @@ class ProofMapTests(unittest.TestCase):
         self.expect('is not what map.json gives')
 
     def test_call_path_is_the_one_in_the_code(self):
-        self.edge('opt')['steps'][0]['called_from'] = {'file': 'LeanNative/Driver/BuildExe.lean', 'symbol': 'closeNativeCone'}
-        self.expect('closeNativeCone does not mention optimizeWith')
+        for step, symbol in enumerate(('unpackLoops', 'optimizeWith')):
+            self.edge('opt')['steps'][step]['called_from'] = {'file': 'LeanNative/Driver/BuildExe.lean', 'symbol': 'closeNativeCone'}
+            self.expect(f'closeNativeCone does not mention {symbol}')
 
     def test_unknown_theorem_and_audit_gap_are_refused(self):
         name = next(n for n, t in self.data['theorems'].items() if t.get('not_audited'))

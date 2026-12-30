@@ -96,6 +96,13 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     `lean_native_rt_ctor_set_uint8`, `_uint16`, `_uint32` and `_uint64`: a store at an aligned offset of a
     fresh object takes a word of exactly the type of the field, changes that one field only and returns unit
     (`SetterSpec`).
+    A build runs the stage `UnpackLoops` before that pipeline (`UnpackLoopsPass.optimizeAll_refinesUp`). For a module
+    that this stage changes, the theorem assumes one more law, and it assumes `ExtDeadOn` and `ExtRenameOn` also for
+    `lean_native_rt_ctor_set`. The law is `ObjSetterSpec`: on a live constructor object (tag below 244) with one
+    reference and at most 255 fields, `lean_native_rt_ctor_set` with an index in range stores the object in that
+    field, changes no count and nothing else, and returns unit. It holds also for a pointer to an object that is gone
+    or to the object itself. `RuntimeLawTests` tests it; it is not proved for the C code. For a module that the stage
+    leaves as it is, nothing is added.
   - The 11 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before

@@ -1,0 +1,320 @@
+import LeanNative.Transform.UnpackLoops
+
+/-!
+# Which loops are unpacked (`LeanNative.Analysis.UnpackPlan`)
+
+An untrusted search. It runs `emit` on the functions of a module, learns from each failure what objects a
+recursive function is handed, and widens the shape until the new code of every worker fits its own calls. A loop for
+which the new code shows no saved cell stays as it is.
+-/
+
+namespace LeanNative.Analysis.UnpackPlan
+
+open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Transform.UnpackLoops
+
+mutual
+def sizeAlt : Alt Code → Nat
+  | .ctorAlt _ _ _ b => size b
+  | .litAlt _ b => size b
+def sizeAlts : List (Alt Code) → Nat
+  | [] => 0
+  | a :: r => sizeAlt a + sizeAlts r + 1
+def sizeOpt : Option Code → Nat
+  | none => 0
+  | some d => size d
+def size : Code → Nat
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k
+  | .call _ _ _ _ k => size k + 1
+  | .cases _ as d => sizeAlts as + sizeOpt d + 1
+  | .jp _ _ b k => size b + size k + 1
+  | .guard _ a b => size a + size b + 1
+  | .jmp .. | .ret _ | .unreachable => 1
+end
+
+/-- What is known of a join point: whether taking each parameter apart is of use. -/
+abbrev Joins := List (JoinPointId × List Bool)
+
+mutual
+def takenAlts (good : String → Bool) (K : Bool) (J : Joins) : List (Alt Code) → List VarId
+  | [] => []
+  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => taken good K J b ++ takenAlts good K J r
+def takenOpt (good : String → Bool) (K : Bool) (J : Joins) : Option Code → List VarId
+  | none => []
+  | some d => taken good K J d
+/-- The objects that are taken apart again in code we see. -/
+def taken (good : String → Bool) (K : Bool) (J : Joins) : Code → List VarId
+  | .letLit _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .reuse _ _ _ _ _ k => taken good K J k
+  | .letOp _ _ op as k =>
+    let r := taken good K J k
+    match op with | .projObj _ | .projScalar .. | .ctorTag | .isShared => as ++ r | _ => r
+  | .alloc d _ os _ k => let r := taken good K J k; if r.contains d then os ++ r else r
+  | .call _ _ f as k =>
+    let r := taken good K J k
+    if good f then as ++ r else if f == setter then as.take 1 ++ r else r
+  | .cases y as d => y :: (takenAlts good K J as ++ takenOpt good K J d)
+  | .jp i ps b k =>
+    let r := taken good K J b
+    r ++ taken good K ((i, ps.map fun p => r.contains p.id) :: J) k
+  | .guard _ a b => taken good K J a ++ taken good K J b
+  | .jmp i as => match J.lookup i with
+    | some fs => ((as.zip fs).filter (·.2)).map (·.1)
+    | none => as
+  | .ret y => if K then [y] else []
+  | .unreachable => []
+end
+
+/-- Whether an object `x` that was just built is taken apart again. -/
+def useful (good : String → Bool) (K : Bool) (J : Joins) (k : Code) (x : VarId) : Bool := (taken good K J k).contains x
+
+mutual
+def plainAlts : List (Alt Code) → Bool
+  | [] => true
+  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => plain b && plainAlts r
+def plainOpt : Option Code → Bool
+  | none => true
+  | some d => plain d
+/-- No jump, and no call of a function of the module. -/
+def plain : Code → Bool
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => plain k
+  | .call .. | .jp .. | .jmp .. | .guard .. | .unreachable => false
+  | .cases _ as d => plainAlts as && plainOpt d
+  | .ret _ => true
+end
+
+mutual
+def retTyAlts (own : LNIRType) (tys : List (VarId × LNIRType)) (dflt : LNIRType) : List (Alt Code) → LNIRType
+  | [] => dflt
+  | .ctorAlt _ _ _ b :: _ | .litAlt _ b :: _ => retTy own tys b
+def retTyOpt (own : LNIRType) (tys : List (VarId × LNIRType)) : Option Code → LNIRType
+  | none => own
+  | some d => retTy own tys d
+/-- The type of what `k` returns, if the binding of that variable is seen. -/
+def retTy (own : LNIRType) (tys : List (VarId × LNIRType)) : Code → LNIRType
+  | .letLit x t _ k | .letOp x t _ _ k | .call x t _ _ k => retTy own ((x, t) :: tys) k
+  | .alloc x _ _ _ k | .reuse x _ _ _ _ k => retTy own ((x, .obj) :: tys) k
+  | .rcInc _ _ k | .rcDec _ _ k | .jp _ _ _ k | .guard _ _ k => retTy own tys k
+  | .cases _ as d => retTyAlts own tys (retTyOpt own tys d) as
+  | .ret x => (tys.lookup x).getD own
+  | .jmp .. | .unreachable => own
+end
+
+def fuse (x : VarId) (k : Code) (env : List VarId) : Option (List VarId) :=
+  if plain k && size k ≤ 40 && useful (fun _ => false) false [] k x then
+    let xs := env.filter fun y => y != x && k.usesVar y
+    if xs.length ≤ 4 then some xs else none
+  else none
+
+/-- A body worth more than a few operations, for which no parameter should stay in pieces. -/
+def share (good : String → Bool) (K : Bool) (J : Joins) (ps : List Param) (body : Code) : Bool :=
+  3 < size body && let r := taken good K J body
+  ps.all fun p => !r.contains p.id
+
+def planOf (m : Module) (workers : List Worker) (wanted : List String) : Plan :=
+  let calls (d : Decl) (fs : List String) := d.body.callees.any fs.contains
+  let rec_ := (m.decls.filter fun d => d.body.callees.contains d.name).map (·.name)
+  let inline := (m.decls.filter fun d => !d.recursive && !rec_.contains d.name && size d.body ≤ 60 &&
+    d.body.callees.all fun f => m.decls.all (·.name != f) || rec_.contains f).map (·.name)
+  let good f := wanted.contains f || inline.contains f || workers.any (·.fn == f)
+  { workers, inline, wanted, fuse, share := share good, keep := fun K J k x => useful good K J k x,
+    decls := (m.decls.filter fun d => calls d (wanted ++ workers.map (·.fn))).map (·.name) }
+
+instance : Inhabited Plan := ⟨{}⟩
+
+mutual
+def cellsOf : Pat → Nat
+  | .any _ => 0
+  | .cell _ ps _ => 1 + cells ps
+def cells : List Pat → Nat
+  | [] => 0
+  | p :: r => cellsOf p + cells r
+end
+
+/-- Workers with more cells come first. -/
+def insertWorker (w : Worker) : List Worker → List Worker
+  | [] => [w]
+  | x :: r => if cells x.pats < cells w.pats then w :: x :: r else x :: insertWorker w r
+
+/-- Whether `k` calls `f`, directly or through a function that is copied into it. -/
+def calls (m : Module) (P : Plan) (f : String) (k : Code) : Bool :=
+  k.callees.any fun g => g == f || (P.inline.contains g && (m.findDecl? g).any (·.body.callees.contains f))
+
+/-- `done` are the workers and functions whose new code is known to fit, and whether that code calls a worker. What
+    changes for the loop `f` concerns only the code that calls `f`. -/
+def search (m : Module) : Nat → List Worker → List String → (done : List (String × Bool) := []) → Plan
+  | 0, _, _, _ => { limit := 0 }
+  | rounds + 1, workers, wanted, done => Id.run do
+  let P := planOf m workers wanted
+  let without (f : String) (done : List (String × Bool)) := done.filter fun (x, _) =>
+    match workers.find? (·.name == x) with
+    | some w => !(m.findDecl? w.fn).any (calls m P f ·.body) && !w.tail.any (calls m P f ·.k)
+    | none => !(m.findDecl? x).any (calls m P f ·.body)
+  let miss (f : String) (ps : List Pat) (tail : Option Tail) (done : List (String × Bool)) : Plan := Id.run do
+    let some d := m.findDecl? f | return default
+    let ps := List.zipWith (fun p t => match p with | .any _ => .any t | p => p) ps (d.params.map (·.ty))
+    let own := workers.filter (·.fn == f)
+    if own.length ≥ 4 then return search m rounds workers (wanted.filter (· != f)) (without f done)
+    let retTy := tail.map fun t => retTy .obj [] t.k
+    let w : Worker := { name := s!"{f}._unpacked{own.length}", fn := f, pats := ps, tail, retTy }
+    search m rounds (insertWorker w workers) wanted (without f done)
+  let mut done := done
+  for w in workers do
+    if done.any (·.1 == w.name) then continue
+    match workerDecl P m w with
+    | .ok _ => done := (w.name, true) :: done
+    | .error .stop => 
+      return search m rounds (workers.filter (·.fn != w.fn)) (wanted.filter (· != w.fn)) (without w.fn done)
+    | .error (.shape f ps t) => return miss f ps t done
+  for d in m.decls do
+    if P.decls.contains d.name && !done.any (·.1 == d.name) then
+      match emit P m.decls fuel (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
+      | .error (.shape f ps t) => return miss f ps t done
+      | .ok (body, _) => done := (d.name, body.callees.any fun f => P.workers.any (·.name == f)) :: done
+      | _ => done := (d.name, false) :: done
+  -- a function that calls no worker stays as it is: later stages know loops by the numbers of their variables
+  let changed := P.decls.filter fun f => done.lookup f == some true
+  return { P with decls := changed, workers := if changed.isEmpty then [] else P.workers }
+
+/-! ## Whether a loop saves cells
+
+The later stages reuse many cells in place, so they decide what a loop costs. `gain` runs them on the old and on the new
+code and counts the `alloc`s that are left on the paths of one round. Objects are taken to be unshared, which is what a
+loop that updates its own state sees. This is an estimate, not a proof: it decides only which plan is used. -/
+
+/-- The fewest and the most fresh cells on the paths that end where we ask; `none` if there is no such path. -/
+abbrev Cost := Option (Nat × Nat)
+
+def Cost.or : Cost → Cost → Cost
+  | none, b => b
+  | a, none => a
+  | some (a, b), some (c, d) => some (min a c, max b d)
+
+structure Ends where
+  /-- Calls that end a round. -/
+  loop : String → Bool
+  /-- Whether a path may end with `ret`. -/
+  ret  : Bool
+  /-- What a call of another function costs. -/
+  call : String → Nat × Nat
+
+mutual
+def flagsAlts (i : Option JoinPointId) : List (Alt Code) → List (List VarId)
+  | [] => []
+  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => flags i b ++ flagsAlts i r
+def flagsOpt (i : Option JoinPointId) : Option Code → List (List VarId)
+  | none => []
+  | some d => flags i d
+/-- The arguments of every jump to `i`; for `none`, the variables that say whether an object is shared. -/
+def flags (i : Option JoinPointId) : Code → List (List VarId)
+  | .letOp x _ .isShared _ k => if i.isNone then [x] :: flags i k else flags i k
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k
+  | .call _ _ _ _ k => flags i k
+  | .cases _ as d => flagsAlts i as ++ flagsOpt i d
+  | .jp _ _ b k | .guard _ b k => flags i b ++ flags i k
+  | .jmp j as => if i == some j then [as] else []
+  | .ret _ | .unreachable => []
+end
+
+/-- The parameters that every jump gives such a variable. -/
+def flagParams (sh : List VarId) (ps : List Param) (jumps : List (List VarId)) : List VarId :=
+  if jumps.isEmpty then [] else
+  (ps.zipIdx.filter fun (_, n) => jumps.all fun as => as[n]?.any sh.contains).map (·.1.id)
+
+mutual
+def costAlts (E : Ends) (sh : List VarId) (J : List (JoinPointId × Cost)) : List (Alt Code) → Cost
+  | [] => none
+  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => (cost E sh J b).or (costAlts E sh J r)
+/-- The branch for an object that is not shared. -/
+def costUnshared (E : Ends) (sh : List VarId) (J : List (JoinPointId × Cost)) (dflt : Cost) : List (Alt Code) → Cost
+  | [] => dflt
+  | .litAlt (.word _ v) b :: r => if v.toNat == 0 then cost E sh J b else costUnshared E sh J dflt r
+  | _ :: r => costUnshared E sh J dflt r
+def costOpt (E : Ends) (sh : List VarId) (J : List (JoinPointId × Cost)) : Option Code → Cost
+  | none => none
+  | some d => cost E sh J d
+def cost (E : Ends) (sh : List VarId) (J : List (JoinPointId × Cost)) : Code → Cost
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => cost E sh J k
+  | .alloc _ _ _ _ k => (cost E sh J k).map fun (a, b) => (a + 1, b + 1)
+  | .call _ _ f _ k =>
+    if E.loop f then some (0, 0) else (cost E sh J k).map fun (a, b) => (a + (E.call f).1, b + (E.call f).2)
+  | .cases x as d => if sh.contains x then costUnshared E sh J (costOpt E sh J d) as else (costAlts E sh J as).or (costOpt E sh J d)
+  -- a jump back to a join point is a round too
+  | .jp i ps b k =>
+    cost E sh ((i, cost E (flagParams sh ps (flags (some i) k) ++ sh) ((i, if E.ret then none else some (0, 0)) :: J) b) :: J) k
+  | .guard _ a b => (cost E sh J a).or (cost E sh J b)
+  | .jmp i _ => (J.lookup i).join
+  | .ret _ => if E.ret then some (0, 0) else none
+  | .unreachable => none
+end
+
+/-- What one call of a function costs. A recursive function counts as free, before and after. -/
+def callCost (m : Module) : Nat → String → Nat × Nat
+  | 0, _ => (0, 0)
+  | n + 1, f => match m.findDecl? f with
+    | some d => if d.recursive then (0, 0) else (cost ⟨fun _ => false, true, callCost m n⟩ (flags none d.body).flatten [] d.body).getD (0, 0)
+    | none => (0, 0)
+
+/-- What one round of `f` costs; `loop` are the calls that start the next round. -/
+def roundCost (m : Module) (loop : String → Bool) (f : String) : Cost :=
+  (m.findDecl? f).bind fun d => cost ⟨loop, false, callCost m 4⟩ (flags none d.body).flatten [] d.body
+
+/-- The workers of one loop that `seen` leads to. -/
+def reach (ws : List Worker) (m : Module) : Nat → List String → List String
+  | 0, seen => seen
+  | n + 1, seen =>
+    let more := ws.filter fun w => !seen.contains w.name && seen.any fun f =>
+      (m.findDecl? f).any (·.body.callees.contains w.name)
+    if more.isEmpty then seen else reach ws m n (more.map (·.name) ++ seen)
+
+/-- Whether the new code of the loop `f` never costs more cells in a round than the old code, and costs fewer in every
+    worker that can run more than once. `old` and `new` are the modules after the later stages, `m` is the new module
+    before them. -/
+def gain (old new m : Module) (P : Plan) (f : String) : Bool :=
+  let oldRound := roundCost old (· == f) f
+  let own := P.workers.filter (·.fn == f)
+  let again (w : Worker) : Bool := own.any fun v =>
+    (m.findDecl? v.name).any (·.body.callees.contains w.name) && (reach own m own.length [w.name]).contains v.name
+  let rounds := own.map fun w => (roundCost new (fun g => own.any (·.name == g)) w.name, again w)
+  -- the first round, if it runs in the old loop
+  let first (a b : Nat) : Bool := match roundCost new (fun g => g == f || own.any (·.name == g)) f with
+    | some (c, d) => c ≤ a && d ≤ b
+    | none => true
+  match oldRound with
+  | none => false
+  | some (a, b) => rounds.any (·.2) && first a b && rounds.all fun
+    | (some (c, d), again) => c ≤ a && d ≤ b && (!again || c + d < a + b)
+    | (none, again) => !again
+
+/-- The plan without the workers that nobody reaches. The old code of a loop starts a worker only where no other function
+    does: its first round then runs in the old code. -/
+def prune (P : Plan) (m : Module) : Plan :=
+  let starts (f loop : String) : Bool := (m.findDecl? f).any fun d =>
+    P.workers.any fun w => w.fn == loop && d.body.callees.contains w.name
+  let decls := P.decls.filter fun f => P.workers.any fun w =>
+    starts f w.fn && (w.fn != f || P.decls.all fun g => g == f || !starts g f)
+  let seen := reach P.workers m P.workers.length decls
+  { P with decls, wanted := [], workers := P.workers.filter fun w => seen.contains w.name }
+
+/-- Searches again without the loops that show no gain. -/
+def settle (later : Module → Module) (m : Module) : Nat → List String → Plan
+  | 0, _ => {}
+  | n + 1, wanted =>
+    let P := search m 200 [] wanted
+    if P.workers.isEmpty then P else
+    match build P m with
+    | none => {}
+    | some m' =>
+      let P := prune P m'
+      match build P m with
+      | none => {}
+      | some m' =>
+        let old := later m
+        let new := later m'
+        let bad := (P.workers.map (·.fn)).eraseDups.filter fun f => !gain old new m' P f
+        if bad.isEmpty then P else settle later m n (wanted.filter fun f => !bad.contains f)
+
+/-- `later` are the stages that run on the result. -/
+def plan (later : Module → Module) (m : Module) : Plan :=
+  let loops := (m.decls.filter fun d => d.body.callees.contains d.name).map (·.name)
+  settle later m (loops.length + 1) loops
+
+end LeanNative.Analysis.UnpackPlan

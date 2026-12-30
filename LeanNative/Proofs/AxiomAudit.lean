@@ -97,6 +97,10 @@ import LeanNative.Proofs.Passes.DagLandProofs
 import LeanNative.Proofs.Passes.DagStrategy
 import LeanNative.Proofs.Passes.GuardVectorProofs
 import LeanNative.Proofs.Passes.ModRefines
+import LeanNative.Proofs.Passes.UnpackWitness
+import LeanNative.Proofs.Passes.UnpackOwn
+import LeanNative.Proofs.Continuity.SetterContract
+import LeanNative.Proofs.Continuity.UnpackEmit
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.SignedDivBranchProofs
@@ -1652,6 +1656,41 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.sum_limit
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.product_limit
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.word_limit
+  , ``LeanNative.Proofs.Passes.UnpackSim.sim
+  , ``LeanNative.Proofs.Passes.UnpackExt.extLocal_extOn
+  , ``LeanNative.Proofs.Passes.UnpackExt.wide_step
+  , ``LeanNative.Proofs.Passes.UnpackExt.wide_local
+  , ``LeanNative.Proofs.Passes.UnpackExt.wide_objExt
+  , ``LeanNative.Proofs.Passes.UnpackExt.setter_extOn
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.build_refines_at
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_externSigs
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_idle
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_refinesUpFrom
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_store
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_spec
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_setter
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_rename
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_dead
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_norm
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_objExt
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.bad_plans_refused
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_det
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own
+  , ``LeanNative.Proofs.Continuity.SetterContract.setter_of_oset
+  , ``LeanNative.Proofs.Continuity.SetterContract.setter_adds
+  , ``LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from
+  , ``LeanNative.Proofs.Continuity.build_emit_llvm_rt_from
+  , ``LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from
+  , ``LeanNative.Proofs.Continuity.unpackLoops_sipRound
   , ``LeanNative.Proofs.Passes.PipelineRefines.twoRounds_refines
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_fst
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines
