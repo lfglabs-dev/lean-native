@@ -498,15 +498,22 @@ def setter (f : String) (args : List V) : Option (List String × List String) :=
   return (words s!"#0 (c{tag} 1 {objs.length} {String.join (objs.map show')}{d} ){kids}", changed)
 where words (s : String) := (s.splitOn " ").filter (· != "")
 
+mutual
 /-- How many objects of the input an argument stands for. -/
-partial def V.cells : V → Nat
+def V.cells : V → Nat
   | .nat _ n => if n < 2 ^ 63 then 0 else 1
   | .int _ n => if -(2 ^ 31) ≤ n && n < 2 ^ 31 then 0 else 1
   | .word _ | .same _ | .raw _ | .code _ => 0
-  | .ctor _ _ l _ | .arr _ _ l | .clo _ _ _ l => 1 + (l.map V.cells).sum
+  | .ctor _ _ l _ | .arr _ _ l | .clo _ _ _ l => 1 + V.cellsOf l
   | .bytes .. | .floats .. | .str .. => 1
   | .ref _ v => 1 + v.cells
   | .gone v => v.cells
+
+/-- The same for a list of arguments. -/
+def V.cellsOf : List V → Nat
+  | [] => 0
+  | v :: l => v.cells + V.cellsOf l
+end
 
 /-- `ObjSetterSpec`: the bytes that change in the memory of the input, given the addresses of its objects. No others
     change, so the counts of the old and of the new object stay as they are. The object has one reference, the index is
@@ -522,8 +529,8 @@ def objSetter (f : String) (args : List V) (addresses : List Nat) : Option (List
     | v => match small v with
       | some n => some (2 * n + 1)
       | none => addresses[k]?
-  let old ← word (← objs[i]?) (1 + ((objs.take i).map V.cells).sum)
-  let new ← word v (1 + (objs.map V.cells).sum)
+  let old ← word (← objs[i]?) (1 + V.cellsOf (objs.take i))
+  let new ← word v (1 + V.cellsOf objs)
   return ((le 8 old).zip (le 8 new)).zipIdx.filterMap fun ((a, b), j) =>
     if a == b then none else some s!"#0+{8 + 8 * i + j}={hex [b]}"
 
