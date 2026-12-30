@@ -359,11 +359,11 @@ the runtime.
     definition that Lean accepts without `partial_fixpoint`, and under the `implemented_by` functions that `step` follows.
   - A value of a type for which `isData` holds runs no code of its own.
   - The code of a function of the program is that of its definition. So `wanted` (`LeanNative/Driver/SourceRewrite.lean`) takes
-    only sources that import nothing but `Init` and `Std` and have none of its words anywhere, such as `implemented_by`,
-    `csimp`, `extern` and `macro`. All others go to `Lean.Elab.runFrontend`.
+    only sources that import nothing but `Init` and `Std`, have none of its words anywhere, such as `implemented_by`,
+    `csimp`, `extern` and `macro`, and whose attributes are all in `plainAttributes`. All others go to `Lean.Elab.runFrontend`.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
-    and keeps work that is done once out of the loop.
+    and keeps work that is done once before the loop, in a `let` that Lean's compiler leaves there.
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. Functions for debugging that show
   whether an object is shared, such as `dbgTraceIfShared`, can print something else in the operator of a fold.
 
