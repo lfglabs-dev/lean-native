@@ -31,9 +31,10 @@
       "Dataflow.ConstructiveBitwise": 3,
       "Dataflow.Extract": 5,
       "Dataflow.F2Aff64": 2,
+      "Dataflow.F2AffineStep": 2,
       "Dataflow.F2LaneOp": 1,
-      "Dataflow.F2LinearStep": 4,
-      "Dataflow.F2Stream": 1,
+      "Dataflow.F2LinearStep": 6,
+      "Dataflow.F2Stream": 2,
       "Dataflow.MapReduceFusionLaw": 1,
       "Dataflow.SegSummary": 1,
       "Dataflow.TreeCata": 15,
@@ -93,6 +94,7 @@
       "Dataflow.false_goal_nonComm_kWayLanes_refuted": 1,
       "Dataflow.false_goal_nonDistributive_segmentScan_refuted": 1,
       "Dataflow.false_goal_nonMonotone_bisect_refuted": 1,
+      "Dataflow.false_goal_pairKWay_mismatchedIdentity_refuted": 1,
       "Dataflow.false_goal_pairKWay_nonComm_refuted": 1,
       "Dataflow.false_goal_subHalfWidth_xorshift_not_involution_refuted": 1,
       "Dataflow.false_goal_unchecked_f2StreamPlan_refuted": 1,
@@ -151,6 +153,7 @@
       "Dataflow.recognizeSquareSound": 1,
       "Dataflow.rewritten_sumSquares": 1,
       "Dataflow.runWavefront_sound": 1,
+      "Dataflow.segSummaryTree_eq_segSummary": 1,
       "Dataflow.segSummary_append": 1,
       "Dataflow.segSummary_canonicalFold_eq_allSegmentsSpec": 1,
       "Dataflow.segSummary_total_eq_allSegmentsSpec": 1,
@@ -160,6 +163,7 @@
       "Dataflow.sigma0Sqrt_sound": 1,
       "Dataflow.sigma1Sqrt_sound": 1,
       "Dataflow.specializeSoundAtSize": 1,
+      "Dataflow.splitExact": 1,
       "Dataflow.squareBodyParamSound": 1,
       "Dataflow.stmt_stripMine_equiv": 1,
       "Dataflow.stridedLane_eq_laneFold": 1,
@@ -249,7 +253,7 @@
       "Proofs.Equivalence": 6,
       "Proofs.Ingest": 268,
       "Proofs.Lowering": 127,
-      "Proofs.Passes": 1260,
+      "Proofs.Passes": 1275,
       "Proofs.Persistent": 44,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
@@ -1077,8 +1081,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 3681,
-    "pure_kernel_theorem_unique": 3681,
+    "pure_kernel_theorem_entries": 3704,
+    "pure_kernel_theorem_unique": 3704,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1098,7 +1102,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "e424b1399fa8e6045287251b386e65721c104a4c5a448e0ec1749cd99bb0a3a9",
+  "continuity_tree_sha256": "a9255462dff8a053b09f927959ab9147e5ca0001ff7b0963be2ec9e27322f42c",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -2123,7 +2127,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "75cdaa29d4ef25151fcd854606f84ba29304c6330a98984cda43b46567cb5dde",
+  "evidence_tree_sha256": "022df68b5e507bf9558c55503bf420950f5fb344c3faf80f5096e5cd263b9b82",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2332,7 +2336,7 @@
       }
     ]
   },
-  "git_revision": "499f5ee53347c6beae442fa3f09842c75bb7a909",
+  "git_revision": "4e3db8cad8f503c1e373fc4da4f121cb0ed35f5a",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
