@@ -12,7 +12,7 @@ every theorem depends only on `propext`, `Classical.choice` and `Quot.sound`.
 
 1. A corpus with one cone per `WordPeephole` / `DagLand` rewrite (on parameters and on compound
    operands, with constant folds, CSE, call inlining, and 1- and 3-parameter cones) goes through the
-   real `proposeDagModule` + `optimizeModuleCore` + `fastCheckDeclPair` path; every cone is a
+   real `proposeDagModule` + `optimizeAll` + `fastCheckDeclPair` path; every cone is a
    certificate candidate and `emitSplitArtifacts` certifies all of them.
 2. Both files are checked again in-process after standalone Lean accepts them: zero errors, one
    theorem per cone, and every theorem's axioms are among the three standard ones.
@@ -298,13 +298,13 @@ def corpusModule : LNIR0.Module := { moduleName := "KernelCertFixture", decls :=
 
 /-- The real `runOptimizeWith` proposal + pass + FastCheck path, without the benchmark. -/
 def checkedTriples : List (Decl × Decl × FastCheckResult String) :=
-  let optMod := optimizeModuleCore (proposeDagModule DagLand.produce [] corpusModule)
+  let optMod := optimizeAll (proposeDagModule DagLand.produce [] corpusModule)
   corpus.filterMap fun dRef =>
     (optMod.findDecl? dRef.name).map fun dOpt =>
       (dRef, dOpt, fastCheckDeclPair dRef dOpt corpus optMod.decls)
 
 def optDecls : List Decl :=
-  (optimizeModuleCore (proposeDagModule DagLand.produce [] corpusModule)).decls
+  (optimizeAll (proposeDagModule DagLand.produce [] corpusModule)).decls
 
 -- Shift-disjoint and overlapping-outer-mask-over-shift cones must NOT bypass `DagLand` `explicitMasksDisjoint` guards.
 private def shiftDisjointReuseDecl : Decl :=

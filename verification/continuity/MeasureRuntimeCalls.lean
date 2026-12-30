@@ -12,7 +12,7 @@ one line of JSON for each function and a summary at the end. It proves nothing, 
 The functions are those that `Measure.lean` calls native: each declaration of the program with an LCNF body and at least one
 parameter that is in the selected module, so it is emitted. The count `native` has all of them. Three counts have a part of them:
 - `source`: `main` reaches the function by calls in Lean's LCNF.
-- `raw`: `main` reaches it by calls in the module before optimization.
+- `raw`: `main` reaches it by calls in the module before optimization, but after `unpackLoops`.
 - `optimized`: `main` reaches it by calls in the optimized module.
 A function that two programs contain counts twice.
 -/
@@ -146,9 +146,11 @@ def boundOf (m : Module) (grow : Bounds) (T : List String) (f : String) : Option
 
 def ofFile (file : String) : CoreM (List Row) := do
   let loops ← Driver.BuildExe.acceptedCopies
-  let (raw, fallbacks) ← Driver.BuildExe.ingestValidatedForMode file .hybrid (loops := loops)
+  let (ingested, fallbacks) ← Driver.BuildExe.ingestValidatedForMode file .hybrid (loops := loops)
   let (ds, _) ← IngestValidate.localImpureSources "" loops
   let arch := TargetArch.x86_64
+  -- The theorem starts behind the stage `unpackLoops`; `build_emit_llvm_rt_from` joins the two.
+  let raw := unpackLoops ingested
   let opt := optimizeModuleCore raw
   let sel := selected file raw fallbacks arch
   let some mainD := ds.find? (·.name == `main) | throwError "no main in {file}"
@@ -160,9 +162,13 @@ def ofFile (file : String) : CoreM (List Row) := do
   let inOpt := closeOver main opt
   let inRaw := closeOver main raw
   let allowed := fun f => !looksAtAddresses.contains f
-  let addresses := extCallsIn allowed raw || extCallsIn allowed (CopyForward.runModule (InlineGuard.runModule raw))
+  -- `UnpackLawful`, without the laws themselves.
+  let unpack := raw == ingested || (allowed UnpackLoops.setter && extCallsIn allowed ingested)
+  let addresses := unpack && (extCallsIn allowed raw || extCallsIn allowed (CopyForward.runModule (InlineGuard.runModule raw)))
+  -- A worker that `unpackLoops` adds is no function of the source. It is measured as a part of each function that reaches it.
+  let added := (raw.decls.map (·.name)).filter fun f => (ingested.findDecl? f).isNone
   for f in inOpt ++ inRaw do
-    if (sel.findDecl? f).isSome && !native.contains f then throwError "{f} is emitted and reached, but not counted"
+    if (sel.findDecl? f).isSome && !(native ++ added).contains f then throwError "{f} is emitted and reached, but not counted"
   let why := fun (sig : RtTable) (T : List String) (f : String) => match opt.findDecl? f with
     | some d => (reasons (rtSigs opt T sig) d.retTy (paramTys d) [] d.body).eraseDups
     | none => ["absent"]
