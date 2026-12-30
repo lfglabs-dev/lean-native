@@ -218,7 +218,7 @@ def values (n : Name) : CoreM (List (LetValue .impure)) := do
 
 open Compiler.LCNF in
 /-- Collect what is computed once for the program and read by `n` or a function that it can call. What a constant of the source reads
-belongs to that constant. -/
+belongs to that constant, unless this can hold a function, which is called later. -/
 partial def once (n : Name) : StateT (NameSet × List Name) CoreM Unit := do
   if (← get).1.contains n then return
   modify fun (seen, found) => (seen.insert n, found)
@@ -226,7 +226,8 @@ partial def once (n : Name) : StateT (NameSet × List Name) CoreM Unit := do
     match v with
     | .fap g #[] _ => unless toolchain (← getEnv) g || (← get).1.contains g do
       modify fun (seen, found) => (seen, found ++ [g])
-      if (← getEnv).contains g then modify fun (seen, found) => (seen.insert g, found) else once g
+      let closed ← match (← getEnv).find? g with | some c => (isData c.type).run' | none => pure false
+      if closed then modify fun (seen, found) => (seen.insert g, found) else once g
     | .fap g _ _ | .pap g _ _ => once g
     | _ => pure ()
 
