@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Classify CI path sets: docs-only allowlist and transitive opt-in cones.
+``--tests PART`` prints the test modules that one of the two parts of the blocking gate builds.
 
 Stdlib only. Changed paths come from
 ``git diff -z --no-renames --name-only <base> HEAD`` so a rename reports both
@@ -98,6 +99,23 @@ def transitive_closure(graph: dict[str, list[str]], starts: list[str]) -> set[st
                 seen.add(dep)
                 queue.append(dep)
     return seen
+
+
+def split_tests(graph: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Assign every module below ``LeanNative/Tests`` to exactly one part of the blocking gate.
+
+    ``proofs`` gets the tests that import a proof, and ``RV32*``, whose compiled modules the relink
+    steps of that part load. ``programs`` gets the others, so it needs nothing below
+    ``LeanNative/Proofs``.
+    """
+    parts: dict[str, list[str]] = {"proofs": [], "programs": []}
+    for rel in sorted(rel for rel in graph if rel.startswith("LeanNative/Tests/")):
+        cone = transitive_closure(graph, [rel])
+        proofs = rel.startswith("LeanNative/Tests/RV32") or any(
+            dep == "LeanNativeProofs.lean" or dep.startswith("LeanNative/Proofs/") for dep in cone
+        )
+        parts["proofs" if proofs else "programs"].append(rel)
+    return parts
 
 
 def is_docs_only_path(path: str) -> bool:
@@ -311,12 +329,44 @@ def self_test(root: Path) -> None:
     extracted = [module_to_rel(m.group(1)) for m in IMPORT_RE.finditer(sample)]
     if extracted != ["Foo/Bar.lean", "Foo/Baz.lean"]:
         raise SystemExit(f"IMPORT_RE extracted {extracted}")
+    split = split_tests({
+        "LeanNative/Tests/A.lean": ["LeanNative/Tests/B.lean"],
+        "LeanNative/Tests/B.lean": ["LeanNative/Proofs/P.lean"],
+        "LeanNative/Tests/Sub/C.lean": ["LeanNative/Driver/D.lean"],
+        "LeanNative/Tests/RV32E.lean": [],
+        "LeanNative/Driver/D.lean": [],
+    })
+    if split != {
+        "proofs": ["LeanNative/Tests/A.lean", "LeanNative/Tests/B.lean", "LeanNative/Tests/RV32E.lean"],
+        "programs": ["LeanNative/Tests/Sub/C.lean"],
+    }:
+        raise SystemExit(f"split_tests: {split}")
+    split = split_tests(graph)
+    on_disk = sorted(p.relative_to(root).as_posix() for p in (root / "LeanNative/Tests").rglob("*.lean"))
+    if not all(split.values()) or sorted(split["proofs"] + split["programs"]) != on_disk:
+        raise SystemExit("split_tests: a part is empty, or a test is in no part or in both")
+    # `--tests` prints one module name per line: so no line break, dot or quote may be in a path.
+    for rel in on_disk + ["LeanNative/Tests/A.lean\nLeanNative.Tests.B.lean", "LeanNative/Tests/A.B.lean"]:
+        plain = re.fullmatch(r"LeanNative/Tests(?:/[A-Za-z0-9_]+)+\.lean", rel) is not None
+        if plain != (rel in on_disk):
+            raise SystemExit(f"split_tests: not a plain path of a test: {rel!r}")
+    # `tier0-together` compiles this file without the options of the package and without the build tool's
+    # checks for `sorry` and axioms: so only plain imports of tests here.
+    listing = (root / "LeanNativeTests.lean").read_text(encoding="utf-8").splitlines()
+    for line in filter(None, listing):
+        if not re.fullmatch(r"import LeanNative\.Tests\.[A-Za-z0-9_.]+", line):
+            raise SystemExit(f"LeanNativeTests.lean: not a plain import of a test: {line}")
+        if module_to_rel(line.removeprefix("import ")) not in on_disk:
+            raise SystemExit(f"LeanNativeTests.lean: no such test: {line}")
+    if not any(listing):
+        raise SystemExit("LeanNativeTests.lean: imports nothing")
     print("ci_classify self-test OK")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--tests", choices=("proofs", "programs"), help="print the test modules of this part")
     parser.add_argument("--root", default=".", help="repository root")
     parser.add_argument("--event", default=os.environ.get("EVENT_NAME", "pull_request"))
     parser.add_argument("--base", default=os.environ.get("BASE_SHA", ""))
@@ -327,6 +377,10 @@ def main(argv: list[str] | None = None) -> int:
         self_test(root)
         return 0
     graph = load_import_graph(root)
+    if args.tests:
+        for rel in split_tests(graph)[args.tests]:
+            print(rel.removesuffix(".lean").replace("/", "."))
+        return 0
     if args.files is not None and len(args.files) > 0:
         files = args.files
     elif args.event == "pull_request":
