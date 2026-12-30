@@ -244,6 +244,18 @@ run_cmd Elab.Command.liftCoreM do
     -- a function in a pair
     (.keeps "a stored function", costly ++ "@[noinline] def pack (n : Nat) : Nat × (Nat → Nat) := (n, fun m => costly (m + n))\n@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n" ++
       "  if n == 0 then 0 else\n  let p := pack n\n  ((a.map fun x => (x + 1, (pack x).2 x + (pack x).2 (x + 1))).map (·.1)).foldl Nat.add (p.2 n) + p.2 n\n@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- two loops for which Lean's compiler makes one function: `f` maps once for both
+    (.keeps "two places", costly ++ "@[noinline] def f (a : List Nat) : Nat := let k := a.length; (a.map costly).foldl Nat.add k + (a.map costly).foldl Nat.add (k + 1) + " ++
+      "(a.map fun x => (x, costly (x % 3))).foldl (fun s p => s + p.1) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList\n", ""),
+    -- the same in one function: `f` knows `u` and `v`, so `l` and `m` are one list there
+    (.keeps "two places", costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n  if n == 0 then 0 else\n  let u := true; let v := true\n" ++
+      "  ((a.map fun x => (x + 1, costly x + costly (x + 1))).map (·.1)).foldl Nat.add (let l := (if u then a else []).map costly; let m := (if v then a else [0]).map costly; " ++
+      "l.headD 0 + m.headD 0)\n@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- a call of the library with what the loop changes, twice in one round
+    (.keeps "two places", "@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n  if n == 0 then 0 else\n  let u := true; let v := true\n" ++
+      "  ((a.map fun x => (x + 1, " ++ String.join ((List.range 30).map (s!"x * {·} + ")) ++ "(List.replicate x x).length + (List.replicate (x + 1) x).length + (List.replicate (x + 2) x).length)).map (·.1)).foldl (fun s x =>\n" ++
+      "    let l := List.replicate (if u then n else 1) s; let m := List.replicate (if v then n else 2) s; (s + x + l.headD 0 + m.headD 0) % 1000) 1\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
     -- a relation can be made by code that panics or does not end
     (.keeps "Array.get!Internal", "instance : Inhabited (LT Nat) := ⟨⟨Nat.lt⟩⟩\n@[noinline] def bad (a : Array Nat) : LT Nat := (Array.mkEmpty a.size : Array (LT Nat))[0]!\n" ++
       "@[noinline] def test (a : Array Nat) : Decidable (((Array.mkEmpty (a.size + 1) : Array (LT Nat)).push (bad a)).size = 1) := inferInstance\n" ++

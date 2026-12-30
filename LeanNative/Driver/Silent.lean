@@ -222,8 +222,8 @@ open Compiler.LCNF in
 
 open Compiler.LCNF in
 /-- The functions that `roots` can run and that call each other: what a call of one costs would depend on which is looked at first, so
-the count takes each as one step of its own and does not look inside. Not those that Lean's compiler makes of one function, nor a loop of
-the library that Lean made for a function that uses it for its own recursion. -/
+the count takes each as one step of its own and does not look inside. So also a function that calls itself through a loop of the library,
+such as `children.map size`, but not that loop, nor what Lean's compiler makes of one function that calls itself. -/
 def tangled (roots : List Name) : CoreM NameSet := do
   let env ← getEnv
   let next (n : Name) := (valuesIn env n).filterMap fun | .fap _ #[] _ => none | .fap g .. | .pap g .. => some g | _ => none
@@ -333,66 +333,74 @@ partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting
     callsIn jumps k
 end
 
-open Compiler.LCNF in
-/-- The functions of the program that a call of `n` can run, and `.unknown` if it can call a function that is stored somewhere. -/
-partial def reached (n : Name) : StateT (NameSet × Std.HashSet Key) CoreM Unit := do
-  if (← get).1.contains n then return
-  let env ← getEnv
-  let name := origin env n
-  let named := env.contains name && !toolchain env name && !(env.find? name).any (·.isCtor)
-  modify fun (seen, found) => (seen.insert n, if named then found.insert (.function name) else found)
-  for v in ← values n do
-    match v with
-    | .fap g .. | .pap g .. => reached g
-    | .fvar .. => modify fun (seen, found) => (seen, found.insert .unknown)
-    | _ => pure ()
+/-- Did Lean's compiler make `n` of `f`, or of a loop of the library for a function of the program? -/
+def isMade (env : Environment) (f n : Name) : Bool :=
+  (Compiler.LCNF.impureExt.getState env |>.find? n).isSome && (isPart env f n || toolchain env (origin env n))
 
 open Compiler.LCNF in
-/-- The calls in the code of `n` that another place could share, each with all functions that it can run, and the functions that Lean's
-compiler made of `f`, or of the library for `f`, that `n` calls. A call of the library can not be shared if it has a parameter of the loop
-`n` that is another one in each round, such as the list that the loop makes. -/
-def places (f n : Name) : CoreM (List (Std.HashSet Key) × List Name) := do
+/-- The calls in the code of `n`, but for constants, constructors, the C functions of the library, and the next round of `n` itself. A call
+of a stored function has no name. The third part says if it is a call of the library with a parameter of the loop `n` that is another one in
+each round, such as the list that the loop makes: no code outside of `n` can share it. -/
+def callSites (n : Name) : CoreM (List (Option Name × Bool)) := do
   let env ← getEnv
   let all ← values n
   let params := ((impureExt.getState env |>.find? n).map (·.params)).getD #[]
   let changing := params.zipIdx.filterMap fun (p, i) =>
     if all.any fun | .fap g as _ => g == n && (match as[i]? with | some (.fvar x) => x != p.fvarId | _ => true) | _ => false then some p.fvarId else none
-  let mut found := []
-  let mut parts := []
-  for v in all do
+  return all.filterMap fun v => do
     match v with
-    | .fvar .. => found := {.unknown} :: found
+    | .fvar .. => return (none, false)
     | .fap g as _ | .pap g as _ =>
-      if as.isEmpty && v matches .fap .. then continue
-      if (impureExt.getState env |>.find? g).isSome && (isPart env f g || toolchain env (origin env g)) then parts := g :: parts
-      else if toolchain env (origin env g) then
-        unless isExtern env g || (env.find? g).any (·.isCtor) || as.any (fun | .fvar x => changing.contains x | _ => false) do
-          found := {.function (origin env g)} :: found
-      else found := (← (reached g).run ({}, {})).2.2 :: found
-    | _ => pure ()
-  return (found, parts)
+      guard !(g == n || as.isEmpty && v matches .fap .. || (env.find? g).any (·.isCtor))
+      unless toolchain env (origin env g) && (impureExt.getState env |>.find? g).isNone do return (some g, false)
+      guard !(isExtern env g)
+      return (some g, as.any fun | .fvar x => changing.contains x | _ => false)
+    | _ => none
 
-/-- What two places in the code of `new` can both call. If they are in two functions that Lean's compiler makes of it, such as two loops,
-or a loop and the code around it, Lean does not see that two calls are the same, but in `f` it can have seen that. And the count does not
-tell if `new` drops other calls of the same function. If a rule made a function of a loop (`_loop`), that one does not know the values
-that it gets, so there it goes for any two places. A stored function can be any. -/
+/-- What a call of `n` can run: the functions of the program, and `.unknown` for a stored function; and with `made` also the functions of
+the library that the code calls which Lean's compiler made of `f`. -/
+partial def reached (f n : Name) (made := true) : StateT (Std.HashSet (Name × Bool) × Std.HashSet Key) CoreM Unit := do
+  let env ← getEnv
+  let made := made && isMade env f n
+  if (← get).1.contains (n, made) then return
+  let name := origin env n
+  let named := !made && !toolchain env name
+  modify fun (seen, found) => (seen.insert (n, made), if named then found.insert (.function name) else found)
+  for (g, own) in ← callSites n do
+    match g with
+    | none => modify fun (seen, found) => (seen, found.insert .unknown)
+    | some g =>
+      if !toolchain env (origin env g) || isMade env f g then reached f g made
+      else if made && !own then modify fun (seen, found) => (seen, found.insert (.function (origin env g)))
+
+/-- What two calls in the code of `new` can both run, with that of each function that Lean's compiler made of it. If the two are not in one
+function, then somewhere above them two calls in one function lead to them, so only these are compared. Two calls of functions that
+are not made of `f` are left out, for Lean makes one of them if they are the same. But if one leads into a loop, `f` can have shared what
+is behind it, and the count does not tell if `new` drops other calls of the same function. And if a rule made a function of a loop
+(`_loop`), that one does not know the values that it gets, so there all calls are compared. A stored function can be any. -/
 partial def twice? (f new : Name) : CoreM (Option Key) := do
-  let rec all (seen : List (Name × List (Std.HashSet Key))) : List Name → CoreM (List (Name × List (Std.HashSet Key)))
+  let env ← getEnv
+  let rec all (seen : List (Name × List (Option Name × Bool))) : List Name → CoreM (List (Name × List (Option Name × Bool)))
     | [] => return seen
     | n :: todo => do
       if seen.any (·.1 == n) then all seen todo else
-      let (found, parts) ← places f n
-      all ((n, found) :: seen) (parts ++ todo)
+      let sites ← callSites n
+      all ((n, sites) :: seen) ((sites.filterMap (·.1)).filter (isMade env f) ++ todo)
   let all ← all [] [new]
   let loops := all.any (·.1.components.contains `_loop)
-  let mut before : List (Name × Std.HashSet Key) := []
-  for (n, found) in all do
-    for one in found do
-      for (m, other) in before do
-        if n == m && !loops then continue
+  for (_, sites) in all do
+    let mut before : List (Bool × Std.HashSet Key) := []
+    for (g, own) in sites do
+      if own && !loops then continue
+      let made := g.any (isMade env f)
+      let one ← match g with
+        | none => pure {.unknown}
+        | some g => if toolchain env (origin env g) && !made then pure {.function (origin env g)} else pure (← (reached f g).run ({}, {})).2.2
+      for (made', other) in before do
+        unless loops || made || made' do continue
         if let some k := one.toList.find? other.contains then return some k
         if one.contains .unknown && !other.isEmpty || other.contains .unknown && !one.isEmpty then return some .unknown
-      before := (n, one) :: before
+      before := (made, one) :: before
   return none
 
 /-- Why a call of `new` can take more work than one of `f`. Either `f` reads something that takes work and that Lean computes once for the
