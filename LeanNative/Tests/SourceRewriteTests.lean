@@ -109,7 +109,7 @@ run_cmd Elab.Command.liftCoreM <| check [
   (.output, "namespace A\ndef x._fused (_ : Array Nat) : Nat := 999\nend A\nnamespace B\n" ++
     "def x (a : Array Nat) : Nat := (a.map (· + 1)).foldl (· + ·) 0\nopen A\nprivate def t (a : Array Nat) : Nat := x._fused a\n#eval t #[1]\nend B\n", "999"),
   -- a proof can say what a type variable is
-  (.keeps "may hold code", "@[noinline] def h {β : Type} (e : β = (Nat → Nat)) (k : β) (a : Array Nat) : Nat := (a.map (cast e k)).foldl (fun n _ => n + 1) 0\n" ++
+  (.keeps "may hold code", "@[noinline] def h {β : Type} (e : β = (Nat → Nat)) (k : β) (a : Array Nat) : Nat := (a.map fun x => cast e k x).foldl (fun n _ => n + 1) 0\n" ++
     "@[noinline] def run (a : Array Nat) : Nat := h rfl (fun x => dbgTrace s!\"c6 {x}\" fun _ => x) a\n#eval run #[3]\n", "c6 3"),
   (.keeps "may hold code", "structure Pack where\n  α : Type\n  val : α\n  eq : α = (Nat → Nat)\n" ++
     "@[noinline] def h (a : List Pack) : Nat := (a.map fun p => (cast p.eq p.val) 3).foldl (fun s _ => s) 0\n" ++
@@ -146,7 +146,7 @@ run_cmd Elab.Command.liftCoreM do
   -- a constant that is computed when the program starts, also if the source says so later; and lists that hide it
   for src in ["@[init g, noinline] def h : Nat := 0\n", "attribute [init g] f\n", "attribute [inline, init g] f\n", "attribute\n  [init g] f\n",
       "attribute /- ] -/ [init g] f\n", "@[inline /- ] -/, init g] def h : Nat := 0\n", "@[builtin_init g] def h : Nat := 0\n", "@[«init» g] def h : Nat := 0\n",
-      "@[computed_field] def h : Nat := 0\n", "attribute [inherit_doc «x]», init g] f\n", "@[inline -- ]\n, init g] def h : Nat := 0\n",
+      "@[computed_field] def h : Nat := 0\n", "initialize h : Nat ← return f #[1]\n", "attribute [inherit_doc «x]», init g] f\n", "@[inline -- ]\n, init g] def h : Nat := 0\n",
       "@[deprecated \"]\", init g] def h : Nat := 0\n", "@[never_extract] def h : Nat := 0\n"] do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
   for src in ["@[simp, inline] def h : Nat := 0\n", "attribute [local instance, -simp] h\n", "@[specialize 1] def h : Nat := 0\n"] do
@@ -189,6 +189,8 @@ run_cmd Elab.Command.liftCoreM do
       "  let x := (a.map (· + 1)).foldl (· + ·) 0\n  ⟨x, .up rfl⟩\n@[noinline] def run (a : Array Nat) := (f a).1\n", ""),
     (.keeps "(kernel)", "@[noinline] def f (a : Array Nat) : { n : Nat // n = (a.map (· + 1)).foldl (· + ·) 0 } :=\n" ++
       "  let x := (a.map (· + 1)).foldl (· + ·) 0\n  ⟨x, rfl⟩\n@[noinline] def run (a : Array Nat) := (f a).1\n", ""),
+    (.keeps "compiled before", "local notation \"total\" b => Array.foldl (· + ·) 0 b 0 (Array.size b)\n@[noinline] def f (a : Array Nat) : Nat := total (a.map (· + 1))\n" ++
+      "@[inline] opaque g (a : Array Nat) : Nat := f a\n@[noinline] def run (a : Array Nat) : Nat := g a + f a + a.foldl (· + ·) 0\n", ""),
     (.keeps "compiled before", "def run (a : Array Nat) : Nat := g a + 1\n" ++
       "where @[noinline] g (a : Array Nat) : Nat := (a.map (· + 1)).foldl (· + ·) 0\n", "")]
 
@@ -228,6 +230,17 @@ run_cmd Elab.Command.liftCoreM do
       "  if a.size % 3 == 0 then a.foldl (fun s x => s + costly x + x + x + x) 0 else if a.size % 3 == 1 then (helper a.size).foldl Nat.add 0 else (helper a.size).length\n", ""),
     (.keeps "more", costly ++ "@[noinline] def run (a : Array Nat) : Nat :=\n  if a.size % 3 == 0 then a.foldl (fun s x => s + costly x + costly (x + 1) + x + x) 0\n" ++
       "  else if a.size % 3 == 1 then (a.map costly).foldl Nat.add 0 + (a.map costly).foldl Nat.max 0 else 0\n", ""),
+    -- a call that the rule drops hides one that is made twice, before the loop and as its first value
+    (.keeps "two parts", "@[noinline] def tag (n : Nat) := n % 7\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let e := tag n; " ++
+      "(a.map fun x => (x + e, List.range x)).foldl (fun s q => s + q.1 + (List.range n).length) (List.range n).length\n@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- a relation can be made by code that panics or does not end
+    (.keeps "Array.get!Internal", "instance : Inhabited (LT Nat) := ⟨⟨Nat.lt⟩⟩\n@[noinline] def bad (a : Array Nat) : LT Nat := (Array.mkEmpty a.size : Array (LT Nat))[0]!\n" ++
+      "@[noinline] def test (a : Array Nat) : Decidable (((Array.mkEmpty (a.size + 1) : Array (LT Nat)).push (bad a)).size = 1) := inferInstance\n" ++
+      "@[noinline] def f (b : Bool) (a : Array Nat) : Nat := if b then let t := @decide _ (test a); (a.map fun x => if t then x + 1 else x).foldl Nat.add 0 else 0\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f (a.size > 99) a\n", ""),
+    -- a relation of the program that is one at once is no reason
+    (.installs, "structure P where\n  x : Nat\ninstance : LT P := ⟨fun a b => a.x < b.x⟩\ninstance (a b : P) : Decidable (a < b) := inferInstanceAs (Decidable (a.x < b.x))\n" ++
+      "@[noinline] def f (a : Array Nat) : Nat := (a.map P.mk).foldl (fun s p => if P.mk 3 < p then s + p.x else s) 0\n" ++ run, ""),
     -- what Lean's compiler shares within one call: a producer of two folds, and a value that is the first of the fold too
     (.keeps "more", costly ++ "@[noinline] def run (a : Array Nat) : Nat := (a.map costly).foldl Nat.add 0 + (a.map costly).foldl Nat.max 0\n", ""),
     (.keeps "more", costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := costly n; (a.map (· + k)).foldl Nat.add (costly n)\n" ++
@@ -251,6 +264,9 @@ run_cmd Elab.Command.liftCoreM do
     -- a constant that holds a function: what this one reads is no part of the constant
     (.keeps "computed once", costly ++ "@[noinline] def helper (n : Nat) := n + costly 1000\n@[noinline] def box : Nat × (Nat → Nat) := (7, helper)\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := (a.map fun x => box.2 x).foldl (fun s _ => s + 1) box.1\n", ""),
+    -- also if its own first value takes the work, and not a term that Lean takes out of it
+    (.keeps "box is computed once", costly ++ "@[noinline] def mk (n : Nat) : Nat × (Nat → Nat) := let k := costly n; (k, fun x => x + k)\n@[noinline] def seed : Nat × Nat := (991, 9)\n" ++
+      "@[noinline] def box := match seed with | (a, b) => mk (a + b)\n@[noinline] def run (a : Array Nat) : Nat := (a.map fun x => box.2 x).foldl Nat.add box.1\n", ""),
     -- each constant reads the two before it: looked at once each, not once for each way to it
     (.installs, "@[noinline] def mix (a b : Nat) := (a + b) % 10000\ndef c0 := (List.range 1000).length\ndef c1 := mix c0 1\n" ++
       String.join ((List.range 40).map fun i => s!"def c{i + 2} := mix c{i + 1} c{i}\n") ++
@@ -264,6 +280,17 @@ run_cmd Elab.Command.liftCoreM do
 run_cmd Elab.Command.liftCoreM do
   for (f, new, same) in [(``takes, ``borrows, false), (``borrows, ``borrows, true), (``borrows, ``takes, false), (``perhaps, ``never, false), (``never, ``perhaps, false)] do
     unless (← Silent.sameToCallers f new) == same do throwError "{f}, {new}"
+
+-- two functions that call each other: what one calls does not depend on which was looked at before
+run_cmd Elab.Command.liftCoreM <| IO.FS.withTempDir fun dir => do
+  IO.FS.writeFile (dir / "P.lean") ("@[noinline] def h (n : Nat) := n * n\nmutual\n@[noinline] def g : Nat → Nat → Nat\n  | 0, _ => 0\n  | n + 1, m => k n m + 1\n" ++
+    "@[noinline] def k : Nat → Nat → Nat\n  | 0, m => h m\n  | n + 1, m => g n m + 2\nend\n")
+  BuildExe.withElaboratedFile (dir / "P.lean").toString `Main do
+    let count (first : List Name) : CoreM Nat := do
+      let act := do for n in first do discard (Silent.callsOf n)
+                    return (← Silent.callsOf `g).getD (.function `h) 0
+      act.run' { root := `f, choose := max }
+    unless (← count []) == (← count [`k]) && (← count []) > 0 do throwError "{← count []}, {← count [`k]}"
 
 -- `f` uses its array up, so Lean computes `k` in `run` before the test; also with the new function, which would only borrow it
 run_cmd Elab.Command.liftCoreM do
