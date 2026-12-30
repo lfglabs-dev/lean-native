@@ -102,8 +102,8 @@ def program():
     return data
 
 
-TREE = 'f723cf9d743a415002121dd742bb333782ac658be5610563794726ff394c7e3b'
-MACHINE_TREE = '9d9608aa47022e449a04c0b5c327e1d867b4d1ac3a9c5821a5ef38f38f17c875'
+TREE = '9e1d1ccec5e3abe694e16adc84848335534c2c3e0a91c24705bc24521dc9acfe'
+MACHINE_TREE = '4226298903957a26f050dc32d6ca4743dc565473fdda89cb5fc2a1dae1dd500d'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -569,7 +569,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = 'b9e74f9a5b24d594d7244972410086a7afacb63223727464e59308e82efc02ea'
+TRUSTED_TEXT = 'b02dc61f14762f8d2427ad5c73e3af3593f00bb76ea44b50536e57e8333f371d'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
