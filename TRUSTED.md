@@ -211,8 +211,8 @@ the runtime.
 
 - **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
   `unsafe Lean.enableInitializersExecution` at four places, each directly before the step that needs
-  it: `withElaboratedFile` before `Lean.Elab.runFrontend` on a user's `.lean` file and before
-  `SourceRewrite.run`, which can elaborate that file again, and `withImportedOlean` and `toolchainOnly`
+  it: `withElaboratedFile` before it elaborates a user's `.lean` file, and again if the file has errors
+  after a rewrite and is elaborated without any, and `withImportedOlean` and `toolchainOnly`
   before `Lean.importModules`. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
   that loads extensions, only through these four. `KernelRoute.writeTable` and the replacement gate's
@@ -228,7 +228,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 1203 lines\
-`LeanNative/Driver/BuildExe.lean`, 1475 lines
+`LeanNative/Driver/BuildExe.lean`, 1473 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -333,6 +333,25 @@ the runtime.
     the machine code and LLD links the bitcode: both name the same symbols.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
+
+### Rewrites of definitions
+
+`LeanNative/Driver/Silent.lean`, 121 lines
+
+- **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
+  `--no-rewrites` and `--enable-dataflow` turn this off. Lean's kernel checks `f = f._fused`, with no axiom besides
+  `propext`, `Classical.choice` and `Quot.sound`. `Silent` decides what the equation does not say: whether anybody can see
+  that a function is called at another time, or not at all. It follows all code that the function can run, by definitions,
+  `implemented_by` and `csimp`, to C functions of the toolchain on numbers, strings and arrays.
+- **Trusted:**
+  - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
+  - A C function for which `isPureC` holds has no effect, does not panic and ends. So does the toolchain's code under a
+    definition that Lean accepts without `partial_fixpoint`, and under the `implemented_by` functions that `step` follows.
+  - A value of a type for which `isData` holds runs no code of its own.
+  - `define?`, `afterCommand` and `loop` (`LeanNative/Driver/SourceRewrite.lean`) install a theorem only after these checks,
+    end it when the source gives `f` a new mark, and otherwise elaborate the source as `Lean.Elab.runFrontend` does.
+- **Not tested:** Running out of memory or stack, which the new definition does at other sizes. A program that looks for
+  such names in its own environment can see the additions.
 
 ### Replacement gate
 

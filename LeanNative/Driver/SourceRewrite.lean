@@ -189,16 +189,15 @@ def loop (src filePath : String) (modName : Name) (opts : Options) : IO (Option 
       front := next
   return (if messages.hasErrors then none else some front.commandState.env, messages, state.entries)
 
-/-- `Lean.Elab.runFrontend` with rewrites, and the entries of the receipt. A source that has errors after a rewrite was installed is
-elaborated again without any. -/
-def elaborate (src filePath : String) (modName : Name) (opts : Options) : IO (Option Environment × Array Entry) := do
+/-- `Lean.Elab.runFrontend` with rewrites, and the entries of the receipt. `none` if the source has errors after a rewrite was
+installed: then the caller elaborates it without any. -/
+def elaborate (src filePath : String) (modName : Name) (opts : Options) : IO (Option (Option Environment) × Array Entry) := do
   let (env?, messages, entries) ← loop src filePath modName opts
   if env?.isNone && entries.any (·.refused.isNone) then
-    let env? ← runFrontend src opts filePath modName
     let why := "the source has errors after a rewrite"
-    return (env?, entries.map fun e => if e.refused.isNone then { e with refused := some why } else e)
+    return (none, entries.map fun e => if e.refused.isNone then { e with refused := some why } else e)
   for m in messages.toList do
     unless m.isSilent do IO.print (← m.toString)
-  return (env?, entries)
+  return (some env?, entries)
 
 end LeanNative.Driver.SourceRewrite

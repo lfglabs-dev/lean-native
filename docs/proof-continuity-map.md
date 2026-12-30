@@ -72,7 +72,7 @@ Who gives a premise:
 |---|---|---|---|
 | [front](#front) | Lean source file → elaborated environment | **trusted** | - |
 | [olean](#olean) | compiled module (.olean) → environment and impure LCNF | **trusted** | - |
-| [rewrite](#rewrite) | elaborated environment → environment of the same source with proved definitions for some functions | **validated** | - |
+| [rewrite](#rewrite) | elaborated environment → environment of the source with proved definitions for some functions | **validated** | - |
 | [lcnf](#lcnf) | declaration in the environment → impure LCNF body | **trusted** | - |
 | [fold](#fold) | impure LCNF → impure LCNF with constants of known value replaced | **conditionally proved** | 1 runtime law |
 | [ingest](#ingest) | impure LCNF → LNIR0 | **conditionally proved** | 17 runtime law; 17 nobody |
@@ -143,20 +143,20 @@ Tests: `LeanNative/Tests/ToolchainExportHybridTests.lean` (in CI); `LeanNative/T
 
 ### rewrite
 
-elaborated environment → environment of the same source with proved definitions for some functions. **validated**. Routes: `hybrid`, `hybrid-off`, `kernel`.
+elaborated environment → environment of the source with proved definitions for some functions. **validated**. Routes: `hybrid`, `hybrid-off`, `kernel`.
 
 Done by:
 
-- `run` in `LeanNative/Driver/SourceRewrite.lean`, called from `withElaboratedFile`: only where `classifyAndEmitSource` asks for it: `--backend=hybrid` without `--no-rewrites`. Without a rewrite the first environment is used
-- `again` in `LeanNative/Driver/SourceRewrite.lean`, called from `run`: elaborates the source a second time and registers each theorem as `csimp` right after the function; any failure gives back the first environment
-- `define?` in `LeanNative/Driver/SourceRewrite.lean`, called from `again`
-- `rewrite?` in `LeanNative/Driver/FoldFusion.lean`, called from `define?`: proposes; not trusted
+- `elaborate` in `LeanNative/Driver/SourceRewrite.lean`, called from `withElaboratedFile`: in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites` and `--enable-dataflow`
+- `afterCommand` in `LeanNative/Driver/SourceRewrite.lean`, called from `loop`: looks at the functions of each command; the environment stays as it was where a rewrite fails
+- `define?` in `LeanNative/Driver/SourceRewrite.lean`, called from `attempt`
+- `rewrite` in `LeanNative/Driver/FoldFusion.lean`, called from `define?`: proposes; not trusted
 
 Checked by:
 
 - `checked` in `LeanNative/Driver/SourceRewrite.lean`, for each rewrite. Checker proved: no. Lean's kernel checks `f = f._fused` at once, whatever options the source sets, and `define?` allows the three standard axioms only
-- `quietReason?` in `LeanNative/Driver/SourceRewrite.lean`, for each rewrite. Checker proved: no. Refuses what an equation does not say: printing from pure code, and code that is not that of its definition
-- `difference?` in `LeanNative/Driver/SourceRewrite.lean`, for each source that is elaborated again. Checker proved: no. Compares the declarations of both elaborations
+- `reach?` in `LeanNative/Driver/Silent.lean`, for each function that is moved. Checker proved: no. All code that it can run is known to be silent and to end
+- `isData` in `LeanNative/Driver/Silent.lean`, for each element and variable of a function that is moved. Checker proved: no. Refuses values that may hold code of the caller
 
 Not covered:
 

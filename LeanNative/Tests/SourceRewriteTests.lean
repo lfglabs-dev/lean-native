@@ -40,18 +40,13 @@ def keeps (why src : String) : CoreM Unit := do
   unless ((e.getObjValAs? String "reason").toOption.getD "").splitOn why |>.length |> (· > 1) do throwError "{e} for {src}"
   unless calls.all (fun c => !(toString c).contains "_fused") do throwError "{calls} for {src}"
 
-/-- What the program `src` prints, built with rewrites and without: the messages of its last command `#eval`. -/
-unsafe def printsUnsafe (src : String) : IO (String × String) := do
-  enableInitializersExecution
-  let text (log : MessageLog) := return "\n".intercalate (← log.toList.mapM (·.data.toString))
-  let (_, new, _) ← SourceRewrite.loop src "P.lean" `Main {}
-  enableInitializersExecution
-  let (header, state, messages) ← Parser.parseHeader (Parser.mkInputContext src "P.lean")
-  let (env, messages) ← Elab.processHeader header {} messages (Parser.mkInputContext src "P.lean")
-  let old ← Elab.IO.processCommands (Parser.mkInputContext src "P.lean") state (Elab.Command.mkState env messages {})
-  return (← text new, ← text old.commandState.messages)
-
-@[implemented_by printsUnsafe] opaque prints (src : String) : IO (String × String)
+/-- What the commands of `src` print when it is elaborated with rewrites, and without. -/
+def prints (src : String) : IO (String × String) := IO.FS.withTempDir fun dir => do
+  let file := dir / "P.lean"
+  IO.FS.writeFile file src
+  let text (rewrites : Option (IO.Ref (List String))) := do
+    return (← IO.FS.withIsolatedStreams (BuildExe.withElaboratedFile file.toString `Main (rewrites := rewrites) (pure ()))).1
+  return (← text (some (← IO.mkRef [])), ← text none)
 
 /-- Refused for a reason that contains `why`, and the output of `#eval show_` is as without rewrites. -/
 def same (why src : String) : CoreM Unit := do
@@ -112,13 +107,13 @@ run_cmd Elab.Command.liftCoreM do
     "@[noinline] def f (a : Array Nat) : Nat := (a.filter fun x => Nat.beq x 1).foldl Nat.add 0\n"
   installs (src ++ "@[noinline] def run (a : Array Nat) : Nat := f a\n")
   let (new, old) ← prints (src ++ "#eval f #[1, 2]\n")
-  unless new == old && new == "1" do throwError "{new} is not {old}"
+  unless new == old && new.contains "info: 1" do throwError "{new} is not {old}"
 
 -- an error before the last command is an error
 run_cmd Elab.Command.liftCoreM do
   for src in ["def bad : Nat := true\n", "theorem bad : 1 = 2 := by decide\n"] do
-    let (env?, _, _) ← SourceRewrite.loop (src ++ fold ++ run) "P.lean" `Main {}
-    if env?.isSome then throwError "accepted: {src}"
+    let accepted ← try discard (IO.FS.withIsolatedStreams (build (src ++ fold ++ run))); pure true catch _ => pure false
+    if accepted then throwError "accepted: {src}"
 
 -- code that need not end, and a panic without `!` in the name
 run_cmd Elab.Command.liftCoreM do
@@ -161,10 +156,15 @@ run_cmd Elab.Command.liftCoreM do
 run_cmd Elab.Command.liftCoreM do
   let (new, old) ← prints ("namespace A\ndef x._fused (_ : Array Nat) : Nat := 999\nend A\nnamespace B\n" ++
     "def x (a : Array Nat) : Nat := (a.map (· + 1)).foldl (· + ·) 0\nopen A\nprivate def t (a : Array Nat) : Nat := x._fused a\n#eval t #[1]\nend B\n")
-  unless new == old && new == "999" do throwError "{new} is not {old}"
+  unless new == old && new.contains "999" do throwError "{new} is not {old}"
   let part := "import Init.Data.Array.Lemmas\n" ++ fold ++ run
   let (entries, _) ← build ("prelude\n" ++ part)
   unless entries.isEmpty do throwError "{entries}"
+
+-- a source that looks for our names and fails is built without them
+run_cmd Elab.Command.liftCoreM do
+  keeps "has errors after a rewrite" ("import Lean\n" ++ fold ++ "run_cmd do\n  if (← Lean.getEnv).constants.map₂.toList.any (toString ·.1 |>.contains \"_fused\") then\n" ++
+    "    throwError \"found\"\n" ++ run)
 
 -- a later mark of the source holds for the callers after it
 run_cmd Elab.Command.liftCoreM do

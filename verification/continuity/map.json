@@ -240,7 +240,7 @@
     "front"
    ],
    "from": "elaborated environment",
-   "to": "environment of the same source with proved definitions for some functions",
+   "to": "environment of the source with proved definitions for some functions",
    "class": "validated",
    "routes": [
     "hybrid",
@@ -250,33 +250,33 @@
    "steps": [
     {
      "file": "LeanNative/Driver/SourceRewrite.lean",
-     "symbol": "run",
+     "symbol": "elaborate",
      "called_from": {
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "withElaboratedFile"
      },
-     "note": "only where `classifyAndEmitSource` asks for it: `--backend=hybrid` without `--no-rewrites`. Without a rewrite the first environment is used"
+     "note": "in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites` and `--enable-dataflow`"
     },
     {
      "file": "LeanNative/Driver/SourceRewrite.lean",
-     "symbol": "again",
+     "symbol": "afterCommand",
      "called_from": {
       "file": "LeanNative/Driver/SourceRewrite.lean",
-      "symbol": "run"
+      "symbol": "loop"
      },
-     "note": "elaborates the source a second time and registers each theorem as `csimp` right after the function; any failure gives back the first environment"
+     "note": "looks at the functions of each command; the environment stays as it was where a rewrite fails"
     },
     {
      "file": "LeanNative/Driver/SourceRewrite.lean",
      "symbol": "define?",
      "called_from": {
       "file": "LeanNative/Driver/SourceRewrite.lean",
-      "symbol": "again"
+      "symbol": "attempt"
      }
     },
     {
      "file": "LeanNative/Driver/FoldFusion.lean",
-     "symbol": "rewrite?",
+     "symbol": "rewrite",
      "called_from": {
       "file": "LeanNative/Driver/SourceRewrite.lean",
       "symbol": "define?"
@@ -292,16 +292,16 @@
      "proved": "no. Lean's kernel checks `f = f._fused` at once, whatever options the source sets, and `define?` allows the three standard axioms only"
     },
     {
-     "file": "LeanNative/Driver/SourceRewrite.lean",
-     "symbol": "quietReason?",
-     "when": "for each rewrite",
-     "proved": "no. Refuses what an equation does not say: printing from pure code, and code that is not that of its definition"
+     "file": "LeanNative/Driver/Silent.lean",
+     "symbol": "reach?",
+     "when": "for each function that is moved",
+     "proved": "no. All code that it can run is known to be silent and to end"
     },
     {
-     "file": "LeanNative/Driver/SourceRewrite.lean",
-     "symbol": "difference?",
-     "when": "for each source that is elaborated again",
-     "proved": "no. Compares the declarations of both elaborations"
+     "file": "LeanNative/Driver/Silent.lean",
+     "symbol": "isData",
+     "when": "for each element and variable of a function that is moved",
+     "proved": "no. Refuses values that may hold code of the caller"
     }
    ],
    "not_covered": [
