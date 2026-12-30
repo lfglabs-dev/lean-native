@@ -134,7 +134,8 @@ def atom (e : Expr) (fuel : Nat := 16) : StateT (Std.HashSet Expr) MetaM Bool :=
         -- an instance of the library, not any call that gives one, such as `id (heavy a)`
         let made (c : Name) := (env.getModuleIdxFor? c).isSome && isInstanceCore env c
         if let (``OfNat.ofNat, #[_, n, i]) := e.getAppFnArgs then
-          pure (n.isRawNatLit && i.getAppFn.constName?.any made) <&&> i.getAppArgs.allM (atom · fuel)
+          -- with a variable in it the number can take work: `1 : BitVec n` computes `2 ^ n`
+          pure (n.isRawNatLit && !e.hasFVar && i.getAppFn.constName?.any made) <&&> i.getAppArgs.allM (atom · fuel)
         else if made c && (← isRecord (← inferType e)) then e.getAppArgs.allM (atom · fuel)
         else pure false
       | _ => pure false

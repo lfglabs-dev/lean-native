@@ -318,6 +318,18 @@
      "symbol": "isData",
      "when": "for each element and variable of a function that is moved",
      "proved": "no. Refuses values that may hold code of the caller"
+    },
+    {
+     "file": "LeanNative/Driver/Silent.lean",
+     "symbol": "sameArguments",
+     "when": "for each new definition",
+     "proved": "no. The compiled code of both functions uses the same parameters; `sameToCallers` compares what Lean knows of both when it compiles a caller"
+    },
+    {
+     "file": "LeanNative/Driver/Silent.lean",
+     "symbol": "moreWork?",
+     "when": "for each new definition",
+     "proved": "no. Counts the calls in the compiled code of both functions; it does not know how often a loop runs"
     }
    ],
    "not_covered": [

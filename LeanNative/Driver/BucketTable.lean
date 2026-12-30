@@ -23,6 +23,9 @@ which the C compiler turns into vector code. With the cheapest step, both take t
 buckets, and between 32 and 64 if all elements are in one bucket (ARM64). -/
 def fewest : Nat := 128
 
+/-- What the new definition calls once, after its loop. -/
+def once : List Name := [``Array.toList]
+
 /-- The functions that a table adds to those of the program. -/
 def added : List Name := [``Array.modify, ``Array.range, ``Array.map, ``Array.toList, ``Nat.fold, ``Array.foldl, ``List.foldl,
   ``UInt8.toNat, ``UInt16.toNat, ``UInt32.toNat, ``UInt64.toNat]
