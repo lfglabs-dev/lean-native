@@ -10,7 +10,7 @@ For each function `f` that the receipt lists as installed:
 
 1. `@f = @f._fused`, for all arguments.
 2. A build with rewrites prints the same, in the same order, and ends whenever the build without them ends.
-3. By the count of `Silent.moreWork?`, `f._fused` calls nothing more often than `f`, and `f` reads nothing that takes work and that Lean computes once for the program, but for constants of the source that `f._fused` reads too. A range (`List.range`, `Array.range`, also as an array) is no work here, however long.
+3. By the count of `Silent.moreWork?`, `f._fused` calls nothing more often than `f`, and `f` reads nothing that takes work and that Lean computes once for the program, but for constants of the source that hold no function and that `f._fused` reads too. A range (`List.range`, `Array.range`, also as an array) is no work here, however long.
 
 A function for which one of these can not be shown keeps its code, and the receipt says why. If a source is not of the kind that `wanted` takes, `Lean.Elab.runFrontend` elaborates it as before.
 
