@@ -346,7 +346,7 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 626 lines
+`LeanNative/Driver/Silent.lean`, 565 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
@@ -360,20 +360,19 @@ the runtime.
   often, on the longest or the shortest way through the code or in all branches together, where a call in a loop counts as 1000.
   Functions that call each other, or themselves through a loop of the library, count as one step each. And no two calls in one function
   that Lean's compiler makes and that can have code of `f._fused` (`isMade`) may be able to run the same function of the program, for `f` could have shared it
-  (`twice?`), unless they are in two branches of one case (`together`), of which only one runs. A call of a stored function counts as any, and a constant that can hold a function as a call of it. Of the library only the
+  (`twice?`). A call of a stored function counts as any, and a constant that can hold a function as a call of it. Of the library only the
   calls in that code itself are compared, and neither C functions nor the reversal with which
   the loops of `List.map` and `List.filter` end, for `wanted` takes no source that names one of these loops.
   A table (`BucketTable`) starts and becomes a list with two functions that no source can name (`Silent.ofTable`). They are not counted, for
   together they stand for the loop over the buckets; what a bucket starts with is counted. On the shortest way this loop has no round by the
   count, but a table has 128 buckets or more, so there the functions of the library are not compared if there is a table. `Array.set` counts
   as a small step, although it copies an array that is shared.
-  A walk (`TreeWalk`) counts as a call of the function of which it does all rounds, and where it calls this function, on a node
-  without subterms, that counts for one node. The code of the walk is looked into as that of `f._fused` (`Silent.isMade`). If it saves
-  rounds over the tree, it may start 10 loops of `Nat.fold` at a node, and take 10 small steps more there for each round: these are the
-  loops for the data of the node. Two of these loops may not both do the same step in each round that is not of a fixed size, such as
-  `Nat.mul` of two parameters: one round of `f` can do it once for both. No loop of such a
-  definition may test a value that does not change from round to round: Lean may know the outcome at the loop in `f`, but not in the walk. As beside a table, the functions of the library are not compared on the shortest way, and neither
-  is the walked function.
+  A walk (`TreeWalk`) is not compared inside of `f._fused`. For the checks above, each loop that it replaces is a function of its own in
+  `f._fused`, and the walk is compared with this function alone (`Silent.longer?`), where no other call that goes away can hide one: by the name
+  of each called function, also the small ones, on the longest way and in all branches together. At a node the walk may start 10 loops of
+  `Nat.fold` for the data, each with one comparison and one subtraction per round, and make 10 values per round. Its calls of the old function on a
+  node without subterms count for one node. And `f`, compiled once more with each such loop as a function of its own, has to call the same
+  as before, by name and number (`Silent.sameApart`). Else Lean uses something at the loop that it cannot know in the walk, and may leave out work.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
   - A C function for which `isPureC` holds has no effect, does not panic and ends, but for memory that runs out (read from the calls in the runtime library of Lean 4.37.1). So does the toolchain's code under a
@@ -396,8 +395,8 @@ the runtime.
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
     `LeanNative/Driver/BucketTable.lean` and `LeanNative/Driver/TreeWalk.lean` all code of the loops that they replace. All keep work that is done once before a loop out
     of it. If Lean's compiler moves it into the loop, `Silent.repeated` and `Silent.shallowest` refuse
-    `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` has to call as well, and not in fewer loops of the library
-    or of the function that a walk replaces, which comes to the same nodes. Beside a table it has to be one loop more, because the loop over the buckets is gone. A test that could decide without the
+    `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` has to call as well, and not in fewer loops of the library.
+    Beside a table it has to be one loop more, because the loop over the buckets is gone. A test that could decide without the
     key gets no table (`compares`), for the table computes the key of each element. Nor does one that Lean leaves out: `f` is compiled once
     more with a name for the key, and has to call it in both loops (`inBothLoops`).
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. The count of the calls is no proof of

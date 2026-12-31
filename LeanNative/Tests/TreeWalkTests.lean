@@ -97,7 +97,7 @@ def loud : T → T
 @[noinline] def n10 (t u : T) (n : Nat) : T := n.fold (fun _ _ t => add (heavy u) t) t
 @[noinline] def n11 (t : T) : T := Nat.fold 1 (fun _ _ t => pass t) t
 @[noinline] def n12 (f : UInt32 → UInt32) (t : T) : T := Nat.fold 3 (fun _ _ t => t.map f) t
-@[noinline] def n13 (t : T) (n : Nat) : T := (Array.range (n * 2)).foldl (fun t _ => t.map (fun x => x ^^^ 5)) (add 3 t)
+@[noinline] def y8 (t : T) (n : Nat) : T := (Array.range (n * 2)).foldl (fun t _ => t.map (fun x => x ^^^ 5)) (add 3 t)
 class Offset where
   offset : UInt32
 @[instance_reducible] def mkOffset (n : Nat) : Offset := ⟨((List.range n).foldl (· + ·) 0).toUInt32⟩
@@ -148,6 +148,14 @@ def U.map (g : Nat → Nat) : U → U
   | .leaf x => .leaf (g x)
   | .box a b t => .box (a * a) b (t.map g)
   | .node l r => .node (l.map g) (r.map g)
+def inner (u v : Nat) : U → U
+  | .leaf x => .leaf x
+  | .box a b t => let w := (List.range 1).foldl (fun _ i => (u + i) * v) 0; .box (a + w) (b + w) (inner u v t)
+  | .node l r => .node (inner u v l) (inner u v r)
+def less (u v : Nat) : U → U
+  | .leaf x => .leaf x
+  | .box a b t => .box (a + (u - v)) (b ^^^ (u - v)) (less u v t)
+  | .node l r => .node (less u v l) (less u v r)
 def apart (k : Nat) : U → U
   | .leaf x => .leaf x
   | .box a b t => .box (a + long k) (b + long (k + 1)) (apart k t)
@@ -163,7 +171,7 @@ def more (k : Nat) : U → U
 @[noinline] def n1 (t : U) : U := Nat.fold 3 (fun _ _ t => skip t) t
 @[noinline] def n2 (u v : Nat) (t : U) : U := Nat.fold 3 (fun _ _ t => share u v t) t
 @[noinline] def n3 (u v : Nat) (t : U) : U := Nat.fold 3 (fun _ _ t => share2 u v t) t
-@[noinline] def n4 (zs : Array Nat) (k : Nat) (t : U) : Nat × U :=
+@[noinline] def y5 (zs : Array Nat) (k : Nat) (t : U) : Nat × U :=
   (((zs.map fun z => (long z, z)).map fun z => z.2).foldl (· + ·) 0, Nat.fold 3 (fun _ _ t => apart k t) t)
 @[noinline] def n5 (zs : Array U) (t : U) : Nat × U × U :=
   let u := up t
@@ -178,12 +186,21 @@ def more (k : Nat) : U → U
   let flag := some false
   let k := 0
   (Nat.fold 8 (fun _ _ t => t.map fun v => let q := b * c; match flag with | none => q | some false => v + 1 + long v * k | some true => v + q) t, b + c)
+@[noinline] def n4 (zs : Array Nat) (u : Nat) (t : U) : Nat × U :=
+  let z := id 0
+  (((zs.map fun z => (long z, z)).map fun z => z.2).foldl (· + ·) 0, Nat.fold 8 (fun _ _ t => t.map fun v => v + (u + v) * u * z) t)
+@[noinline] def n8 (u : Nat) (t : U) : U × Nat := let p := (0, u); (Nat.fold 8 (fun _ _ t => t.map fun v => v + (u + v) * u * p.1) t, p.2)
+@[noinline] def n9 (u : Nat) (t : U) : U := Nat.fold 8 (fun _ _ t => inner u 3 t) t
+@[noinline] def n10 (u v : Nat) (t : U) : U := Nat.fold 8 (fun _ _ t => less u v t) t
+@[noinline] def y6 (u k n : Nat) (t : U) : U := n.fold (fun _ _ t => t.map fun v => v + (u + v) * u * k) t
+@[noinline] def y7 (n k : Nat) (t : U) : Nat := (n.fold (fun _ _ t => more k t) t).sum
 #eval show IO Unit from do
   for d in [0:5] do
     let t := U.build d
     IO.println s!\"{(n6 d 7 t).sum} {(n7 (some false) d 7 t).1.sum} {(n7 none d 7 t).1.sum} {(y4 d 7 t).1.sum}\"
+    IO.println s!\"{(n4 #[d, 3] d t).1} {(n4 #[d, 3] d t).2.sum} {(n8 d t).1.sum} {(n9 d t).sum} {(n10 7 d t).sum} {(y6 d 2 d t).sum} {y7 d 3 t}\"
     let s := #[(y1 t).sum, (y2 d t).sum, (y3 d t).2.sum, (y3 d t).1, (n1 t).sum, (n2 d 7 t).sum, (n3 d 7 t).sum]
-    IO.println s!\"{s} {(n4 #[d] d t).1} {(n4 #[d] d t).2.sum} {(n5 #[t, t] t).1} {(n5 #[] t).2.1.sum} {(n5 #[] t).2.2.sum}\"
+    IO.println s!\"{s} {(y5 #[d] d t).1} {(y5 #[d] d t).2.sum} {(n5 #[t, t] t).1} {(n5 #[] t).2.1.sum} {(n5 #[] t).2.2.sum}\"
 "
 
 /-- Run everything on trees of six depths. -/
@@ -192,14 +209,12 @@ def runs : String := "
   for d in [0:6] do
     let t := T.build d 1
     IO.println (repr (y1 t, y2 t d 9, y3 t, y4 t d, y5 t, y6 t, y7 (.of (List.range d)) (d - 1)))
-    IO.println (repr (n1 t, n2 t, n3 t, n4 t, n5 t, n6 (T.build (d % 3) 2), n7 t d, n8 t d, n9 t d, n10 t t d, n11 t, n12 (· + 3) t, n13 t d, n14 t d))
+    IO.println (repr (n1 t, n2 t, n3 t, n4 t, n5 t, n6 (T.build (d % 3) 2), n7 t d, n8 t d, n9 t d, n10 t t d, n11 t, n12 (· + 3) t, y8 t d, n14 t d))
 "
 
 def reasons : List (String × String) := [("n1", "does not call itself on each subterm"), ("n2", "does not call itself on each subterm"),
   ("n3", "does not keep the constructor"), ("n4", "depend on each other"), ("n5", "depend on each other"), ("n6", "dbgTrace"),
-  ("n7", "not a small constant"), ("n10", "once per round"), ("n12", "from the caller"),
-  -- the function that `T.map` gets could be any, also `add`
-  ("n13", "two places")]
+  ("n7", "not a small constant"), ("n10", "once per round"), ("n12", "from the caller")]
 
 /-- `y1`, `y2` and so on become one walk, the `n` stay, those in `reasons` for this reason, and those in `joined` get their folds joined
 without it. -/
@@ -219,9 +234,10 @@ def check (src : String) (walks : Nat) (reasons : List (String × String)) (join
     unless entries.any fun e => text e "function" == f && contains (toString e) why do
       throwError "{f}: not refused because of {why}: {entries.filter (text · "function" == f)}"
 
-run_cmd Elab.Command.liftCoreM do check (trees ++ forms ++ lookalikes ++ runs) 7 reasons
-run_cmd Elab.Command.liftCoreM do check hidden 4 [("n1", "does not call itself on each subterm"), ("n2", "share a call of Nat.mul"), ("n3", "share a call of Nat.mul"),
-  ("n4", "long could be called in each round of a loop"), ("n5", "two places"), ("n6", "share a call of Nat.mul"), ("n7", "leaves out of the loop")] ["n4"]
+run_cmd Elab.Command.liftCoreM do check (trees ++ forms ++ lookalikes ++ runs) 8 reasons
+run_cmd Elab.Command.liftCoreM do check hidden 7 [("n1", "does not call itself on each subterm"), ("n2", "more calls of Nat.mul"),
+  ("n3", "more calls of Nat.mul"), ("n4", "Lean knows more"), ("n5", "two places"), ("n6", "more calls of Nat.mul"), ("n7", "Lean knows more"),
+  ("n8", "Lean knows more"), ("n9", "more calls of Nat"), ("n10", "more calls of Nat.sub")] ["n4"]
 
 /-- The refuted mutant: a walk that forgets that an odd number of rounds turns the tree around. -/
 inductive T | leaf (v : Nat) | node (l r : T)

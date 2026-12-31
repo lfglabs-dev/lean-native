@@ -283,11 +283,6 @@ run_cmd Elab.Command.liftCoreM do
     -- the function for `List.map` reverses, not its loop
     (.keeps "List.reverse", "@[noinline] def f (a : List Nat) (b : List (List Nat)) := ((a.map Nat.succ).foldl Nat.add 0, b.map fun x => x.reverse, b.map fun x => 1 :: x.reverse)\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := let (n, b, c) := f a.toList [a.toList]; n + (b ++ c).length\n", ""),
-    -- only one branch runs; but one of them and the code after both do
-    (.installs, costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat := let s := (a.map Nat.succ).foldl Nat.add 0; if s % 3 == 0 then costly s else if s % 3 == 1 then costly n + 1 else 5\n" ++
-      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
-    (.keeps "two places", costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat := let s := (a.map Nat.succ).foldl Nat.add 0; (if s % 3 == 0 then costly s else if s % 3 == 1 then s * s else 5) + costly n\n" ++
-      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
     -- each `List.map` that stays reverses its own list
     (.installs, "@[noinline] def f (a : List Nat) : Nat × List Nat × List Nat := ((a.map Nat.succ).foldl Nat.add 0, a.map (· * 2), a.map (· * 3))\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := let (n, b, c) := f a.toList; n + b.headD 0 + c.headD 0\n", ""),
@@ -454,10 +449,6 @@ run_cmd Elab.Command.liftCoreM do
     (.installs, "@[noinline] def mix (a b : Nat) := (a + b) % 10000\ndef c0 := (List.range 1000).length\ndef c1 := mix c0 1\n" ++
       String.join ((List.range 40).map fun i => s!"def c{i + 2} := mix c{i + 1} c{i}\n") ++
       "@[noinline] def f (a : Array Nat) : Nat := (a.map Nat.succ).foldl Nat.add c41\n" ++ run, "")]
-
--- two branches of one case; a join point, its own branches, and those of the case that jumps to it
-#guard !Silent.together [.inr 0] [.inr 1, .inr 0] && !Silent.together [.inl `j, .inr 0] [.inl `j, .inr 1]
-#guard Silent.together [.inr 0] [] && Silent.together [.inr 0, .inr 1] [.inr 0] && Silent.together [.inl `j, .inr 0] [.inr 1] && Silent.together [.inl `j, .inr 0] [.inl `k, .inr 1]
 
 -- the new function has to borrow the same arguments, and Lean has to know the same about the values that it returns
 @[noinline] def borrows (a : Array Nat) : Nat := a.size

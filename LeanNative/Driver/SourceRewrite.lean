@@ -21,6 +21,7 @@ open Lean Meta Elab
 def fusedName (f : Name) : Name := .num (f ++ `_fused) 1
 def takesName (f : Name) : Name := .num (f ++ `_takes) 1
 def keyedName (f : Name) : Name := .num (f ++ `_keyed) 1
+def apartName (f : Name) (k : Nat) : Name := .num (f ++ `_apart) k
 def theoremName (f : Name) : Name := .num (f ++ `_fused_eq) 1
 
 /-- What became of one function. -/
@@ -90,7 +91,8 @@ def define? (tried : IO.Ref (List String)) (out : List String) (f : Name) : Core
       return r
     let t ← use "bucket-table" (BucketTable.rewrite rules) body
     let r ← use "fold-fusion" (FoldFusion.rewrite rules) t.new
-    let w ← use "tree-walk" (TreeWalk.rewrite rules) r.new
+    let loops ← IO.mkRef #[]
+    let w ← use "tree-walk" (TreeWalk.rewrite (.walk loops) rules) r.new
     let found := t.found ++ r.found ++ w.found
     let left := t.left ++ r.left ++ w.left
     if found.isEmpty then
@@ -117,6 +119,20 @@ def define? (tried : IO.Ref (List String)) (out : List String) (f : Name) : Core
       -- also the numbers of new variables, on which the order depends in which Lean releases objects
       set core; set types
       unless computed do return ← keep "Lean leaves out a test, and a table would compute its key"
+    -- a walk is compared with the loop that it stands for (`TreeWalk`), and all the rest with this loop as a function in its place
+    unless w.found.isEmpty do
+      let (core, types) := (← getThe Core.State, ← getThe Meta.State)
+      let why ← do
+        let apart (name : Name) (e : Expr) : MetaM Bool := do
+          let new ← TreeWalk.rewrite (.apart f (← loops.get)) rules e
+          define name new.new
+          return new.found.length == w.found.length
+        if !(← apart (apartName f 1) body) || !(← Silent.sameApart f (apartName f 1)) then pure (some "Lean knows more at a loop than it would in the walk")
+        else if t.found.isEmpty && r.found.isEmpty then pure none
+        else if !(← apart (apartName f 2) r.new) then pure (some "a loop is not there any more")
+        else Silent.moreWork? f (apartName f 2)
+      set core; set types
+      if let some why := why then return ← keep why
     define fused w.new
     -- a caller must not see that the new function gives back an array that the old one used up
     let lent := (← Silent.onlyLent f fused).filterMap (xs[·]?)
@@ -125,7 +141,7 @@ def define? (tried : IO.Ref (List String)) (out : List String) (f : Name) : Core
       define fused (← takes (takesName f) lent w.new)
     unless ← Silent.sameArguments f fused do return ← keep "its callers would compute other arguments"
     unless ← Silent.sameToCallers f fused do return ← keep "Lean would know less about it in its callers"
-    if let some why ← Silent.moreWork? f fused then return ← keep why
+    if w.found.isEmpty then if let some why ← Silent.moreWork? f fused then return ← keep why
     let mut pf ← mkEqTrans (← mkEqTrans t.proof r.proof) w.proof
     for x in xs.reverse do pf ← mkAppM ``funext #[← mkLambdaFVars #[x] pf]
     let thm := theoremName f

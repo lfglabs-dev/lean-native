@@ -192,7 +192,7 @@ def allRounds (s : Shape) (fn n : Expr) (c : Name) (slots : Array Slot) (ys : Ar
 
 /-- Define the walk and prove `∀ params t, n.fold (fun _ _ t => fn t) t = walk params t`, with the variables of `n` and `fn` as
 parameters. The walk and the theorem, applied to them. -/
-def define (s : Shape) (fn n : Expr) (slots : Name → Option (Array Slot)) : MetaM (Expr × Expr) := do
+def define (s : Shape) (fn n : Expr) (slots : Name → Option (Array Slot)) (mark : Name) : MetaM (Expr × Expr) := do
   let vars ← (collectFVars (collectFVars {} fn) n).addDependencies
   let params := ((← getLCtx).sortFVarsByContextOrder vars.fvarIds).map mkFVar
   let base := fn.getAppFn.constName!
@@ -212,7 +212,7 @@ def define (s : Shape) (fn n : Expr) (slots : Name → Option (Array Slot)) : Me
         mkLambdaFVars ys (mkAppN (s.ctor c) (fields.map fun | .inl j => mkApp walk ys[j]! | .inr e => e)))
     mkLambdaFVars (params.push x) r
   let d : Elab.PreDefinition := {
-    ref := .missing, kind := .def, levelParams := [], modifiers := { attrs := #[{ name := `nospecialize }] }, declName := name, binders := .missing
+    ref := .missing, kind := .def, levelParams := [], modifiers := { attrs := #[{ name := mark }] }, declName := name, binders := .missing
     type := ← mkForallFVars params arrow, value, termination := .none }
   -- as for a definition in the source: Lean finds the recursion, compiles it, and the kernel checks it
   withLCtx {} {} <| Elab.Term.TermElabM.run' <| Elab.structuralRecursion ({}, {}) #[d] #[none]
@@ -230,8 +230,40 @@ def define (s : Shape) (fn n : Expr) (slots : Name → Option (Array Slot)) : Me
   addDecl <| .thmDecl { name := thm, levelParams := [], type, value := ← instantiateMVars (← mkLambdaFVars params proof) }
   return (walk, mkAppN (.const thm []) params)
 
+/-- Is `e` a number, by an instance of the library, or a constructor with such arguments? -/
+def isKnown (env : Environment) (e : Expr) : Bool :=
+  let library (i : Expr) := i.getAppFn.constName?.any fun c => (env.getModuleIdxFor? c).isSome
+  match e with
+  | .lit _ | .sort _ => true
+  | .const c _ => (env.find? c).any fun i => i.isCtor || (i matches .inductInfo _)
+  | .mdata _ e => isKnown env e
+  | .app f a => f.isAppOfArity ``OfNat.ofNat 2 && f.appArg!.isRawNatLit && !e.hasFVar && !e.hasLooseBVars && library a || isKnown env f && isKnown env a
+  | _ => false
+
+/-- The first name of this kind that is free. -/
+def fresh (base : Name) : MetaM Name := do
+  let mut k := 1
+  while (← getEnv).contains (.num base k) do k := k + 1
+  return .num base k
+
+/-- `value` with its free variables as parameters, as a function that Lean compiles alone; applied to them. -/
+def alone (name : Name) (value : Expr) : MetaM Expr := do
+  let vars ← (collectFVars {} value).addDependencies
+  let params := ((← getLCtx).sortFVarsByContextOrder vars.fvarIds).map mkFVar
+  let value ← instantiateMVars (← mkLambdaFVars params value)
+  addDecl <| .defnDecl { name, levelParams := [], type := ← inferType value, value, hints := .abbrev, safety := .safe }
+  Carried.compileApart name
+  return mkAppN (.const name []) params
+
+/-- What a search for walks does with the loops that it finds. -/
+inductive Mode where
+  /-- put the walk in the place of the loop, and add the loop as a function to `loops` -/
+  | walk (loops : IO.Ref (Array Expr))
+  /-- make each loop that is one of `loops` a function of its own, a part of `f` -/
+  | apart (f : Name) (loops : Array Expr)
+
 /-- All rounds of `e` in one walk, if `e` is such a loop. -/
-def walk? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := do
+def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := do
   -- a term without a variable is computed only once anyway
   unless e.hasFVar && !e.hasLevelParam do return none
   let some (f, n, t, law) ← rounds? e | return none
@@ -250,9 +282,25 @@ def walk? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
   unless (← fn.getAppArgs.allM (isAtom ·)) do return ← refuse "an argument takes work that is done once per round"
   let count := (← whnf n).rawNatLit?
   if count.any (· < 2) then return none
+  -- the loop as a function of the tree, and of the number of rounds if this has to be computed
+  let given := if isKnown env n then #[t] else #[n, t]
+  let mut loop := e
+  for a in given.reverse do loop := .lam `a (← inferType a) (← kabstract loop a) .default
+  let whole ← mkLambdaFVars (((← getLCtx).sortFVarsByContextOrder (collectFVars {} loop).fvarIds).map mkFVar) loop
+  if let .apart f loops := mode then
+    unless loops.contains whole do return none
+    let new := mkAppN (← alone (← fresh (f ++ `_loop)) loop) given
+    return some { rule := "apart", parts := [], new, proof := ← mkExpectedTypeHint (← mkEqRefl e) (← mkEq e new) }
+  -- a function that `pass` gets becomes a parameter of the walk, which calls it where `pass` does. Lean puts it in its place later
+  let args := fn.getAppArgs
+  let handed ← args.filterM fun a => do
+    let type ← inferType a
+    return !a.isFVar && (← whnf type).isForall && !(← isTypeFormer a) && (← isClass? type).isNone
+  withLocalDeclsD (← handed.mapM fun a => do let type ← inferType a; return (`g, fun _ => pure type)) fun gs => do
+  let general := mkAppN fn.getAppFn (args.map fun a => match handed.idxOf? a with | some i => gs[i]! | none => a)
   let mut slots := #[]
   for c in s.info.ctors do
-    match ← slots? s fn c with
+    match ← slots? s general c with
     | .error why => return ← refuse why
     | .ok a =>
       let moves := (a.getD #[]).zipIdx.any fun | (.sub j, i) => i != j | _ => false
@@ -266,41 +314,39 @@ def walk? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
   let first ← match law with
     | none => mkEqRefl e
     | some l => pure (mkAppN (.const l [← getDecLevel s.type]) #[s.type, f, n, t])
+  -- the walk alone against the loop alone; then the environment and the numbers of new variables are as before
+  let (core, types) := (← getThe Core.State, ← getThe Meta.State)
+  let why ← withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
+    let m := if count.isSome then rounds else m
+    let old ← alone (← fresh (fn.getAppFn.constName! ++ `_loop)) (← mkLambdaFVars #[x] (← repeated general m x))
+    let (walk, _) ← define s general m slotsOf `nospecialize
+    Silent.longer? old.getAppFn.constName! walk.getAppFn.constName!
+  set core; set types
+  if let some why := why then return ← refuse why
+  let make (m : Expr) := do
+    let (walk, thm) ← define s general m slotsOf (if gs.isEmpty then `nospecialize else `specialize)
+    return (walk.replaceFVars gs handed, thm.replaceFVars gs handed)
   let (new, proof) ← if count.isSome then do
-      let (walk, thm) ← define s fn rounds slotsOf
+      let (walk, thm) ← make rounds
       pure (mkApp walk t, mkApp thm t)
     else withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
-      let (walk, thm) ← define s fn m slotsOf
-      let new ← mkAppM ``ite #[← mkEq m (mkNatLit 0), x, ← mkAppM ``ite #[← mkEq m (mkNatLit 1), mkApp fn x, mkApp walk x]]
+      let (walk, thm) ← make m
+      let guarded ← mkAppM ``ite #[← mkEq m (mkNatLit 0), x, ← mkAppM ``ite #[← mkEq m (mkNatLit 1), mkApp fn x, mkApp walk x]]
       let proof := mkAppN (.const (Carried.here ``WalkLaws.guarded) [← getDecLevel s.type]) #[s.type, fn, m, x, mkApp walk x, mkApp thm x]
-      -- what is not a value yet is computed once
-      let mut (new, all) := (new, (← mkLambdaFVars #[m, x] proof).beta #[n, t])
-      for (v, a) in [(x, t), (m, n)] do
-        let body ← mkLambdaFVars #[v] new
-        new := if ← isAtom a then body.bindingBody!.instantiate1 a
-          else .letE body.bindingName! body.bindingDomain! a body.bindingBody! false
-      pure (new, all)
+      let start ← alone (← fresh (fn.getAppFn.constName! ++ `_start)) (← mkLambdaFVars #[m, x] guarded)
+      pure (mkAppN start #[n, t], (← mkLambdaFVars #[m, x] proof).beta #[n, t])
+  if let .walk loops := mode then loops.modify (·.push whole)
   let proof ← mkEqTrans first (← mkExpectedTypeHint proof (← mkEq (← repeated f n t) new))
   return some { rule := "tree-walk", parts := [toString fn.getAppFn, toString (count.elim "n" toString)], new, proof := ← mkExpectedTypeHint proof (← mkEq e new) }
 
-/-- Is `e` a number, by an instance of the library, or a constructor with such arguments? -/
-def isKnown (env : Environment) (e : Expr) : Bool :=
-  let library (i : Expr) := i.getAppFn.constName?.any fun c => (env.getModuleIdxFor? c).isSome
-  match e with
-  | .lit _ | .sort _ => true
-  | .const c _ => (env.find? c).any fun i => i.isCtor || (i matches .inductInfo _)
-  | .mdata _ e => isKnown env e
-  | .app f a => f.isAppOfArity ``OfNat.ofNat 2 && f.appArg!.isRawNatLit && !e.hasFVar && !e.hasLooseBVars && library a || isKnown env f && isKnown env a
-  | _ => false
-
 /-- Put one walk in the place of every such loop in `body`. A `let` for a known value goes away first: the walk would get it as a
 variable, and Lean could not use there that it is known. -/
-def rewrite (rules : Rules) (body : Expr) : MetaM Result := do
+def rewrite (mode : Mode) (rules : Rules) (body : Expr) : MetaM Result := do
   let env ← getEnv
   let start ← Core.transform body fun
     | .letE _ _ v b _ => return if isKnown env v then .visit (b.instantiate1 v) else .continue
     | _ => return .continue
-  let r ← everywhere (walk? rules) (← IO.mkRef 0) body start
+  let r ← everywhere (walk? mode rules) (← IO.mkRef 0) body start
   if r.found.isEmpty then return { r with new := body, proof := ← mkEqRefl body } else return r
 
 end LeanNative.Driver.TreeWalk
