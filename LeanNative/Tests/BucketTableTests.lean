@@ -113,10 +113,26 @@ class Offset where
 #eval IO.println s!\"{e1 [1, 2] [1, 2] #[3, 5, 3]} {e2 9 #[3, 5, 3]} {e3 9 #[3, 5, 3]} {e4 9 #[3, 5, 3]}\"
 "
 
+/-- The test decides without the key, which takes work: by an instance of the program for the equation (`k1`) or for `==` (`k2`), or by one that
+is handed on (`k3`). `k4` compares the key itself, and `k5` needs work only for an element that has a bucket. -/
+def noKey : String := "
+@[noinline] def costly (x : Nat) := (List.replicate x 1).length
+theorem costly_eq (x : Nat) : costly x = x := by simp [costly]
+def test (x b : Nat) : Decidable (costly x = b) := by rw [costly_eq]; exact inferInstance
+@[noinline] def k1 (a : Array Nat) := (Array.range 128).map fun b => a.foldl (fun s x => @ite Nat (costly x = b) (test x b) (s + costly x) s) 0
+def quick : DecidableEq Nat := fun x b => Nat.decEq x b
+@[noinline] def k2 (a : Array Nat) := (Array.range 128).map fun b => a.foldl (fun s x => if @BEq.beq Nat (@instBEqOfDecidableEq Nat quick) (costly x) b then s + costly x else s) 0
+@[noinline] def k3 (a : Array Nat) := (Array.range 128).map fun b => a.foldl (fun s x => @ite Nat (costly x = b) ((fun (_ y : Nat) (h : Decidable (costly y = b)) => h) (costly x) x (test x b)) (s + costly x) s) 0
+@[noinline] def k4 (a : Array Nat) := (Array.range 128).map fun b => a.foldl (fun s x => @ite Nat (costly x = b) (Nat.decEq (costly x) b) (s + costly x) s) 0
+@[noinline] def k5 (a : Array Nat) := (Array.range 128).map fun b => a.foldl (fun s x => let y := costly x; if x = b then s + y else s) 0
+#eval IO.println s!\"{k1 #[3, 5, 3, 900]} {k2 #[3, 5, 3, 900]} {k3 #[3, 5, 3, 900]} {k4 #[3, 5, 3, 900]} {k5 #[3, 5, 3, 900]}\"
+"
+
 #guard Silent.ofTable == [``BucketLaws.started, ``BucketLaws.listed].map Carried.here
 
 run_cmd Elab.Command.liftCoreM do
-  for (source, yes, no) in [(names, ["f", "g"], []), (conversions, ["c1", "c2", "c4", "d1"], ["c3"]), (perBucket, ["e4"], ["e1", "e2", "e3"])] do
+  for (source, yes, no) in [(names, ["f", "g"], []), (conversions, ["c1", "c2", "c4", "d1"], ["c3"]), (perBucket, ["e4"], ["e1", "e2", "e3"]),
+      (noKey, ["k4", "k5"], ["k1", "k2", "k3"])] do
     let (entries, _, new) ← build source
     let (_, _, old) ← build source (rewrite := false)
     unless new == old && !new.isEmpty do throwError "with rewrites:\n{new}\nwithout:\n{old}"
