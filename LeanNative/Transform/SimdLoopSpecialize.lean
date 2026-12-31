@@ -17,13 +17,13 @@ parameterized bit-parallel SWAR and $\mathbb{F}_2$-linear loop specializations:
      the $O(\text{popcount}(x))$ data-dependent branching loop with 12 straight-line SWAR bit-slicing
      operations (`0` loops, `0` recursive calls) paired with `<4 x i64>` `SimdLower.swarPopcount64VecInstrs`.
 2. **Live Post-`RangeSpec` Cyclic-`.jp` $\mathbb{F}_2$-Linear Shift-XOR Countdown Loop →
-   Parallel 4-Bit $\mathbb{F}_2$-Basis Step (`F2ShiftXorCert` / `buildF2ShiftXor4Loop`)**:
+   4-Bit $\mathbb{F}_2$-Basis `PrimOp.select` Spine (`F2ShiftXorCert` / `buildF2ShiftXor4Loop`)**:
    - Traverses declaration preambles and `.cases`/`.guard` fast-path branches to recognize cyclic
      `.jp jId [s : .i32/.i64, rem : .i64]` loops updating `s ↦ (s >>> 1) ^^^ (if (s & 1) == 1 then poly else 0)`.
    - Exploits $\mathbb{F}_2$-linearity $\text{step}(a \oplus b) = \text{step}(a) \oplus \text{step}(b)$
-     to compute 4 iterations in parallel with zero data-dependent branches:
-     $\text{step}^4(s) = (s \ggg 4) \oplus \bigoplus_{k=0}^3 \bigl(-((s \ggg k) \mathbin{\&} 1) \mathbin{\&} \text{step}^4(1 \ll k)\bigr)$,
-     handing `< 4`-trip remainders to the verbatim original `.jp jId`.
+     to fold 4 iterations per fast-loop trip via a sequential `PrimOp.select` spine (`a₀ = s >>> 4`,
+     `a_{k+1} = select ((s >>> k) & 1) (a_k ⊕ step⁴(1 ≪ k)) a_k`, lowering to `cmov`/`csel` without
+     4-lane SLP vectorization), handing `< 4`-trip remainders to the verbatim original `.jp jId`.
 3. **Closed SWAR Zero-Byte (`lowerSwarZeroSimd`), Universal AND-Nibble LUT (`lowerNibbleClassifySimd`),
    and Cost-Gated Harley–Seal CSA (`lowerTriAddSimd`) Lowerers**.
 -/
@@ -1049,19 +1049,15 @@ def buildF2ShiftXor4Loop (nv0 : VarId) (nj0 : JoinPointId) (cert : F2ShiftXorCer
   let b1      := nv0 + 17
   let b2      := nv0 + 18
   let b3      := nv0 + 19
-  let m0      := nv0 + 20
-  let m1      := nv0 + 21
-  let m2      := nv0 + 22
-  let m3      := nv0 + 23
-  let t0      := nv0 + 24
-  let t1      := nv0 + 25
-  let t2      := nv0 + 26
-  let t3      := nv0 + 27
-  let x01     := nv0 + 28
-  let x23     := nv0 + 29
-  let xAll    := nv0 + 30
-  let sNext   := nv0 + 31
-  let r4      := nv0 + 32
+  let x0      := nv0 + 20
+  let a1      := nv0 + 21
+  let x1      := nv0 + 22
+  let a2      := nv0 + 23
+  let x2      := nv0 + 24
+  let a3      := nv0 + 25
+  let x3      := nv0 + 26
+  let sNext   := nv0 + 27
+  let r4      := nv0 + 28
   let fastParams : List Param :=
     [ ⟨pS, "s", .scalar sTy, false⟩
     , ⟨pR, "r", .scalar .i64, false⟩ ]
@@ -1083,18 +1079,14 @@ def buildF2ShiftXor4Loop (nv0 : VarId) (nj0 : JoinPointId) (cert : F2ShiftXorCer
     binW b1    sTy (.band sTy) sh1 oneSLit <|
     binW b2    sTy (.band sTy) sh2 oneSLit <|
     binW b3    sTy (.band sTy) sh3 oneSLit <|
-    .letOp m0 (.scalar sTy) (.neg sTy) [b0] <|
-    .letOp m1 (.scalar sTy) (.neg sTy) [b1] <|
-    .letOp m2 (.scalar sTy) (.neg sTy) [b2] <|
-    .letOp m3 (.scalar sTy) (.neg sTy) [b3] <|
-    binW t0    sTy (.band sTy) m0 c0Lit <|
-    binW t1    sTy (.band sTy) m1 c1Lit <|
-    binW t2    sTy (.band sTy) m2 c2Lit <|
-    binW t3    sTy (.band sTy) m3 c3Lit <|
-    binW x01   sTy (.bxor sTy) t0 t1 <|
-    binW x23   sTy (.bxor sTy) t2 t3 <|
-    binW xAll  sTy (.bxor sTy) x01 x23 <|
-    binW sNext sTy (.bxor sTy) hiVar xAll <|
+    binW x0    sTy (.bxor sTy) hiVar c0Lit <|
+    .letOp a1  (.scalar sTy) (.select sTy) [b0, x0, hiVar] <|
+    binW x1    sTy (.bxor sTy) a1    c1Lit <|
+    .letOp a2  (.scalar sTy) (.select sTy) [b1, x1, a1] <|
+    binW x2    sTy (.bxor sTy) a2    c2Lit <|
+    .letOp a3  (.scalar sTy) (.select sTy) [b2, x2, a2] <|
+    binW x3    sTy (.bxor sTy) a3    c3Lit <|
+    .letOp sNext (.scalar sTy) (.select sTy) [b3, x3, a3] <|
     binW r4    .i64 (.sub .i64) pR nvFour <|
     .guard (.wordUlt .i64 r4 nvFour)
       (.jmp cert.jId (f2PairArgs cert.sFirst sNext r4))
