@@ -30,6 +30,12 @@ run_cmd do
         let modules := env.header.moduleNames
         let given ← toolchainOnly env modules
         let fresh ← toolchainOnly (importedOnlyExt.setState env none) modules
+        -- the file's environment shares its store of constants made on demand with the one it came from
+        let plant (n : Nat) : Lean.MetaM Unit := Lean.Meta.realizeConst `Nat `Nat.planted <| Lean.addDecl <| .defnDecl
+          { name := `Nat.planted, levelParams := [], type := .const `Nat [], value := .lit (.natVal n), hints := .abbrev, safety := .safe }
+        (plant 7).run'
+        let planted ← try Lean.withEnv given (do (plant 1).run'; return ((← Lean.getEnv).find? `Nat.planted).bind (·.value?)) catch _ => pure none
+        if planted == some (.lit (.natVal 7)) then return "a constant that the file made on demand is in it"
         let some imported := importedOnlyExt.getState env | return "no environment kept"
         let coded (e : Lean.Environment) := (Lean.Compiler.LCNF.impureExt.getState e).toList.length
         unless env.contains `mine && coded env > 0 do return "the file has no code"

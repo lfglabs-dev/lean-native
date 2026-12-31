@@ -298,7 +298,8 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
   ).toIO ctx { env := env }
 
 /-- The environment that `withElaboratedFile` had right after the imports of the file, before its first command. It is put here after
-    the last command, so nothing in the file can have changed it. -/
+    the last command. Without `ofKernelEnv` it would share with the file the store of `realizeConst`, into which a command of the file can
+    put a constant of its own. So it has no such store: where the second compile needs one it fails, and the definition is refused. -/
 initialize importedOnlyExt : Lean.EnvExtension (Option Lean.Environment) ← Lean.registerEnvExtension (pure none)
 
 /-- What `Lean.Elab.runFrontend` does for a file without a setup and without output files. It keeps the environment after the imports,
@@ -312,7 +313,7 @@ private def elaborateFile (src : String) (opts : Lean.Options) (filePath : Strin
   let hasErrors ← (Lean.Language.toSnapshotTree snap).runAndReport opts false {}
   let some final := Lean.Language.Lean.waitForFinalCmdState? snap | return none
   if hasErrors then return none
-  let imported := snap.result?.bind (·.processedSnap.get.result?) |>.map (·.cmdState.env)
+  let imported := snap.result?.bind (·.processedSnap.get.result?) |>.map (.ofKernelEnv ·.cmdState.env.toKernelEnv)
   return some (importedOnlyExt.setState final.env imported)
 
 /-- Elaborate `filePath`, which may also import modules from `dirs`, and execute `act` inside `CoreM`. -/
