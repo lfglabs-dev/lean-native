@@ -172,12 +172,12 @@ theorem simH_unboxWide {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h : Heap}
 /-! ## Field writes: `setTag`, `uset`, `sset`, `oset` (runtime shims through `extCall`)
 
 Ingest lowers each field write to a call of a `lean_native_rt_ctor_set*` C shim, so `LNIR0` runs it
-through `OmniEval.callExtern`. `ShimAgree` is the shims' contract stated with the semantics' own
-heap updates (what `lean_ctor_set*` do in `lean.h`); it is a hypothesis of the end-to-end theorem,
-like `OracleAgree`. The index arguments are the ingest literals *after* `evalLit` (clamped). Each clause
-is limited to the arguments for which the C function is defined: an index that fits `unsigned`, an aligned
-scalar offset, an object as the stored field, a constructor tag (`LeanMaxCtorTag` is 243). The object that is written
-satisfies `ok`, as in the rules of `LCNFEvalOn ok`. -/
+through `OmniEval.callExtern`. `ShimAgreeOn ok` is the shims' contract stated with the semantics' own
+heap updates. The final theorems assume `ShimAgreeOn CtorObj`, like `OracleAgree`: what `lean_ctor_set*` do in
+`lean.h` on a constructor. The index arguments are the ingest literals *after* `evalLit` (clamped). Each clause asks for
+an index that fits `unsigned`, an aligned scalar offset, an object as the stored field, a new tag of a constructor
+(`LeanMaxCtorTag` is 243), and that the object that is written satisfies `ok`, as in the rules of `LCNFEvalOn ok`.
+Without that condition (`ShimAgree`) C breaks the contract: `StoreWitness.arrayC_not_shimAgree`. -/
 
 /-- The `lean_native_rt_ctor_set*` and `lean_native_rt_del_object` shims are external and implement
     the semantics' field writes and shallow constructor deletions. -/

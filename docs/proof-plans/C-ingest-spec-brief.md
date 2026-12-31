@@ -156,7 +156,7 @@ plus explicit child `rcDec`s, in a separate mechanical PR.
 - **`CalleeInfo` produced in `CoreM` by `calleeInfo?`**: the table is a theorem parameter, and its agreement
   with the real C symbols stays under the existing "Constant reads, project FFI calls, toolchain modules and
   their second compile" entry.
-- **The runtime shims' C behaviour**: `ShimAgree` is a hypothesis, and its discharge against
+- **The runtime shims' C behaviour**: `ShimAgreeOn CtorObj` is a hypothesis, and its discharge against
   `runtime/lean_native_rt.c` stays trusted as it is today.
 
 ## 6. Fallback: per-run translation validation

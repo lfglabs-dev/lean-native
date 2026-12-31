@@ -55,8 +55,8 @@ open LeanNative.Proofs.Passes.InlOwn
 
 /-- **Universal `.impure` LCNF -> parsed emitted LLVM IR continuity.**
     For any `.impure` program in the Track C fragment and any declaration lowered to the raw
-    module `raw` that passes `pipeEmitFnOK`, an `LCNFEval` run on conforming inputs and a
-    conforming bind yields a parsed `llEmit` whose `execFn` returns a conforming value with the
+    module `raw` that passes `pipeEmitFnOK`, an `LCNFEvalOn ok` run (every in-place store goes
+    into an object with `ok`) on conforming inputs and a conforming bind yields a parsed `llEmit` whose `execFn` returns a conforming value with the
     declared return class.
 
     Scope note: because `pipeEmitFnOK` targets the closed scalar / non-mutating LLVM lowering

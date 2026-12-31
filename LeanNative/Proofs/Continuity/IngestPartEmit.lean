@@ -7,7 +7,8 @@ import LeanNative.Proofs.Continuity.EmitContinuity
 `ingest_sound_closed` followed by `pipeline_emit_llvm_sim_fn`. `lcnf_pipeline_emit_llvm_sim_fn` says the same for a
 module whose every declaration is in the ingestion fragment; here only `keep` has to be. The premises about optimization
 and emission still speak of the whole module. The form `_world` also takes
-functions with a world parameter.
+functions with a world parameter. The theorems `_on` hold for runs whose in-place stores go into objects with `ok`; the names
+without `_on` are the case `CtorObj`.
 -/
 
 namespace LeanNative.Proofs.Continuity

@@ -93,7 +93,8 @@ theorem build_emit_llvm_rt_from {A : String → Bool} {ext : ExtOracle} {N : Nat
   exact ⟨d', fnE, h4, h5, h6.trans hp, h7, fun roots env h Q vals args φ mem globals hA hQ hb hty hbel hrel hE =>
     run roots env h Q vals args φ mem globals (hp ▸ hA) hQ (hp ▸ hb) (hp ▸ hty) hbel hrel (hr roots env h Q hA hQ hE)⟩
 
-/-- `lcnf_pipeline_emit_llvm_sim_fn_from` for a build: from the compiler's `LCNF` to the emitted text. -/
+/-- `lcnf_pipeline_emit_llvm_sim_fn_from` for a build: from the compiler's `LCNF` to the emitted text, for runs
+whose in-place stores go into objects with `ok`. -/
 theorem lcnf_build_emit_llvm_sim_fn_from_on {ok : HeapObj → Prop}
     {lp : LProg} {ext : ExtOracle}
     (pkgPfx filePath : String) (raw : Module)

@@ -17,7 +17,7 @@ theorem ingest_sound_final {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     {callees : List (Lean.Name × CalleeInfo)}
     (hP : ProgInFragment lp callees = true) (hPF : progSimFrag lp callees = true)
     (hX : ExtResultsConform callees lp.extCall) (hXA : ApplyResultsConform lp.applyCall)
-    (hO : OracleAgree callees lp.extCall progN.extCall) (hOA : ApplyAgree lp.applyCall progN.extCall) (hShim : ShimAgree progN)
+    (hO : OracleAgree callees lp.extCall progN.extCall) (hOA : ApplyAgree lp.applyCall progN.extCall) (hShim : ShimAgreeOn CtorObj progN)
     (hm : ingestDecls pkgPfx callees lp.decls = .ok progN.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
     {d : Lean.Compiler.LCNF.Decl .impure} (hd : d ∈ lp.decls) {dN : LNIR0.Decl}
@@ -25,7 +25,7 @@ theorem ingest_sound_final {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     {code : Lean.Compiler.LCNF.Code .impure} (hcode : d.value = .code code)
     {args : List Val} {h : Heap} (hI : InputsConform d args h)
     {ρ : LEnv} (hbind : bindL? d.params.toList args [] = some ρ)
-    {Q : Val → Heap → Prop} (hev : LCNFEval lp ρ [] h code Q) :
+    {Q : Val → Heap → Prop} (hev : LCNFEvalOn CtorObj lp ρ [] h code Q) :
     ∃ envN, bindParamList dN.params args [] = some envN ∧
       OmniEval progN envN [] h dN.body Q ∧
       ∃ r, tclsOf? (retTypeExpr (d.params.size + 4) d.type) = some r ∧
@@ -60,7 +60,7 @@ its result conforms to the declared return class with a conforming heap. `ingest
 | `OracleAgree callees lp.extCall progN.extCall` | The two oracles agree: (a) every tabled callee behaves on the `LNIR0` side, at `calleeCallSym` on the kept (non-erased) arguments, as on the LCNF side (nullary non-extern constants are read through `__lnir_const_<sym>`). The setter shims are `ShimAgree`'s matter. | Environment assumption (C runtime + FFI); satisfiable (witness). |
 | `ApplyResultsConform lp.applyCall` | When the source semantics allows the call of a closure with 1 to 16 objects, in a heap whose object fields are objects, the result is an object and the heap it leaves is such a heap. It does not say that the call returns. | Assumed for every closure, also when its code is a function of the same program; satisfiable (witness). |
 | `ApplyAgree lp.applyCall progN.extCall` | `lean_native_rt_apply_<n>` does in `LNIR0` what the source semantics says about the call of a closure with `n` arguments, 1 to 16. | Assumed for every closure, also when its code is a function of the same program. With the default `LProg.applyCall`, which allows no call, the theorem says nothing about runs that call a closure. A closure that does not return has no evaluation only if `applyCall` rejects every postcondition for that call; no premise asks this. Satisfiable (witness). |
-| `ShimAgree progN` | The `lean_native_rt_ctor_set*` shims are not module declarations and implement `heapObjSet`/`heapScalarSet`/`heapTagSet` at the ingest literals after `evalLit` clamping (what `lean_ctor_set*` do in `lean.h`), for the arguments the C is defined for: index and byte offset below `2^32`, scalar offset a multiple of the scalar's size, an object value, a tag below 244. | Environment assumption (C runtime); satisfiable (witness). |
+| `ShimAgreeOn CtorObj progN` | The `lean_native_rt_ctor_set*` shims are not module declarations and implement `heapObjSet`/`heapScalarSet`/`heapTagSet` at the ingest literals after `evalLit` clamping (what `lean_ctor_set*` do in `lean.h`), for the arguments the C is defined for: index and byte offset below `2^32`, scalar offset a multiple of the scalar's size, an object value, a tag below 244. | Environment assumption (C runtime); satisfiable (witness). |
 
 Not hypotheses any more: `FapLocalSim` and `FapExtSim` (proved as stated, `IngestSimCallFinal`).
 
@@ -109,7 +109,7 @@ Program `lp`: C1's `inc64` (`sampleImpureAddOneLCNF`), `callInc a := inc64 a` (l
 ## What remains trusted for Track C
 
 - `LCNFEval` as a model of Lean's `.impure` LCNF (pinned to v4.37.1); the claim is about that model.
-- The FFI and C runtime: `ExtResultsConform`, `OracleAgree`, `ShimAgree` (the C code behind externs and the
+- The FFI and C runtime: `ExtResultsConform`, `OracleAgree`, `ShimAgreeOn CtorObj` (the C code behind externs and the
   `lean_native_rt_ctor_set*` shims).
 - The call of a closure: `ApplyResultsConform`, `ApplyAgree`. They cover `lean_apply_<n>`, the counts of the captured
   values and the code of the closure, also when that is a function of the same program.

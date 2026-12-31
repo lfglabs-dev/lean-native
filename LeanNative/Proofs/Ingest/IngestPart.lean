@@ -18,6 +18,10 @@ Here the conditions concern only the declarations `keep` and the calls that leav
 Both ask that no parameter and no variable is a world token. `ingest_sound_part_world` and `ingest_sound_closed_world` do
 not, and the lowered function gets the arguments that are no world tokens (`eraseWorld`). The others follow from them.
 
+The theorems `_on` hold for runs whose in-place stores go into objects with `ok` (`LCNFEvalOn ok`), and ask the store laws
+of the runtime for such objects only (`ShimAgreeOn ok`). The names without `_on` are the case `CtorObj`: stores into
+constructors.
+
 `loweredIn` compares the module with the sources through `IngestValidate.validateDecl`, the validator `build-exe` runs.
 -/
 
