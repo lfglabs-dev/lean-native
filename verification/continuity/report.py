@@ -103,7 +103,7 @@ def program():
 
 
 TREE = '9066b30447336b8f3f5981e8eb4cb8b625aa94cada2c100d3c0d1b5718130556'
-MACHINE_TREE = '6dd68d2b3b92013de7bccba8b692e6bb631e13ef40edc4e0f65c4b138029243a'
+MACHINE_TREE = '1aa2dec8ec5b7b04a77f953b24bc618afda586091a17180bf19a68ddd0982d53'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
