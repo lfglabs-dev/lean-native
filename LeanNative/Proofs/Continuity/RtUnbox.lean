@@ -7,9 +7,11 @@ import LeanNative.Proofs.Continuity.RtWitness
 addresses, and the same heap stands for memories with different ones (`two_maps`). `RangeShimSpec.unbox` therefore lets the
 word be any; the range pass asks for the word of a value before it tests the value.
 
-The law was once that some word `w` is the answer for a value and a heap (`FixedUnbox`). No LNIR0 meaning with that law has
-the law of the declared functions (`RtLawsOn.ext`) for an oracle that shifts (`fixed_refused`). With the law of today both
-hold together (`unbox_laws`).
+The law was once that some word `w` is the answer for a value and a heap (`FixedUnbox`). `fixed_refused`: that law and
+`RtLawsOn.ext` contradict each other for the oracle `shifts`, the relation `Holds 2`, a table that declares `lean_unbox`, and
+a `Safe` that admits the heap of the example. A relation with one address map for each heap would allow both. With the law of
+today both hold together for this oracle and this relation (`unbox_laws`). That the other laws of the final theorems also
+hold for the meaning `anyWord` is not shown here.
 -/
 
 namespace LeanNative.Proofs.Continuity.RtUnbox
@@ -190,7 +192,8 @@ theorem two_maps (xs ys : List (BitVec 8)) :
     (BitVec.ofNat 64 (at8 2)) >>> 1 = 12#64 ∧ (BitVec.ofNat 64 (blk swap 2)) >>> 1 = 16#64 :=
   ⟨say_mem xs ys, ⟨_, _, swap_at xs ys⟩, by decide, by decide⟩
 
-/-- **The former law is refused**: no meaning `ext'` with it obeys an oracle that shifts, whatever the calls that may stop. -/
+/-- **The former law is refused**: if `Safe` admits the heap of `two_maps`, no meaning `ext'` with that law has `RtLaws` for
+the oracle that shifts, the relation `Holds 2` and this table, whatever the calls that may stop. -/
 theorem fixed_refused {ext' : ExtOracle} {Safe : SafeHeap} (hS : Safe (heap [] [])) (hF : FixedUnbox ext') :
     ¬ RtLaws shifts Stops Safe (Holds 2) (rtTable table') ext' := fun L => by
   obtain ⟨w, -, hw⟩ := hF (.ptr 2) (heap [] [])
