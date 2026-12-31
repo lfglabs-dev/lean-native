@@ -42,15 +42,15 @@ remark_only_syntax | accepted | prints 2 2 3 7 2 [0, 1]
 remark_twice | TABLE two remarks borrowed at one place
 simp_axiom | CLEAN KERNEL ax is an axiom
 simp_by_opaque | accepted | prints 9
-simp_definition | accepted | prints 9
+simp_definition | CLEAN ATTR csimp d, which is no theorem of the file
 simp_false_opaque | CLEAN KERNEL u: its group has u
-simp_nothing | accepted | prints 9
-simp_of_toolchain | accepted | prints 9
-simp_opaque | accepted | prints 9
-simp_other_names | accepted | prints 9
+simp_nothing | CLEAN ATTR csimp nothing, which is no theorem of the file
+simp_of_toolchain | CLEAN ATTR csimp Nat.pred_zero, which is no theorem of the f
+simp_opaque | CLEAN ATTR csimp hidden, which is no theorem of the file
+simp_other_names | CLEAN ATTR csimp slow_fast for slow and bad, and the theorem
 simp_partial | CLEAN (kernel) invalid declaration, safe declaration must no
-simp_shape | CLEAN invalid 'csimp' theorem, only constant replacement the
+simp_shape | CLEAN ATTR csimp not_simp: its statement is not that a const
 simp_sorry | CLEAN ATTR csimp t rests on an axiom
 simp_theorem | accepted | prints 9
 simp_unsafe | CLEAN (kernel) invalid declaration, it uses unsafe declarati
-simp_unsafe_definition | accepted | prints 9
+simp_unsafe_definition | CLEAN ATTR csimp u, which is no theorem of the file

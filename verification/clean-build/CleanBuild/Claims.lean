@@ -25,7 +25,8 @@ structure Claims where
   matchers : Array Name := #[]
   /-- projection, constructor, index, whether of a class -/
   projections : Array (Name × Name × Nat × Bool) := #[]
-  csimp : Array Name := #[]
+  /-- replaced, replacement, theorem -/
+  csimp : Array (Name × Name × Name) := #[]
   /-- change what a name means in the program -/
   implementedBy : Array (Name × Name) := #[]
   exports : Array (Name × Name) := #[]
@@ -86,7 +87,9 @@ def readClaims (tagNames : List Name) (d : Decode.Module) : D Claims := do
         return (n, ← name xs[0]!, ← nat xs[2]!, ← flag i 3)
       c := { c with projections := es }
     else if ext == Compiler.CSimp.ext.ext.name then
-      c := { c with csimp := ← es.mapM fun e => do name (← ctor (← inner e) 0 3)[2]! }
+      
+      let es ← es.mapM fun e => do let xs ← ctor (← inner e) 0 3; return (← name xs[0]!, ← name xs[1]!, ← name xs[2]!)
+      c := { c with csimp := es }
     else if ext == Compiler.implementedByAttr.ext.name then c := { c with implementedBy := ← pairs es }
     else if ext == exportAttr.ext.name then c := { c with exports := ← pairs es }
     else c := { c with others := c.others.push (ext, es.size) }

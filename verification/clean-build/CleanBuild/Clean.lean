@@ -438,7 +438,7 @@ partial def ensure (n : Name) : M Unit := do
   | .quotInfo _ => stop "KERNEL" m!"{n} is a quotient constant"
   | .thmInfo _ =>
     place info
-    if c.claims.csimp.contains n then
+    if c.claims.csimp.any (·.2.2 == n) then
       -- the entry is computed from the statement; everything the theorem speaks about is compiled already
       unless (← collectAxioms n).all allowedAxioms.contains do stop "ATTR" m!"csimp {n} rests on an axiom"
       Compiler.CSimp.add n .global
@@ -543,10 +543,12 @@ def everything : M Unit := do
   let positions : NameSet := placed.foldl (fun s (n, _) => s.insert n) {}
   -- an equation for the compiler that has no position, as the rewrites of `build-exe` have none, follows its function
   let mut follow : NameMap (Array Name) := {}
-  for t in c.claims.csimp do
-    if let some i := c.consts[t]? then
-      if let some (_, .const f _, _) := i.type.eq? then
-        unless positions.contains t do follow := follow.insert f ((follow.find? f).getD #[] |>.push t)
+  for (f, g, t) in c.claims.csimp do
+    -- Lean itself takes an `opaque` or a definition too, and looks at no proof
+    let some (.thmInfo i) := c.consts[t]? | stop "ATTR" m!"csimp {t}, which is no theorem of the file"
+    let some (_, .const f' _, .const g' _) := i.type.eq? | stop "ATTR" m!"csimp {t}: its statement is not that a constant equals a constant"
+    unless f == f' && g == g' do stop "ATTR" m!"csimp {t} for {f} and {g}, and the theorem is about {f'} and {g'}"
+    unless positions.contains t do follow := follow.insert f ((follow.find? f).getD #[] |>.push t)
   for (n, _) in placed do
     ensure n
     for t in (follow.find? n).getD #[] do ensure t
@@ -571,7 +573,7 @@ where
     let c := (← read).claims
     for (what, ns) in [("inline", c.inline.map (·.1)), ("reducibility", c.reducibility.map (·.1)), ("specialize", c.specialize.map (·.1)),
         ("instance", c.instances.map (·.1)), ("class", c.classes), ("code", c.compiled), ("position", c.position.map (·.1)),
-        ("match", c.matchers), ("projection", c.projections.map (·.1)), ("csimp", c.csimp), ("implemented_by", c.implementedBy.map (·.1)),
+        ("match", c.matchers), ("projection", c.projections.map (·.1)), ("csimp", c.csimp.map (·.2.2)), ("implemented_by", c.implementedBy.map (·.1)),
         ("export", c.exports.map (·.1))] ++ tagNames.map (fun t => (t.toString, (c.tags.filter (·.2 == t)).map (·.1))) do
       let mut seen : NameSet := {}
       for n in ns do
