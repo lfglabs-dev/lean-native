@@ -9,6 +9,8 @@ def add (cs : Array ConstantInfo) (d : ModuleData) : ModuleData :=
 def edit (n : Name) (f : ConstantInfo → ConstantInfo) (d : ModuleData) : ModuleData :=
   if d.constants.any (·.name == n) then { d with constants := d.constants.map fun c => if c.name == n then f c else c }
   else panic! s!"no constant {n}"
+def without (ns : List Name) (d : ModuleData) : ModuleData :=
+  { d with constNames := d.constNames.filter (!ns.contains ·), constants := d.constants.filter (!ns.contains ·.name) }
 def withType (f : Expr → Expr) : ConstantInfo → ConstantInfo
   | .defnInfo v => .defnInfo { v with type := f v.type }
   | .inductInfo v => .inductInfo { v with type := f v.type }
@@ -62,6 +64,8 @@ unsafe def main (args : List String) : IO Unit := do
     ("Types", "rec_of_toolchain", add #[recOf `Nat.rec2 [``Nat] nat]),
     ("Types", "rec_of_file", add #[recOf `Color.rec_1 [`Color] nat]),
     ("Types", "rec_with_code", calls `evil ∘ code `g [`evil] ∘ add #[recOf `evil [``Nat] fn]),
+    ("Types", "missing_noConfusion", without [`Color.noConfusion]),
+    ("Types", "missing_rec", without [`P.rec, `P.casesOn, `P.recOn, `P.noConfusionType, `P.noConfusion, `P.mk.noConfusion]),
     ("Types", "rec_of_nothing", add #[recOf `lost [] nat]),
     -- 2. code under the name of an earlier constant
     ("Types", "own_boxed", calls boxed ∘ place boxed 0 ∘ add #[defn boxed fn c666]),
@@ -70,6 +74,9 @@ unsafe def main (args : List String) : IO Unit := do
     ("Types", "own_red_code", calls red ∘ place red 0 ∘ code `g [red] ∘ add #[defn red fn c666]),
     ("Types", "own_unused", place red 0 ∘ add #[defn red fn c666]),
     ("Types", "own_ctorIdx_first", place `Color.ctorIdx 0),
+    ("Types", "own_elim_first", calls `Color.red.elim ∘ place `Color.red.elim 0 ∘ edit `Color.red.elim fun _ => defn `Color.red.elim fn c666),
+    ("Types", "own_elim_alone", calls `Color.red.elim ∘ place `Color.red.elim 0 ∘ add #[defn `Color.red.elim fn c666] ∘
+      without [`Color.ctorElim, `Color.ctorElimType, `Color.red.elim, `Color.green.elim, `Color.blue.elim]),
     -- 3. comparison
     ("Types", "projection_borrowed", edit `P.a (withType (remark [(`borrowed, yes)]))),
     ("Types", "projection_remark", edit `P.a (withType (remark [(`other, yes)]))),

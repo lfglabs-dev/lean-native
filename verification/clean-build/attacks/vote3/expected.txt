@@ -1,33 +1,34 @@
-builtin_init_unsafe | CLEAN ATTR 1 entries of Lean.builtinInitAttr
-export_names | accepted | prints #[1, 2, 3] #[10] #[20] #[30] #[40] 51 12 #[60] 71
-group_of_one_name | CLEAN REC g._unsafe_rec in the group of evil
-group_partial_first | CLEAN REC g._unsafe_rec in the group of evil
-group_partial_second | CLEAN REC g._unsafe_rec: its group has evil
-group_unsafe_first | CLEAN REC g._unsafe_rec in the group of evil
-group_unsafe_second | CLEAN REC g._unsafe_rec: its group has evil
-honest | accepted | prints 2 5
-honest_body | CLEAN ATTR k: implemented_by body, and it is opaque
-honest_marks | accepted | prints 13 1 11
-honest_names | accepted | prints #[1, 2, 3] #[10] #[20] #[30] #[40] 51 12 #[60] 71
-honest_partial | CLEAN REC p is opaque, and its code is p._unsafe_rec
-honest_start | accepted | prints 5
-init_unsafe | CLEAN ATTR 1 entries of Lean.regularInitAttr
-macro_inline_body | CLEAN ATTR k: Lean does not allow this inline mark on it
-macro_inline_idle | CLEAN ATTR idle: Lean does not allow this inline mark on it
-macro_inline_loop | CLEAN ATTR evil: Lean does not allow this inline mark on it
-macro_inline_partial | CLEAN ATTR p: Lean does not allow this inline mark on it
-macro_inline_rec | CLEAN REC p is opaque, and its code is p._unsafe_rec
-macro_inline_s | CLEAN ATTR s: Lean does not allow this inline mark on it
-macro_inline_value | CLEAN ATTR k: implemented_by body, and it is opaque
-matcher_body | CLEAN ATTR k: implemented_by body, and it is opaque
-matcher_first | accepted | prints 13 1 11
-matcher_no_fields | CLEAN REC p is opaque, and its code is p._unsafe_rec
-opaque_rec_partial | CLEAN REC w is opaque, and its code is w._unsafe_rec
-opaque_rec_unsafe | CLEAN REC w._unsafe_rec is not what Lean makes for a recursi
-panic_name | rc=134 |
-rec_no_code | CLEAN REC no proof that g satisfies the equation of what is
-rec_unsafe | CLEAN REC g._unsafe_rec is not what Lean makes for a recursi
-rec_unsafe_true | CLEAN REC g._unsafe_rec is not what Lean makes for a recursi
-specialize_no_argument | CLEAN ATTR first: specialize [9]
-specialize_twice | CLEAN ATTR first: specialize [1, 1]
-unknown_extension | CLEAN ATTR 1 entries of Mine.ext
+# forged.sh vote3
+builtin_init_unsafe | CLEAN ATTR 1 entries of Lean.builtinInitAttr # start-up marks run code at start and are never followed
+export_names | accepted | prints #[1, 2, 3] #[10] #[20] #[30] #[40] 51 12 #[60] 71 # an export name would call other code from C; it is left out
+group_of_one_name | CLEAN REC g._unsafe_rec in the group of evil # recursion code hidden in the group of another function
+group_partial_first | CLEAN REC g._unsafe_rec in the group of evil # recursion code hidden in the group of another function
+group_partial_second | CLEAN REC g._unsafe_rec: its group has evil # a foreign function in the group of recursion code
+group_unsafe_first | CLEAN REC g._unsafe_rec in the group of evil # recursion code hidden in the group of another function
+group_unsafe_second | CLEAN REC g._unsafe_rec: its group has evil # a foreign function in the group of recursion code
+honest | accepted | prints 2 5 # the file as Lean made it
+honest_body | CLEAN ATTR k: implemented_by body, and it is opaque # the same file refuses before any forgery: k is opaque and has other code
+honest_marks | accepted | prints 13 1 11 # the file as Lean made it
+honest_names | accepted | prints #[1, 2, 3] #[10] #[20] #[30] #[40] 51 12 #[60] 71 # the file as Lean made it
+honest_partial | CLEAN REC p is opaque, and its code is p._unsafe_rec # the same file refuses before any forgery: p is partial
+honest_start | accepted | prints 5 # the file as Lean made it
+init_unsafe | CLEAN ATTR 1 entries of Lean.regularInitAttr # start-up marks run code at start and are never followed
+macro_inline_body | CLEAN ATTR k: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
+macro_inline_idle | CLEAN ATTR idle: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
+macro_inline_loop | CLEAN ATTR evil: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
+macro_inline_partial | CLEAN ATTR p: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
+macro_inline_rec | CLEAN REC p is opaque, and its code is p._unsafe_rec # p or w is opaque, so nothing says what its code should do
+macro_inline_s | CLEAN ATTR s: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
+macro_inline_value | CLEAN ATTR k: implemented_by body, and it is opaque # k is opaque and has other code
+matcher_body | CLEAN ATTR k: implemented_by body, and it is opaque # k is opaque and has other code
+matcher_first | accepted | prints 13 1 11 # a match function in fact, so the mark is right
+matcher_no_fields | CLEAN REC p is opaque, and its code is p._unsafe_rec # p or w is opaque, so nothing says what its code should do
+opaque_rec_partial | CLEAN REC w is opaque, and its code is w._unsafe_rec # p or w is opaque, so nothing says what its code should do
+opaque_rec_unsafe | CLEAN REC w._unsafe_rec is not what Lean makes for a recursive function: it is not partial # Lean's recursion code is partial, never unsafe
+panic_name | rc=134 | # a name that makes Lean panic ends the process, and this is a refusal
+rec_no_code | CLEAN REC no proof that g satisfies the equation of what is compiled for it rfl: (kernel) declaratio # the recursion code is not what the kernel's term says
+rec_unsafe | CLEAN REC g._unsafe_rec is not what Lean makes for a recursive function: it is not partial # Lean's recursion code is partial, never unsafe
+rec_unsafe_true | CLEAN REC g._unsafe_rec is not what Lean makes for a recursive function: it is not partial # Lean's recursion code is partial, never unsafe
+specialize_no_argument | CLEAN ATTR first: specialize [9] # Lean takes only positions that the function has, each once
+specialize_twice | CLEAN ATTR first: specialize [1, 1] # Lean takes only positions that the function has, each once
+unknown_extension | CLEAN ATTR 1 entries of Mine.ext # this Lean has no such extension

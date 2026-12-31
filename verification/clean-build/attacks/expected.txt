@@ -1,0 +1,10 @@
+# programs.sh on attacks/src_*.lean
+src_boxed_name | no C text | REFUSED CLEAN NAME f makes code for f._boxed, which is a constant of the file # a constant under a name that the compiler gives to its own code; the ordinary build stops as well
+src_eval_files | 666 rc=0 | accepted, other C text, prints 4 rc=0 # the C text of the ordinary build was written over after it (666); the clean process makes its own from the terms, and 4 is right
+src_eval_olean | 2 rc=0 | REFUSED TABLE the size in the header is wrong # Main.olean itself was written over, and is no file of Lean any more
+src_generated_name | no C text | REFUSED CLEAN NAME f makes code for f._redArg, which is a constant of the file # a constant under a name that the compiler gives to its own code; the ordinary build stops as well
+src_macro_attr | 666 rc=0 | REFUSED CLEAN NAME impl # the attribute puts other code under a name of the compiler (666)
+src_native_decide | true rc=0 | REFUSED CLEAN ATTR f: implemented_by impl # implemented_by behind a proof by native_decide
+src_toolchain_name | [2, 3] 666 rc=0 | accepted, runs the same # not an attack on the code: the program itself prints 666 by its terms
+src_unsafe_rec | no C text | REFUSED CLEAN REC f._unsafe_rec is not what Lean makes for a recursive function: it is not partial # own recursion code (not partial, as Lean's is) beside f
+src_unsafe_rec_loop | no program | no Main.olean # the ordinary build refuses the source, so there is no file

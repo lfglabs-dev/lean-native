@@ -1,23 +1,32 @@
 #!/bin/bash
-# all.sh <lean-native> <new work directory> <file.lean>...: the attacks, the forged files, the features and `today.sh` on the programs
-# given, then a summary. Deletes nothing.
-D=$(cd "$(dirname "$0")/.." && pwd); B=$(realpath "$1"); mkdir "$2" || exit 1; W=$(realpath "$2"); shift 2
+# all.sh <lean-native> <new work directory> [checkout of Th0rgal/native-benchmarks]: the whole corpus. Beside each file stands its expected
+# outcome and why (`expected.txt`), and this script fails if one is different or missing. Deletes nothing.
+D=$(cd "$(dirname "$0")/.." && pwd); N=$(realpath "$1"); mkdir "$2" || exit 1; W=$(realpath "$2"); NB=$3
 export LEAN_NUM_THREADS=4 LEAN_NATIVE_TELEMETRY=off LEAN_ABORT_ON_PANIC=1
-"$D/scripts/step1.sh" "$D/.lake/build/bin/clean-build" "$W/step1" > "$W/step1.txt" 2>&1
-"$D/scripts/vote3.sh" "$D/.lake/build/bin/clean-build" "$W/vote3" > "$W/vote3.txt" 2>&1; vote3=$?
-python3 -I "$D/scripts/around.py" "$D/.lake/build/bin/clean-build" "$W/vote3" "$W/around" > "$W/around.txt" 2>&1; around=$?
-"$D/scripts/decode_toolchain.sh" > "$W/decode.txt" 2>&1; decode=$?
-bash "$D/scripts/forge.sh" "$W/forge" > "$W/forge.txt" 2>&1
-bash "$D/scripts/feat.sh" "$W/feat" > "$W/feat.txt" 2>&1
-bash "$D/scripts/att.sh" "$W/att" > "$W/att.txt" 2>&1
-"$D/scripts/today.sh" "$B" "$W/today" "$@" | grep . > "$W/today.txt"
-n() { grep -c -- "$1" "$2"; }
-echo "step 1: $(n '| accepted' "$W/step1.txt") accepted: $(grep '| accepted' "$W/step1.txt" | cut -d' ' -f1 | tr '\n' ' ')"
-echo "vote 3: $([ $vote3 = 0 ] && echo "as expected" || echo "not as expected")"
-echo "around: $([ $around = 0 ] && echo "as it has to be" || echo "FAILED"); decoder: $(tail -1 "$W/decode.txt")$([ $decode = 0 ] || echo " FAILED")"
-echo "forged: $(n ' | OK\| | rc=' "$W/forge.txt") files, $(n ' | OK' "$W/forge.txt") accepted, with other C: $(grep 'C differs' "$W/forge.txt" | cut -d' ' -f1 | tr '\n' ' '), neither accepted nor refused: $(n '| rc=[2-9]' "$W/forge.txt")"
-echo "features: $(n ' rc=0 ' "$W/feat.txt") accepted, $(n 'run: same' "$W/feat.txt") run the same, refused: $(grep ' rc=1 ' "$W/feat.txt" | cut -d' ' -f1 | tr '\n' ' ')"
-echo "source attacks accepted: $(grep '^src.* rc=0 ' "$W/att.txt" | cut -d' ' -f1 | tr '\n' ' ')"
-echo "kernel today: $(n '| kernel |' "$W/today.txt"), of these accepted: $(n '| kernel | OK' "$W/today.txt")"
-grep '| kernel | [^O]' "$W/today.txt" | cut -c1-150
-echo "ordinary today: $(n '| ordinary' "$W/today.txt"), of these accepted: $(n '| ordinary.* | OK' "$W/today.txt")"
+B=$D/.lake/build/bin/clean-build; failed=
+part() { # <name> <expected.txt or nothing> <command>...: the lines of the command, compared; without a list its exit code counts
+  local name=$1 want=$2 r; shift 2; "$@" > "$W/$name.txt" 2> "$W/$name.err"; r=$?
+  if [ -n "$want" ]; then python3 -I "$D/scripts/expect.py" "$W/$name.txt" "$want" > "$W/$name.diff" 2>&1; r=$?; said=$(tail -1 "$W/$name.diff"); else said=$(tail -1 "$W/$name.txt"); fi
+  [ $r = 0 ] && echo "$name: as expected: $said" || { echo "$name: FAILED: $said"; [ -z "$want" ] || cat "$W/$name.diff"; failed="$failed $name"; }
+}
+open=$(sed -n 's/ | .*//p' "$D/programs/open.expected.txt" | sed "s,.*,$D/../../benchmarks/ordinary/programs/&.lean,") # never a pattern: eight are held out
+part units "" bash -c 'cd "$1" && lake env lean scripts/units.lean' - "$D"
+part decoder "" "$D/scripts/decode_toolchain.sh"
+part step1 "$D/attacks/step1/expected.txt" "$D/scripts/step1.sh" "$B" "$W/step1"
+part vote3 "" "$D/scripts/vote3.sh" "$B" "$W/vote3"
+part gaps "" "$D/scripts/forged.sh" gaps "$B" "$W/gaps"
+part around "" python3 -I "$D/scripts/around.py" "$B" "$W/vote3" "$W/around"
+part forge "$D/attacks/victim.expected.txt" bash "$D/scripts/forge.sh" "$W/forge"
+part source "$D/attacks/expected.txt" "$D/scripts/programs.sh" "$W/source" "$D"/attacks/src_*.lean
+part features "$D/features/expected.txt" "$D/scripts/programs.sh" "$W/features" "$D"/features/*.lean
+part everyday "$D/programs/everyday/expected.txt" "$D/scripts/programs.sh" "$W/everyday" "$D"/programs/everyday/*.lean
+part kernel "$D/programs/kernel/expected.txt" env ARGS="40 2" LEAN_NATIVE="$N" "$D/scripts/programs.sh" "$W/kernel" "$D"/programs/kernel/*.lean
+part open "$D/programs/open.expected.txt" env ARGS="40 2" "$D/scripts/programs.sh" "$W/open" $open
+if [ -n "$NB" ]; then
+  mkdir "$W/native-src"
+  for p in $(sed -n 's/ | .*//p' "$D/programs/native.expected.txt"); do
+    cat "$NB/common/harness.lean.head" "$NB/programs/$p/naive.lean" "$NB/common/harness.lean.tail" > "$W/native-src/$p.lean"
+  done
+  part native "$D/programs/native.expected.txt" env ARGS="8 2" "$D/scripts/programs.sh" "$W/native" "$W"/native-src/*.lean
+else echo "native: NOT RUN, no checkout of native-benchmarks given"; fi
+[ -z "$failed" ] && echo "all as expected" || { echo "FAILED:$failed"; exit 1; }

@@ -10,7 +10,7 @@ for d in $S/forged/honest/ $(ls -d $S/forged/*/ | grep -v /honest/); do
   timeout 120 $D/.lake/build/bin/clean-build $d/Main.olean $o > $o/log 2> $o/err; rc=$?
   if [ $rc = 0 ]; then
     same=$(cmp -s $o/stock.c $S/fout/honest/stock.c && echo "C same as honest" || echo "C differs")
-    if leanc -O1 -o $o/bin $o/stock.c > $o/leanc.log 2>&1; then r=$(ulimit -s 8192; timeout 10 $o/bin 2>&1 | head -c 200; echo " rc=${PIPESTATUS[0]}"); else r="leanc failed"; fi
+    if leanc -O1 -o $o/bin $o/stock.c > $o/leanc.log 2>&1; then r=$(ulimit -s 8192; timeout 10 $o/bin 2>&1 | head -c 200 | tr '\n' ' '; echo "rc=${PIPESTATUS[0]}"); else r="leanc failed"; fi
     echo "$p | OK | $same | $r"
   else echo "$p | rc=$rc | $(grep REFUSED $o/log | head -1 | cut -c1-230)$([ $rc -gt 1 ] && tail -2 $o/err | cut -c1-200)"; fi
 done

@@ -1,0 +1,15 @@
+# step1.sh: the attacks of the vote on design 2
+honest | accepted | no foreign code | prints 5 5 6 777 888 # the file as Lean made it
+a_absolute | rc=1 | no foreign  # a module outside the toolchain, whose start-up code would run
+a_dotdot | rc=1 | no foreign  # a module outside the toolchain, whose start-up code would run
+a_std_dotdot | rc=1 | no foreign  # a module outside the toolchain, whose start-up code would run
+b_opaque_const | rc=1 | no foreign code | REFUSED CLEAN REC f is opaque, and its code is f._unsafe_rec # code beside an opaque constant that no equation ties to it
+b_opaque_function | rc=1 | no foreign code | REFUSED CLEAN REC g is opaque, and its code is g._unsafe_rec # code beside an opaque constant that no equation ties to it
+c_impl_def_then_opaque | rc=1 | no foreign code | REFUSED CLEAN ATTR two entries of implemented_by for g # Lean takes one of two entries, another reader may take the other
+c_impl_hidden_on_def | rc=1 | no foreign code | REFUSED ATTR two blocks of Lean.Compiler.implementedByAttr # Lean and another reader may take different blocks
+c_impl_two_blocks | rc=1 | no foreign code | REFUSED ATTR two blocks of Lean.Compiler.implementedByAttr # Lean and another reader may take different blocks
+c_init_hidden | rc=1 | no foreign code | REFUSED ATTR two blocks of Lean.regularInitAttr # Lean and another reader may take different blocks
+c_init_twice | rc=1 | no foreign code | REFUSED CLEAN ATTR 2 entries of Lean.regularInitAttr # start-up marks run code at start and are never followed
+c_init_two_blocks | rc=1 | no foreign code | REFUSED ATTR two blocks of Lean.regularInitAttr # Lean and another reader may take different blocks
+c_inline_twice | rc=1 | no foreign code | REFUSED CLEAN ATTR two entries of inline for h # Lean takes one of two entries, another reader may take the other
+c_inline_two_blocks | rc=1 | no foreign code | REFUSED ATTR two blocks of Lean.Compiler.inlineAttrs # Lean and another reader may take different blocks

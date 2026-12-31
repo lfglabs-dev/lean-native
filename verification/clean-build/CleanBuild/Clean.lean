@@ -344,7 +344,6 @@ def addBlock (v : InductiveVal) : M Unit := do
   let types ← v.all.mapM fun n => do
     let .inductInfo t ← get n | stop "KERNEL" m!"{n} is no type"
     return { name := n, type := t.type, ctors := ← t.ctors.mapM fun k => return { name := k, type := (← get k).type } : InductiveType }
-  let before ← getEnv
   addDecl (.inductDecl v.levelParams v.numParams types v.isUnsafe)
   -- the kernel adds recursors for nested types that `Declaration.getNames` does not name; as in `addAuxRecs` of Lean
   for n in v.all do
@@ -376,10 +375,9 @@ def addBlock (v : InductiveVal) : M Unit := do
   for n in v.all do
     for (last, make) in constructions do if has n last then make n
   for n in v.all do if has n "brecOn" then mkBRecOn n
-  -- these constants are compared with the file at the end, like all others. A constant that was there before the type is not among
-  -- them, whatever its name is: its callers would get the code of the type
-  let env ← getEnv
-  record v.name <| (types.flatMap withCode).filter fun n => env.contains n && !before.contains n
+  -- these constants are compared with the file at the end, like all others. If the file has one of these names from elsewhere, before
+  -- the type, then Lean cannot add its own, and this is an error
+  record v.name (types.flatMap withCode)
 where
   /-- What Lean compiles for a type. All else that it makes has no code. -/
   withCode (t : InductiveType) : List Name :=

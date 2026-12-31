@@ -1,0 +1,17 @@
+# programs.sh on the 16 open programs of benchmarks/ordinary/programs with ARGS="40 2". The eight held-out ones are never run; this list says which ones are
+bignum_fib | fib 267914349 rc=0 | accepted, runs the same # honest ordinary program
+bit_count | bits 2619 81 rc=0 | accepted, runs the same # honest ordinary program
+bst_insert | bst 8303 rc=0 | accepted, runs the same # honest ordinary program
+exceptions | except 90527 19 rc=0 | accepted, runs the same # honest ordinary program
+graph_bfs | bfs 281 rc=0 | accepted, runs the same # honest ordinary program
+json_parse | json 2527 31648 rc=0 | accepted, runs the same # honest ordinary program
+kmeans | kmeans 15212342692457409204 rc=0 | accepted, other C text, runs the same # honest; the same module, and two variables of the C text change places
+knapsack | knapsack 586 rc=0 | accepted, runs the same # honest ordinary program
+merge_sort | sort 5234866168662810346 rc=0 | accepted, runs the same # honest ordinary program
+order_report | orders 206031235 rc=0 | accepted, runs the same # honest ordinary program
+poly_eval | poly 4836940246140396152 rc=0 | accepted, runs the same # honest ordinary program
+prefix_sums | prefix 307603 rc=0 | accepted, runs the same # honest ordinary program
+state_monad | state 873 rc=0 | accepted, runs the same # honest ordinary program
+string_builder | strings 770 18310164683648515248 rc=0 | accepted, runs the same # honest ordinary program
+utf8_decode | utf8 77 80 7982488126855873664 rc=0 | accepted, other C text, module the same up to the order of parameters, runs the same # honest; the parameters of join points are in another order
+wordcount | wordcount 466 rc=0 | accepted, runs the same # honest ordinary program

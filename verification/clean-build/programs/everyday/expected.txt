@@ -1,0 +1,19 @@
+# programs.sh on programs/everyday/*.lean: not in the corpus; they show what the two lists of extensions cost
+coe | 2 rc=0 | accepted, runs the same # honest; its entries are all on the lists
+coe_fun | 3 rc=0 | accepted, runs the same # honest; its entries are all on the lists
+coinductive_pred | 1 rc=0 | accepted, runs the same # honest; its entries are all on the lists
+custom_simproc | 1 rc=0 | REFUSED CLEAN ATTR 1 entries of Lean.Meta.Symm.symmExt # HONEST AND LOST: @[symm] is on neither list
+default_instance | 4 rc=0 | REFUSED CLEAN ATTR 1 entries of Lean.Meta.defaultInstanceExtension # HONEST AND LOST: @[default_instance] is on neither list
+deprecated | 1 rc=0 | REFUSED CLEAN ATTR 1 entries of Lean.Linter.deprecatedAttr # HONEST AND LOST: @[deprecated] is on neither list
+deriving_all | { a := 1, b := "x" } rc=0 | accepted, runs the same # honest; its entries are all on the lists
+export_alias | 3 rc=0 | REFUSED CLEAN ATTR 1 entries of Lean.aliasExtension # HONEST AND LOST: `export` is on neither list
+ext | 1 rc=0 | REFUSED CLEAN ATTR 1 entries of Lean.Meta.Ext.extExtension # HONEST AND LOST: @[ext] is on neither list
+extends_class | 3 rc=0 | accepted, runs the same # honest; its entries are all on the lists
+infix | 6 rc=0 | REFUSED CLEAN ATTR 1 entries of Lean.PrettyPrinter.Delaborator.appUnexpanderAttribute # HONEST AND LOST: the printer that `notation` makes is on neither list
+local_attr | 1 rc=0 | accepted, runs the same # honest; its entries are all on the lists
+macro_rule | 5 rc=0 | accepted, other C text, other module, runs the same # honest; the compiled syntax and macros share their constants in another order
+match_pattern | 1 rc=0 | REFUSED CLEAN ATTR 1 entries of Lean.matchPatternAttr # HONEST AND LOST: @[match_pattern] is on neither list
+noncomputable_unused | 1 rc=0 | REFUSED CLEAN ATTR 1 entries of Lean.noncomputableExt # HONEST AND LOST: a noncomputable definition is on neither list
+notation | 3 rc=0 | REFUSED CLEAN ATTR 1 entries of Lean.PrettyPrinter.Delaborator.appUnexpanderAttribute # HONEST AND LOST: the printer that `notation` makes is on neither list
+scoped_notation | 3 rc=0 | REFUSED CLEAN ATTR 1 entries of Lean.PrettyPrinter.Delaborator.appUnexpanderAttribute # HONEST AND LOST: the printer that `notation` makes is on neither list
+syntax_dsl | 2 rc=0 | accepted, runs the same # honest; its entries are all on the lists

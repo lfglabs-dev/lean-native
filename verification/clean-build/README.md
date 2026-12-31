@@ -13,11 +13,17 @@ python3 same_up_to_jp.py [--rc] <a.json> <b.json>               # modules up to 
 
 - `Decode.lean` reads the bytes, `Claims.lean` the extension entries, `Clean.lean` holds the policy, `Main.lean` the program.
 - `Base.lean` holds the list and the digests of the toolchain's modules, taken when this program is built, and compares them before the import.
-- `features/`: one small program for each language feature. `attacks/`: programs that try to get other code compiled.
-- `attacks/vote3` with `scripts/vote3.sh <clean-build> <new directory>`: the files of the third vote on the design, compared with `expected.txt`.
-- `scripts/around.py`: a hostile environment, a full disk, a kill, an input that changes. `scripts/decode_toolchain.sh`: the decoder against Lean's
-  reader on every `.olean` of the toolchain. These two and `vote3.sh` exit with 1 when something is not as it has to be.
-- `scripts/`: the scripts of the measurements. `all.sh` runs everything but `fuzz.py`, which makes random changes, and `without.py`, which takes
-  the checks out one at a time, in a copy of this directory. The other scripts print what happens and compare it with no expected list. CI runs none.
+- `features/`: one small program for each language feature. `programs/kernel`: the 16 programs that have a native kernel today.
+  `programs/everyday`: honest programs outside the corpus that show what the lists of extensions cost. `attacks/`: programs and forged files that
+  try to get other code compiled.
+- **Expected outcomes**: every directory has an `expected.txt`, one line for each file: `name | outcome # why`. `scripts/expect.py` compares; a file
+  that is missing on one side is a difference too. `programs/open.expected.txt` and `programs/native.expected.txt` stand for programs that are elsewhere:
+  16 open programs of `benchmarks/ordinary` (the eight held-out ones are never run) and the 13 of Th0rgal/native-benchmarks.
+- `scripts/all.sh <lean-native> <new directory> [checkout of native-benchmarks]` runs all of it and exits with 1 on any difference. CI runs none.
+  Its parts: `units.lean`, `decode_toolchain.sh` (the decoder and the contents of the entries against Lean's reader, on every `.olean` of the
+  toolchain), `step1.sh`, `forged.sh vote3`, `forged.sh gaps`, `around.py` (a hostile environment, a full disk, a kill, an input that changes),
+  `forge.sh`, and `programs.sh` for each set of sources.
+- `scripts/without.py` takes the checks out one at a time, in a copy of this directory, and fails if a check of the stage 1 repairs has no test
+  that notices. `scripts/fuzz.py` makes random changes. `scripts/ends.lean` measures which recursions Lean shows to end again without a hint.
 
 The exit code decides: 0 with `OK`, 1 with `REFUSED <code> <reason>`. The output files are written one after another.

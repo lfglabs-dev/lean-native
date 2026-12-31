@@ -1,5 +1,6 @@
 # without.py <copy of this directory> <new work directory> [regular expression: only the rows whose label it finds]: takes one check out at a time, in the copy, and runs the step 1 files. A test
-# that still passes without its check tests nothing. Then the same with the forged files of `forge.sh`, with `vote3.sh` and with `around.py`. Also changes a digest, and puts a symbolic link into a copy of the library.
+# that still passes without its check tests nothing. Then the same with the forged files of `forge.sh`, with `forged.sh vote3` and `forged.sh gaps`,
+# with `units.lean`, with the comparison of the decoder and with `around.py`. Fails if a row marked as `needed` has no test that fails. Also changes a digest, and puts a symbolic link into a copy of the library.
 import pathlib,re,shutil,subprocess,sys
 D,W=map(pathlib.Path,sys.argv[1:3]); only=re.compile(sys.argv[3] if len(sys.argv)>3 else '')
 W.mkdir(); W=W.resolve(); D=D.resolve()
@@ -15,21 +16,32 @@ def forged(work):
     rows=[l.split(' | ') for l in r.stdout.splitlines() if ' | OK | ' in l or ' | rc=' in l]; assert len(rows)==60,(len(rows),r.stdout[-1000:],r.stderr)
     ok=[x[0] for x in rows if x[1]=='OK']; run.before=run.before or ok
     return [['honest','accepted' if 'honest' in ok else 'refused','','']],[x for x in ok if x not in run.before]
-def vote3(work):
-    r=subprocess.run([str(D/'scripts/vote3.sh'),str(exe),work],capture_output=True,encoding='utf-8',errors='replace')
-    diff=[l for l in r.stdout.splitlines() if l[:2] in('< ','> ')]; assert 'unknown_extension | accepted' in r.stdout,r.stderr
-    new={l[2:].split(' | ')[0]:l[2:] for l in diff if l[0]=='>'}; lost={l[2:].split(' | ')[0] for l in diff if l[0]=='<'}-set(new)
-    through=[k for k,l in new.items() if ' | accepted' in l]; reason=[k for k in new if k not in through]
-    return [['honest','as expected' if 'honest' not in new else 'refused','','']],through+[k+' (no line)' for k in sorted(lost)]+(['; refused for another reason:']+reason if reason else [])
+def listed(command,work,size):
+    r=subprocess.run(command,capture_output=True,encoding='utf-8',errors='replace')
+    assert f', {size} expected, ' in r.stdout,(r.stdout[-1000:],r.stderr[-1000:])
+    other={m[1]:m[2] for m in re.finditer(r'^NOT AS EXPECTED: (.*)\n  expected: .*\n  now:      (.*)$',r.stdout,re.M)}
+    through=[k for k,l in other.items() if re.search(r'\baccepted\b',l)]; reason=[k for k in other if k not in through]
+    honest=[k for k in other if k.startswith('honest')]
+    return [['honest','as expected' if not honest else 'refused','','']],through+(['; refused, and it should not be, or for another reason:']+reason if reason else [])
+def vote3(work): return listed([str(D/'scripts/forged.sh'),'vote3',str(exe),work],work,33)
+def gaps(work): return listed([str(D/'scripts/forged.sh'),'gaps',str(exe),work],work,60)
+def source(work):
+    one=work+'.expected'; pathlib.Path(one).write_text(''.join(l for l in open(D/'attacks/expected.txt') if l.startswith('src_macro_attr ')))
+    return listed(['bash','-c','"$0"/scripts/programs.sh "$1" "$0"/attacks/src_macro_attr.lean > "$1".rows; python3 -I "$0"/scripts/expect.py "$1".rows "$2"',str(D),work,one],work,1)
+def units(work):
+    r=subprocess.run(['lake','env','lean','scripts/units.lean'],cwd=D,capture_output=True,text=True)
+    bad=[f'units.lean:{n}' for n in re.findall(r'units.lean:(\d+):\d+: error',r.stdout)]
+    assert bool(bad)==(r.returncode!=0),r.stdout+r.stderr
+    return [['units','accepted','','']],bad
 def around(work):
-    subprocess.run([str(D/'scripts/vote3.sh'),str(exe),work+'v'],capture_output=True)
+    subprocess.run([str(D/'scripts/forged.sh'),'vote3',str(exe),work+'v'],capture_output=True)
     r=subprocess.run([sys.executable,'-I',str(D/'scripts/around.py'),str(exe),work+'v',work],capture_output=True,text=True)
     if 'not as they have to be' not in r.stdout: return [['honest','refused','',(r.stderr.splitlines() or [''])[-1]]],['(did not start)']
     return [['honest','accepted','','']],[l.split(' | ')[0]+',' for l in r.stdout.splitlines() if '| FAILED |' in l]
 def decoder(work):
     r=subprocess.run([str(D/'scripts/decode_toolchain.sh')],capture_output=True,text=True)
     return [['toolchain','as Lean reads it' if r.returncode==0 else 'read in another way','','']],[] if r.returncode==0 else [(r.stdout.splitlines() or ['no output'])[-1]]
-def run(label,edits,tests=step1):
+def run(label,edits,tests=step1,needed=False):
     if not only.search(label): return
     run.n+=1
     keep={f:(C/f).read_text() for f,_,_ in edits}
@@ -39,9 +51,10 @@ def run(label,edits,tests=step1):
         assert b.returncode==0,b.stdout[-3000:]
         rows,bad=tests(str(W/str(run.n)))
         print(f'{label} | honest: {rows[0][1]}{"" if rows[0][1] in ("accepted","as expected","as Lean reads it") else " "+rows[0][3][:90]} | tests that fail: {" ".join(bad) or "none"}',flush=True)
+        if needed and not bad: run.untested.append(label)
     finally:
         for f,s in keep.items(): (C/f).write_text(s)
-run.n=0; run.before=[]
+run.n=0; run.before=[]; run.untested=[]
 member='''    unless arts.contains i.module do refuse "TABLE" s!"imports {i.module}, which is no module of `Init` or `Std`"'''
 digest='''    unless got == want do refuse "BASE"'''
 link='''    unless (← guardIO "BASE" (IO.FS.realPath (lib / rel))) == lib / rel do refuse "BASE"'''
@@ -54,20 +67,22 @@ for x in ['Init','Std']:
 (lib/'Init/Core.olean').unlink(); (lib/'Init/Core.olean').symlink_to(real/'Init/Core.olean')
 moved=('Base.lean','''guardIO "BASE" (IO.FS.realPath ((sysroot% : System.FilePath) / "lib" / "lean"))''',f'guardIO "BASE" (IO.FS.realPath "{lib}")')
 no=lambda a:("Base.lean",a,a.replace("unless ","unless true || ",1))
+def starts(*names): return ('Clean.lean','def withoutEffect : List Name := [','def withoutEffect : List Name := ['+' '.join(f'"{n}",' for n in names))
+later=['Lean.regularInitAttr','Lean.builtinInitAttr']
 run('as it is',[])
 run('no list of modules',[no(member)])
 run('no refusal of opaque constants: _unsafe_rec',[('Clean.lean','if i matches .opaqueInfo _ then stop "REC"','if false && i matches .opaqueInfo _ then stop "REC"')])
 run('the same, and no equation asked of an opaque, as in the prototype',[('Clean.lean','if i matches .opaqueInfo _ then stop "REC" m!"{f} is opaque, and its code is {d.name}"','if i matches .opaqueInfo _ then continue')])
 run('one entry for each name: not looked at',[('Clean.lean','if seen.contains n then stop','if false && seen.contains n then stop')])
 run('one block for each extension: not looked at',[('Claims.lean','if blocks.contains ext then throw','if false && blocks.contains ext then throw')])
-run('start-up marks not refused',[('Clean.lean','externAttr.ext.name, regularInitAttr.ext.name,','externAttr.ext.name,')])
+run('start-up marks not refused',[starts(*later)])
 run('a digest of the toolchain is another',[other])
 run('the same, digests not compared',[other,no(digest)])
 run('a file of the toolchain is a link',[moved])
 run('the same, links not looked at',[moved,no(link)])
 run('forged files, as it is',[],forged)
 run('forged files, implemented_by set as the file says',[('Clean.lean','stop "ATTR" m!"{n}: implemented_by {g}{if info matches .opaqueInfo _ then ", and it is opaque" else ""}"','setEnv (← ofEx (Compiler.setImplementedBy (← getEnv) n g))')],forged)
-run('forged files, start-up marks not refused',[('Clean.lean','externAttr.ext.name, regularInitAttr.ext.name, builtinInitAttr.ext.name,','externAttr.ext.name,')],forged)
+run('forged files, start-up marks not refused',[starts(*later)],forged)
 
 rec=('Clean.lean','if (Compiler.isUnsafeRecName? m).isSome then stop','if false && (Compiler.isUnsafeRecName? m).isSome then stop')
 skip=('Clean.lean','if (← get).equations.any (·.1 == n) then return','if (← get).done.contains u || !c.compiled.contains n then return')
@@ -82,8 +97,45 @@ run('vote 3, export names used',[('Clean.lean','  if let some prio := c.instance
 run('vote 3, an `_unsafe_rec` that is not partial',[('Clean.lean','unless d.safety == .partial do','unless true || d.safety == .partial do')],vote3)
 run('vote 3, inline marks set without asking',[('Clean.lean','unless ← mayInline n kind do','unless true || (← mayInline n kind) do')],vote3)
 run('vote 3, `specialize` set without asking',[('Clean.lean','unless ps.all (· < arity)','unless true || ps.all (· < arity)')],vote3)
-run('vote 3, start-up marks not refused',[('Clean.lean','externAttr.ext.name, regularInitAttr.ext.name, builtinInitAttr.ext.name,','externAttr.ext.name,')],vote3)
-run('vote 3, unknown extensions not told',[('Main.lean','for (n, k) in claims.others do','for (n, k) in claims.others.filter (fun (n, _) => known.any (·.name == n)) do')],vote3)
+run('vote 3, start-up marks not refused',[starts(*later)],vote3)
+def need(label,edit,tests): run(label,[edit] if isinstance(edit,tuple) else edit,tests,True)
+CL='Clean.lean'
+lists=(CL,'unless madeAgain.contains n || withoutEffect.contains n do stop','unless true || madeAgain.contains n || withoutEffect.contains n do stop')
+need('vote 3, extensions on no list accepted',lists,vote3)
+
+run('gaps, as it is',[],gaps)
+need('gap 1, constants of the file that nothing makes: not asked',(CL,'for (n, _) in c.consts do agree n','for (n, _) in c.consts do if (← get).done.contains n then agree n'),gaps)
+need('gap 1, constants that only Lean makes: not asked',(CL,'for (n, _) in env.toKernelEnv.constants.map₂.toList do agree n','pure ()'),gaps)
+need('gap 2, a type owns every constant so far',(CL,'record v.name (types.flatMap withCode)','record v.name <| (c.consts.toList.map (·.1)).filter (← getEnv).contains'),gaps)
+need('gap 2, any other name allowed for new code',(CL,'unless ofOwn own n do stop','unless true || ofOwn own n do stop'),source)
+need('gap 2, an ending without its number',(CL,'if numbered then s.startsWith e && isNumber (s.drop e.length).copy else','if numbered then s.startsWith e else'),units)
+need('gap 2, `spec_` without looking for whom',(CL,'isNumber (s.drop 5).copy && (behind p.components).any (ofOwn own)','isNumber (s.drop 5).copy'),units)
+need('gap 3, what differs is only noted',(CL,'unless unsafe sameButNames c mine do stop','unless true || unsafe sameButNames c mine do stop'),gaps)
+need('gap 3, compared with `==` as before',(CL,'unless unsafe sameButNames c mine do stop','unless c.type == mine.type && c.value? == mine.value? do stop'),gaps)
+for what,a,b in [
+    ('marks of binders','      unless i == j do return false\n      todo := (todo.push (t, s)).push (a, b)','      todo := (todo.push (t, s)).push (a, b)'),
+    ('the kind of a `let`','      unless i == j do return false\n      todo := ((todo','      todo := ((todo'),
+    ('bound variables','| .bvar i, .bvar j => unless i == j do return false','| .bvar _, .bvar _ => pure ()'),
+    ('levels','let level (u v : Level) : Bool := u == v.instantiateParams qs us','let level (_ _ : Level) : Bool := true'),
+    ('names of constants','unless n == m && us.length == vs.length &&','unless us.length == vs.length &&'),
+    ('literals','| .lit l, .lit k => unless l == k do return false','| .lit _, .lit _ => pure ()'),
+    ('remarks','unless sameData d e do return false','unless true || sameData d e do return false'),
+    ('projections','unless n == m && i == j do return false','unless n == m do return false'),
+    ('type of a projection','unless n == m && i == j do return false','unless i == j do return false'),
+    ('all that is no term','rest a == rest b && ps.length','ps.length'),
+    ('how many level parameters','ps.length == qs.length && ps.eraseDups','ps.eraseDups'),
+    ('level parameters that occur twice','ps.eraseDups.length == ps.length && ',''),
+    ('rules of a recursor','| .recInfo r => r.rules.map (·.rhs)\n    | _ => []','| _ => []')]:
+    need(f'gap 3, not compared: {what}',(CL,a,b),units)
+DE='Decode.lean'
+need('gap 3, a remark that occurs twice: the last counts',(DE,'if out.contains k then throw','if false && out.contains k then throw'),gaps)
+need('gap 3, a remark of a kind that is not read: left out',(DE,'      | _ => throw s!"the remark {k} has a value of a kind that is not read"','      | _ => continue'),gaps)
+need('gap 3, a remark with syntax: left out',(DE,'| 5 => pure (.ofSyntax .missing)','| 5 => continue'),gaps)
+need('gap 4, extensions on no list accepted',lists,gaps)
+need('gap 5, a csimp entry without a theorem of the file: passed over',(CL,'let some (.thmInfo i) := c.consts[t]? | stop "ATTR" m!"csimp {t}, which is no theorem of the file"','let some (.thmInfo i) := c.consts[t]? | continue'),gaps)
+need('gap 5, a statement of another shape: passed over',(CL,'let some (_, .const f\' _, .const g\' _) := i.type.eq? | stop "ATTR" m!"csimp {t}: its statement is not that a constant equals a constant"','let some (_, .const f\' _, .const g\' _) := i.type.eq? | continue'),gaps)
+need('gap 5, names of the entry not compared with the theorem',(CL,"unless f == f' && g == g' do stop","unless true || f == f' && g == g' do stop"),gaps)
+need('gap 5, axioms of the theorem not looked at',(CL,'unless (← collectAxioms n).all allowedAxioms.contains do stop','unless true || (← collectAxioms n).all allowedAxioms.contains do stop'),gaps)
 gate='../../../LeanNative/Driver/ReplaceGate.lean'
 run('around, as it is',[],around)
 run('around, sha256sum from PATH',[(gate,'cmd := "/usr/bin/sha256sum", args := #["--"] ++ part, inheritEnv := false','cmd := "sha256sum", args := #["--"] ++ part')],around)
@@ -106,3 +158,14 @@ run('the same, the form of a digest not looked at',[ask,(gate,'unless ds.size ==
 run('decoder, as it is',[],decoder)
 run('decoder, one kind of binder read as another',[('Decode.lean','| 2 => return .strictImplicit','| 2 => return .implicit')],decoder)
 run('decoder, another layout of a definition',[('Decode.lean','let safety ← match ← byte v 4 with','let safety ← match ← byte v 4 1 with')],decoder)
+A='Claims.lean'
+for what,a,b in [
+    ('csimp, both functions exchanged','return (← name xs[0]!, ← name xs[1]!, ← name xs[2]!)','return (← name xs[1]!, ← name xs[0]!, ← name xs[2]!)'),
+    ('number of a field','return (n, ← name xs[0]!, ← nat xs[2]!, ← flag i 3)','return (n, ← name xs[0]!, ← nat xs[1]!, ← flag i 3)'),
+    ('projection of a class','return (n, ← name xs[0]!, ← nat xs[2]!, ← flag i 3)','return (n, ← name xs[0]!, ← nat xs[2]!, !(← flag i 3))'),
+    ('priority of an instance','c.instances.push (← name n, ← nat xs[2]!)','c.instances.push (← name n, 1000)'),
+    ('line and column','return (n, ← nat stop[0]!, ← nat stop[1]!)','return (n, ← nat stop[1]!, ← nat stop[0]!)'),
+    ('arguments of `specialize`','return (n, ← (← array a).mapM nat)','return (n, (← (← array a).mapM nat).reverse.push 0)'),
+    ('how many entries','c := { c with others := c.others.push (ext, es.size) }','c := { c with others := c.others.push (ext, 1) }')]:
+    need(f'gap 6, entries read in another way: {what}',(A,a,b),decoder)
+print(f'{run.n} rows, needed and without a test that fails: {run.untested or "none"}'); sys.exit(bool(run.untested))

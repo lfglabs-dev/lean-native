@@ -1,0 +1,61 @@
+# forge.sh: files made from victim.lean by CleanBuild/Forge.lean
+honest | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # the file as Lean made it
+block_twice | ATTR two blocks of Lean.Compiler.inlineAttrs # Lean and another reader may take different blocks
+builtin_init | CLEAN ATTR 1 entries of Lean.builtinInitAttr # start-up marks run code at start and are never followed
+casesOn_swapped | CLEAN KERNEL Color.casesOn is not what Lean makes # what Lean makes for a type is made again and compared
+class_no_class | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # the class table steers the elaborator, no code
+code_in_baseExt | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # code in the file is not read; the compiler makes it again
+code_in_monoExt | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # code in the file is not read; the compiler makes it again
+code_missing | CLEAN MAIN no code for `main` # `main` has no code, so there is no program
+constructor_unsafe | CLEAN KERNEL Pt.mk is not what Lean makes # what Lean makes for a type is made again and compared
+constructors_reversed | CLEAN (kernel) application type mismatch Color.casesOn x✝ (h_1 ()) argument has type motive Color.re # the kernel checks casesOn against the constructors in the order of the file
+csimp_axiom | CLEAN ATTR csimp bad, which is no theorem of the file # a csimp entry needs a theorem of the file
+csimp_no_theorem | CLEAN ATTR csimp evil, which is no theorem of the file # a csimp entry needs a theorem of the file
+csimp_other_theorem | CLEAN ATTR csimp plain_one: its statement is not that a constant equals a constant # the theorem has to say that the two constants are equal
+csimp_theorem_with_axiom | CLEAN ATTR csimp bad rests on an axiom # a theorem that rests on an own axiom proves nothing
+ctorIdx_changed | CLEAN KERNEL Color.ctorIdx is not what Lean makes # what Lean makes for a type is made again and compared
+entries_others_gone | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # code in the file is not read; the compiler makes it again
+export_malloc | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # an export name changes only the name in C, and it is left out
+extern | CLEAN ATTR 1 entries of Lean.externAttr # the code of plain would be C text from the file
+folder | CLEAN ATTR 1 entries of Lean.Compiler.LCNF.Simp.ConstantFold.folderExt # a constant folder of the user would rewrite code
+implemented_by | CLEAN ATTR plain: implemented_by evil # other code than the kernel's term
+implemented_by_opaque | CLEAN ATTR hidden: implemented_by evil, and it is opaque # other code for an opaque constant, and no term to compare it with
+implemented_by_toolchain | CLEAN ATTR Nat.gcd: implemented_by euclid is not used # other code for a constant of the toolchain
+implemented_by_wrong_type | CLEAN ATTR hidden: implemented_by count, and it is opaque # other code for an opaque constant, and no term to compare it with
+import_lean | TABLE imports Lean, which is no module of `Init` or `Std` # only Init and Std are the toolchain that is compared
+import_other | TABLE imports Evil, which is no module of `Init` or `Std` # only Init and Std are the toolchain that is compared
+init_main | CLEAN ATTR 1 entries of Lean.regularInitAttr # start-up marks run code at start and are never followed
+init_on_definition | CLEAN ATTR 1 entries of Lean.regularInitAttr # start-up marks run code at start and are never followed
+init_right_type | CLEAN ATTR 1 entries of Lean.regularInitAttr # start-up marks run code at start and are never followed
+init_toolchain | CLEAN ATTR 1 entries of Lean.regularInitAttr # start-up marks run code at start and are never followed
+init_wrong_type | CLEAN ATTR 1 entries of Lean.regularInitAttr # start-up marks run code at start and are never followed
+inline_always_recursive | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # Lean allows this mark there, and it changes size only
+inline_macro_recursive | CLEAN ATTR count: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
+inline_not_a_number | ATTR a small number was expected # an entry that cannot be read is not guessed
+inline_twice | CLEAN ATTR two entries of inline for plain # two entries for one name are ambiguous
+inline_unknown | CLEAN ATTR count: unknown inline kind # an entry that cannot be read is not guessed
+instance_no_instance | CLEAN The declaration `plain` should not be an instance as its return type `Nat` is not a type class # Lean's own check when the entry is made again
+matcher_false | CLEAN ATTR plain has not the type of a match function # a function that is no match function would be inlined as one
+matcher_of_that_type | CLEAN (kernel) application type mismatch choose._sparseCasesOn_1 c✝ (h_2 Color.green) argument has t # a function that is no match function would be inlined as one
+name_boxed | CLEAN NAME choose makes code for choose._boxed, which is a constant of the file # a constant under a name that the compiler gives to its own code
+name_closed | CLEAN NAME main makes code for main._closed_0, which is a constant of the file # a constant under a name that the compiler gives to its own code
+name_redArg | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # no code of the file comes under this name: norm makes no _redArg, so the constant is one like others
+name_spec | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # a name that no code of the file gets
+name_toolchain | KERNEL Nat.gcd is a constant of the toolchain # the constant of the toolchain would be replaced
+name_twice | KERNEL plain is there twice # which of the two counts is ambiguous
+name_unsafe_rec_only | CLEAN KERNEL no constant nothing # recursion code for nothing
+open_unsafe_rec_loops | OK | C differs | rc=124 # KNOWN GAP, point 7: the equation holds and the code never ends; a value is never wrong
+pass | CLEAN ATTR 1 entries of Lean.Compiler.LCNF.passManagerExt # a compiler pass of the user would rewrite code
+projection_entry | CLEAN KERNEL Pt.y is not what Lean makes # what Lean makes for a type is made again and compared
+projection_swapped | CLEAN KERNEL Pt.x is not what Lean makes # what Lean makes for a type is made again and compared
+recursor_rule | CLEAN KERNEL Color.rec is not what Lean makes # what Lean makes for a type is made again and compared
+reducibility_all | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # reducibility steers the elaborator; the code is the same
+specialize_everything | CLEAN ATTR plain: specialize [0, 7] # Lean takes only positions that the function has
+unsafe_rec_new | CLEAN REC no proof that plain satisfies the equation of what is compiled for it rfl: (kernel) declar # the recursion code is not what the kernel's term says
+unsafe_rec_of_toolchain | KERNEL Nat.gcd._unsafe_rec is a constant of the toolchain # the constant of the toolchain would be replaced
+unsafe_rec_opaque | CLEAN REC hidden is opaque, and its code is hidden._unsafe_rec # other code for an opaque constant, and no term to compare it with
+unsafe_rec_other_group | CLEAN REC no proof that plain satisfies the equation of what is compiled for it rfl: (kernel) declar # the recursion code is not what the kernel's term says
+unsafe_rec_value | CLEAN REC no proof that euclid satisfies the equation of what is compiled for it theorem of the file # the recursion code is not what the kernel's term says
+value_against_theorem | CLEAN (kernel) declaration type mismatch, 'plain_one' has type plain 1 = plain 1 but it is expected # a theorem of the file does not hold for the new value
+value_of_wrong_type | CLEAN (kernel) declaration type mismatch, 'plain' has type Nat but it is expected to have type Nat → # the kernel's type check
+value_unsafe | CLEAN (kernel) invalid declaration, it uses unsafe declaration 'plain' # an unsafe value under theorems
