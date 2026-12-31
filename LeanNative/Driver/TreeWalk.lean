@@ -300,8 +300,8 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
   let kinds ← (args.zip types).mapM fun (a, type) => do
     let ofType := a.isFVar && types.any (·.containsFVar a.fvarId!)
     if ofType && args.count a > 1 then throwError "an argument in a type is there twice"
-    -- an instance is like a function: Lean can make a copy of `pass` for it, or not
-    return (ofType || (← isTypeFormer a), !a.isFVar && ((← whnf type).isForall || (← isClass? type).isSome))
+    -- an instance is like a function: Lean can make a copy of `pass` for it, or not, also if it is a variable
+    return (ofType || (← isTypeFormer a), (← whnf type).isForall || (← isClass? type).isSome)
   let given := kinds.any fun (known, isFunction) => !known && isFunction
   let places (functions : Bool) := (Array.range args.size).filter fun i => let (known, isFunction) := kinds[i]!; !known && (functions || !isFunction)
   let hidden (functions : Bool) := (places functions).map (args[·]!)
