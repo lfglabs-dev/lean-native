@@ -219,9 +219,15 @@ constructor can be a C function too, such as `Array.mk`. -/
 def isSized (env : Environment) (n : Name) : Bool :=
   small env n && (!(env.find? n).any (·.isCtor) || isExtern env n) && !isFixed n
 
-/-- The declaration of which Lean's compiler made `n`: a version for certain arguments, a function in its body and so on. -/
+/-- Is this a part of a name that Lean's compiler makes? -/
+def isMakers : Name → Bool
+  | .str _ s => ["_at_", "_lam", "_elam", "_closed", "_redArg", "_boxed"].any fun start => s.startsWith start
+  | _ => false
+
+/-- The declaration of which Lean's compiler made `n`: a version for certain arguments, a function in its body and so on. A declaration can
+have such a name too: `syntax` makes up names. It is not the one. -/
 def origin (env : Environment) : Name → Name
-  | n@(.str p _) | n@(.num p _) => if env.contains n then n else origin env p
+  | n@(.str p _) | n@(.num p _) => if env.contains n && !n.components.any isMakers then n else origin env p
   | .anonymous => .anonymous
 
 /-- Is `n` a part of the function `root`? Such a part has no name of its own; one that a rewrite made has a name with a number, which no
