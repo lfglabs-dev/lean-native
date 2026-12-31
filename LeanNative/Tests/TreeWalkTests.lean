@@ -193,12 +193,28 @@ def more (k : Nat) : U → U
 @[noinline] def n9 (u : Nat) (t : U) : U := Nat.fold 8 (fun _ _ t => inner u 3 t) t
 @[noinline] def n10 (u v : Nat) (t : U) : U := Nat.fold 8 (fun _ _ t => less u v t) t
 @[noinline] def y6 (u k n : Nat) (t : U) : U := n.fold (fun _ _ t => t.map fun v => v + (u + v) * u * k) t
+@[specialize] def both (g : Nat → Nat) : U → U
+  | .leaf x => .leaf x
+  | .box a b t => .box (a + g a) (b ^^^ g b) (both g t)
+  | .node l r => .node (both g l) (both g r)
+@[noinline] def n11 (u v : Nat) (t : U) : U := Nat.fold 3 (fun _ _ t => both (fun _ => u * v) t) t
+@[noinline] def n12 (flag : Bool) (n k : Nat) (t : U) : U :=
+  match flag with
+  | true => t
+  | false => n.fold (fun _ _ t => t.map fun v => let q := long k; match flag with | true => q | false => if v == 0 then v + q else v + 1) t
+@[noinline] def n13 (flag : Bool) (k : Nat) (t : U) : U :=
+  match flag with
+  | true => t
+  | false => Nat.fold 8 (fun _ _ t => t.map fun v => let q := long k; match flag with | true => q | false => if v == 0 then v + q else v + 1) t
+@[noinline] def y8 (n k : Nat) (t : U) : U := n.fold (fun _ _ t => t.map fun v => if v == 0 then v + long k else v + 1) t
+@[noinline] def y9 (u v : Nat) (t : U) : U := Nat.fold 3 (fun _ _ t => both (fun x => x + u * v) t) t
 @[noinline] def y7 (n k : Nat) (t : U) : Nat := (n.fold (fun _ _ t => more k t) t).sum
 #eval show IO Unit from do
   for d in [0:5] do
     let t := U.build d
     IO.println s!\"{(n6 d 7 t).sum} {(n7 (some false) d 7 t).1.sum} {(n7 none d 7 t).1.sum} {(y4 d 7 t).1.sum}\"
     IO.println s!\"{(n4 #[d, 3] d t).1} {(n4 #[d, 3] d t).2.sum} {(n8 d t).1.sum} {(n9 d t).sum} {(n10 7 d t).sum} {(y6 d 2 d t).sum} {y7 d 3 t}\"
+    IO.println s!\"{(n11 d 7 t).sum} {(n12 false d 7 t).sum} {(n13 false d t).sum} {(y8 d 7 t).sum} {(y9 d 7 t).sum}\"
     let s := #[(y1 t).sum, (y2 d t).sum, (y3 d t).2.sum, (y3 d t).1, (n1 t).sum, (n2 d 7 t).sum, (n3 d 7 t).sum]
     IO.println s!\"{s} {(y5 #[d] d t).1} {(y5 #[d] d t).2.sum} {(n5 #[t, t] t).1} {(n5 #[] t).2.1.sum} {(n5 #[] t).2.2.sum}\"
 "
@@ -235,9 +251,10 @@ def check (src : String) (walks : Nat) (reasons : List (String × String)) (join
       throwError "{f}: not refused because of {why}: {entries.filter (text · "function" == f)}"
 
 run_cmd Elab.Command.liftCoreM do check (trees ++ forms ++ lookalikes ++ runs) 8 reasons
-run_cmd Elab.Command.liftCoreM do check hidden 7 [("n1", "does not call itself on each subterm"), ("n2", "more calls of Nat.mul"),
+run_cmd Elab.Command.liftCoreM do check hidden 9 [("n1", "does not call itself on each subterm"), ("n2", "more calls of Nat.mul"),
   ("n3", "more calls of Nat.mul"), ("n4", "Lean knows more"), ("n5", "two places"), ("n6", "more calls of Nat.mul"), ("n7", "Lean knows more"),
-  ("n8", "Lean knows more"), ("n9", "more calls of Nat"), ("n10", "more calls of Nat.sub")] ["n4"]
+  ("n8", "Lean knows more"), ("n9", "more calls of Nat"), ("n10", "more calls of Nat.sub"),
+  ("n11", "more calls of Nat.mul"), ("n12", "Lean knows more"), ("n13", "Lean knows more")] ["n4"]
 
 /-- The refuted mutant: a walk that forgets that an odd number of rounds turns the tree around. -/
 inductive T | leaf (v : Nat) | node (l r : T)

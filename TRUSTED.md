@@ -371,8 +371,9 @@ the runtime.
   `f._fused`, and the walk is compared with this function alone (`Silent.longer?`), where no other call that goes away can hide one: by the name
   of each called function, also the small ones, on the longest way and in all branches together. At a node the walk may start 10 loops of
   `Nat.fold` for the data, each with one comparison and one subtraction per round, and make 10 values per round. Its calls of the old function on a
-  node without subterms count for one node. And `f`, compiled once more with each such loop as a function of its own, has to call the same
-  as before, by name and number (`Silent.sameApart`). Else Lean uses something at the loop that it cannot know in the walk, and may leave out work.
+  node without subterms count for one node. The walk that is compared is the one that is installed: Lean makes no copy of it for certain arguments (`nospecialize`). And `f`, compiled once more with each such loop as a function of its own, has to call the same
+  as before, by name, number and place: in the same branches and in as many loops (`Silent.sameApart`). Else Lean uses something at the loop that it
+  cannot know in the walk, and may leave out work, or do it in one branch only.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
   - A C function for which `isPureC` holds has no effect, does not panic and ends, but for memory that runs out (read from the calls in the runtime library of Lean 4.37.1). So does the toolchain's code under a

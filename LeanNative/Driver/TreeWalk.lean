@@ -192,7 +192,7 @@ def allRounds (s : Shape) (fn n : Expr) (c : Name) (slots : Array Slot) (ys : Ar
 
 /-- Define the walk and prove `∀ params t, n.fold (fun _ _ t => fn t) t = walk params t`, with the variables of `n` and `fn` as
 parameters. The walk and the theorem, applied to them. -/
-def define (s : Shape) (fn n : Expr) (slots : Name → Option (Array Slot)) (mark : Name) : MetaM (Expr × Expr) := do
+def define (s : Shape) (fn n : Expr) (slots : Name → Option (Array Slot)) : MetaM (Expr × Expr) := do
   let vars ← (collectFVars (collectFVars {} fn) n).addDependencies
   let params := ((← getLCtx).sortFVarsByContextOrder vars.fvarIds).map mkFVar
   let base := fn.getAppFn.constName!
@@ -212,7 +212,7 @@ def define (s : Shape) (fn n : Expr) (slots : Name → Option (Array Slot)) (mar
         mkLambdaFVars ys (mkAppN (s.ctor c) (fields.map fun | .inl j => mkApp walk ys[j]! | .inr e => e)))
     mkLambdaFVars (params.push x) r
   let d : Elab.PreDefinition := {
-    ref := .missing, kind := .def, levelParams := [], modifiers := { attrs := #[{ name := mark }] }, declName := name, binders := .missing
+    ref := .missing, kind := .def, levelParams := [], modifiers := { attrs := #[{ name := `nospecialize }] }, declName := name, binders := .missing
     type := ← mkForallFVars params arrow, value, termination := .none }
   -- as for a definition in the source: Lean finds the recursion, compiles it, and the kernel checks it
   withLCtx {} {} <| Elab.Term.TermElabM.run' <| Elab.structuralRecursion ({}, {}) #[d] #[none]
@@ -291,16 +291,9 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
     unless loops.contains whole do return none
     let new := mkAppN (← alone (← fresh (f ++ `_loop)) loop) given
     return some { rule := "apart", parts := [], new, proof := ← mkExpectedTypeHint (← mkEqRefl e) (← mkEq e new) }
-  -- a function that `pass` gets becomes a parameter of the walk, which calls it where `pass` does. Lean puts it in its place later
-  let args := fn.getAppArgs
-  let handed ← args.filterM fun a => do
-    let type ← inferType a
-    return !a.isFVar && (← whnf type).isForall && !(← isTypeFormer a) && (← isClass? type).isNone
-  withLocalDeclsD (← handed.mapM fun a => do let type ← inferType a; return (`g, fun _ => pure type)) fun gs => do
-  let general := mkAppN fn.getAppFn (args.map fun a => match handed.idxOf? a with | some i => gs[i]! | none => a)
   let mut slots := #[]
   for c in s.info.ctors do
-    match ← slots? s general c with
+    match ← slots? s fn c with
     | .error why => return ← refuse why
     | .ok a =>
       let moves := (a.getD #[]).zipIdx.any fun | (.sub j, i) => i != j | _ => false
@@ -314,23 +307,21 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
   let first ← match law with
     | none => mkEqRefl e
     | some l => pure (mkAppN (.const l [← getDecLevel s.type]) #[s.type, f, n, t])
-  -- the walk alone against the loop alone; then the environment and the numbers of new variables are as before
+  -- the walk alone against the loop alone. It is the code that is installed below, for Lean makes no copy of a walk for its caller.
+  -- Then the environment and the numbers of new variables are as before
   let (core, types) := (← getThe Core.State, ← getThe Meta.State)
   let why ← withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
     let m := if count.isSome then rounds else m
-    let old ← alone (← fresh (fn.getAppFn.constName! ++ `_loop)) (← mkLambdaFVars #[x] (← repeated general m x))
-    let (walk, _) ← define s general m slotsOf `nospecialize
+    let old ← alone (← fresh (fn.getAppFn.constName! ++ `_loop)) (← mkLambdaFVars #[x] (← repeated fn m x))
+    let (walk, _) ← define s fn m slotsOf
     Silent.longer? old.getAppFn.constName! walk.getAppFn.constName!
   set core; set types
   if let some why := why then return ← refuse why
-  let make (m : Expr) := do
-    let (walk, thm) ← define s general m slotsOf (if gs.isEmpty then `nospecialize else `specialize)
-    return (walk.replaceFVars gs handed, thm.replaceFVars gs handed)
   let (new, proof) ← if count.isSome then do
-      let (walk, thm) ← make rounds
+      let (walk, thm) ← define s fn rounds slotsOf
       pure (mkApp walk t, mkApp thm t)
     else withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
-      let (walk, thm) ← make m
+      let (walk, thm) ← define s fn m slotsOf
       let guarded ← mkAppM ``ite #[← mkEq m (mkNatLit 0), x, ← mkAppM ``ite #[← mkEq m (mkNatLit 1), mkApp fn x, mkApp walk x]]
       let proof := mkAppN (.const (Carried.here ``WalkLaws.guarded) [← getDecLevel s.type]) #[s.type, fn, m, x, mkApp walk x, mkApp thm x]
       let start ← alone (← fresh (fn.getAppFn.constName! ++ `_start)) (← mkLambdaFVars #[m, x] guarded)

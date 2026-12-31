@@ -302,6 +302,9 @@ def isOfTable (env : Environment) (n : Name) : Bool := ofTable.contains (origin 
 /-- The function of which `TreeWalk` made the walk `n`, which does all rounds of a loop over it. No source can write this name. -/
 def walked? (env : Environment) (n : Name) : Option Name := match origin env n with | .num (.str g "_walk") _ => some g | _ => none
 
+/-- The names that Lean's compiler gave `n` after that of the declaration. No source here can write them (`wanted`). -/
+def madeAs (env : Environment) (n : Name) : List Name := (n.replacePrefix (origin env n) .anonymous).components
+
 /-- How often a function calls each other one. -/
 abbrev Calls := Std.HashMap Key Nat
 
@@ -318,6 +321,8 @@ structure Counting where
   tangled : NameSet := {}
   /-- count each small function by its name -/
   byName : Bool := false
+  /-- count what is behind a join point once, not for each jump to it: Lean puts one after a test whether a node can be used again -/
+  sites : Bool := false
 
 def Calls.plus (a b : Calls) (times : Nat := 1) : Calls := b.fold (init := a) fun a n k => a.insert n (a.getD n 0 + times * k)
 
@@ -346,7 +351,9 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
     modify fun t => { t with around := s.around }
     return calls
   if (← get).loops.contains n then calls := Calls.plus {} calls 1000
-  unless d.params.isEmpty || isPart env s.root n do calls := calls.plus itself
+  -- a `fun` that Lean made a function has the name of a loop that it was in, but is none; the call that runs it counts
+  let isFun := s.byName && (madeAs env n).any fun | .str _ p => p.startsWith "_lam_" | _ => false
+  unless d.params.isEmpty || isPart env s.root n || isFun do calls := calls.plus itself
   modify fun t => { t with around := s.around, known := t.known.insert n calls }
   return calls
 
@@ -354,8 +361,9 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
 partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting CoreM Calls
   | .let l k => do
     let here ← match l.value with
-      -- a constant is computed once
-      | .fap _ #[] _ => pure {}
+      -- a constant is computed once, but a `fun` that takes no value from around it is one too, and is called where it is read
+      | .fap g #[] _ =>
+        if (← get).byName && (match valuesIn (← getEnv) g with | [.pap ..] => true | _ => false) then callsOf g else pure {}
       | .fap g _ _ => callsOf g
       -- a function for a loop of the toolchain
       | .pap g _ _ => return Calls.plus (← callsIn jumps k) (← callsOf g) 1000
@@ -364,7 +372,9 @@ partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting
       | .ctor _ args _ => pure (if args.isEmpty then {} else {(.small, 1)})
       | _ => pure {}
     return here.plus (← callsIn jumps k)
-  | .jp d k => do callsIn (jumps.insert d.fvarId (← callsIn jumps d.value)) k
+  | .jp d k => do
+    if (← get).sites then return (← callsIn jumps d.value).plus (← callsIn jumps k)
+    callsIn (jumps.insert d.fvarId (← callsIn jumps d.value)) k
   | .jmp x _ => return (jumps.get? x).getD {}
   | .cases c => do
     let choose := (← get).choose
@@ -377,9 +387,6 @@ partial def callsIn (jumps : FVarIdMap Calls) : Code .impure → StateT Counting
   | .oset (k := k) .. | .uset (k := k) .. | .sset (k := k) .. | .setTag (k := k) .. | .inc (k := k) .. | .dec (k := k) .. | .del (k := k) .. =>
     callsIn jumps k
 end
-
-/-- The names that Lean's compiler gave `n` after that of the declaration. No source here can write them (`wanted`). -/
-def madeAs (env : Environment) (n : Name) : List Name := (n.replacePrefix (origin env n) .anonymous).components
 
 /-- Can `n` have code of `f`? A function without a declaration is one that Lean's compiler made: of a `fun`, a constant, or for certain
 arguments. It keeps them for the whole program and takes one again where the code is the same, so its name does not tell for which function
@@ -573,14 +580,44 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
   if let some k ← twice? f new then return some s!"two places of the new code could share a call of {named k}"
   return none
 
+/-- A call, and the way to it from the start of a function: which branch of how many, and into which loops. -/
+abbrev Places := Std.HashMap (Name × List (Nat × Nat)) Nat
+
+open Compiler.LCNF in
+/-- Each call in the code of `n` with its place. The functions that Lean's compiler made for `f` are looked into where they are called; any other is
+the same function wherever it is called. `around` are the functions around the code, `way` is the way to it. -/
+partial def placesOf (f n : Name) (around : List Name) (way : List (Nat × Nat)) : StateT Places CoreM Unit := do
+  Core.checkSystem "SourceRewrite"
+  let env ← getEnv
+  let add (g : Name) (way : List (Nat × Nat)) := modify fun all => all.insert (g, way) (all.getD (g, way) 0 + 1)
+  if let some i := around.idxOf? n then return ← add (.num `again i) way
+  let some d := impureExt.getState env |>.find? n | return ← add n way
+  let .code c := d.value | return ← add n way
+  -- a function that calls itself is a loop: what it does is not once here
+  let way := if (valuesIn env n).any fun | .fap g _ | .pap g _ => g == n | _ => false then (0, 0) :: way else way
+  let rec go (way : List (Nat × Nat)) : Code .impure → StateT Places CoreM Unit
+    | .let l k => do
+      match l.value with
+      | .fap g as _ | .pap g as _ =>
+        let way := if l.value matches .pap .. then (0, 1) :: way else way
+        if !as.isEmpty && isMade env f g then placesOf f g (n :: around) way else add g way
+      | .fvar .. => add `stored way
+      | .ctor _ as _ => unless as.isEmpty do add `memory way
+      | _ => pure ()
+      go way k
+    | .jp d k => do go way d.value; go way k
+    | .cases c => c.alts.zipIdx.forM fun | (.ctorAlt _ k _, i) | (.default k, i) => go ((i + 1, c.alts.size) :: way) k
+    | .jmp .. | .return _ | .unreach _ => return
+    | .oset (k := k) .. | .uset (k := k) .. | .sset (k := k) .. | .setTag (k := k) .. | .inc (k := k) .. | .dec (k := k) .. | .del (k := k) .. => go way k
+  go way c
+
 /-- Does the code of `f` stay the same if each loop that becomes a walk is a function of its own, as in `apart`? Else Lean uses something at the
-loop that it could not know in the walk, such as the outcome of a test around it or a number, and can leave out work there. All calls are counted
-by name, in all branches together. The names of the new functions are parts of `f`. -/
+loop that it could not know in the walk, such as the outcome of a test around it or a number, and can leave out work there, or do it only in one
+branch. So the same calls have to be at the same places, not only as many in all. The names of the new functions are parts of `f`. -/
 def sameApart (f apart : Name) : CoreM Bool := do
-  let tangled ← tangled [f, apart]
-  let count (n : Name) := (callsOf n).run' { root := f, choose := (· + ·), tangled, byName := true }
-  let (old, new) := (← count f, ← count apart)
-  return old.toList.all (fun (k, n) => new.getD k 0 == n) && new.toList.all fun (k, n) => old.getD k 0 == n
+  let places (n : Name) := return (← (placesOf f n [] []).run {}).2
+  let (old, new) := (← places f, ← places apart)
+  return old.size == new.size && old.toList.all fun (k, n) => new.getD k 0 == n
 
 /-- Why the walk `walk` can take more work than the loop `loop` that it stands for. Both are functions of the same arguments with nothing else in them, so
 no call that goes away somewhere else can hide one here. All calls are counted by name. The walk may start 10 loops of `Nat.fold` at a node, for
@@ -589,8 +626,8 @@ def longer? (loop walk : Name) : CoreM (Option String) := do
   let env ← getEnv
   let tangled ← tangled [loop, walk]
   let isLoop (k : Key) := match k with | .function g => [``Nat.fold, `Nat.foldTR.loop].contains (privateToUserName g) | _ => false
-  for choose in [max, (· + ·)] do
-    let count (root : Name) := (callsOf root).run' { root, choose, tangled, byName := true }
+  for (choose, sites) in [(max, false), ((· + ·), true)] do
+    let count (root : Name) := (callsOf root).run' { root, choose, tangled, byName := true, sites }
     let (old, new) := (← count loop, ← count walk)
     let loops := (new.toList.filter (isLoop ·.1)).foldl (fun n (k, m) => n + (m - old.getD k 0)) 0
     if loops > 10 * 1000 then return some "it would have too many loops at a node"
