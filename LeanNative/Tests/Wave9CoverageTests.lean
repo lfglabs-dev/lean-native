@@ -36,7 +36,7 @@ private def countCallsTo (sym : String) (c : Code) : Nat :=
 -- 2a. `RangePlan` allocating-round unlock: a self-tail-calling `Nat` loop that allocates a pair
 --     in each round (`r.allocs == true`, `r.applies == false`) receives a certified `RangeSpec.Plan`
 --     eliminating `lean_native_rt_nat_dec_lt` and `lean_native_rt_nat_add` on the fast loop path.
-private def allocLoopDecl : LNIR0.Decl :=
+private def allocLoop (step : String) : LNIR0.Decl :=
   { name := "allocLoop"
     params := [⟨0, "i", .obj, false⟩, ⟨1, "n", .obj, false⟩, ⟨2, "acc", .obj, false⟩]
     retTy := .obj
@@ -47,15 +47,112 @@ private def allocLoopDecl : LNIR0.Decl :=
       .cases 3
         [ .litAlt (.word .i8 0) (.ret 2)
         , .litAlt (.word .i8 1) (
-            .call 5 .obj "lean_native_rt_nat_add" [0, 9] <|
+            .call 5 .obj step [0, 9] <|
             .call 7 .obj "lean_native_rt_nat_add" [5, 0] <|
             .alloc 6 0 [7, 2] [] <|
             .call 8 .obj "allocLoop" [5, 1, 6] (.ret 8)) ]
         none }
+private def allocLoopDecl : LNIR0.Decl := allocLoop "lean_native_rt_nat_add"
 
 #guard match RangePlan.plan allocLoopDecl with
   | some p => (RangeSpec.trDecl p allocLoopDecl).isOk
   | none => false
+
+-- The one returned call of itself is a jump in both arms.
+#guard countCallsTo "allocLoop" allocLoopDecl.body == 1
+#guard match RangePlan.plan allocLoopDecl with
+  | some p => match RangeSpec.trDecl p allocLoopDecl with
+    | .ok c => countCallsTo "allocLoop" c == 0
+    | .error _ => false
+  | none => false
+
+-- The slow arm goes back to the tests only where a value can have become small. This loop counts up: it does not.
+private def backToTests (d : LNIR0.Decl) : Option Bool :=
+  (RangePlan.plan d).bind fun p => match RangeSpec.trDecl p d with
+    | .ok (.jp i _ body _) => some (p.again && RangePlan.reachesJp i [] body)
+    | .ok _ => some false
+    | .error _ => none
+#guard backToTests allocLoopDecl == some false
+-- A countdown without other work does. That LLVM finds a closed form for such a loop is tested by a program in the self-test of the driver.
+#guard backToTests (RangeSpecWitness.countdown id) == some true
+-- What it does after the last round changes nothing: a call or an allocation.
+private def leaving (exit : Code) : LNIR0.Decl :=
+  { RangeSpecWitness.countdown id with
+    body := match (RangeSpecWitness.countdown id).body with
+      | .letLit a ta la (.call d ty f xs (.cases x (.litAlt w _ :: as) df)) =>
+        .letLit a ta la (.call d ty f xs (.cases x (.litAlt w exit :: as) df))
+      | c => c }
+#guard backToTests (leaving (.call 10 (.scalar .i64) "g" [1] (.ret 10))) == some true
+#guard backToTests (leaving (.alloc 10 1 [0] [] (.ret 1))) == some true
+-- `f x acc = if x == 0 then acc else f (g (f1 x 2) 1) x.toUInt64`
+private def shrinking (f1 g : String) : LNIR0.Decl :=
+  { RangeSpecWitness.countdown id with
+    body :=
+      .letLit 2 .obj (.imm 0) <| .call 3 (.scalar .i8) "lean_native_rt_nat_dec_eq" [0, 2] <|
+      .cases 3 [.litAlt (.word .i8 1) (.ret 1), .litAlt (.word .i8 0) <|
+        .letLit 4 .obj (.imm 1) <| .letLit 6 .obj (.imm 2) <| .call 5 .obj f1 [0, 6] <| .call 7 .obj g [5, 4] <|
+        .call 8 (.scalar .i64) "lean_native_rt_uint64_of_nat" [0] <|
+        .call 9 (.scalar .i64) "f" [7, 8] (.ret 9)] none }
+-- A value can take any number of join points and copies to the next round. `unbox-scalar-tuple` leaves a copy where it read a field.
+private def chained (n : Nat) : LNIR0.Decl :=
+  let step (i : Nat) (k : Code) : Code :=
+    .jp i [⟨20 + i, "x", .obj, false⟩] (.letOp (40 + i) .obj .copy [20 + i] <| .letOp (60 + i) .obj .copy [40 + i] <|
+      if i == 0 then .call 9 (.scalar .i64) "f" [60, 1] (.ret 9) else .jmp (i - 1) [60 + i]) k
+  { RangeSpecWitness.countdown id with
+    body :=
+      .letLit 2 .obj (.imm 0) <| .call 3 (.scalar .i8) "lean_native_rt_nat_dec_eq" [0, 2] <|
+      .cases 3 [.litAlt (.word .i8 1) (.ret 1), .litAlt (.word .i8 0) <|
+        .letLit 4 .obj (.imm 2) <| .call 5 .obj "lean_native_rt_nat_div" [0, 4] <| .alloc 6 1 [0] [] <|
+        (List.range (n + 1)).foldr (fun i k => step i k) (.jmp n [5])] none }
+#guard (let d := chained 12
+  let r := RangePlan.round "f" [] d.body
+  r.work && (RangePlan.scan "f" {} d.body).again r d.params)
+-- Arithmetic after the subtraction, and a shift: no other work, so these go back whatever the arithmetic is.
+#guard backToTests (shrinking "lean_native_rt_nat_sub" "lean_native_rt_nat_add") == some true
+#guard backToTests (shrinking "lean_native_rt_nat_shiftr" "lean_native_rt_nat_add") == some true
+-- An inner loop that allocates is not looked at, only the ways past it.
+private def inner (exit : Code) : Code :=
+  .jp 0 [⟨10, "x", .scalar .i64, false⟩]
+    (.cases 10 [.litAlt (.word .i64 0) exit] (some (.alloc 11 1 [0] [] (.jmp 0 [1])))) (.jmp 0 [1])
+private def idle (c : Code) : Bool := let r := RangePlan.round "f" [] c; r.self && !r.work
+private def next : Code := .call 9 (.scalar .i64) "f" [0, 10] (.ret 9)
+#guard idle (leaving (inner (.ret 10))).body
+#guard idle (inner next)
+#guard !idle (inner (.alloc 12 1 [0] [] next))
+-- Work on one way is enough. Conversions, sizes and constants are none; another function or an element is.
+#guard !idle (.cases 1 [.litAlt (.word .i8 0) (.alloc 12 1 [0] [] next)] (some next))
+#guard ["array_size", "sarray_size", "uint32_to_usize", "nat_to_int", "nat_shiftl", "uint32_complement"].all fun f =>
+  idle (.call 12 (.scalar .i64) ("lean_native_rt_" ++ f) [0] next)
+#guard ["lean_native_rt_string_length", "__lnir_const_l_step"].all fun f => idle (.call 12 (.scalar .i64) f [] next)
+#guard ["lean_native_rt_array_get", "lean_native_rt_array_push", "lean_native_rt_string_append", "g"].all fun f => !idle (.call 12 .obj f [0] next)
+-- The time to look at nested inner loops does not double with each level.
+private def nested : Nat → Code
+  | 0 => .call 9 (.scalar .i64) "f" [0, 1] (.ret 9)
+  | n + 1 => .jp n [] (.cases 1 [.litAlt (.word .i64 0) (.jmp n [])] (some (nested n))) (.jmp n [])
+#guard (RangePlan.round "f" [] (nested 60)).self
+-- The ids of the two loops, `L.id` and `L.id + 1`, may not be ids of join points of the body: this one has the join point 7.
+private def joined : LNIR0.Decl :=
+  { RangeSpecWitness.countdown id with
+    body :=
+      .letLit 2 .obj (.imm 0) <| .call 3 (.scalar .i8) "lean_native_rt_nat_dec_eq" [0, 2] <|
+      .cases 3 [.litAlt (.word .i8 1) (.ret 1), .litAlt (.word .i8 0) <|
+        .letLit 4 .obj (.imm 1) <| .call 5 .obj "lean_native_rt_nat_sub" [0, 4] <|
+        .jp 7 [⟨20, "x", .obj, false⟩] (.call 9 (.scalar .i64) "f" [20, 1] (.ret 9)) (.jmp 7 [5])] none }
+#guard (RangePlan.plan joined).map (fun p => (p.again, p.cfg.loop.map (·.id), p.cfg.loop.map (·.outer.id))) == some (true, some 8, some 9)
+#guard (RangePlan.plan joined).map (fun p => [5, 6, 7, 8].map fun i =>
+    (RangeSpec.trDecl { p with cfg := { p.cfg with loop := p.cfg.loop.map ({ · with id := i }) } } joined).isOk) ==
+  some [true, false, false, true]
+-- With other work in its rounds a countdown from above `2 ^ 63` does not go back. (These two loops only show what the
+-- planner takes: the first does not end, the second divides by 1.)
+#guard backToTests (allocLoop "lean_native_rt_nat_sub") == some false
+-- One division can be enough, so there it does go back.
+#guard backToTests (allocLoop "lean_native_rt_nat_div") == some true
+
+-- The head of the loop around the tests does not count as growth: this loop is exactly at the limit, and one more instruction is too much.
+private def paddedCountdown (n : Nat) : LNIR0.Decl :=
+  RangeSpecWitness.countdown fun k => (List.range n).foldr (fun _ k => .letLit 8 (.scalar .i64) (.word .i64 0) k) k
+#guard (RangePlan.plan (paddedCountdown 57)).isSome
+#guard (RangePlan.plan (paddedCountdown 58)).isNone
 
 -- 2b. Negative pin: closure-calling rounds (`lean_native_rt_apply_1`) remain refused with `.round`.
 private def applyLoopDecl : LNIR0.Decl :=

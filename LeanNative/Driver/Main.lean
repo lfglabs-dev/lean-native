@@ -87,7 +87,8 @@ def runWave1Rows (workDir : System.FilePath) : IO Bool := do
   return ok
 
 /-- Sum predecessors modulo 2^64. The large input takes two boxed steps before
-re-entering the scalar loop, which LLVM can reduce to a closed form. -/
+re-entering the scalar loop, which LLVM can reduce to a closed form. `last` does the same and allocates after
+its last round, which must not keep it from re-entering. -/
 private def runNatCountdown (workDir : System.FilePath) : IO Bool := do
   let src := (workDir / "Countdown.lean").toString
   let bin := (workDir / "countdown").toString
@@ -95,17 +96,24 @@ private def runNatCountdown (workDir : System.FilePath) : IO Bool := do
     ("@[noinline] def count : Nat → UInt64 → UInt64\n" ++
      "  | 0, acc => acc\n" ++
      "  | n + 1, acc => count n (acc + n.toUInt64)\n" ++
+     "@[noinline] def last : Nat → UInt64 → Option UInt64\n" ++
+     "  | 0, acc => some acc\n" ++
+     "  | n + 1, acc => last n (acc + n.toUInt64)\n" ++
      "def main (args : List String) : IO Unit := do\n" ++
-     "  for arg in args do IO.println (count arg.toNat! 9)\n")
+     "  for arg in args do\n" ++
+     "    IO.println (count arg.toNat! 9)\n" ++
+     "    IO.println (last arg.toNat! 9)\n")
   let (mod, recp, stockC) ← classifyAndEmitSource src .hybrid TargetArch.hostDefault (pure "off")
-  let guarded := mod.decls.any fun d =>
-    d.name == "l_count" && d.body.callees.contains "lean_native_rt_is_scalar"
-  unless guarded && recp.compiledDecls.contains "l_count" do
+  let guarded (f : String) := recp.compiledDecls.contains f && mod.decls.any fun d =>
+    d.name == f && d.body.callees.contains "lean_native_rt_is_scalar"
+  unless guarded "l_count" && guarded "l_last" do
     IO.eprintln "[self-test] FAIL: Nat countdown was not specialized natively"
     return false
   let _ ← buildExecutableFromClassified mod recp stockC bin TargetArch.hostDefault "-O2" "off"
   let inputs : Array Nat := #[17, 2^63 + 1]
-  let expected := String.join (inputs.toList.map fun n => s!"{(9 + n * (n - 1) / 2).toUInt64}\n")
+  let expected := String.join (inputs.toList.map fun n =>
+    let sum := (9 + n * (n - 1) / 2).toUInt64
+    s!"{sum}\n(some {sum})\n")
   let child ← IO.Process.spawn { cmd := bin, args := inputs.map toString, stdout := .piped }
   -- Bound the run in case the backend leaves a literal 2^63-iteration loop.
   for _ in [:200] do
