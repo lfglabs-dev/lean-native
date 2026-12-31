@@ -452,9 +452,9 @@ abbrev Ups := List (VarId × VarId × Bool)
 def Ups.drop (U : Ups) (d : VarId) : Ups := U.filter (·.1 != d)
 /-- `d` is bound to a copy of `v`. -/
 def Ups.copy (U : Ups) (d v : VarId) : Ups := (U.filter (·.1 == v)).map (fun (_, x, e) => (d, x, e)) ++ U.drop d
-/-- `d` is bound to a `Nat` not below any of `vs`. -/
+/-- `d` is bound to a `Nat` not below any of `vs`. Without `eraseDups` a chain of sums would double the list with each link. -/
 def Ups.above (U : Ups) (d : VarId) (vs : List VarId) : Ups :=
-  (U.filter fun u => vs.contains u.1).map (fun (_, x, _) => (d, x, false)) ++ U.drop d
+  ((U.filter fun u => vs.contains u.1).map fun (_, x, _) => (d, x, false)).eraseDups ++ U.drop d
 
 /-- If the test fails for a round, does it fail for the next one too, where the parameter `x` is `arg x`? -/
 def Test.stays (U : Ups) (arg : VarId → VarId) : Test → Bool
