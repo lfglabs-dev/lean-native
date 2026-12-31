@@ -540,8 +540,29 @@ def simdF2Good : List Decl := [decl "f" [word 0, word 1] <|
        (.ret 3))
     (.jmp 2 [0, 1])]
 
+def simdClosedF2Jp0Good : List Decl := [decl "f" [] <|
+  .jp 0 [word 3, word 4]
+    (.letLit 5 u64 (.word .i64 1) <|
+     .letLit 6 u64 (.word .i64 0xD800000000000000) <|
+     .guard (.nonZero .i64 4)
+       (.letOp 7 u64 (.sub .i64) [4, 5] <|
+        .letOp 8 u64 (.band .i64) [3, 5] <|
+        .letOp 9 (.scalar .i1) (.eq .i64) [8, 5] <|
+        .letOp 10 (.scalar .i8) (.zext .i1 .i8) [9] <|
+        .letOp 11 u64 (.lshr .i64) [3, 5] <|
+        .cases 10
+          [ .litAlt (.word .i8 0) (.jmp 0 [11, 7])
+          , .litAlt (.word .i8 1) (.letOp 12 u64 (.bxor .i64) [11, 6] (.jmp 0 [12, 7])) ] none)
+       (.ret 3))
+    (.jmp 0 [3, 4])]
+
+def simdClosedTwoParamJp0Bad : List Decl := [decl "f" [] <|
+  .jp 0 [word 3, word 4] (.ret 3) (.jmp 0 [3, 4])]
+
 def simdSpecializePrograms : List Program := [
   rewrites simdLoopSpecialize [decl "f" [] (LeanNative.Dataflow.swarZeroRefBody 8 0)] ["join 0 applied"],
+  rewrites simdLoopSpecialize simdClosedF2Jp0Good ["join 0 applied"],
+  leaves simdLoopSpecialize simdClosedTwoParamJp0Bad ["join 0 other-shape"],
   rewrites simdLoopSpecialize simdKernighanGood ["declaration 0 applied"],
   rewrites simdLoopSpecialize simdCtzGood ["declaration 0 applied"],
   leaves simdLoopSpecialize simdSelfRecBad ["declaration 0 other-shape"],

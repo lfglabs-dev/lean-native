@@ -613,13 +613,6 @@ private theorem legacyTop_callbacks {progO : ProgEnv} {c : Code}
     rw [hEq] at hEv
     exact affineLoopClosed_refine (progR := progO) (progO := progO) hi a b init hEv
 
-private theorem specializeCode_self {progO : ProgEnv} {c : Code}
-    {env : VarEnv} {jps : JPEnv} {h : Heap} {Q : Val → Heap → Prop}
-    (hEv : OmniEval progO env jps h c Q) :
-    OmniEval progO env jps h (specializeCode c) Q := by
-  unfold specializeCode
-  exact walkCode_refine (fun hC => legacyTop_callbacks hC) hEv true (c.maxVar + 1) (c.maxJp + 1)
-
 private theorem runDecl_dual_refine {progR progO : ProgEnv} (d : Decl)
     (hfindD : progR.decls.find? (·.name == d.name) = some d)
     {env : VarEnv} {h : Heap} {Q : Val → Heap → Prop}
@@ -635,10 +628,10 @@ private theorem runDecl_dual_refine {progR progO : ProgEnv} (d : Decl)
     | none =>
       dsimp only
       exact walkCode_refine (fun hC => legacyTop_callbacks hC)
-        (omniEvalDual_to_progO hDual) true (d.maxVar + 1) (d.body.maxJp + 1)
+        (omniEvalDual_to_progO hDual) .nil true (fun _ => rfl) (d.maxVar + 1) (d.body.maxJp + 1)
   · simp only [hc, Bool.false_eq_true, ↓reduceIte]
     exact walkCode_refine (fun hC => legacyTop_callbacks hC)
-      (omniEvalDual_to_progO hDual) true (d.maxVar + 1) (d.body.maxJp + 1)
+      (omniEvalDual_to_progO hDual) .nil true (fun _ => rfl) (d.maxVar + 1) (d.body.maxJp + 1)
 
 /-- **Whole-Module `PassSound` for `KWayLoopReassoc.runModule`**:
     Refines every module under every external oracle `ext` and admission `Adm`. -/

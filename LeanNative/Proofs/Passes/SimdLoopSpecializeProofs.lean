@@ -1110,15 +1110,15 @@ private theorem matchTriAddRef_eq {df : Code} {hi init : UInt64}
     · rename_i heq; cases h; exact Code.exactEq_sound _ _ heq
     · cases h
 
-theorem runDecl_code_refine {progR progO : ProgEnv} {env : VarEnv} {jps : JPEnv} {h : Heap}
+theorem runDecl_code_refine {progR progO : ProgEnv} {env : VarEnv} {h : Heap}
     {Q : Val → Heap → Prop} (d : Decl)
     (hfindD : progR.decls.find? (·.name == d.name) = some d)
-    (hER : OmniEval progR env jps h d.body Q)
-    (hEO : OmniEval progO env jps h d.body Q) :
-    OmniEval progO env jps h (runDecl d).body Q := by
+    (hER : OmniEval progR env [] h d.body Q)
+    (hEO : OmniEval progO env [] h d.body Q) :
+    OmniEval progO env [] h (runDecl d).body Q := by
   have hNib : ∀ (u : Bool) {body' : Code} {v : VectorLoop},
       lowerNibbleClassifySimd d.body u = .simd body' v →
-      OmniEval progO env jps h body' Q := by
+      OmniEval progO env [] h body' Q := by
     intro u body' v hn
     rw [lowerNibbleClassifySimd.eq_def] at hn
     cases hm : matchNibbleClassifyRef? d.body with
@@ -1193,7 +1193,7 @@ theorem runDecl_code_refine {progR progO : ProgEnv} {env : VarEnv} {jps : JPEnv}
           | sequential _ | multicore _ _ _ =>
             dsimp only
             split
-            · exact Wave12SimdOmni.walkF2Code_refine hEO _ _
+            · exact Wave12SimdOmni.walkF2Code_refine hEO .nil _ _
             · exact hEO
   · split
     · cases hmk : matchKernighanDecl? d with
@@ -1208,10 +1208,10 @@ theorem runDecl_code_refine {progR progO : ProgEnv} {env : VarEnv} {jps : JPEnv}
         | none =>
           dsimp only
           split
-          · exact Wave12SimdOmni.walkF2Code_refine hEO _ _
+          · exact Wave12SimdOmni.walkF2Code_refine hEO .nil _ _
           · exact hEO
     · split
-      · exact Wave12SimdOmni.walkF2Code_refine hEO _ _
+      · exact Wave12SimdOmni.walkF2Code_refine hEO .nil _ _
       · exact hEO
 
 /-! ## 5. Full-Loop Plan-to-`df` `Runs` & `VectorLoop.eval*` Soundness (`lower*Simd_sound`) -/

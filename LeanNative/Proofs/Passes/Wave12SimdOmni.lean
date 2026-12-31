@@ -1,4 +1,5 @@
 import LeanNative.Proofs.Passes.Wave12SimdRules
+import LeanNative.Semantics.OmniEvalDual
 import LeanNative.Proofs.Par.ParCheck
 
 /-!
@@ -953,14 +954,16 @@ theorem kernighanDecl_refine {progR progO : ProgEnv} {d : Decl} {cert : Kernigha
 
 /-! ## 3. Recognizer C1b Soundness (`ctzDecl_refine` + `false_goal_ctz_zero_diverges`) -/
 
-private theorem buildSwarCtz64Body_odd {prog : ProgEnv} {nv0 xId accId : Nat}
+private theorem buildSwarCtz64Body_odd {prog : ProgEnv} {nv0 xId accId : Nat} {nj0 : JoinPointId}
     {env : VarEnv} {jps : JPEnv} {h : Heap} {Q : Val → Heap → Prop} {x : BitVec 64} {accVal : Val}
     (hxLt : xId < nv0) (haLt : accId < nv0)
     (hx : env.lookup? xId = some (.word .i64 x)) (hodd : x &&& 1#64 ≠ 0#64)
     (ha : env.lookup? accId = some accVal)
     (hwf : valWellFormed h accVal = true) (hQ : Q accVal h) :
-    OmniEval prog env jps h (buildSwarCtz64Body nv0 xId accId) Q := by
+    OmniEval prog env jps h (buildSwarCtz64Body nv0 nj0 xId accId) Q := by
+  have hxNe : x ≠ 0#64 := fun h0 => hodd (by subst h0; rfl)
   unfold buildSwarCtz64Body
+  refine .guardTrue (by simp [evalGuard, hx, bne_iff_ne.mpr hxNe]) ?_
   refine .letLit ?_
   have hx0 : (env.bind nv0 (evalLit (.word .i64 1#64))).lookup? xId = some (.word .i64 x) := by
     rw [lookup_ne (Nat.ne_of_lt hxLt)]; exact hx
@@ -977,14 +980,15 @@ private theorem buildSwarCtz64Body_odd {prog : ProgEnv} {nv0 xId accId : Nat}
   refine .guardTrue (by simp [evalGuard, hlsb, bne_iff_ne.mpr hodd]) ?_
   exact .ret ha1 hwf hQ
 
-private theorem buildSwarCtz64Body_even {prog : ProgEnv} {nv0 xId accId : Nat}
+private theorem buildSwarCtz64Body_even {prog : ProgEnv} {nv0 xId accId : Nat} {nj0 : JoinPointId}
     {env : VarEnv} {jps : JPEnv} {h : Heap} {Q : Val → Heap → Prop} {x acc : BitVec 64}
     (hxLt : xId < nv0) (haLt : accId < nv0)
-    (hx : env.lookup? xId = some (.word .i64 x)) (heven : x &&& 1#64 = 0#64)
+    (hx : env.lookup? xId = some (.word .i64 x)) (hxNe : x ≠ 0#64) (heven : x &&& 1#64 = 0#64)
     (ha : env.lookup? accId = some (.word .i64 acc))
     (hQ : Q (.word .i64 (acc + ctzSwar64 x)) h) :
-    OmniEval prog env jps h (buildSwarCtz64Body nv0 xId accId) Q := by
+    OmniEval prog env jps h (buildSwarCtz64Body nv0 nj0 xId accId) Q := by
   unfold buildSwarCtz64Body
+  refine .guardTrue (by simp [evalGuard, hx, bne_iff_ne.mpr hxNe]) ?_
   refine .letLit ?_
   have hx0 : (env.bind nv0 (evalLit (.word .i64 1#64))).lookup? xId = some (.word .i64 x) := by
     rw [lookup_ne (Nat.ne_of_lt hxLt)]; exact hx
@@ -2094,14 +2098,14 @@ private theorem ctz_eval_word {progR : ProgEnv} {d : Decl} {cert : CtzShiftCert}
       exact hK _ hSub
 
 /-- **`OmniEval` Refinement for `matchCtzDecl?`**:
-replaces any certified self-tail-recursive trailing-zeros declaration with guarded branchless
-64-bit SWAR `popcount(~x & (x - 1))` (`0` loops, `0` calls). -/
+replaces any certified self-tail-recursive trailing-zeros declaration with `x != 0`-guarded
+branchless 64-bit SWAR `popcount(~x & (x - 1))` (`0` recursive calls, preserving `x = 0` divergence). -/
 theorem ctzDecl_refine {progR progO : ProgEnv} {d : Decl} {cert : CtzShiftCert}
     {env : VarEnv} {jps : JPEnv} {h : Heap} {Q : Val → Heap → Prop}
     (hfindD : progR.decls.find? (·.name == d.name) = some d)
     (hm : matchCtzDecl? d = some cert)
     (hER : OmniEval progR env jps h d.body Q) :
-    OmniEval progO env jps h (buildSwarCtz64Body (d.maxVar + 1) cert.xId cert.accId) Q := by
+    OmniEval progO env jps h (buildSwarCtz64Body (d.maxVar + 1) (d.body.maxJp + 1) cert.xId cert.accId) Q := by
   unfold matchCtzDecl? at hm
   cases hex : extractCtzCert? d with
   | none => simp [hex] at hm
@@ -2113,8 +2117,42 @@ theorem ctzDecl_refine {progR progO : ProgEnv} {d : Decl} {cert : CtzShiftCert}
     obtain ⟨⟨hxLt, haLt⟩, hCases⟩ := ctz_peel hfindD hOk.1 hBody hER
     rcases hCases with ⟨x, accVal, hodd, hx, ha, hwf, hQ⟩ | ⟨x, acc, _, _, hev, hx, ha, _, _, _, _⟩
     · exact buildSwarCtz64Body_odd hxLt haLt hx hodd ha hwf hQ
-    · have hQ := ctz_eval_word hfindD hOk.1 hBody (ctzMeasure x) x acc (Nat.le_refl _) hx ha hER
-      exact buildSwarCtz64Body_even hxLt haLt hx hev ha hQ
+    · have hxNe : x ≠ 0#64 := fun h0 => by subst h0; exact ctz_zero_impossible hfindD hOk.1 hBody hx hER
+      have hQ := ctz_eval_word hfindD hOk.1 hBody (ctzMeasure x) x acc (Nat.le_refl _) hx ha hER
+      exact buildSwarCtz64Body_even hxLt haLt hx hxNe hev ha hQ
+
+private theorem jmp_stall_diverges {prog : ProgEnv} {nj0 : JoinPointId}
+    {env : VarEnv} {jps : JPEnv} {h : Heap} {c : Code} {Q : Val → Heap → Prop}
+    (hEv : OmniEval prog env jps h c Q) :
+    c = .jmp nj0 [] →
+    ∀ capEnv capJps,
+      jps.find? (fun e => e.id == nj0) =
+        some (JPEntry.mk nj0 [] capEnv capJps (.jmp nj0 [])) → False := by
+  induction hEv with
+  | jmp _ hfind _ _ ih =>
+    intro hc capEnv capJps hf
+    injection hc with hid _
+    subst hid
+    rw [hf] at hfind
+    injection hfind with he
+    injection he with _ h1 h2 h3 h4
+    subst h1 h2 h3 h4
+    exact ih rfl capEnv capJps (by simp [List.find?, JPEntry.id])
+  | _ => intro hc; nomatch hc
+
+/-- Optimized `buildSwarCtz64Body` preserves exact `OmniEval` divergence on `x = 0` (`¬ OmniEval ...`). -/
+theorem ctzOpt_zero_diverges {prog : ProgEnv} {nv0 : VarId} {nj0 : JoinPointId}
+    {xId accId : VarId} {env : VarEnv} {jps : JPEnv} {h : Heap} {Q : Val → Heap → Prop}
+    (hx0 : env.lookup? xId = some (.word .i64 0#64)) :
+    ¬ OmniEval prog env jps h (buildSwarCtz64Body nv0 nj0 xId accId) Q := by
+  intro hEv
+  unfold buildSwarCtz64Body at hEv
+  cases hEv with
+  | guardTrue hg _ => simp [evalGuard, hx0] at hg
+  | guardFalse _ hJp =>
+    cases hJp with
+    | jp hJmp =>
+      exact jmp_stall_diverges hJmp rfl env jps (by simp [List.find?, JPEntry.id])
 
 /-- Representative self-tail-recursive trailing-zeros declaration `ctz(x, acc)` without an `x == 0` guard. -/
 def ctzSampleDecl : Decl :=
@@ -2142,21 +2180,27 @@ def ctzSampleCert : CtzShiftCert :=
   , accNext := 5
   , callDst := 6 }
 
-/-- **Two-Sided `FALSE_GOAL` Regression**: an unguarded `ctz_loop(0, acc)` self-recursion has
-**zero** terminating `OmniEval` derivations (`¬ OmniEval ...`), while on nonzero `x = 8#64`
-(`acc = 10#64`) `buildSwarCtz64Body` evaluates straight-line to `13#64`. -/
+/-- **Two-Sided `FALSE_GOAL` Regression**: both unguarded `ctz_loop(0, acc)` self-recursion AND
+its `x != 0`-guarded `buildSwarCtz64Body` replacement have **zero** terminating `OmniEval`
+derivations at `x = 0` (`¬ OmniEval ...`), while on nonzero `x = 8#64` (`acc = 10#64`)
+`buildSwarCtz64Body` evaluates straight-line to `13#64`. -/
 theorem false_goal_ctz_zero_diverges :
     validCtzCert ctzSampleDecl (ctzSampleDecl.maxVar + 1) ctzSampleCert = true ∧
     ctzSampleDecl.body = rebuildCtzBody ctzSampleDecl.name ctzSampleCert ∧
     (∀ (h : Heap) (Q : Val → Heap → Prop),
       ¬ OmniEval { decls := [ctzSampleDecl] } [(0, .word .i64 0#64), (1, .word .i64 10#64)] [] h
           ctzSampleDecl.body Q) ∧
+    (∀ (h : Heap) (Q : Val → Heap → Prop),
+      ¬ OmniEval {} [(0, .word .i64 0#64), (1, .word .i64 10#64)] [] h
+          (buildSwarCtz64Body (ctzSampleDecl.maxVar + 1) (ctzSampleDecl.body.maxJp + 1)
+            ctzSampleCert.xId ctzSampleCert.accId) Q) ∧
     OmniEval {} [(0, .word .i64 8#64), (1, .word .i64 10#64)] [] {}
-      (buildSwarCtz64Body (ctzSampleDecl.maxVar + 1) ctzSampleCert.xId ctzSampleCert.accId)
+      (buildSwarCtz64Body (ctzSampleDecl.maxVar + 1) (ctzSampleDecl.body.maxJp + 1)
+        ctzSampleCert.xId ctzSampleCert.accId)
       (fun v _ => v = .word .i64 13#64) := by
-  refine ⟨rfl, rfl, fun h Q hEv => ?_, ?_⟩
+  refine ⟨rfl, rfl, fun h Q hEv => ?_, fun _ _ => ctzOpt_zero_diverges rfl, ?_⟩
   · exact ctz_zero_impossible (d := ctzSampleDecl) (cert := ctzSampleCert) rfl rfl rfl rfl hEv
-  · exact buildSwarCtz64Body_even (by decide) (by decide) rfl (by decide) rfl (by decide)
+  · exact buildSwarCtz64Body_even (by decide) (by decide) rfl (by decide) (by decide) rfl (by decide)
 
 /-! ## 4. Recognizer C2 Soundness (`f2ShiftXor4_refine` + `walkF2Code_refine`) -/
 
@@ -3409,45 +3453,99 @@ private theorem matchCases_walkF2Alts {scrut : Val} {h : Heap} {env env' : VarEn
           · simp only [hTag, Bool.false_eq_true, ↓reduceIte] at hm ⊢
             exact ih hm (walkF2Code nv nj body).2.1 (walkF2Code nv nj body).2.2.1
 
+private theorem noFreeJmp_wrapF2PreLits (bound : List JoinPointId)
+    (lits : List (VarId × ScalarTy × BitVec 64)) (k : Code) :
+    noFreeJmp bound (wrapF2PreLits lits k) = noFreeJmp bound k := by
+  induction lits with
+  | nil => rfl
+  | cons p rest ih => rcases p with ⟨_, _, _⟩; dsimp [wrapF2PreLits, noFreeJmp]; exact ih
+
+private theorem noFreeJmp_rebuildF2Binds (bound : List JoinPointId)
+    (sTy : ScalarTy) (sId remId : VarId) (bnds : List F2Bind) (k : Code) :
+    noFreeJmp bound (rebuildF2Binds sTy sId remId bnds k) = noFreeJmp bound k := by
+  induction bnds with
+  | nil => rfl
+  | cons b rest ih =>
+    unfold rebuildF2Binds; dsimp only
+    cases b <;> dsimp only [noFreeJmp] <;> exact ih
+
+private theorem noFreeJmp_rebuildF2ShiftXorLoop (cert : F2ShiftXorCert) :
+    noFreeJmp [] (rebuildF2ShiftXorLoop cert) = true := by
+  have hMemB : ([cert.jId] : List JoinPointId).contains cert.jId = true := by simp
+  unfold rebuildF2ShiftXorLoop rebuildF2LoopBody
+  simp only [noFreeJmp, hMemB, Bool.and_true, noFreeJmp_wrapF2PreLits]
+  cases cert.header with
+  | casesEqZero _ _ _ _ ef =>
+    cases ef <;> cases cert.zeroFirst <;>
+      simp [noFreeJmp, noFreeJmpAlts, noFreeJmpAlt, noFreeJmpOpt, noFreeJmp_rebuildF2Binds]
+  | guardEqZero _ _ =>
+    cases cert.zeroFirst <;>
+      simp [noFreeJmp, noFreeJmpAlts, noFreeJmpAlt, noFreeJmpOpt, noFreeJmp_rebuildF2Binds]
+  | guardNonZero =>
+    cases cert.zeroFirst <;>
+      simp [noFreeJmp, noFreeJmpAlts, noFreeJmpAlt, noFreeJmpOpt, noFreeJmp_rebuildF2Binds]
+
+private theorem matchF2ShiftXor_noFreeJmp {nv : VarId} {nj : JoinPointId} {c : Code}
+    {cert : F2ShiftXorCert} (hm : matchF2ShiftXor? nv nj c = some cert) :
+    noFreeJmp [] c = true := by
+  unfold matchF2ShiftXor? at hm
+  cases hex : extractF2ShiftXorCert? c with
+  | none => simp [hex] at hm
+  | some c0 =>
+    simp only [hex] at hm
+    split at hm <;> try cases hm
+    rename_i hOk; simp only [Bool.and_eq_true] at hOk
+    rw [Code.exactEq_sound _ _ hOk.2]
+    exact noFreeJmp_rebuildF2ShiftXorLoop _
+
 /-- **`OmniEval` Refinement for `walkF2Code`**:
-traverses declarations and branches (leaving unmatched `.jp` bodies untouched so outer `JPEnv`
-closures stay identical) and refines every matched `F2ShiftXorCert` site via `f2ShiftXor4_refine`. -/
+traverses declarations, branches, and nested `.jp` bodies, refining every matched `F2ShiftXorCert`
+site via `f2ShiftXor4_refine`. -/
 theorem walkF2Code_refine {progO : ProgEnv}
     {env : VarEnv} {jps : JPEnv} {h : Heap} {c : Code} {Q : Val → Heap → Prop}
     (hEO : OmniEval progO env jps h c Q) :
-    ∀ (nv : VarId) (nj : JoinPointId),
-      OmniEval progO env jps h (walkF2Code nv nj c).1 Q := by
+    ∀ {jps' : JPEnv},
+      JPEnvRel (fun nv nj b => (walkF2Code nv nj b).1) jps jps' →
+      ∀ (nv : VarId) (nj : JoinPointId),
+        OmniEval progO env jps' h (walkF2Code nv nj c).1 Q := by
   induction hEO with
-  | ret hx hwf hQ => intro nv nj; exact .ret hx hwf hQ
-  | letLit _ ih => intro nv nj; dsimp [walkF2Code]; exact .letLit (ih nv nj)
-  | letOp ha ho _ ih => intro nv nj; dsimp [walkF2Code]; exact .letOp ha ho (ih nv nj)
-  | alloc ho hs ha _ ih => intro nv nj; dsimp [walkF2Code]; exact .alloc ho hs ha (ih nv nj)
-  | reuse hsl ho hs hr _ ih => intro nv nj; dsimp [walkF2Code]; exact .reuse hsl ho hs hr (ih nv nj)
-  | rcInc hs hi _ ih => intro nv nj; dsimp [walkF2Code]; exact .rcInc hs hi (ih nv nj)
-  | rcDec hs hd _ ih => intro nv nj; dsimp [walkF2Code]; exact .rcDec hs hd (ih nv nj)
+  | ret hx hwf hQ => intro _ _ _ _; exact .ret hx hwf hQ
+  | letLit _ ih => intro _ hj nv nj; dsimp [walkF2Code]; exact .letLit (ih hj nv nj)
+  | letOp ha ho _ ih => intro _ hj nv nj; dsimp [walkF2Code]; exact .letOp ha ho (ih hj nv nj)
+  | alloc ho hs ha _ ih => intro _ hj nv nj; dsimp [walkF2Code]; exact .alloc ho hs ha (ih hj nv nj)
+  | reuse hsl ho hs hr _ ih => intro _ hj nv nj; dsimp [walkF2Code]; exact .reuse hsl ho hs hr (ih hj nv nj)
+  | rcInc hs hi _ ih => intro _ hj nv nj; dsimp [walkF2Code]; exact .rcInc hs hi (ih hj nv nj)
+  | rcDec hs hd _ ih => intro _ hj nv nj; dsimp [walkF2Code]; exact .rcDec hs hd (ih hj nv nj)
   | callInternal ha hf hb hc _ _ ihk =>
-    intro nv nj; dsimp [walkF2Code]; exact .callInternal ha hf hb hc (fun v hm hq => ihk v hm hq nv nj)
+    intro _ hj nv nj; dsimp [walkF2Code]
+    exact .callInternal ha hf hb hc (fun v hm hq => ihk v hm hq hj nv nj)
   | callExtern ha hn he _ ihk =>
-    intro nv nj; dsimp [walkF2Code]; exact .callExtern ha hn he (fun v hm hq => ihk v hm hq nv nj)
+    intro _ hj nv nj; dsimp [walkF2Code]
+    exact .callExtern ha hn he (fun v hm hq => ihk v hm hq hj nv nj)
   | cases hsc hmc _ ih =>
-    intro nv nj; dsimp [walkF2Code]
+    intro _ hj nv nj; dsimp [walkF2Code]
     obtain ⟨nvB, njB, hmc'⟩ := matchCases_walkF2Alts hmc nv nj
-    exact .cases hsc hmc' (ih nvB njB)
-  | guardTrue hg _ ih => intro nv nj; dsimp [walkF2Code]; exact .guardTrue hg (ih nv nj)
+    exact .cases hsc hmc' (ih hj nvB njB)
+  | guardTrue hg _ ih => intro _ hj nv nj; dsimp [walkF2Code]; exact .guardTrue hg (ih hj nv nj)
   | guardFalse hg _ ih =>
-    intro nv nj; dsimp [walkF2Code]
-    exact .guardFalse hg (ih _ _)
-  | jmp ha hf hb hbody => intro nv nj; exact .jmp ha hf hb hbody
+    intro _ hj nv nj; dsimp [walkF2Code]
+    exact .guardFalse hg (ih hj _ _)
+  | jmp ha hf hb _ ihBody =>
+    intro _ hj _ _
+    obtain ⟨capJps2, nvB, njB, hf2, hCapRel⟩ := jpEnvRel_find hj hf
+    exact .jmp ha hf2 hb (ihBody (jpEnvRel_push hCapRel _ _ _ _ nvB njB) nvB njB)
   | @jp env jps h id params body k Q hk ih =>
-    intro nv nj
+    intro jps' hj nv nj
     unfold walkF2Code
     dsimp only
     cases hm : matchF2ShiftXor? nv nj (.jp id params body k) with
     | some cert =>
       dsimp only
-      exact f2ShiftXor4_refine hm (.jp hk)
+      have hWhole' := omniEval_noFreeJmp_swap (.jp hk) jps' (matchF2ShiftXor_noFreeJmp hm)
+      exact f2ShiftXor4_refine hm hWhole'
     | none =>
       dsimp only
-      exact .jp (ih nv nj)
+      exact .jp (ih (jpEnvRel_push hj id params env body nv nj)
+        (walkF2Code nv nj body).2.1 (walkF2Code nv nj body).2.2.1)
 
 end LeanNative.Proofs.Passes.Wave12SimdOmni

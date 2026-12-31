@@ -847,8 +847,8 @@ def walkOpt (nv : VarId) (nj : JoinPointId) :
     let (c', nv', nj', s) := walkCode false nv nj c
     (some c', nv', nj', s)
 
-/-- Traverse context prefixes and `.cases`/`.guard` branches without descending into unmatched `.jp`
-captured bodies (so outer `JPEnv` closures remain identical). -/
+/-- Traverse context prefixes, `.cases`/`.guard` branches, and unmatched `.jp` bodies (such as
+`RangeSpec` outer re-test `.jp` wrappers) to specialize cyclic `.jp` countdown loops. -/
 def walkCode (isTop : Bool) (nv : VarId) (nj : JoinPointId) :
     Code → Code × VarId × JoinPointId × List (JoinPointId × Bool)
   | .letLit dst ty lit k =>
@@ -889,8 +889,9 @@ def walkCode (isTop : Bool) (nv : VarId) (nj : JoinPointId) :
         match isCandidateJpSite isTop whole with
         | some sid => [(sid, false)]
         | none => []
-      let (k', nv', nj', sk) := walkCode false nv nj k
-      (.jp jId params body k', nv', nj', ownSite ++ sk)
+      let (body', nv1, nj1, sb) := walkCode false nv nj body
+      let (k', nv2, nj2, sk) := walkCode false nv1 nj1 k
+      (.jp jId params body' k', nv2, nj2, ownSite ++ sb ++ sk)
   | .jmp jId args => (.jmp jId args, nv, nj, [])
   | .ret src => (.ret src, nv, nj, [])
   | .unreachable => (.unreachable, nv, nj, [])

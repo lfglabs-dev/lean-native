@@ -60,6 +60,7 @@ private def objP (id : Nat) : Param := { id, ty := .obj }
   interchange2DFold 5 7 (· + ·) 0 (fun i j => i * 10 + j) ==
     rowMajorFold 5 7 (· + ·) 0 (fun i j => i * 10 + j) &&
   evalTiledBuffer2D? 2 3 buf idxOk 5 7 (· + ·) 0 == refBuffer2D? buf idxOk 5 7 (· + ·) 0 &&
+  evalTiledBuffer2D? 0 1 #[7] { base := 0, strideI := 1, strideJ := 1 } 1 1 (· + ·) 0 == some 7 &&
   evalTiledBuffer2D? 2 3 buf idxOob 5 7 (· + ·) 0 == none &&
   refBuffer2D? buf idxOob 5 7 (· + ·) 0 == none &&
   evalGatedBuffer2D? 256 goodPlan buf idxOk 5 7 (· + ·) 0 == refBuffer2D? buf idxOk 5 7 (· + ·) 0 &&
@@ -203,8 +204,18 @@ private def mkEstrinArrayFoldDecl : Decl :=
   let swarSites := (swarStages.find? (·.pass == "simd-loop-specialize")).map (·.sites) |>.getD []
   let swarPipeOk :=
     ["kern64", "ctz64"].all (fun nm => swarSites.any (fun r => r.decl == nm && r.why?.isNone)) &&
-    (mSwar.findDecl? "kern64").map (fun d => !d.body.callees.contains "kern64") == some true
-  popOk && ctzOk && f2BasisOk && simdLlOk && swarPipeOk
+    (mSwar.findDecl? "kern64").map (fun d => !d.body.callees.contains "kern64") == some true &&
+    (mSwar.findDecl? "ctz64").map (fun d => !d.body.callees.contains "ctz64") == some true
+  let ctzZeroDivergesOk :=
+    Proofs.Lowering.SimdFnLowerProofs.evalClosedCode 64
+      [(0, .word .i64 0#64), (1, .word .i64 10#64)] [] {}
+      (SimdLoopSpecialize.buildSwarCtz64Body 10 1 0 1) == none &&
+    Proofs.Lowering.SimdFnLowerProofs.evalClosedCode 64
+      [(0, .word .i64 8#64), (1, .word .i64 10#64)] [] {}
+      (SimdLoopSpecialize.buildSwarCtz64Body 10 1 0 1) == some (.word .i64 13#64, {})
+  let labelCollisionRejected :=
+    (SimdFnLower.buildParamVectorLoopFn "f" { name := "entry", ty := .int .i64 } 0 4 [] []).isNone
+  popOk && ctzOk && f2BasisOk && simdLlOk && swarPipeOk && ctzZeroDivergesOk && labelCollisionRejected
 
 -- 4. End-to-end native `buildExecutable (.hybrid)` probe verifying LIVE `kway-loop-reassoc` and
 --    LIVE `simd-loop-specialize` `Applied` (`why?.isNone`) decisions on ingested Lean 4 code +
@@ -324,6 +335,7 @@ private def wave12AuditedRoots : List Name :=
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_basis
   , ``LeanNative.Proofs.Passes.Wave12SimdOmni.kernighanDecl_refine
   , ``LeanNative.Proofs.Passes.Wave12SimdOmni.ctzDecl_refine
+  , ``LeanNative.Proofs.Passes.Wave12SimdOmni.ctzOpt_zero_diverges
   , ``LeanNative.Proofs.Passes.Wave12SimdOmni.f2ShiftXor4_refine
   , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.simdLoopSpecialize_passSound
   , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.simdFnExecArgs_of_check

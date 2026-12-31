@@ -710,17 +710,21 @@ private theorem checkU64_eq_checkNat_of_lt {x : AffineIdx2D} {M N : UInt64} {sz 
   rfl
 
 /-- **Consumer 1a Soundness (`evalTiledBuffer2D?`)**: hoisted `UInt64` bounds checking + 2D
-rectangular `(BM × BN)` tiling agrees **identically** with per-element checked `refBuffer2D?`
-(both `some sum` when in-bounds and `none` when any iteration would read out-of-bounds). -/
+rectangular `(BM × BN)` tiling (with zero tile widths normalized to `1`) agrees **identically**
+with per-element checked `refBuffer2D?` for every `BM, BN : Nat` (both `some sum` when in-bounds
+and `none` when any iteration would read out-of-bounds). -/
 theorem evalTiledBuffer2D_eq_ref {op : UInt64 → UInt64 → UInt64} {e : UInt64}
-    (law : CommMonoidLaw op e) {BM BN : Nat} (hM : 1 ≤ BM) (hN : 1 ≤ BN)
+    (law : CommMonoidLaw op e) (BM BN : Nat)
     (buf : Array UInt64) (x : AffineIdx2D) (M N : UInt64) (init : UInt64) :
     evalTiledBuffer2D? BM BN buf x M N op init = refBuffer2D? buf x M N op init := by
+  have hwM : 1 ≤ (if BM == 0 then 1 else BM) := by cases BM <;> simp
+  have hwN : 1 ≤ (if BN == 0 then 1 else BN) := by cases BN <;> simp
   rw [refBuffer2D_eq_of_checkNat]
   unfold evalTiledBuffer2D?
+  dsimp only
   by_cases hSz : buf.size < UInt64.size
-  · simp only [hSz, ↓reduceIte, checkU64_eq_checkNat_of_lt hSz, tile2D_sound law hM hN]
-  · simp only [hSz, ↓reduceIte, tile2D_sound law hM hN]
+  · simp only [hSz, ↓reduceIte, checkU64_eq_checkNat_of_lt hSz, tile2D_sound law hwM hwN]
+  · simp only [hSz, ↓reduceIte, tile2D_sound law hwM hwN]
 
 /-- **Consumer 1b Soundness (`evalGatedBuffer2D?`)**: hoisted `UInt64` bounds checking +
 `tileGate`-checked untrusted `cand : TilePlan` agrees identically with `refBuffer2D?` for **every**

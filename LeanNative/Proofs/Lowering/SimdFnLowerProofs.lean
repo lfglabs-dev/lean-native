@@ -591,9 +591,11 @@ theorem bitmask_vecHi_eq_div_mul {lanes : Nat} (n : BitVec 64)
   exact Nat.mod_eq_of_lt hLt
 
 /-- **Two-Sided `FALSE_GOAL` Regression 3**: `buildParamVectorLoopFn` rejects SSA parameter names
-that collide with vector-skeleton phis or entry bounds registers (`"vi"`, `"ln.simd.vhi"`),
-while accepting disjoint parameter names (`"x0"`). -/
+that collide with vector-skeleton block labels, phis, or entry bounds registers (`"entry"`, `"vi"`,
+`"ln.simd.vhi"`), while accepting disjoint parameter names (`"x0"`). -/
 theorem false_goal_param_reg_collision_rejected :
+    buildParamVectorLoopFn "f" { name := "entry", ty := .int .i64 } 0 4
+      (packIndexVec4i64Instrs ++ swarZeroByteInstrs 4 ++ accumVec4i64Instrs) swarZeroRemInstrs = none ∧
     buildParamVectorLoopFn "f" { name := "vi", ty := .int .i64 } 0 4
       (packIndexVec4i64Instrs ++ swarZeroByteInstrs 4 ++ accumVec4i64Instrs) swarZeroRemInstrs = none ∧
     buildParamVectorLoopFn "f" { name := "ln.simd.vhi", ty := .int .i64 } 0 4

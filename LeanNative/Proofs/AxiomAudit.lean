@@ -4168,6 +4168,7 @@ def pureKernelTheoremsWave12 : List Name :=
   , ``LeanNative.Proofs.Passes.Wave12KWayCountdown.walkCode_refine
   , ``LeanNative.Proofs.Passes.Wave12SimdOmni.kernighanDecl_refine
   , ``LeanNative.Proofs.Passes.Wave12SimdOmni.ctzDecl_refine
+  , ``LeanNative.Proofs.Passes.Wave12SimdOmni.ctzOpt_zero_diverges
   , ``LeanNative.Proofs.Passes.Wave12SimdOmni.false_goal_ctz_zero_diverges
   , ``LeanNative.Proofs.Passes.Wave12SimdOmni.f2ShiftXor4_refine
   , ``LeanNative.Proofs.Passes.Wave12SimdOmni.walkF2Code_refine
@@ -4185,6 +4186,9 @@ def pureKernelTheoremsWave12 : List Name :=
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_zero
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_basis
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.false_goal_f2ShiftXor_affineConst_nonLinear_refuted
+  , ``LeanNative.Semantics.omniEval_noFreeJmp_swap
+  , ``LeanNative.Semantics.jpEnvRel_push
+  , ``LeanNative.Semantics.jpEnvRel_find
   , ``LeanNative.Transform.Decision.listed_record
   , ``LeanNative.Transform.Decision.listed_overDecls
   , ``LeanNative.Transform.Decision.recordedPasses_eq

@@ -619,9 +619,11 @@ def validCtzCert (d : Decl) (nv0 : VarId) (cert : CtzShiftCert) : Bool :=
                 stEnd.accNexts.contains cert.accNext
     | _ => false
 
-/-- Emit guarded branchless 64-bit SWAR trailing-zeros body (`(x & 1) != 0 → ret accId`, else
-`ret (accId + popcountSwar64 ((~~~x) &&& (x - 1)))`), allocating fresh `VarId`s strictly `≥ nv0`. -/
-def buildSwarCtz64Body (nv0 xId accId : VarId) : Code :=
+/-- Emit `x != 0`-guarded branchless 64-bit SWAR trailing-zeros body (`x == 0` diverges via
+`.jp nj0 [] (.jmp nj0 []) (.jmp nj0 [])`, `(x & 1) != 0 → ret accId`, else
+`ret (accId + popcountSwar64 ((~~~x) &&& (x - 1)))`), allocating fresh `VarId`s strictly `≥ nv0`
+and fresh `JoinPointId` `nj0`. -/
+def buildSwarCtz64Body (nv0 : VarId) (nj0 : JoinPointId) (xId accId : VarId) : Code :=
   let c1   := nv0
   let lsb0 := nv0 + 1
   let notX := nv0 + 2
@@ -647,34 +649,36 @@ def buildSwarCtz64Body (nv0 xId accId : VarId) : Code :=
   let t8   := nv0 + 22
   let pc   := nv0 + 23
   let res  := nv0 + 24
-  litW c1 .i64 1#64 <|
-  binW lsb0 .i64 (.band .i64) xId c1 <|
-  .guard (.nonZero .i64 lsb0)
-    (.ret accId)
-    (.letOp notX (.scalar .i64) (.not .i64) [xId] <|
-     binW xm1  .i64 (.sub  .i64) xId c1 <|
-     binW mask .i64 (.band .i64) notX xm1 <|
-     litW c2   .i64 2#64 <|
-     litW c4   .i64 4#64 <|
-     litW c56  .i64 56#64 <|
-     litW m55  .i64 0x5555555555555555#64 <|
-     litW m33  .i64 0x3333333333333333#64 <|
-     litW m0F  .i64 0x0F0F0F0F0F0F0F0F#64 <|
-     litW m01  .i64 0x0101010101010101#64 <|
-     binW t1   .i64 (.lshr .i64) mask c1 <|
-     binW t2   .i64 (.band .i64) t1 m55 <|
-     binW x1   .i64 (.sub  .i64) mask t2 <|
-     binW t3   .i64 (.band .i64) x1 m33 <|
-     binW t4   .i64 (.lshr .i64) x1 c2 <|
-     binW t5   .i64 (.band .i64) t4 m33 <|
-     binW x2   .i64 (.add  .i64) t3 t5 <|
-     binW t6   .i64 (.lshr .i64) x2 c4 <|
-     binW t7   .i64 (.add  .i64) x2 t6 <|
-     binW x3   .i64 (.band .i64) t7 m0F <|
-     binW t8   .i64 (.mul  .i64) x3 m01 <|
-     binW pc   .i64 (.lshr .i64) t8 c56 <|
-     binW res  .i64 (.add  .i64) accId pc <|
-     .ret res)
+  .guard (.nonZero .i64 xId)
+    (litW c1 .i64 1#64 <|
+     binW lsb0 .i64 (.band .i64) xId c1 <|
+     .guard (.nonZero .i64 lsb0)
+       (.ret accId)
+       (.letOp notX (.scalar .i64) (.not .i64) [xId] <|
+        binW xm1  .i64 (.sub  .i64) xId c1 <|
+        binW mask .i64 (.band .i64) notX xm1 <|
+        litW c2   .i64 2#64 <|
+        litW c4   .i64 4#64 <|
+        litW c56  .i64 56#64 <|
+        litW m55  .i64 0x5555555555555555#64 <|
+        litW m33  .i64 0x3333333333333333#64 <|
+        litW m0F  .i64 0x0F0F0F0F0F0F0F0F#64 <|
+        litW m01  .i64 0x0101010101010101#64 <|
+        binW t1   .i64 (.lshr .i64) mask c1 <|
+        binW t2   .i64 (.band .i64) t1 m55 <|
+        binW x1   .i64 (.sub  .i64) mask t2 <|
+        binW t3   .i64 (.band .i64) x1 m33 <|
+        binW t4   .i64 (.lshr .i64) x1 c2 <|
+        binW t5   .i64 (.band .i64) t4 m33 <|
+        binW x2   .i64 (.add  .i64) t3 t5 <|
+        binW t6   .i64 (.lshr .i64) x2 c4 <|
+        binW t7   .i64 (.add  .i64) x2 t6 <|
+        binW x3   .i64 (.band .i64) t7 m0F <|
+        binW t8   .i64 (.mul  .i64) x3 m01 <|
+        binW pc   .i64 (.lshr .i64) t8 c56 <|
+        binW res  .i64 (.add  .i64) accId pc <|
+        .ret res))
+    (.jp nj0 [] (.jmp nj0 []) (.jmp nj0 []))
 
 private def parseCtzOneBind? (xId accId : VarId) (lsbVars cmp0Vars : List VarId) :
     VarId → LNIRType → PrimOp → List VarId → Option CtzBind
@@ -1303,8 +1307,8 @@ def hasTwoParamCyclicJpOpt : Option Code → Bool
 
 /-- True iff `c` contains at least one 2-parameter `.jp j [_, _] _ (.jmp j [_, _])` site. -/
 def hasTwoParamCyclicJp : Code → Bool
-  | .jp jId [_, _] _ (.jmp jmpId [_, _]) => jId == jmpId
-  | .jp _ _ _ k => hasTwoParamCyclicJp k
+  | .jp jId [_, _] b (.jmp jmpId [_, _]) => (jId == jmpId) || hasTwoParamCyclicJp b
+  | .jp _ _ b k => hasTwoParamCyclicJp b || hasTwoParamCyclicJp k
   | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k
   | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => hasTwoParamCyclicJp k
   | .cases _ alts def? => hasTwoParamCyclicJpAlts alts || hasTwoParamCyclicJpOpt def?
@@ -1339,8 +1343,8 @@ def walkF2Opt (nv : VarId) (nj : JoinPointId) :
     let (c', nv', nj', s) := walkF2Code nv nj c
     (some c', nv', nj', s)
 
-/-- Traverse context prefixes and branches (without descending into unmatched `.jp` bodies) to
-specialize 2-parameter cyclic $\mathbb{F}_2$-linear shift-XOR `.jp` loops. -/
+/-- Traverse context prefixes, branches, and unmatched `.jp` bodies (such as `RangeSpec` outer
+re-test `.jp` wrappers) to specialize 2-parameter cyclic $\mathbb{F}_2$-linear shift-XOR `.jp` loops. -/
 def walkF2Code (nv : VarId) (nj : JoinPointId) :
     Code → Code × VarId × JoinPointId × List (JoinPointId × Bool)
   | .letLit dst ty lit k =>
@@ -1382,8 +1386,9 @@ def walkF2Code (nv : VarId) (nj : JoinPointId) :
         match params, k with
         | [_, _], .jmp jmpId [_, _] => if jId == jmpId then [(jId, false)] else []
         | _, _ => []
-      let (k', nv', nj', sk) := walkF2Code nv nj k
-      (.jp jId params body k', nv', nj', ownSite ++ sk)
+      let (body', nv1, nj1, sb) := walkF2Code nv nj body
+      let (k', nv2, nj2, sk) := walkF2Code nv1 nj1 k
+      (.jp jId params body' k', nv2, nj2, ownSite ++ sb ++ sk)
   | .jmp jId args => (.jmp jId args, nv, nj, [])
   | .ret src => (.ret src, nv, nj, [])
   | .unreachable => (.unreachable, nv, nj, [])
@@ -1434,8 +1439,9 @@ def specializeDeclFull (h : HardwareProfile := defaultSimdProfile) (d : Decl) :
           | _ =>
             if hasTwoParamCyclicJp d.body then
               let (b', _, _, jSites) := walkF2Code (d.maxVar + 1) (d.body.maxJp + 1) d.body
-              ({ d with body := b' }, .sequential b',
-               closedSite false ++ jSites.map fun (jId, app) => (false, jId, app))
+              let f2Sites := jSites.map fun (jId, app) => (false, jId, app)
+              let allSites := if jSites.any (·.1 == 0) then f2Sites else closedSite false ++ f2Sites
+              ({ d with body := b' }, .sequential b', allSites)
             else
               (d, .sequential d.body, closedSite false)
   else if isTwoParamI64SelfRec d then
@@ -1447,7 +1453,7 @@ def specializeDeclFull (h : HardwareProfile := defaultSimdProfile) (d : Decl) :
     | none =>
       match matchCtzDecl? d with
       | some cert =>
-        let body' := buildSwarCtz64Body (d.maxVar + 1) cert.xId cert.accId
+        let body' := buildSwarCtz64Body (d.maxVar + 1) (d.body.maxJp + 1) cert.xId cert.accId
         let vPlan : VectorLoop := ⟨8, 0, 4, identityRoute, swarPopcount64VecInstrs 4⟩
         ({ d with body := body' }, .simd body' vPlan, [(true, 0, true)])
       | none =>

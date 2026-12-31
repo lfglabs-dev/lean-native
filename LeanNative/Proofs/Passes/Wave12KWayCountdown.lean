@@ -1,4 +1,5 @@
 import LeanNative.Transform.KWayLoopReassoc
+import LeanNative.Semantics.OmniEvalDual
 import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Par.ParCheck
 
@@ -2747,10 +2748,64 @@ private theorem matchCases_walkAlts {scrut : Val} {h : Heap} {env env' : VarEnv}
           · simp only [hTag, Bool.false_eq_true, ↓reduceIte] at hm ⊢
             exact ih hm (walkCode false nv nj body).2.1 (walkCode false nv nj body).2.2.1
 
+private theorem noFreeJmp_wrapPreLits (bound : List JoinPointId)
+    (lits : List (VarId × ScalarTy × BitVec 64)) (k : Code) :
+    noFreeJmp bound (wrapPreLits lits k) = noFreeJmp bound k := by
+  induction lits with
+  | nil => rfl
+  | cons p rest ih => rcases p with ⟨_, _, _⟩; dsimp [wrapPreLits, noFreeJmp]; exact ih
+
+private theorem noFreeJmp_rebuildSteps (bound : List JoinPointId)
+    (steps : List CertStep) (k : Code) :
+    noFreeJmp bound (rebuildSteps steps k) = noFreeJmp bound k := by
+  induction steps with
+  | nil => rfl
+  | cons st rest ih =>
+    unfold rebuildSteps; dsimp only
+    cases st.node <;> dsimp only [noFreeJmp] <;> exact ih
+
+private theorem noFreeJmp_rebuildTail (cert : CountdownRedCert) (acc : VarId)
+    (bound : List JoinPointId) (hMem : cert.jId ∈ bound) :
+    noFreeJmp bound (rebuildTail cert acc) = true := by
+  unfold rebuildTail
+  cases cert.tail with
+  | uncond _ _ _ _ _ => simp [noFreeJmp, hMem]
+  | condCases _ _ _ _ sf _ _ _ =>
+    cases sf <;> simp [noFreeJmp, noFreeJmpAlts, noFreeJmpAlt, noFreeJmpOpt, hMem]
+
+private theorem noFreeJmp_rebuildHeader (cert : CountdownRedCert) (iv acc : VarId)
+    (stepC : Code) (bound : List JoinPointId) :
+    noFreeJmp bound (rebuildHeader cert iv acc stepC) = noFreeJmp bound stepC := by
+  unfold rebuildHeader
+  cases cert.header with
+  | casesEqZero _ _ _ _ ef =>
+    cases ef <;> simp [noFreeJmp, noFreeJmpAlts, noFreeJmpAlt, noFreeJmpOpt]
+  | guardEqZero _ _ => simp [noFreeJmp]
+  | guardNonZero => simp [noFreeJmp]
+
+private theorem noFreeJmp_rebuildSourceLoop (cert : CountdownRedCert) :
+    noFreeJmp [] (rebuildSourceLoop cert) = true := by
+  simp [rebuildSourceLoop, rebuildLoopBody, noFreeJmp, noFreeJmp_wrapPreLits,
+    noFreeJmp_rebuildHeader, noFreeJmp_rebuildSteps,
+    noFreeJmp_rebuildTail cert _ [cert.jId] (by simp)]
+
+private theorem matchCountdownRed_noFreeJmp {nv : VarId} {nj : JoinPointId} {c : Code}
+    {cert : CountdownRedCert} (hm : matchCountdownRed? nv nj c = some cert) :
+    noFreeJmp [] c = true := by
+  unfold matchCountdownRed? at hm
+  cases hex : extractCountdownCert? c with
+  | none => simp [hex] at hm
+  | some c0 =>
+    simp only [hex] at hm
+    split at hm <;> try cases hm
+    rename_i hOk; simp only [Bool.and_eq_true] at hOk
+    rw [Code.exactEq_sound _ _ hOk.2]
+    exact noFreeJmp_rebuildSourceLoop _
+
 /-- **Context-Walking `OmniEval` Refinement (`walkCode_refine`)**:
-refines declaration preambles and `.cases`/`.guard` arms across both direct `jp 0` recognizers
-(when `isTop = true`, supplied via `hDirectTop`) and general `matchCountdownRed?` sites at any
-context depth, leaving unmatched `.jp` bodies untouched so enclosing `JPEnv` closures are `=`. -/
+refines declaration preambles, `.cases`/`.guard` arms, and nested `.jp` bodies across both direct
+`jp 0` recognizers (when `isTop = true`, supplied via `hDirectTop`) and general `matchCountdownRed?`
+sites at any context depth. -/
 theorem walkCode_refine {progO : ProgEnv}
     (hDirectTop : ∀ {c : Code} {env : VarEnv} {jps : JPEnv} {h : Heap} {Q : Val → Heap → Prop},
       OmniEval progO env jps h c Q →
@@ -2762,46 +2817,58 @@ theorem walkCode_refine {progO : ProgEnv}
         OmniEval progO env jps h (affineCollapsedBody hi a b init) Q))
     {c : Code} {env : VarEnv} {jps : JPEnv} {h : Heap} {Q : Val → Heap → Prop}
     (hEv : OmniEval progO env jps h c Q) :
-    ∀ (isTop : Bool) (nv : VarId) (nj : JoinPointId),
-      OmniEval progO env jps h (walkCode isTop nv nj c).1 Q := by
+    ∀ {jps' : JPEnv},
+      JPEnvRel (fun nv nj b => (walkCode false nv nj b).1) jps jps' →
+      ∀ (isTop : Bool), (isTop = true → jps' = jps) →
+        ∀ (nv : VarId) (nj : JoinPointId),
+          OmniEval progO env jps' h (walkCode isTop nv nj c).1 Q := by
   induction hEv with
   | ret hx hwf hQ =>
-    intro _ _ _; exact .ret hx hwf hQ
+    intro _ _ _ _ _ _; exact .ret hx hwf hQ
   | letLit _ ih =>
-    intro _ nv nj; exact .letLit (ih false nv nj)
+    intro _ hj _ _ nv nj; exact .letLit (ih hj false (fun h => nomatch h) nv nj)
   | letOp hargs hop _ ih =>
-    intro _ nv nj; exact .letOp hargs hop (ih false nv nj)
+    intro _ hj _ _ nv nj; exact .letOp hargs hop (ih hj false (fun h => nomatch h) nv nj)
   | alloc hobjs hscs halloc _ ih =>
-    intro _ nv nj; exact .alloc hobjs hscs halloc (ih false nv nj)
+    intro _ hj _ _ nv nj; exact .alloc hobjs hscs halloc (ih hj false (fun h => nomatch h) nv nj)
   | reuse hslot hobjs hscs hreuse _ ih =>
-    intro _ nv nj; exact .reuse hslot hobjs hscs hreuse (ih false nv nj)
+    intro _ hj _ _ nv nj; exact .reuse hslot hobjs hscs hreuse (ih hj false (fun h => nomatch h) nv nj)
   | rcInc hx hinc _ ih =>
-    intro _ nv nj; exact .rcInc hx hinc (ih false nv nj)
+    intro _ hj _ _ nv nj; exact .rcInc hx hinc (ih hj false (fun h => nomatch h) nv nj)
   | rcDec hx hdec _ ih =>
-    intro _ nv nj; exact .rcDec hx hdec (ih false nv nj)
+    intro _ hj _ _ nv nj; exact .rcDec hx hdec (ih hj false (fun h => nomatch h) nv nj)
   | callExtern hargs hno hcall _ ihK =>
-    intro _ nv nj; exact .callExtern hargs hno hcall (fun v hm hQ => ihK v hm hQ false nv nj)
+    intro _ hj _ _ nv nj
+    exact .callExtern hargs hno hcall (fun v hm hQ => ihK v hm hQ hj false (fun h => nomatch h) nv nj)
   | callInternal hargs hfind hbind hCallee _ _ ihK =>
-    intro _ nv nj; exact .callInternal hargs hfind hbind hCallee (fun v hm hQ => ihK v hm hQ false nv nj)
+    intro _ hj _ _ nv nj
+    exact .callInternal hargs hfind hbind hCallee
+      (fun v hm hQ => ihK v hm hQ hj false (fun h => nomatch h) nv nj)
   | @cases envC jpsC hC scrut scrutVal alts def? env' branch QC hsc hmc _ ih =>
-    intro _ nv nj
+    intro _ hj _ _ nv nj
     unfold walkCode
     obtain ⟨nvB, njB, hmc'⟩ := matchCases_walkAlts hmc nv nj
-    exact .cases hsc hmc' (ih false nvB njB)
+    exact .cases hsc hmc' (ih hj false (fun h => nomatch h) nvB njB)
   | guardTrue hg _ ih =>
-    intro _ nv nj; exact .guardTrue hg (ih false nv nj)
+    intro _ hj _ _ nv nj; exact .guardTrue hg (ih hj false (fun h => nomatch h) nv nj)
   | guardFalse hg _ ih =>
-    intro _ nv nj; exact .guardFalse hg (ih false (walkCode false nv _ _).2.1 (walkCode false nv _ _).2.2.1)
-  | jmp hargs hfind hbind hBody =>
-    intro _ _ _; exact .jmp hargs hfind hbind hBody
+    intro _ hj _ _ nv nj
+    exact .guardFalse hg
+      (ih hj false (fun h => nomatch h) (walkCode false nv _ _).2.1 (walkCode false nv _ _).2.2.1)
+  | jmp hargs hfind hbind _ ihBody =>
+    intro _ hj _ _ _ _
+    obtain ⟨capJps2, nvB, njB, hfind2, hCapRel⟩ := jpEnvRel_find hj hfind
+    exact .jmp hargs hfind2 hbind
+      (ihBody (jpEnvRel_push hCapRel _ _ _ _ nvB njB) false (fun h => nomatch h) nvB njB)
   | @jp envJ jpsJ hJ jId params body k QJ hK ihK =>
-    intro isTop nv nj
+    intro jps' hj isTop hTop nv nj
     have hWhole : OmniEval progO envJ jpsJ hJ (.jp jId params body k) QJ := .jp hK
     unfold walkCode; dsimp only
     cases hTry : trySpecializeJpSite? isTop nv nj (.jp jId params body k) with
     | none =>
       dsimp only
-      exact .jp (ihK false nv nj)
+      exact .jp (ihK (jpEnvRel_push hj jId params envJ body nv nj) false (fun h => nomatch h)
+        (walkCode false nv nj body).2.1 (walkCode false nv nj body).2.2.1)
     | some triple =>
       rcases triple with ⟨out, nv', nj'⟩
       dsimp only
@@ -2813,8 +2880,10 @@ theorem walkCode_refine {progO : ProgEnv}
         | some cert =>
           simp only [hM, Option.some.injEq, Prod.mk.injEq] at hTry
           rcases hTry with ⟨rfl, _, _⟩
-          exact countdownRed_refine hM hWhole
-      · simp only [↓reduceIte] at hTry
+          have hWhole' := omniEval_noFreeJmp_swap hWhole jps' (matchCountdownRed_noFreeJmp hM)
+          exact countdownRed_refine hM hWhole'
+      · rw [hTop rfl]
+        simp only [↓reduceIte] at hTry
         obtain ⟨hL1, hL2, hL3⟩ := hDirectTop hWhole
         cases hM1 : matchSquareBodyParam? (.jp jId params body k) with
         | some p =>
@@ -2848,5 +2917,3 @@ theorem walkCode_refine {progO : ProgEnv}
                 exact countdownRed_refine hM4 hWhole
 
 end LeanNative.Proofs.Passes.Wave12KWayCountdown
-
-

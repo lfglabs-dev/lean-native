@@ -508,12 +508,13 @@ def swarPopcount64RemInstrs : List LLVMInstr :=
   , .add  "racc.next" .none .i64 (.reg "racc") (.reg "rpc.pc")
   , .add  "ri.next" .none .i64 (.reg "ri") (c64 1) ]
 
-/-- Automatic fail-closed SSA register-disjointness gate checking all skeleton phis/temporaries and
-all instructions in `vecBodyInstrs` and `remBodyInstrs` against `llParams`. -/
+/-- Automatic fail-closed SSA register & block-label disjointness gate checking all skeleton block
+labels, phis/temporaries, and all instructions in `vecBodyInstrs` and `remBodyInstrs` against `llParams`. -/
 def paramRegsDisjoint (llParams : List LLVMParam)
     (vecBodyInstrs remBodyInstrs : List LLVMInstr) : Bool :=
   let reserved : List RegName :=
-    ["ln.simd.vhi", "vi", "vacc", "vcmp", "vi.next", "vacc.next",
+    ["entry", "vec.hdr", "vec.body", "rem.hdr", "rem.body", "exit",
+     "ln.simd.vhi", "vi", "vacc", "vcmp", "vi.next", "vacc.next",
      "ri", "racc", "rcmp", "ri.next", "racc.next"] ++
     instrDefs vecBodyInstrs ++ instrDefs remBodyInstrs
   llParams.all fun p => !reserved.contains p.name

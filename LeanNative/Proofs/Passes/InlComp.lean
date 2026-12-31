@@ -78,19 +78,19 @@ theorem ModRefines.toOn {P : String → Prop} {ext : ExtOracle} {Adm : DeclAdmit
     folding and peephole admissions). -/
 def pipeOwnAdm : DeclAdmitted := fun fn ps roots env h => callAdm fn ps roots env h ∧ UnboxSim.unboxAdm fn ps roots env h
 
-/-- The checked conditions of the first fourteen stages, one per stage, each on the module that stage receives. -/
+/-- The checked conditions of the first ten stages, one per stage, each on the module that stage receives. -/
 def pipeOwnFrontOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
   decide (NamesNodup m) && ownClosed extSig m S && decide (ReuseFree (inlineModule m)) &&
     PipelineRefines.arrayRepIdle (PipelineRefines.firstRound (InlineGuard.runModule m)) &&
     ownClosed extSig (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))) S
 
-/-- **The checked fragment of the composed theorem**: the conditions of the first twelve stages, and that
+/-- **The checked fragment of the composed theorem**: the conditions of the first ten stages, and that
     `RangeSpec` does not change the module. -/
 def pipeOwnOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
   pipeOwnFrontOK extSig m S &&
     RangeSpecRules.idle LeanNative.Analysis.RangePlan.plan (PipelineRefines.beforeCountdown m)
 
-/-- The first twelve stages on the ownership fragment. -/
+/-- The first ten stages on the ownership fragment. -/
 theorem beforeCountdown_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
     (hN : ∀ m, ExtNorm (progOf ext m))

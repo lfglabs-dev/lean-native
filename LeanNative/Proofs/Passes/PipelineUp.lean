@@ -88,7 +88,7 @@ theorem postForward_upFrom_contract {ext : ExtOracle} {N : Nat}
     (fun _ _ => ⟨.inl hSet, .inl hArr⟩) (fun _ h => h)
     (up_seqSame h1 h2)
 
-/-- The first fourteen stages, for runs that start with all addresses below `N` allocated. -/
+/-- The first ten stages, for runs that start with all addresses below `N` allocated. -/
 theorem beforeCountdown_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String → Bool} {N : Nat}
     (hX : ExtRenameFrom A ext N) (hXD : ExtDeadOnFrom A ext N) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext)

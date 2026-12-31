@@ -27,11 +27,12 @@ algebra unifying `LeanNative.Dataflow.Partition`, `LeanNative.Dataflow.Recurrenc
      + loop-interchange schedules under `RightComm` / `CommMonoidLaw`.
 
 3. **Two Distinct Verified Consumers (Rule-of-Two)**:
-   - **Consumer 1 (`evalGatedBuffer2D?` / `evalTiledBuffer2D?`)**: Hoists a single `UInt64` entry
-     bounds check `check2DU64` over a flat `Array UInt64` buffer and executes a `tileGate`-checked
-     2D rectangular tiled reduction with unchecked `buf[idx]'h` / total reads, proved equal to the
-     per-element checked `refBuffer2D?` (including exact `none` failure equivalence!).
-   - **Consumer 2 (`gemmGated` & `evalFlatGemmU64?`)**: Bridges `tileGate`-checked 3D `(M, N, K)`
+   - **Consumer 1 (`evalTiledBuffer2D?` / `evalGatedBuffer2D?`)**: Hoists a single `UInt64` entry
+     bounds check `AffineIdx2D.checkU64` over a flat `Array UInt64` buffer and executes a
+     2D rectangular (`tile2DFold`, normalizing zero tile widths to `1`) or `tileGate`-checked
+     `TilePlan` reduction with total `buf.getD` inner reads, proved equal to the per-element
+     checked `refBuffer2D?` (including exact `none` failure equivalence!).
+   - **Consumer 2 (`gemmMatrixGated` & `evalFlatGemmU64?`)**: Bridges `tileGate`-checked K-axis
      tiling and hoisted `UInt64` row-major buffer checks directly to `TiledMatmul.matmulRef`.
 -/
 
@@ -219,18 +220,21 @@ def refBuffer2D? (buf : Array UInt64) (x : AffineIdx2D) (M N : UInt64)
       pure (op accJ v)) acc) init
 
 /-- **Consumer 1a (`evalTiledBuffer2D?`)**: Hoists a single wraparound-free `UInt64` bounds check
-`x.checkU64 M N (UInt64.ofNat buf.size)` to loop entry (when `buf.size < UInt64.size`) and runs
-`tile2DFold BM BN` with total `buf.getD` reads inside the inner tile loop (`0` per-iteration `Option`
+`x.checkU64 M N (UInt64.ofNat buf.size)` to loop entry (when `buf.size < UInt64.size`), normalizes
+zero tile widths (`BM = 0` or `BN = 0`) to `1` just like `canonicalTilePlan`, and runs
+`tile2DFold wM wN` with total `buf.getD` reads inside the inner tile loop (`0` per-iteration `Option`
 branches). -/
 def evalTiledBuffer2D? (BM BN : Nat) (buf : Array UInt64) (x : AffineIdx2D) (M N : UInt64)
     (op : UInt64 → UInt64 → UInt64) (init : UInt64) : Option UInt64 :=
+  let wM := if BM == 0 then 1 else BM
+  let wN := if BN == 0 then 1 else BN
   if buf.size < UInt64.size then
     if x.checkU64 M N (UInt64.ofNat buf.size) then
-      some (tile2DFold BM BN M.toNat N.toNat op init fun i j => buf.getD (x.idxNat i j) 0)
+      some (tile2DFold wM wN M.toNat N.toNat op init fun i j => buf.getD (x.idxNat i j) 0)
     else none
   else
     if x.checkNat M.toNat N.toNat buf.size then
-      some (tile2DFold BM BN M.toNat N.toNat op init fun i j => buf.getD (x.idxNat i j) 0)
+      some (tile2DFold wM wN M.toNat N.toNat op init fun i j => buf.getD (x.idxNat i j) 0)
     else none
 
 /-- **Consumer 1b (`evalGatedBuffer2D?`)**: Combines hoisted `UInt64` bounds checking with
@@ -249,8 +253,8 @@ def evalGatedBuffer2D? (budget : Nat) (cand : TilePlan) (buf : Array UInt64) (x 
       init)
   else none
 
-/-- **Consumer 2a (`gemmCellGated` / `gemmMatrixGated`)**: `tileGate`-checked K-axis & 3D `(M, N, K)`
-tiled matrix multiplication bridging directly to `TiledMatmul.matmulRef`. -/
+/-- **Consumer 2a (`gemmCellGated` / `gemmMatrixGated`)**: `tileGate`-checked K-axis tiled matrix
+multiplication bridging directly to `TiledMatmul.matmulRef`. -/
 def gemmCellGated (budget K : Nat) (candK : TilePlan) (A B : Matrix) (i j : Nat) : UInt64 :=
   evalGatedTilePlan [K] budget candK
     (fun acc coords =>
