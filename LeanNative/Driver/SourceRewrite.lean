@@ -142,10 +142,12 @@ def attempt (f : Name) (early : Bool) : CoreM (Option Entry) := do
     fun e => do failed (← e.toMessageData.toString)
 
 /-- Words with which a source can give a function other code than its definition, or hide that it does; and those for effects in code
-that says it has none, which Lean's compiler moves about in the callers of a function by what it knows of that. The last line are those
-with which a caller sees which values are one object in memory, or how many were made: an equation does not say that. -/
+that says it has none, which Lean's compiler moves about in the callers of a function by what it knows of that. The next are those
+with which a caller sees which values are one object in memory, or how many were made: an equation does not say that. The last two are
+loops of the library that `Silent.callSites` knows with an empty list to start from. -/
 def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro", "dbg", "unsafe", "markLinear",
-  "Ptr", "ptrEq", "Exclusive", "ShareCommon", "shareCommon", "Heartbeats", "allocprof", "initialize"]
+  "Ptr", "ptrEq", "Exclusive", "ShareCommon", "shareCommon", "Heartbeats", "allocprof", "initialize",
+  "mapTR", "filterTR"]
 
 /-- The attributes that leave a function the code of its definition. Others do not, such as `init`, which computes a constant when the
 program starts, or are not known here. -/

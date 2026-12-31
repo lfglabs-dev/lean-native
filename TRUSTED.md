@@ -361,7 +361,8 @@ the runtime.
   Functions that call each other, or themselves through a loop of the library, count as one step each. And no two calls in one function
   that Lean's compiler makes of `f._fused` may be able to run the same function of the program, for `f` could have shared it
   (`twice?`). A call of a stored function counts as any, and a constant that can hold a function as a call of it. Of the library only the
-  calls in that code itself are compared, and neither C functions nor the reversal with which a loop such as that of `List.map` ends.
+  calls in that code itself are compared, and neither C functions nor the reversal with which
+  the loops of `List.map` and `List.filter` end, for `wanted` takes no source that names one of these loops.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
   - A C function for which `isPureC` holds has no effect, does not panic and ends, but for memory that runs out (read from the calls in the runtime library of Lean 4.37.1). So does the toolchain's code under a

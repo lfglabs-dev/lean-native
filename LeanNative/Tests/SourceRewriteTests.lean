@@ -146,7 +146,7 @@ run_cmd Elab.Command.liftCoreM do
   -- a constant that is computed when the program starts, also if the source says so later; and lists that hide it
   for src in ["@[init g, noinline] def h : Nat := 0\n", "attribute [init g] f\n", "attribute [inline, init g] f\n", "attribute\n  [init g] f\n",
       "attribute /- ] -/ [init g] f\n", "@[inline /- ] -/, init g] def h : Nat := 0\n", "@[builtin_init g] def h : Nat := 0\n", "@[«init» g] def h : Nat := 0\n",
-      "@[computed_field] def h : Nat := 0\n", "initialize h : Nat ← return f #[1]\n", "attribute [inherit_doc «x]», init g] f\n", "@[inline -- ]\n, init g] def h : Nat := 0\n",
+      "def h (a : List Nat) := List.mapTR.loop (· + 1) a a\n", "@[computed_field] def h : Nat := 0\n", "initialize h : Nat ← return f #[1]\n", "attribute [inherit_doc «x]», init g] f\n", "@[inline -- ]\n, init g] def h : Nat := 0\n",
       "@[deprecated \"]\", init g] def h : Nat := 0\n", "@[never_extract] def h : Nat := 0\n"] do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
   for src in ["@[simp, inline] def h : Nat := 0\n", "attribute [local instance, -simp] h\n", "@[specialize 1] def h : Nat := 0\n"] do
@@ -268,6 +268,13 @@ run_cmd Elab.Command.liftCoreM do
     (.keeps "two places", costly ++ "@[noinline] def helper (k : Nat) (b a : List Nat) : List Nat := let t := (b.modify 0 fun x => costly (x + k)).headD 0; a.map (· + t + 1)\n" ++
       "@[noinline] def f (c : Bool) (b a : List Nat) : Nat := if c then (((helper 0 b a).map fun x => (x + 1, ([x].modify 0 fun y => costly (y + x)).headD 0 + (helper x [] []).headD 0 + costly x +\n" ++
       "  (if x == 0 then x * 3 + 7 else x * 5 + 11))).map (·.1)).foldl Nat.add 0 + (helper 0 b a).headD 0 else 0\n@[noinline] def run (a : Array Nat) : Nat := f true a.toList a.toList\n", ""),
+    -- a reversal in each round, in the version of the loop that both folds use: `f` maps once for both
+    (.keeps "List.reverse", "@[inline] def score (seed a : List Nat) := a.foldl (fun s x => x :: s.reverse) seed\n@[noinline] def f (seed : List Nat) (a : List (List Nat)) : Nat :=\n" ++
+      "  (a.map (score seed)).foldl (fun s p => s + p.headD 0) 0 + (a.map (score seed)).foldl (fun s p => s + p.headD 0) 1 +\n  (a.map fun x => (x.headD 0, score [] x)).foldl (fun s p => s + p.1) 0\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.toList [a.toList]\n", ""),
+    -- the function for `List.map` reverses, not its loop
+    (.keeps "List.reverse", "@[noinline] def f (a : List Nat) (b : List (List Nat)) := ((a.map Nat.succ).foldl Nat.add 0, b.map fun x => x.reverse, b.map fun x => 1 :: x.reverse)\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := let (n, b, c) := f a.toList [a.toList]; n + (b ++ c).length\n", ""),
     -- each `List.map` that stays reverses its own list
     (.installs, "@[noinline] def f (a : List Nat) : Nat × List Nat × List Nat := ((a.map Nat.succ).foldl Nat.add 0, a.map (· * 2), a.map (· * 3))\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := let (n, b, c) := f a.toList; n + b.headD 0 + c.headD 0\n", ""),

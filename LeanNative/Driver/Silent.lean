@@ -346,21 +346,22 @@ partial def holds (n : Name) : StateT NameSet CoreM Bool := do
 
 open Compiler.LCNF in
 /-- The calls in the code of `n`, but for constructors, the C functions of the library, and the next round of `n` itself. A constant counts
-if it can hold a function, which is called later. A call of a stored function has no name. A loop such as that of `List.map` reverses at
-its end the list that it has made: this is no call here, for it takes no more work than the loop. -/
+if it can hold a function, which is called later. A call of a stored function has no name. The loops of `List.map` and
+`List.filter` reverse at their end the list that they have made: this is no call here, for it takes no more work than the loop. -/
 def callSites (n : Name) : CoreM (List (Option Name)) := do
   let env ← getEnv
   let library g := toolchain env (origin env g) && (impureExt.getState env |>.find? g).isNone
   let all ← values n
   let params := ((impureExt.getState env |>.find? n).map (·.params)).getD #[]
-  -- a parameter of the loop `n` that is another one in each round
-  let changing (x : FVarId) := params.zipIdx.any fun (p, i) => p.fvarId == x &&
+  -- a parameter that is another one in each round: the list to go through and the one that is made, which the code for an element can not see
+  let ofLoop (x : FVarId) := params.zipIdx.any fun (p, i) => p.fvarId == x &&
     all.any fun | .fap g as _ => g == n && (match as[i]? with | some (.fvar y) => y != x | _ => true) | _ => false
+  let atEnd (g : Name) (as : Array (Arg .impure)) := origin env g == ``List.reverse && [``List.mapTR.loop, ``List.filterTR.loop].contains (origin env n) &&
+    as.any fun | .fvar x => ofLoop x | _ => false
   all.filterMapM fun
     | .fvar .. => return some none
-    | .fap ``List.reverse #[_, .fvar x] _ | .fap `List.reverse._redArg #[.fvar x] _ => return if changing x then none else some ``List.reverse
     | .fap g #[] _ => return if !library g && (← (holds g).run' {}) then some g else none
-    | .fap g .. | .pap g .. => return if g == n || (env.find? g).any (·.isCtor) || library g && isExtern env g then none else some g
+    | .fap g as _ | .pap g as _ => return if g == n || (env.find? g).any (·.isCtor) || library g && isExtern env g || atEnd g as then none else some g
     | _ => return none
 
 /-- What a call of `n` can run: the functions of the program, and `.unknown` for a stored function; and with `made` also the functions of
