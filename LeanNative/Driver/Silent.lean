@@ -221,7 +221,7 @@ def isSized (env : Environment) (n : Name) : Bool :=
 
 /-- Is this a part of a name that Lean's compiler makes? -/
 def isMakers : Name → Bool
-  | .str _ s => ["_at_", "_lam", "_elam", "_closed", "_redArg", "_boxed"].any s.startsWith
+  | .str _ s => ["_at_", "_lam", "_elam", "_closed", "_redArg", "_boxed"].any fun start => s.startsWith start
   | _ => false
 
 /-- The declaration of which Lean's compiler made `n`: a version for certain arguments, a function in its body and so on. A declaration can
