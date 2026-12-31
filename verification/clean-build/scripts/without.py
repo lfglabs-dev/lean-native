@@ -1,7 +1,8 @@
-# without.py <copy of this directory> <new work directory>: takes one check out at a time, in the copy, and runs the step 1 files. A test
+# without.py <copy of this directory> <new work directory> [regular expression: only the rows whose label it finds]: takes one check out at a time, in the copy, and runs the step 1 files. A test
 # that still passes without its check tests nothing. Then the same with the forged files of `forge.sh`, with `vote3.sh` and with `around.py`. Also changes a digest, and puts a symbolic link into a copy of the library.
-import pathlib,shutil,subprocess,sys
-D,W=map(pathlib.Path,sys.argv[1:]); W.mkdir(); W=W.resolve(); D=D.resolve()
+import pathlib,re,shutil,subprocess,sys
+D,W=map(pathlib.Path,sys.argv[1:3]); only=re.compile(sys.argv[3] if len(sys.argv)>3 else '')
+W.mkdir(); W=W.resolve(); D=D.resolve()
 C=D/'CleanBuild'; exe=D/'.lake/build/bin/clean-build'
 def edit(f,a,b):
     s=(C/f).read_text(); assert s.count(a)==1,(f,a,s.count(a)); (C/f).write_text(s.replace(a,b))
@@ -25,15 +26,19 @@ def around(work):
     r=subprocess.run([sys.executable,'-I',str(D/'scripts/around.py'),str(exe),work+'v',work],capture_output=True,text=True)
     if 'not as they have to be' not in r.stdout: return [['honest','refused','',(r.stderr.splitlines() or [''])[-1]]],['(did not start)']
     return [['honest','accepted','','']],[l.split(' | ')[0]+',' for l in r.stdout.splitlines() if '| FAILED |' in l]
+def decoder(work):
+    r=subprocess.run([str(D/'scripts/decode_toolchain.sh')],capture_output=True,text=True)
+    return [['toolchain','as Lean reads it' if r.returncode==0 else 'read in another way','','']],[] if r.returncode==0 else [(r.stdout.splitlines() or ['no output'])[-1]]
 def run(label,edits,tests=step1):
+    if not only.search(label): return
     run.n+=1
     keep={f:(C/f).read_text() for f,_,_ in edits}
     for e in edits: edit(*e)
     try:
-        b=subprocess.run(['lake','-d',str(D),'build','clean-build','ordinary-dump','forge'],capture_output=True,text=True)
+        b=subprocess.run(['lake','-d',str(D),'build','clean-build','ordinary-dump','forge','check-decode'],capture_output=True,text=True)
         assert b.returncode==0,b.stdout[-3000:]
         rows,bad=tests(str(W/str(run.n)))
-        print(f'{label} | honest: {rows[0][1]}{"" if rows[0][1]!="refused" else " "+rows[0][3][:90]} | tests that fail: {" ".join(bad) or "none"}',flush=True)
+        print(f'{label} | honest: {rows[0][1]}{"" if rows[0][1] in ("accepted","as expected","as Lean reads it") else " "+rows[0][3][:90]} | tests that fail: {" ".join(bad) or "none"}',flush=True)
     finally:
         for f,s in keep.items(): (C/f).write_text(s)
 run.n=0; run.before=[]
@@ -71,6 +76,9 @@ run('vote 3, as it is',[],vote3)
 run('vote 3, `_unsafe_rec` allowed in a group',[rec],vote3)
 run('vote 3, `_unsafe_rec` passed over as before',[skip,left],vote3)
 run('vote 3, both',[rec,skip,left],vote3)
+opaque='if i matches .opaqueInfo _ then stop "REC" m!"{f} is opaque, and its code is {d.name}"'
+run('vote 3, `_unsafe_rec` of an opaque constant taken as in the prototype',[('Clean.lean',opaque,'if i matches .opaqueInfo _ then modify (fun s => { s with equations := s.equations.push (f, [], mkConst ``True) }); continue'),('Clean.lean','for (f, levels, value) in (← get).equations do equationHolds','for (f, levels, value) in (← get).equations do unless value.isConstOf ``True do equationHolds')],vote3)
+run('vote 3, export names used',[('Clean.lean','  if let some prio := c.instances.find? n then','  if let some (_, e) := c.claims.exports.find? (·.1 == n) then setEnv (← ofEx (exportAttr.setParam (← getEnv) n e))\n  if let some prio := c.instances.find? n then')],vote3)
 run('vote 3, an `_unsafe_rec` that is not partial',[('Clean.lean','unless d.safety == .partial do','unless true || d.safety == .partial do')],vote3)
 run('vote 3, inline marks set without asking',[('Clean.lean','unless ← mayInline n kind do','unless true || (← mayInline n kind) do')],vote3)
 run('vote 3, `specialize` set without asking',[('Clean.lean','unless ps.all (· < arity)','unless true || ps.all (· < arity)')],vote3)
@@ -79,10 +87,10 @@ run('vote 3, unknown extensions not told',[('Main.lean','for (n, k) in claims.ot
 gate='../../../LeanNative/Driver/ReplaceGate.lean'
 run('around, as it is',[],around)
 run('around, sha256sum from PATH',[(gate,'cmd := "/usr/bin/sha256sum", args := #["--"] ++ part, inheritEnv := false','cmd := "sha256sum", args := #["--"] ++ part')],around)
-run('around, the toolchain that the environment names',[('Base.lean','let lib ← guardIO "BASE" (IO.FS.realPath ((sysroot% : System.FilePath) / "lib" / "lean"))','let lib ← guardIO "BASE" (do IO.FS.realPath ((← findSysroot) / "lib" / "lean"))')],around)
+run('around, the toolchain that the environment names',[('Base.lean','let lib ← guardIO "BASE" (IO.FS.realPath ((sysroot% : System.FilePath) / "lib" / "lean"))','let lib ← guardIO "BASE" (do IO.FS.realPath (((← IO.getEnv "LEAN_SYSROOT").map System.FilePath.mk |>.getD sysroot%) / "lib" / "lean"))')],around)
 run('around, the ingest looks for the toolchain itself',[('Main.lean','LeanNative.IR.toolchainLibCache.set (some lib)','pure ()')],around)
-run('around, search path of the environment',[('Main.lean','searchPathRef.set [lib]','initSearchPath lib')],around)
-run('around, paths of the modules not given to Lean, search path of the environment',[('Main.lean','searchPathRef.set [lib]','initSearchPath lib'),('Base.lean',' (arts := arts)','')],around)
+run('around, search path of the environment',[('Main.lean','searchPathRef.set [lib]','initSearchPath (sysroot% : System.FilePath)')],around)
+run('around, paths of the modules not given to Lean, search path of the environment',[('Main.lean','searchPathRef.set [lib]','initSearchPath (sysroot% : System.FilePath)'),('Base.lean',' (arts := arts)','')],around)
 run('around, a panic goes on',[(gate,'unless (← IO.getEnv "LEAN_ABORT_ON_PANIC") == some "1" do','unless true do')],around)
 run('around, files written without asking for the error',[('Main.lean','h.putStr text; h.flush','h.putStr text')],around)
 run('around, OK said first',[('Main.lean','  match ← LeanNative.Replace.Gate.answer','  IO.println "OK"; (← IO.getStdout).flush\n  match ← LeanNative.Replace.Gate.answer')],around)
@@ -90,7 +98,11 @@ run('around, input read twice',[('Main.lean','  if d.isModule then','  let (_, d
 (lib/'Init/Core.olean').unlink(); (lib/'Init/Core.olean').write_bytes((real/'Init/Core.olean').read_bytes()+b'\0')
 run('one more byte in a file of the toolchain',[moved])
 run('the same, digests not compared',[moved,no(digest)])
-tool=W/'sum'; tool.write_text("#!/bin/bash\n/usr/bin/sha256sum \"$@\" | /usr/bin/sed -E 's/^.{64}(.*Init.Core.olean)$/?\\1/'\n"); tool.chmod(0o755)
+tool=W/'sum'; q='?'*64; tool.write_text(f"#!/bin/bash\n/usr/bin/sha256sum \"$@\" | /usr/bin/sed -E 's/^.{{64}}(.*Init.Core.olean)$/{q}\\1/'\n"); tool.chmod(0o755)
 ask=(gate,'cmd := "/usr/bin/sha256sum"',f'cmd := "{tool}"')
-run('the digest of one file is `?`',[ask])
-run('the same, digests not looked at',[ask,(gate,'unless ds.size == part.size && ds.all isDigest do','unless ds.size == part.size do')])
+run('digest `?` in the list',[('Base.lean','=> s!"{d} {rel}"','=> s!"{if rel == "Init/Data/Nat/Basic.olean" then "?" else d} {rel}"')])
+run('the digest of one file is `?`, when the list is made and when it is compared',[ask])
+run('the same, the form of a digest not looked at',[ask,(gate,'unless ds.size == part.size && ds.all isDigest do','unless ds.size == part.size do')])
+run('decoder, as it is',[],decoder)
+run('decoder, one kind of binder read as another',[('Decode.lean','| 2 => return .strictImplicit','| 2 => return .implicit')],decoder)
+run('decoder, another layout of a definition',[('Decode.lean','let safety ← match ← byte v 4 with','let safety ← match ← byte v 4 1 with')],decoder)
