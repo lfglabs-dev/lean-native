@@ -22,9 +22,9 @@ variable {name : String} {w : Shape} {h : UserConfig} {fp : Footprint} {v : View
 /-- **`emit_correct` for a function `prog` on arrays of smaller words**: the slots of the array are those of an array of
 `UInt32`, and so are the slots of `prog xs` in the second object. -/
 theorem sends_correct {prog : Array α → Array β} (e : ∀ xs, Sends xs (prog xs) c g)
-    {f f' : Found} {file symbol code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
+    {f f' : Found} {file symbol code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
     (hc : check (planFor name c g w) f f' (Installed.bits code) = true)
-    (hk : Image.check file symbol code callers = .ok rep) (hv : rep.view.machine = .x86_64) {P n' : Nat} {m : Image.Memory}
+    (hk : Image.check file symbol code allowed callers = .ok rep) (hv : rep.view.machine = .x86_64) {P n' : Nat} {m : Image.Memory}
     (hl : Image.Loaded P file rep.view n' m) {site : Nat} (hs : site ∈ rep.sites)
     (hm : Agree (Used (n' + rep.addr) code.size (n' + site)) m fp v mem) (rip : a.int.rip = Bits.ofNat 64 (n' + site)) {xs : Array α}
     (s : ArrayCall h fp v (isCall m (n' + site)) back (wide xs) a mem) :

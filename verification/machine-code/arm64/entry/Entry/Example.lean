@@ -99,6 +99,9 @@ def entryCode : ByteArray := unpack 952 [
 /-- The bytes of `filter_mod3`. -/
 def entryName : ByteArray := ⟨#[102, 105, 108, 116, 101, 114, 95, 109, 111, 100, 51]⟩
 
+/-- The function with the call, `kept`. -/
+def callerName : ByteArray := ⟨#[107, 101, 112, 116]⟩
+
 /-- The program is one segment at 0x400000, of so many bytes. -/
 def loadSize : Nat := 0x488
 
@@ -108,7 +111,7 @@ def site : Nat := 0x4000bc
 def report : Image.Report where
   view := { machine := .aarch64, fixed := true, loads := [⟨1, 5, 0, 0x400000, loadSize, loadSize, 0x10000⟩], relro := [], writes := [] }
   addr := 0x4000d0
-  sites := [site]
+  calls := [⟨site, callerName⟩]
 
 /-- The checker of the entry accepts the bytes. -/
 theorem entry_accepted : check filterPlan (search filterPlan.base) (search filterSve) (Installed.bits entryCode) = true := by
@@ -147,7 +150,7 @@ theorem same_eq (f code : ByteArray) (o : Nat) :
     rw [← h, List.getElem?_take, ite_eq_left hi, List.getElem?_drop]
 
 /-- `Image.check` accepts the program: the entry is at 0x4000d0, and the one call at 0x4000bc goes there. -/
-theorem program_accepted : Image.check program entryName entryCode [callerObject] = .ok report := by
+theorem program_accepted : Image.check program entryName entryCode [callerName] [callerObject] = .ok report := by
   unfold Image.check
   simp only [same_eq]
   exact report_eq (by decide +kernel)

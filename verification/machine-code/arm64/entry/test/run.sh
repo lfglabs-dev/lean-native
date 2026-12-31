@@ -37,7 +37,7 @@ for kind in exec pie; do
   for f in caller main; do $cc -O2 $c -c test/$f.c -o "$tmp/$f.o"; done
   $cc -nostdlib -fuse-ld=lld -Wl,-z,separate-loadable-segments $l "$tmp/main.o" "$tmp/caller.o" "$tmp/k.o" -o "$tmp/$kind"
   for cpu in max max,sve=off; do "$qemu" -cpu $cpu "$tmp/$kind"; echo "$kind, CPU $cpu: right"; done
-  lake env lean --run test/Receipt.lean "$tmp/$kind" "$tmp/filter.bin" "$tmp/caller.o" > "$tmp/log"
+  lake env lean --run test/Receipt.lean "$tmp/$kind" "$tmp/filter.bin" kept "$tmp/caller.o" > "$tmp/log"
   cat "$tmp/log"
   if ! grep -q "^sha256 $(sha256sum "$tmp/filter.bin" | cut -d' ' -f1)$" "$tmp/log"; then echo "NOT passed: sha256sum disagrees"; exit 1; fi
   echo "sha256sum agrees"

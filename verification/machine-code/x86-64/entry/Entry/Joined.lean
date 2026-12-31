@@ -90,9 +90,9 @@ def World.Is (W : World) : Val → U64 → Prop
 /-! ## The call as the CPU model has it -/
 
 /-- The program in its file, and the entry in it, as the checks have accepted them. -/
-structure Program (file name code : ByteArray) (callers : List ByteArray) (rep : Image.Report) : Prop where
+structure Program (file name code : ByteArray) (allowed callers : List ByteArray) (rep : Image.Report) : Prop where
   accepted : ∃ f g, check filterPlan f g (bits code) = true
-  file : Image.check file name code callers = .ok rep
+  file : Image.check file name code allowed callers = .ok rep
   machine : rep.view.machine = .x86_64
 
 /-- The CPU is at the call instruction `site`, or at the tail `jmp`, of the program at address `n`. -/
@@ -304,8 +304,8 @@ end
 
 /-- **The part of `Contracts` about the machine code, proved.** It answers 0 only for 2^59 elements or more, or without SSE2 and CMOV in
 the feature word. -/
-theorem machine_entry {cfg : UserConfig} {W : World} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (p : Program file name code callers rep) {h : Heap} {src out : Addr} {rc : Nat} {xs : Array UInt32} {z : BitVec 64} {n' : Val}
+theorem machine_entry {cfg : UserConfig} {W : World} {file name code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (p : Program file name code allowed callers rep) {h : Heap} {src out : Addr} {rc : Nat} {xs : Array UInt32} {z : BitVec 64} {n' : Val}
     {Q : Val → Heap → Prop} (hs : h.lookup? src = some (arrayCell rc xs)) (ho : h.lookup? out = some (arrayCell 1 #[]))
     (fits : ArrayFits xs) (room : W.Room out xs.size) (feature : FeatureWordTrue cfg z)
     (not : ¬ (xs.size < 2 ^ 59 ∧ z &&& 3#64 = 3#64) → Q (.word .usize 0#64) h)
@@ -342,8 +342,8 @@ structure Others (P : ProgEnv) (w : ArrayWrapper) (Room : Addr → Nat → Prop)
   cpuWord : ∀ h n Q, (∀ z, Cpu z → Q (.word .usize z) h) → P.extCall w.cpuWord [sizeWord n] h Q
 
 /-- **The wrapper computes `multiplesOf3`**, if calling the entry is running its bytes in the CPU model. -/
-theorem wrapper_on_machine {cfg : UserConfig} {W : World} {file name code : ByteArray} {callers : List ByteArray}
-    {rep : Image.Report} (p : Program file name code callers rep) {P : ProgEnv} {w : ArrayWrapper}
+theorem wrapper_on_machine {cfg : UserConfig} {W : World} {file name code : ByteArray} {allowed callers : List ByteArray}
+    {rep : Image.Report} (p : Program file name code allowed callers rep) {P : ProgEnv} {w : ArrayWrapper}
     (here : P.decls.find? (·.name == w.name) = some (arrayWrapper w)) (others : Others P w W.Room (FeatureWordTrue cfg))
     (entry : ∀ args h Q, machineCall cfg W file code rep args h Q → P.extCall w.entry args h Q)
     (ordinary : Computes P w.ordinary w.owned multiplesOf3) : Computes P w.name w.owned multiplesOf3 :=

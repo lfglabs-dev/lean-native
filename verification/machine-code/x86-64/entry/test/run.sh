@@ -33,7 +33,7 @@ for kind in exec pie; do
   if "$tmp/$kind" > "$tmp/log"; then code=0; else code=$?; fi
   echo "$kind: $(cat "$tmp/log")"
   if [ "$code" != 0 ] || ! grep -q ': 624 cases, 0 failures$' "$tmp/log"; then echo "NOT passed: the linked program, exit code $code"; exit 1; fi
-  lake env lean --run test/Receipt.lean "$tmp/$kind" "$tmp/filter_mod3.bin" "$tmp/caller.o" > "$tmp/log"
+  lake env lean --run test/Receipt.lean "$tmp/$kind" "$tmp/filter_mod3.bin" kept "$tmp/caller.o" > "$tmp/log"
   cat "$tmp/log"
   if ! grep -q "^sha256 $(sha256sum "$tmp/filter_mod3.bin" | cut -d' ' -f1)$" "$tmp/log"; then echo "NOT passed: sha256sum disagrees"; exit 1; fi
   echo "sha256sum agrees"

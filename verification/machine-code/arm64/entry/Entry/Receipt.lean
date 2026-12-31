@@ -36,31 +36,32 @@ def Receipt.address (r : Receipt) : Option Nat := r.image.toOption.map (·.1)
 def Receipt.accepted (r : Receipt) : Bool := r.entry && r.image.toBool
 
 /-- The file must also be one for AArch64. -/
-def imageAnswer (file name code : ByteArray) (callers : List ByteArray) : Except String (Nat × List Nat) :=
-  match Image.check file name code callers with
+def imageAnswer (file name code : ByteArray) (allowed callers : List ByteArray) : Except String (Nat × List Nat) :=
+  match Image.check file name code allowed callers with
   | .ok r => if r.view.machine = .aarch64 then .ok (r.addr, r.sites) else .error "the file is not for AArch64"
   | .error e => .error e
 
-/-- `file` is the linked program or library, `code` the bytes that `compile` made, `callers` the objects that call it. -/
-def receipt (name : String) (accept : List (BitVec 8) → Bool) (file code : ByteArray) (callers : List ByteArray) : Receipt where
+/-- `file` is the linked program or library, `code` the bytes that `compile` made, `callers` the objects that call it,
+`allowed` the functions that may. -/
+def receipt (name : String) (accept : List (BitVec 8) → Bool) (file code : ByteArray) (allowed callers : List ByteArray) : Receipt where
   name := name
   sha256 := Sha256.hex code
   size := code.size
   always := ["asimd"]
   ifSet := if ((words (Installed.bits code)).getD []).any fun w => (decode w).any needsSve then ["sve"] else []
   entry := accept (Installed.bits code)
-  image := imageAnswer file name.toUTF8 code callers
+  image := imageAnswer file name.toUTF8 code allowed callers
 
 /-- An accepted receipt: the given checker said yes, whatever it is worth, and `Image.check` accepts the file. -/
-theorem receipt_checked {name : String} {accept : List (BitVec 8) → Bool} {file code : ByteArray} {callers : List ByteArray}
-    (h : (receipt name accept file code callers).accepted = true) :
-    accept (Installed.bits code) = true ∧ ∃ rep, Image.check file name.toUTF8 code callers = .ok rep ∧
-      rep.view.machine = .aarch64 ∧ (receipt name accept file code callers).image = .ok (rep.addr, rep.sites) := by
+theorem receipt_checked {name : String} {accept : List (BitVec 8) → Bool} {file code : ByteArray} {allowed callers : List ByteArray}
+    (h : (receipt name accept file code allowed callers).accepted = true) :
+    accept (Installed.bits code) = true ∧ ∃ rep, Image.check file name.toUTF8 code allowed callers = .ok rep ∧
+      rep.view.machine = .aarch64 ∧ (receipt name accept file code allowed callers).image = .ok (rep.addr, rep.sites) := by
   rw [Receipt.accepted, Bool.and_eq_true] at h
   refine ⟨h.1, ?_⟩
-  have h2 : (imageAnswer file name.toUTF8 code callers).toBool = true := h.2
-  show ∃ rep, _ ∧ _ ∧ imageAnswer file name.toUTF8 code callers = _
-  cases hk : Image.check file name.toUTF8 code callers with
+  have h2 : (imageAnswer file name.toUTF8 code allowed callers).toBool = true := h.2
+  show ∃ rep, _ ∧ _ ∧ imageAnswer file name.toUTF8 code allowed callers = _
+  cases hk : Image.check file name.toUTF8 code allowed callers with
   | error e => rw [imageAnswer, hk] at h2; cases h2
   | ok rep =>
     refine ⟨rep, rfl, ?_⟩
@@ -70,10 +71,10 @@ theorem receipt_checked {name : String} {accept : List (BitVec 8) → Bool} {fil
     · simp only [hm, ite_false] at h2; cases h2
 
 /-- **An accepted receipt made with the checker of a rule gives the hypotheses of `call_correct` about the files.** -/
-theorem receipt_fits {r : Rule} {f g : Found} {name : String} {file code : ByteArray} {callers : List ByteArray}
-    (h : (receipt name (check r.toPlan f g) file code callers).accepted = true) :
-    Fits r.toPlan.task (Installed.bits code) ∧ ∃ rep, Image.check file name.toUTF8 code callers = .ok rep ∧
-      rep.view.machine = .aarch64 ∧ (receipt name (check r.toPlan f g) file code callers).image = .ok (rep.addr, rep.sites) :=
+theorem receipt_fits {r : Rule} {f g : Found} {name : String} {file code : ByteArray} {allowed callers : List ByteArray}
+    (h : (receipt name (check r.toPlan f g) file code allowed callers).accepted = true) :
+    Fits r.toPlan.task (Installed.bits code) ∧ ∃ rep, Image.check file name.toUTF8 code allowed callers = .ok rep ∧
+      rep.view.machine = .aarch64 ∧ (receipt name (check r.toPlan f g) file code allowed callers).image = .ok (rep.addr, rep.sites) :=
   (receipt_checked h).imp_left check_fits
 
 end Entry
