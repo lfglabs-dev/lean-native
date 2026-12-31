@@ -1,15 +1,13 @@
-import LeanNative.Driver.ReplaceGate
+import CleanBuild.Decode
 import CleanBuild.Hidden
 import Lean.Elab.PreDefinition
 
 /-! What the extension entries of a user's `.olean` claim. The process that wrote them ran code of the user, so each is a
-claim and no fact. This file only reads them; `Clean.lean` decides which are used, and how.
-
-An entry is read by a cast, as in the gate (`ReplaceGate.replaced`): a file whose bytes have another shape than Lean's own
-type can crash the process or show it wrong data. Names, strings and numbers are built again. -/
+claim and no fact. This file only reads them; `Clean.lean` decides which are used, and how. The entries that are read go through
+`Decode`, so an entry of another shape is refused. -/
 
 namespace CleanBuild
-open Lean LeanNative.Replace.Gate
+open Lean Decode
 
 structure Claims where
   /-- steer the optimizer or the order, and nothing else -/
@@ -45,46 +43,56 @@ def tagNames : List Name := [Compiler.nospecializeAttr.ext.name, Compiler.weakSp
 def refusedNames : List Name := [externAttr.ext.name, Compiler.LCNF.passManagerExt.name,
   Compiler.LCNF.Simp.ConstantFold.folderExt.name, (hidden% Lean.Compiler.LCNF.ToImpure Lean.Compiler.LCNF.taggedReturnAttr : TagAttribute).ext.name]
 
-unsafe def readClaims (d : ModuleData) : R Claims := do
+def readClaims (d : Decode.Module) : D Claims := do
   let mut c : Claims := {}
-  let names (es : Array EnvExtensionEntry) : R (Array Name) := (unsafeCast es : Array Name).mapM (reName ·)
-  let pairs (es : Array EnvExtensionEntry) : R (Array (Name × Name)) :=
-    (unsafeCast es : Array (Name × Name)).mapM fun (a, b) => return (← reName a, ← reName b)
-  -- a constructor without fields is a small number at run time
-  let kinds (es : Array EnvExtensionEntry) : R (Array (Name × Nat)) :=
-    (unsafeCast es : Array (Name × Nat)).mapM fun (a, k) => return (← reName a, reNat k)
+  let kind : Obj → D Nat | .small n => pure n | _ => throw "a small number was expected"
+  let pair (o : Obj) : D (Name × Obj) := do let xs ← ctor o 0 2; return (← name xs[0]!, xs[1]!)
+  let names (es : Array Obj) : D (Array Name) := es.mapM fun e => name e
+  let pairs (es : Array Obj) : D (Array (Name × Name)) := es.mapM fun e => do let (a, b) ← pair e; return (a, ← name b)
+  let kinds (es : Array Obj) : D (Array (Name × Nat)) := es.mapM fun e => do let (a, k) ← pair e; return (a, ← kind k)
+  -- an entry of an extension with scopes: whether it holds everywhere or in a namespace does not matter here
+  let inner (o : Obj) : D Obj := do
+    match ← tagOf o with
+    | 0 => return (← ctor o 0 1)[0]!
+    | _ => return (← ctor o 1 2)[1]!
   for (ext, es) in d.entries do
     if es.isEmpty then continue
-    let ext ← reName ext
     if ext == Compiler.inlineAttrs.ext.name then c := { c with inline := ← kinds es }
     else if ext == reducibilityCoreExt.name then c := { c with reducibility := ← kinds es }
     else if ext == Compiler.specializeAttr.ext.name then
-      let es ← (unsafeCast es : Array (Name × Array Nat)).mapM fun (n, a) => return (← reName n, a.map reNat)
+      let es ← es.mapM fun e => do let (n, a) ← pair e; return (n, ← (← array a).mapM nat)
       c := { c with specialize := es }
     else if tagNames.contains ext then
       c := { c with tags := c.tags ++ (← names es).map (·, ext) }
     else if ext == Meta.instanceExtension.ext.name then
-      for e in (unsafeCast es : Array (ScopedEnvExtension.Entry Meta.InstanceEntry)) do
-        let e := match e with | .global e => e | .scoped _ e => e
-        if let some n := e.globalName? then c := { c with instances := c.instances.push (← reName n, reNat e.priority) }
+      for e in es do
+        let xs ← ctor (← inner e) 0 5 1
+        if let some n ← option xs[3]! then c := { c with instances := c.instances.push (← name n, ← nat xs[2]!) }
     else if ext == classExtension.name then
-      c := { c with classes := ← (unsafeCast es : Array ClassEntry).mapM fun e => reName e.name }
+      c := { c with classes := ← es.mapM fun e => do name (← ctor e 0 3)[0]! }
     else if ext == declRangeExt.name then
-      let es ← (unsafeCast es : Array (Name × DeclarationRanges)).mapM fun (n, r) =>
-        return (← reName n, reNat r.range.endPos.line, reNat r.range.endPos.column)
+      let es ← es.mapM fun e => do
+        let (n, r) ← pair e
+        let range ← ctor (← ctor r 0 2)[0]! 0 4
+        let stop ← ctor range[2]! 0 2
+        return (n, ← nat stop[0]!, ← nat stop[1]!)
       c := { c with position := es }
     else if ext == Meta.Match.Extension.extension.name then
-      c := { c with matchers := ← (unsafeCast es : Array Meta.Match.Extension.Entry).mapM fun e => reName e.name }
+      c := { c with matchers := ← es.mapM fun e => do return (← pair e).1 }
     else if ext == Compiler.LCNF.baseExt.name then
-      c := { c with compiled := (← (unsafeCast es : Array (Compiler.LCNF.Decl .pure)).mapM fun d => reName d.name) }
+      -- a function: its signature first, the name first in that
+      let es ← es.mapM fun e => do
+        let .at off := (← ctor e 0 3 1)[0]! | throw "a signature was expected"
+        name (← ref off (off + 8))
+      c := { c with compiled := es }
     else if ext == projectionFnInfoExt.name then
-      let es ← (unsafeCast es : Array (Name × ProjectionFunctionInfo)).mapM fun (n, i) =>
-        return (← reName n, ← reName i.ctorName, reNat i.i, i.fromClass)
+      let es ← es.mapM fun e => do
+        let (n, i) ← pair e
+        let xs ← ctor i 0 3 1
+        return (n, ← name xs[0]!, ← nat xs[2]!, ← flag i 3)
       c := { c with projections := es }
     else if ext == Compiler.CSimp.ext.ext.name then
-      let es ← (unsafeCast es : Array (ScopedEnvExtension.Entry Compiler.CSimp.Entry)).mapM fun e =>
-        reName (match e with | .global e => e | .scoped _ e => e).thmName
-      c := { c with csimp := es }
+      c := { c with csimp := ← es.mapM fun e => do name (← ctor (← inner e) 0 3)[2]! }
     else if ext == Compiler.implementedByAttr.ext.name then c := { c with implementedBy := ← pairs es }
     else if ext == regularInitAttr.ext.name then c := { c with init := ← pairs es }
     else if ext == builtinInitAttr.ext.name then c := { c with builtinInit := ← pairs es }

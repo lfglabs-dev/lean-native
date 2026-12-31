@@ -19,3 +19,7 @@ lean_exe «ordinary-dump» where
 lean_exe «clean-build» where
   root := `CleanBuild.Main
   supportInterpreter := true
+
+lean_exe «check-decode» where
+  root := `CleanBuild.CheckDecode
+  supportInterpreter := true

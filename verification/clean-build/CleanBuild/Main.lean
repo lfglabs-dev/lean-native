@@ -10,32 +10,34 @@ def toMap {α : Type} (xs : Array (Name × α)) : NameMap α := xs.foldl (fun m 
 unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
   let start ← IO.monoMsNow
   let time (what : String) : G Unit := do IO.eprintln s!"{(← IO.monoMsNow) - start} ms {what}"
-  -- a copy of its own, so that nobody writes the file while it is mapped
-  let bytes ← IO.FS.readBinFile olean
-  let (d, _) ← IO.FS.withTempFile fun h p => do h.write bytes; h.flush; readModuleData p
+  let (file, d, read) ← match Decode.module (← IO.FS.readBinFile olean) with
+    | .ok r => pure r
+    | .error e => refuse "TABLE" e
   if d.isModule then refuse "TABLE" "a file of the module system"
   for i in d.imports do
     unless [`Init, `Std].contains i.module.getRoot do refuse "TABLE" s!"imports {i.module}"
-  let memo ← IO.mkRef {}
-  let imports ← rebuild "TABLE" "imports" memo (d.imports.mapM fun i => return { i with module := ← reName i.module : Import })
+  let claims ← match ((readClaims d).run file).run read with
+    | .ok c _ => pure c
+    | .error e _ => refuse "ATTR" e
+  time "file read"
   let sysroot ← BuildExe.resolveLeanSysroot
   -- `LEAN_PATH` is not looked at
   searchPathRef.set [sysroot / "lib" / "lean"]
   enableInitializersExecution
-  let base ← importModules imports {} (loadExts := true) (level := .private)
+  let base ← importModules d.imports {} (loadExts := true) (level := .private)
   time "toolchain imported"
-  let user ← rebuildAll memo base.toKernelEnv #[{ mod := `Main, imports := imports.map (·.module), data := d }]
-  if let some s := user.shadow then refuse "KERNEL" s
-  checkBlocks user
-  let claims ← rebuild "ATTR" "entries" memo (readClaims d)
+  let mut consts := {}
+  for c in d.constants do
+    if (base.find? c.name).isSome then refuse "KERNEL" s!"{c.name} is a constant of the toolchain"
+    if consts.contains c.name then refuse "KERNEL" s!"{c.name} is there twice"
+    consts := consts.insert c.name c
   let ctx : Ctx := {
-    base, claims, consts := user.consts
+    base, claims, consts
     compiled := claims.compiled.foldl (·.insert ·) {}
     inline := toMap claims.inline, reducibility := toMap claims.reducibility, specialize := toMap claims.specialize
     tags := claims.tags.foldl (fun m (n, t) => m.insert n ((m.find? n).getD #[] |>.push t)) {}
     instances := toMap claims.instances, implementedBy := toMap claims.implementedBy
     init := toMap (claims.init.map (fun (a, b) => (a, b, false)) ++ claims.builtinInit.map (fun (a, b) => (a, b, true))) }
-  time "file read"
   let act : CoreM St := do
     let (_, s) ← ((everything.run ctx).run {}).run'
     time' start "compiled"
