@@ -54,7 +54,7 @@ The counts of `test/link.sh` with running programs, `leanchecker` and `audit-spe
 The same was done once more after `Agree.phys` was weakened and the strict-aliasing error in `test/main.c` was repaired.
 
 ## What this uses of `image` (as on main da43e7cd, code unchanged)
-- In statements: `check`, `Report` (`view`, `addr`, `sites`), `View.machine`, `Machine.x86_64`, `Loaded`, `Memory` (`byte`, `w`, `x`, `phys`), `Installed`,
+- In statements: `check`, `Report` (`view`, `addr`, `calls`, `sites`), `View.machine`, `Machine.x86_64`, `Loaded`, `Memory` (`byte`, `w`, `x`, `phys`), `Installed`,
   `Reaches`, `signed`, and new `From`, `Caller` (`call`, `byte`), `isCall`.
 - In proofs of `Call.lean`: `check_sound`, `callers_sound`; `Installed.bytes`, `.perms`, `.alone`, `.calls`; `From.copied`, `Copied.kind`; `Reaches` and `check_ok` taken apart
   by position; `branch` and `isCall` unfolded; `quiet_pos`.

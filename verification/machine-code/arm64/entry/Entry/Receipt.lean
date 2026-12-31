@@ -35,11 +35,11 @@ def Receipt.address (r : Receipt) : Option Nat := r.image.toOption.map (·.1)
 
 def Receipt.accepted (r : Receipt) : Bool := r.entry && r.image.toBool
 
-/-- The file must also be one for AArch64. -/
+/-- The file must also be one for AArch64; if it is not, that is the reason, whatever else is wrong. -/
 def imageAnswer (file name code : ByteArray) (allowed callers : List ByteArray) : Except String (Nat × List Nat) :=
   match Image.check file name code allowed callers with
   | .ok r => if r.view.machine = .aarch64 then .ok (r.addr, r.sites) else .error "the file is not for AArch64"
-  | .error e => .error e
+  | .error e => .error (if (Image.view file).toOption.any (·.machine ≠ .aarch64) then "the file is not for AArch64" else e)
 
 /-- `file` is the linked program or library, `code` the bytes that `compile` made, `callers` the objects that call it,
 `allowed` the functions that may. -/
