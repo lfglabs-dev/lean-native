@@ -40,7 +40,8 @@ Two programs of clang and lld, in which a C function hands its arguments on with
 | `premises_met` | all premises of a call hold together, in one constructed state: accepted file, `Loaded`, `Agree`, `ObjectCall`, RIP at the site, and the run condition, on a valid machine |
 | `filter_unique`, `filter_not` | the bytes of the filter compute only functions with `f #[3, 5, 6, 7, 9] = #[3, 6, 9]`; so not `id` |
 
-`reaches_meet` (`Plans/Meet.lean`) refutes a statement about all runs: if the code is proved to end in `P` and in `Q`, some state is both.
+`reaches_meet` (`Plans/Meet.lean`) refutes a statement about all runs: if the code is proved to reach `P` and to reach `Q`, and no instruction
+follows a state of either kind, then some state is both.
 That the bytes of the refusal are wrong for `multiplesOf3` is a case of the second line; that `Entry.check` accepts one string of bytes only for a plan and its hints is `check_unique`.
 
 ### Premises
@@ -53,7 +54,7 @@ All are in the statement of `ComputesArray`. "As before" compares with `emit_cor
 | processor | the CPU model of `../port`. `FeatureWordTrue`: a set bit of R8 is true on every core, and the bit of AVX-512F says also that the operating system has switched the state on. `feature_word_true` proves it for a word made by `wordOf` | as before |
 | control | RIP is at the checked branch. That the caller gets there is not proved | as before |
 | registers | RDI the array object, RSI 8 times its size, RDX the second object, R8 the feature word | as before |
-| slots | below 2^59 elements: slot `i` holds `2 * xs[i] + 1`; the slots are readable; the second object behind its header (size, capacity, one slot for each element) is writable, has no byte twice, and shares none with the input's slots or the return address; the push of a `call` does not hit the input's slots | **more is asked**: before only if the entry runs, now also if feature bits are missing. A statement without the plan cannot say when it runs |
+| slots and output buffer | below 2^59 elements: slot `i` holds `2 * xs[i] + 1`; the slots are readable; the second object behind its header (size, capacity, one slot for each element) is writable, has no byte twice, and shares none with the input's slots or the return address; the push of a `call` does not hit the input's slots | **more is asked**: before only if the entry runs, now also if feature bits are missing. `ComputesArray` allows an array as the answer also where a bit is missing, so it needs a valid buffer there |
 | stack | the 8 bytes of the return address below 2^47 and at a multiple of 8, writable for a `call`; for a `jmp` they hold the return address. No other stack is used, and RSP need not be a multiple of 16 | as before |
 | other threads, devices | they do not change the code, the input, the second object or the return address during the call (`Footprint`) | as before |
 

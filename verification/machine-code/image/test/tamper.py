@@ -733,6 +733,11 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
     linked(arch, 'writable text', 'malformed', user, pie + ['-Wl,-N'], kernels)
     fake = compiled(arch, 'unsigned long sum_u64(void) { return 7; }')
     linked(arch, 'other kernel first', 'another size|not the proved', user, pie + ['-Wl,--allow-multiple-definition'], kernels, [fake])
+    # two objects define `total`: the symbol is the first one, but the code of the second one stays in the file and calls the kernel too
+    twin = compiled(arch, CALL + TOTAL + REST)
+    out = linked(arch, 'a calling function twice, one object given', None, user, pie + ['-Wl,--allow-multiple-definition'], kernels, [twin])
+    for what, callers in ('two objects', [user, twin]), ('one object twice', [user, user]):
+        gap(f'{arch}: a calling function twice, {what} given', 'is there twice', out.read_bytes(), 'sum_u64', d / 'sum_u64.bin', callers)
     wrap = compiled(arch, 'unsigned long __wrap_sum_u64(void) { return 7; }')
     linked(arch, 'wrapped', 'does not reach', user, pie + ['-Wl,--wrap=sum_u64'], kernels, [wrap])
     linked(arch, 'no call', 'no call', user, pie, kernels, callers=[d / 'main-pie.o'])

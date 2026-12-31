@@ -237,6 +237,95 @@ theorem check_complete {f name code : ByteArray} {allowed callers : List ByteArr
   obtain ⟨q, hq, from'⟩ := all u hm
   exact ⟨u, q, hq, is, from', fun a b c d e => from'.allowed _ (is.holders a b c d e)⟩
 
+/-- Entry `k` of section `i` of object number `a` is the relocation `r`, and its symbol can stand for the kernel `name`. -/
+def IsUse (name : ByteArray) (callers : List ByteArray) (a i k : Nat) (r : Spec.Reloc) : Prop :=
+  ∃ c y, callers[a]? = some c ∧ IsReloc c i k r ∧ IsSymbol c r.table r.sym y ∧ Names name y.name
+
+/-- What the test of the sites in `check` gives. `p` is the place of a use in the list `us` of its object, and of its call in the
+list `l` of the calls of this object. -/
+theorem sites_inj {f name code : ByteArray} {allowed callers : List ByteArray} {rep : Report}
+    (h : check f name code allowed callers = .ok rep) : ∃ ls : List (List Call),
+      (∀ (a : Nat) (c : ByteArray), callers[a]? = some c → ∃ (us : List Caller) (l : List Call),
+        uses rep.view.machine name c = .ok us ∧ ls[a]? = some l ∧
+        ∀ (p : Nat) (u : Caller), us[p]? = some u →
+          ∃ q : Call, l[p]? = some q ∧ q ∈ rep.calls ∧ From f name allowed rep.view c u q) ∧
+      ∀ {a b p p' : Nat} {l l' : List Call} {q q' : Call}, ls[a]? = some l → l[p]? = some q → ls[b]? = some l' → l'[p']? = some q' →
+        q.site = q'.site → a = b ∧ p = p' := by
+  unfold check at h
+  simp only [need_iff, bind_ok] at h
+  obtain ⟨_, _, v, _, hd, hhd, syms, hsyms, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ls, hl, _, _, _, _, _, hn, hr⟩ := h
+  simp only [pure, Except.pure, Except.ok.injEq] at hr
+  subst hr
+  refine ⟨ls, fun a c hc => ?_, fun {a b p p' l l' q q'} hla hlp hlb hlp' e => ?_⟩
+  · obtain ⟨l, hla, h⟩ := (mapM_get hl).2 a c hc
+    unfold callSites at h
+    obtain ⟨us, hu, h⟩ := bind_ok.1 h
+    refine ⟨us, l, hu, hla, fun p u hp => ?_⟩
+    obtain ⟨q, hq, h⟩ := (mapM_get h).2 p u hp
+    simp only [need_ok] at h
+    exact ⟨q, hq, List.mem_flatten.2 ⟨l, List.mem_of_getElem? hla, List.mem_of_getElem? hq⟩,
+      from_ok hhd hsyms ⟨us, hu, List.mem_of_getElem? hp⟩ h.1 h.2⟩
+  · have hn : ls.flatten.Pairwise fun x y => x.site ≠ y.site := List.pairwise_map.1 (of_decide_eq_true hn)
+    obtain ⟨inner, outer⟩ := List.pairwise_flatten.1 hn
+    obtain ⟨ha, rfl⟩ := List.getElem?_eq_some_iff.1 hla
+    obtain ⟨hb, rfl⟩ := List.getElem?_eq_some_iff.1 hlb
+    obtain ⟨hp, rfl⟩ := List.getElem?_eq_some_iff.1 hlp
+    obtain ⟨hp', rfl⟩ := List.getElem?_eq_some_iff.1 hlp'
+    have outer := List.pairwise_iff_getElem.1 outer
+    rcases Nat.lt_trichotomy a b with lt | rfl | lt
+    · exact absurd e (outer a b ha hb lt _ (List.getElem_mem _) _ (List.getElem_mem _))
+    · have inner := List.pairwise_iff_getElem.1 (inner _ (List.getElem_mem ha))
+      rcases Nat.lt_trichotomy p p' with lt | rfl | lt
+      · exact absurd e (inner p p' hp hp' lt)
+      · exact ⟨rfl, rfl⟩
+      · exact absurd e.symm (inner p' p hp' hp lt)
+    · exact absurd e.symm (outer b a hb ha lt _ (List.getElem_mem _) _ (List.getElem_mem _))
+
+open Classical in
+/-- **Each use has a branch of its own.** The report gives each use of the kernel in the objects a `site`, as in `check_complete`,
+and two uses with the same site are at the same place of the same object. So `n` calls in the objects are `n` branches in the final
+file: two copies of a calling function are never taken for one. -/
+theorem uses_apart {f name code : ByteArray} {allowed callers : List ByteArray} {rep : Report}
+    (h : check f name code allowed callers = .ok rep) : ∃ site : Nat → Nat → Nat → Spec.Reloc → Nat,
+      (∀ {a i k : Nat} {r : Spec.Reloc}, IsUse name callers a i k r → ∃ c u, ∃ q ∈ rep.calls, callers[a]? = some c ∧
+        q.site = site a i k r ∧ u.Is rep.view.machine c i k r ∧ From f name allowed rep.view c u q) ∧
+      ∀ {a a' i i' k k' : Nat} {r r' : Spec.Reloc}, IsUse name callers a i k r → IsUse name callers a' i' k' r' →
+        site a i k r = site a' i' k' r' → a = a' ∧ r.target = r'.target ∧ r.off = r'.off := by
+  obtain ⟨ls, every, inj⟩ := sites_inj h
+  let Good (a i k : Nat) (r : Spec.Reloc) (s : Nat) : Prop := ∃ (c : ByteArray)
+    (us : List Caller) (l : List Call) (p : Nat) (u : Caller) (q : Call), callers[a]? = some c ∧
+    uses rep.view.machine name c = .ok us ∧ ls[a]? = some l ∧ us[p]? = some u ∧ l[p]? = some q ∧ q ∈ rep.calls ∧ q.site = s ∧
+    u.Is rep.view.machine c i k r ∧ From f name allowed rep.view c u q
+  have good : ∀ {a i k r}, IsUse name callers a i k r → ∃ s, Good a i k r s := by
+    rintro a i k r ⟨c, y, hc, hr, hy, hn⟩
+    obtain ⟨us, l, hu, hl, all⟩ := every a c hc
+    obtain ⟨u, hm, is⟩ := uses_complete hu hr hy hn
+    obtain ⟨p, hp⟩ := List.getElem?_of_mem hm
+    obtain ⟨q, hq, hqm, from'⟩ := all p u hp
+    exact ⟨q.site, c, us, l, p, u, q, hc, hu, hl, hp, hq, hqm, rfl, is, from'⟩
+  let site a i k r := if e : ∃ s, Good a i k r s then e.choose else 0
+  have spec : ∀ {a i k r}, IsUse name callers a i k r → Good a i k r (site a i k r) := by
+    intro a i k r hu
+    simp only [site, dite_eq_left (good hu)]
+    exact (good hu).choose_spec
+  refine ⟨site, fun hu => ?_, fun {a a' i i' k k' r r'} hu hu' e => ?_⟩
+  · obtain ⟨c, _, _, _, u, q, hc, _, _, _, _, hq, hs, is, from'⟩ := spec hu
+    exact ⟨c, u, q, hq, hc, hs, is, from'⟩
+  · obtain ⟨c, us, l, p, u, q, hc, hus, hl, hp, hq, _, hs, is, _⟩ := spec hu
+    obtain ⟨c', us', l', p', u', q', hc', hus', hl', hp', hq', _, hs', is', _⟩ := spec hu'
+    obtain ⟨rfl, rfl⟩ := inj hl hq hl' hq' (hs.trans (e.trans hs'.symm))
+    obtain rfl := Option.some.inj (hc.symm.trans hc')
+    obtain rfl := Except.ok.inj (hus.symm.trans hus')
+    obtain rfl := Option.some.inj (hp.symm.trans hp')
+    obtain ⟨t, ht, _, _, h1, h2⟩ := is.target
+    obtain ⟨t', ht', _, _, h1', h2'⟩ := is'.target
+    have ht2 : r.target = r'.target := h1.symm.trans h1'
+    obtain ⟨_, _, _, hh, _⟩ := uses_ok hus
+    obtain ⟨w, hw, rfl⟩ := (section_iff hh).1 ht
+    obtain ⟨w', hw', rfl⟩ := (section_iff hh).1 (ht2 ▸ ht')
+    obtain rfl := Option.some.inj (hw.symm.trans hw')
+    exact ⟨rfl, ht2, by omega⟩
+
 /-- **The calls and their functions.** Every reported call lies in a function of the final file with an allowed name, the one in
 the report, and no other symbol of the table that the checker reads (`SHT_SYMTAB`) has this name. -/
 theorem calls_allowed {f name code : ByteArray} {allowed callers : List ByteArray} {rep : Report}
@@ -294,7 +383,7 @@ theorem kernel_named_once {f name code : ByteArray} {allowed callers : List Byte
       rep.view.machine = .aarch64 ∧ y.info = 0 ∧ y.size = 0 ∧ y.name.data[0]? = some 0x24 := by
   unfold check at h
   simp only [need_iff, bind_ok] at h
-  obtain ⟨_, hz0, v, _, hd, hh, syms, hs, k, hk, _, hz, _, hdyn, _, _, _, _, _, _, _, _, _, hone, _, _, _, _, _, _, hr⟩ := h
+  obtain ⟨_, hz0, v, _, hd, hh, syms, hs, k, hk, _, hz, _, hdyn, _, _, _, _, _, _, _, _, _, hone, _, _, _, _, _, _, _, _, hr⟩ := h
   simp only [pure, Except.pure, Except.ok.injEq] at hr
   subst hr
   simp only [decide_eq_true_eq] at hz

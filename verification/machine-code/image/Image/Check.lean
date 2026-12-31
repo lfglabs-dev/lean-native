@@ -102,8 +102,8 @@ def notDynamic (f name : ByteArray) (m : Machine) (secs : List Sec) (k : Sym) (t
     need ((← symbols f secs t).all fun s => !(named f name s || names f m k.value k.size s))
       "the kernel is a dynamic symbol: it can be replaced"
 
-/-- Does the final file `f` hold `code` as the function `name`, do all calls in the objects `callers` reach it, and are they
-all in functions with a name in `allowed`? -/
+/-- Does the final file `f` hold `code` as the function `name`, do all calls in the objects `callers` reach it, each with a
+branch of its own, and are they all in functions with a name in `allowed`? -/
 def check (f name code : ByteArray) (allowed callers : List ByteArray) : Read Report := do
   need (name.data.all (· ≠ 0)) "a name with a zero byte"
   let view ← view f
@@ -121,6 +121,7 @@ def check (f name code : ByteArray) (allowed callers : List ByteArray) : Read Re
   let calls := (← callers.mapM (callSites f view syms name allowed)).flatten
   need (!calls.isEmpty) "no call of the kernel"
   need (calls.all fun q => goodSite f view k.value q.site) "a call does not reach the kernel"
+  need (decide (calls.map (·.site)).Nodup) "two calls of the objects are one call in the file: a calling function is there twice"
   return { view, addr := k.value, calls }
 
 end Image

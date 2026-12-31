@@ -193,7 +193,7 @@ theorem check_ok {f name code : ByteArray} {allowed callers : List ByteArray} {r
       r.sites ≠ [] ∧ ∀ s ∈ r.sites, goodSite f r.view r.addr s = true := by
   unfold check at h
   simp only [need_iff, bind_ok] at h
-  obtain ⟨_, _, v, hv, _, _, _, _, k, _, _, _, _, _, _, ha, o, ho, _, hb, _, _, _, _, l, _, _, hn, _, hs, hr⟩ := h
+  obtain ⟨_, _, v, hv, _, _, _, _, k, _, _, _, _, _, _, ha, o, ho, _, hb, _, _, _, _, l, _, _, hn, _, hs, _, _, hr⟩ := h
   simp only [pure, Except.pure, Except.ok.injEq] at hr
   subst hr
   refine ⟨hv, by simpa using ha, ⟨o, ho, hb⟩, by simpa [Report.sites] using hn, fun s h => ?_⟩
@@ -366,6 +366,20 @@ structure From (f name : ByteArray) (allowed : List ByteArray) (v : View) (c : B
   caller : q.caller = u.name
   allowed : ∀ n ∈ u.holders, n ∈ allowed
 
+theorem from_ok {f name : ByteArray} {allowed : List ByteArray} {v : View} {hd : Header} {syms : List Sym} {c : ByteArray} {u : Caller}
+    {q : Call} (hh : header f = .ok hd) (hs : symtab f hd.secs = .ok syms) (use : ∃ us, uses v.machine name c = .ok us ∧ u ∈ us)
+    (hw : u.holders.all allowed.contains = true)
+    (h : (do return { site := (← callerAt f v syms c u) + u.call, caller := u.name } : Read Call) = .ok q) :
+    From f name allowed v c u q := by
+  obtain ⟨a, ha, h⟩ := bind_ok.1 h
+  cases h
+  refine ⟨use, ⟨a, rfl, fun hl => callerAt_sound ha hl, hd, syms, ?_⟩, rfl, by simpa using hw⟩
+  unfold callerAt at ha
+  simp only [need_iff, bind_ok] at ha
+  obtain ⟨s, hs', _, hz, _, _, _, _, ha⟩ := ha
+  cases ha
+  exact ⟨s, hh, hs, hs', rfl, by simpa using hz⟩
+
 /-- **The callers are the compiled ones.** If `check` accepts, every use of the kernel that `uses` finds in the objects is one
 of the `calls`, every one of the `calls` comes from such a use, and in every memory that the loader may make the whole
 calling function is the one of the object, as `Copied` says. -/
@@ -376,7 +390,7 @@ theorem callers_sound {f name code : ByteArray} {allowed callers : List ByteArra
       ∀ q ∈ r.calls, ∃ c ∈ callers, ∃ u, From f name allowed r.view c u q := by
   unfold check at h
   simp only [need_iff, bind_ok] at h
-  obtain ⟨_, _, v, _, hd, hhd, syms, hsyms, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, l, hl, _, _, _, _, hr⟩ := h
+  obtain ⟨_, _, v, _, hd, hhd, syms, hsyms, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, l, hl, _, _, _, _, _, _, hr⟩ := h
   simp only [pure, Except.pure, Except.ok.injEq] at hr
   subst hr
   have one : ∀ c l, callSites f v syms name allowed c = .ok l → ∃ us, uses v.machine name c = .ok us ∧
@@ -388,16 +402,7 @@ theorem callers_sound {f name code : ByteArray} {allowed callers : List ByteArra
     simp only [need_ok] at h1 h2
     have mk : ∀ u ∈ us, ∀ q, u.holders.all allowed.contains = true →
         (do return { site := (← callerAt f v syms c u) + u.call, caller := u.name } : Read Call) = .ok q →
-        From f name allowed v c u q := by
-      intro u hu' q hw h
-      obtain ⟨a, ha, h⟩ := bind_ok.1 h
-      cases h
-      refine ⟨⟨us, hu, hu'⟩, ⟨a, rfl, fun hl => callerAt_sound ha hl, hd, syms, ?_⟩, rfl, by simpa using hw⟩
-      unfold callerAt at ha
-      simp only [need_iff, bind_ok] at ha
-      obtain ⟨s, hs, _, hz, _, _, _, _, ha⟩ := ha
-      cases ha
-      exact ⟨s, hhd, hsyms, hs, rfl, by simpa using hz⟩
+        From f name allowed v c u q := fun u hu' q hw h => from_ok hhd hsyms ⟨us, hu, hu'⟩ hw h
     refine ⟨us, hu, fun u hu' => ?_, fun q hq => ?_⟩
     · obtain ⟨q, hq, hw, h⟩ := h1 u hu'; exact ⟨q, hq, mk u hu' q hw h⟩
     · obtain ⟨u, hu', hw, h⟩ := h2 q hq; exact ⟨u, mk u hu' q hw h⟩
