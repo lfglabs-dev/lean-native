@@ -1,4 +1,4 @@
-import LeanNative.Driver.FoldFusion
+import LeanNative.Driver.BucketTable
 import LeanNative.Driver.Silent
 
 /-! # Proved rewrites of a program's definitions, while the program is elaborated
@@ -19,23 +19,22 @@ open Lean Meta Elab
 
 def fusedName (f : Name) : Name := .num (f ++ `_fused) 1
 def takesName (f : Name) : Name := .num (f ++ `_takes) 1
+def keyedName (f : Name) : Name := .num (f ++ `_keyed) 1
 def theoremName (f : Name) : Name := .num (f ++ `_fused_eq) 1
 
 /-- What became of one function. -/
 structure Entry where
   fn : Name
-  /-- per joined fold, its producers from the last to the first -/
-  folds : List (List FoldFusion.Stage) := []
-  /-- why other folds or producers of the function were left -/
+  /-- the rules that were used, in order, each with what it found -/
+  rules : List (String × List String) := []
+  /-- why other places of the function were left -/
   left : List String := []
   /-- nothing: later code uses the new definition -/
   refused : Option String := none
 
 def Entry.json (e : Entry) : Json :=
-  let stage : FoldFusion.Stage → Json
-    | .map => "map" | .filter => "filter" | .filterMap => "filterMap"
-  .mkObj <| [("function", toJson (toString e.fn)), ("rule", "fold-fusion"),
-    ("folds", .arr (e.folds.map fun f => .arr (f.map stage).toArray).toArray),
+  .mkObj <| [("function", toJson (toString e.fn)),
+    ("rules", .arr (e.rules.map fun (rule, parts) => .mkObj [("rule", toJson rule), ("parts", toJson parts)]).toArray),
     ("installed", toJson e.refused.isNone)] ++
     (if e.left.isEmpty then [] else [("left", toJson e.left)]) ++
     match e.refused with
@@ -48,15 +47,12 @@ def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 `Elab.async` its refusal would only be logged. -/
 def checked {α : Type} (act : CoreM α) : CoreM α := withOptions (fun _ => {}) act
 
-/-- The constants that a joined loop drops or adds, besides the functions of the program. -/
-def moved : List Name := [``Array.map, ``Array.filter, ``Array.filterMap, ``List.map, ``List.filter, ``List.filterMap,
+/-- The constants that a new loop drops or adds, besides the functions of the program. -/
+def moved : List Name := BucketTable.added ++ [``Array.map, ``Array.filter, ``Array.filterMap, ``List.map, ``List.filter, ``List.filterMap,
   ``ite, ``instDecidableEqBool, ``Option.elim]
 
-/-- Compile `g` as a function that is never part of a caller, which could have a `let` for what the loop reads. -/
-def compileApart (g : Name) : CoreM Unit := do
-  setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) g .noinline))
-  Compiler.nospecializeAttr.setTag g
-  compileDecls #[g]
+/-- The loops at which the rules start. -/
+def starts : List Name := [``Array.foldl, ``List.foldl, ``Array.range, ``List.range, ``Array.ofFn]
 
 /-- `e` with each of the variables `lent` behind a call of the identity `name`, which takes its argument: Lean compiles it as a function
 with `@[export]`, none of whose parameters is borrowed. It is one only while it is compiled, so its name in C stays its own. -/
@@ -66,7 +62,7 @@ def takes (name : Name) (lent : List Expr) (e : Expr) : MetaM Expr := do
   addDecl <| .defnDecl { name, levelParams := [`u], type := ← inferType id, value := id, hints := .abbrev, safety := .safe }
   let exported := exportAttr.ext.getState (← getEnv)
   for n in [name, name ++ `_redArg] do setEnv (← ofExcept (exportAttr.setParam (← getEnv) n `taken))
-  compileApart name
+  Carried.compileApart name
   modifyEnv (exportAttr.ext.setState · exported)
   lent.foldrM (init := e) fun x e => do
     let type ← inferType x
@@ -78,14 +74,20 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
   let env ← getEnv
   let some (.defnInfo info) := env.find? f | return none
   if info.safety != .safe || f == `main || (privateToUserName f).isInternalDetail || isNoncomputable env f || hasInitAttr env f then return none
-  -- cheap: most functions have no fold
-  unless info.value.getUsedConstants.any fun c => FoldFusion.sequences.any (·.fold == c) do return none
+  -- cheap: most functions have no loop of a kind that a rule knows
+  unless info.value.getUsedConstants.any starts.contains do return none
   if ← isRecursiveDefinition f then return none
-  let helper c := !Silent.toolchain env c
+  -- a function with a rewrite of its own is called, not opened: its new loop would be lost
+  let helper c := !Silent.toolchain env c && !((Compiler.CSimp.ext.getState env).map.contains c)
   MetaM.run' <| lambdaTelescope info.value fun xs body => do
-    let r ← FoldFusion.rewrite { helper, quiet? := Silent.quiet? moved, still? := Silent.still? moved } body
-    if r.found.isEmpty then
-      return if r.left.isEmpty then none else some { fn := f, refused := some ("; ".intercalate r.left) }
+    let rules := { helper, quiet? := Silent.quiet? moved, still? := Silent.still? moved }
+    -- first the tables: a fold over a table would take its outer loop away
+    let t ← BucketTable.rewrite rules body
+    let r ← FoldFusion.rewrite rules t.new
+    let found := t.found ++ r.found
+    let left := t.left ++ r.left
+    if found.isEmpty then
+      return if left.isEmpty then none else some { fn := f, refused := some ("; ".intercalate left) }
     let keep (why : String) : MetaM (Option Entry) := return some { fn := f, refused := some why }
     -- a function that Lean copies into its callers can lose work there, which `f._fused` would not
     let inlined := (Compiler.getInlineAttribute? env f).any (· != .noinline)
@@ -95,20 +97,29 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
     if let some why ← Silent.still? moved body then return ← keep why
     let fused := fusedName f
     let us := info.levelParams.map mkLevelParam
-    let define (value : Expr) : MetaM Unit := do
+    let define (fused : Name) (value : Expr) : MetaM Unit := do
       addDecl <| .defnDecl { info with name := fused, value := ← instantiateMVars (← mkLambdaFVars xs value), hints := .abbrev, all := [fused] }
-      compileApart fused
+      Carried.compileApart fused
     let before ← getEnv
-    define r.new
+    -- does the old code, with a name for the key of each table, compute it in both loops?
+    let marks ← IO.mkRef []
+    unless t.found.isEmpty do
+      let (core, types) := (← getThe Core.State, ← getThe Meta.State)
+      define (keyedName f) (← BucketTable.rewrite rules body marks).new
+      let computed ← (← marks.get).allM fun mark => Silent.inBothLoops (keyedName f) mark
+      -- also the numbers of new variables, on which the order depends in which Lean releases objects
+      set core; set types
+      unless computed do return ← keep "Lean leaves out a test, and a table would compute its key"
+    define fused r.new
     -- a caller must not see that the new function gives back an array that the old one used up
     let lent := (← Silent.onlyLent f fused).filterMap (xs[·]?)
     unless lent.isEmpty do
       setEnv before
-      define (← takes (takesName f) lent r.new)
+      define fused (← takes (takesName f) lent r.new)
     unless ← Silent.sameArguments f fused do return ← keep "its callers would compute other arguments"
     unless ← Silent.sameToCallers f fused do return ← keep "Lean would know less about it in its callers"
     if let some why ← Silent.moreWork? f fused then return ← keep why
-    let mut pf := r.proof
+    let mut pf ← mkEqTrans t.proof r.proof
     for x in xs.reverse do pf ← mkAppM ``funext #[← mkLambdaFVars #[x] pf]
     let thm := theoremName f
     addDecl <| .thmDecl {
@@ -116,7 +127,7 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
     for a in ← collectAxioms thm do
       unless allowedAxioms.contains a do throwError "the equation rests on the axiom {a}"
     Compiler.CSimp.add thm .global
-    return some { fn := f, folds := r.found, left := r.left }
+    return some { fn := f, rules := found, left }
 
 /-- Try the rewrite of `f` within limits of its own. After a failure the environment and the messages are as before. `early`: there is
 compiled code already that calls `f`. -/
@@ -153,6 +164,9 @@ def onlyPlainCommands (src : String) : Bool := (src.splitOn "#").drop 1 |>.all f
   let word := (text.takeWhile fun c => c.isAlphanum || c == '_').toString
   word.isEmpty || plainCommands.contains word
 
+/-- A command without any of these words defines no function for a rule: `foldl`, and the outer loops of a table. -/
+def loopWords : List String := ["foldl", "range", "ofFn"]
+
 /-- The attributes that leave a function the code of its definition. Others do not, such as `init`, which computes a constant when the
 program starts, or are not known here. -/
 def plainAttributes : List String := ["inline", "always_inline", "noinline", "inline_if_reduce", "specialize", "nospecialize", "simp", "ext",
@@ -188,10 +202,10 @@ def onlyPlainOptions (src : String) : Bool := (src.splitOn "set_option").drop 1 
   let name := (text.trimAsciiStart.takeWhile (!·.isWhitespace)).toString
   plainOptions.any fun o => name == toString o || name.startsWith s!"{o}."
 
-/-- Only a source of this kind is elaborated here: it has a fold, it imports nothing but `Init` and `Std`, and it says nothing to
+/-- Only a source of this kind is elaborated here: it has a loop, it imports nothing but `Init` and `Std`, and it says nothing to
 the compiler about the code of a function. `elaborate` looks at the imported files too. -/
 def wanted (src : String) : IO Bool := do
-  unless mentions src "foldl" && !compilerWords.any (mentions src) && onlyPlainAttributes src && noInlineTerm src && onlyPlainOptions src && onlyPlainCommands src do return false
+  unless loopWords.any (mentions src) && !compilerWords.any (mentions src) && onlyPlainAttributes src && noInlineTerm src && onlyPlainOptions src && onlyPlainCommands src do return false
   let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext src "")
   return (headerToImports header).all fun i => ofLibrary i.module
 where ofLibrary (m : Name) := m.getRoot == `Init || m.getRoot == `Std
@@ -247,7 +261,7 @@ def elaborate (src filePath : String) (modName : Name) (options : Options) :
       { front with parserState := parsed, cmdPos := front.parserState.pos, commands := front.commands.push stx }
     done := Parser.isTerminalCommand stx
     running := running.push { next.commandState with messages := syntaxErrors ++ next.commandState.messages }
-    let folds := mentions (String.Pos.Raw.extract src front.parserState.pos next.parserState.pos) "foldl"
+    let folds := loopWords.any (mentions (String.Pos.Raw.extract src front.parserState.pos next.parserState.pos))
     front := { next with commandState := { next.commandState with messages := {}, snapshotTasks := #[] } }
     unless done || folds do continue
     for command in running do
