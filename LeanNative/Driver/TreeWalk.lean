@@ -77,25 +77,51 @@ inductive Slot where
   | same
   deriving Inhabited
 
+/-- `act` for the `let`s of `e` and what is behind them. -/
+partial def underLets {α : Type} (act : Array Expr → Expr → MetaM α) (e : Expr) (lets : Array Expr := #[]) : MetaM α := do
+  match (← withConfig ({ · with zeta := false }) (whnfCore e)).consumeMData with
+  | .letE n t v b _ => withLetDecl n t v fun x => underLets act (b.instantiate1 x) (lets.push x)
+  | e => act lets e
+
+/-- Collect the terms in `e` that take work and use no variable that is bound in `e`: this work is the same for each value of these. -/
+partial def sameWork (e : Expr) : StateT (Std.HashSet Expr × Std.HashSet Expr) MetaM Unit := do
+  if (← get).1.contains e then return
+  modify fun (seen, found) => (seen.insert e, found)
+  if e.isApp && e.hasFVar && !e.hasLooseBVars then
+    unless ← isAtom e do modify fun (seen, found) => (seen, found.insert e)
+  match e with
+  | .app .. => sameWork e.getAppFn; e.getAppArgs.forM sameWork
+  | .letE _ _ v b _ => sameWork v; sameWork b
+  | .lam _ _ b _ | .mdata _ b | .proj _ _ b => sameWork b
+  | _ => pure ()
+
 /-- What `fn` does with the constructor `c`. `none`: not known, but `c` has no subterms, so all rounds can be done there. -/
 def slots? (s : Shape) (fn : Expr) (c : Name) : MetaM (Except String (Option (Array Slot))) := do
   s.withFields c fun ys isSub => do
     let unknown (why : String) : Except String (Option (Array Slot)) := if isSub.any id then .error why else .ok none
     let some rhs ← unfoldDefinition? (mkApp fn (mkAppN (s.ctor c) ys)) | return .error "its definition is not by the structure of its argument"
-    let rhs ← whnfCore rhs
+    rhs |> underLets fun lets rhs => do
     unless rhs.getAppFn.isConstOf c && rhs.getAppNumArgs == s.params.size + ys.size do
       return unknown s!"it does not keep the constructor {c}"
     let mut slots := #[]
+    let mut places := #[]
+    let mut work : Std.HashSet Expr := {}
     for z in rhs.getAppArgs.extract s.params.size rhs.getAppNumArgs, y in ys, sub in isSub do
-      let z := z.consumeMData
+      let bare := (← inlined lets z).consumeMData
       if sub then
-        let some place := (if z.isApp && z.appFn! == fn then ys.idxOf? z.appArg! else none)
+        let some place := (if bare.isApp && bare.appFn! == fn then ys.idxOf? bare.appArg! else none)
           | return unknown s!"it does not call itself on each subterm of {c}"
+        if places.contains place then return unknown s!"it does not call itself on each subterm of {c}"
+        places := places.push place
         slots := slots.push (.sub place)
-      else if z == y then slots := slots.push .same
+      else if bare == y then slots := slots.push .same
       else
-        let change ← mkLambdaFVars #[y] z
+        let change ← mkLambdaFVars #[y] (← mkLetFVars lets z)
         if ys.any (change.containsFVar ·.fvarId!) then return unknown s!"the data of {c} depend on each other"
+        -- each field gets a loop of its own, which would do this work again
+        let (_, _, own) ← (sameWork change).run ({}, {})
+        if own.any work.contains then return unknown s!"two data of {c} share work"
+        work := work.insertMany own
         slots := slots.push (.data change)
     return .ok (some slots)
 
@@ -251,12 +277,14 @@ def walk? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
       slots := slots.push a
   if let some why ← rules.still? e then return ← refuse why
   unless (← getEnv).contains (Carried.here ``WalkLaws.array) do Carried.add laws
+  -- the walk gets the number itself: what computes `n` would run at each node
+  let rounds := count.elim n mkNatLit
   let slotsOf (c : Name) := slots[s.info.ctors.idxOf c]!
   let first ← match law with
     | none => mkEqRefl e
     | some l => pure (mkAppN (.const l [← getDecLevel s.type]) #[s.type, f, n, t])
   let (new, proof) ← if count.isSome then do
-      let (walk, thm) ← define s fn n slotsOf
+      let (walk, thm) ← define s fn rounds slotsOf
       pure (mkApp walk t, mkApp thm t)
     else withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
       let (walk, thm) ← define s fn m slotsOf

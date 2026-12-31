@@ -368,9 +368,10 @@ the runtime.
   count, but a table has 128 buckets or more, so there the functions of the library are not compared if there is a table. `Array.set` counts
   as a small step, although it copies an array that is shared.
   A walk (`TreeWalk`) counts as a call of the function of which it does all rounds, and where it calls this function, on a node
-  without subterms, that counts for one node. For each round over the tree that it saves, it may start one loop of `Nat.fold` and
-  take 10 small steps more at a node: this is the loop that it has there. As beside a table, the functions of the library are not
-  compared on the shortest way, and neither is the walked function.
+  without subterms, that counts for one node. The code of the walk is looked into as that of `f._fused` (`Silent.isMade`). If it saves
+  rounds over the tree, it may start 10 loops of `Nat.fold` at a node, and take 10 small steps more there for each round: these are the
+  loops for the data of the node. As beside a table, the functions of the library are not compared on the shortest way, and neither
+  is the walked function.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
   - A C function for which `isPureC` holds has no effect, does not panic and ends, but for memory that runs out (read from the calls in the runtime library of Lean 4.37.1). So does the toolchain's code under a
@@ -393,8 +394,8 @@ the runtime.
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
     `LeanNative/Driver/BucketTable.lean` and `LeanNative/Driver/TreeWalk.lean` all code of the loops that they replace. All keep work that is done once before a loop out
     of it. If Lean's compiler moves it into the loop, `Silent.repeated` and `Silent.shallowest` refuse
-    `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` has to call as well, and not in fewer loops of the library.
-    Beside a table or a walk it has to be one loop more, because the loop over the buckets or the rounds is gone. A test that could decide without the
+    `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` has to call as well, and not in fewer loops of the library
+    or of the function that a walk replaces, which comes to the same nodes. Beside a table it has to be one loop more, because the loop over the buckets is gone. A test that could decide without the
     key gets no table (`compares`), for the table computes the key of each element. Nor does one that Lean leaves out: `f` is compiled once
     more with a name for the key, and has to call it in both loops (`inBothLoops`).
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. The count of the calls is no proof of

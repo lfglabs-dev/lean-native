@@ -382,10 +382,11 @@ def madeAs (env : Environment) (n : Name) : List Name := (n.replacePrefix (origi
 
 /-- Can `n` have code of `f`? A function without a declaration is one that Lean's compiler made: of a `fun`, a constant, or for certain
 arguments. It keeps them for the whole program and takes one again where the code is the same, so its name does not tell for which function
-it is. Only `_redArg` and `_boxed` are always the code of the declaration itself. -/
+it is. Only `_redArg` and `_boxed` are always the code of the declaration itself. A walk is a declaration, but the code of the loop that it
+replaces. -/
 def isMade (env : Environment) (f n : Name) : Bool :=
   (Compiler.LCNF.impureExt.getState env |>.find? n).isSome &&
-    (isPart env f n || toolchain env (origin env n) || (madeAs env n).any fun s => s != `_redArg && s != `_boxed)
+    (isPart env f n || (walked? env n).isSome || toolchain env (origin env n) || (madeAs env n).any fun s => s != `_redArg && s != `_boxed)
 
 open Compiler.LCNF in
 /-- Can the value of the constant `n` hold a function that its code, or a constant that it reads, makes? -/
@@ -444,7 +445,8 @@ partial def reached (f n : Name) (made := true) : StateT (Std.HashSet (Name × B
   if (← get).1.contains (n, made) then return
   let name := origin env n
   let named := !toolchain env name && (!made || (madeAs env n).contains `_at_)
-  modify fun (seen, found) => (seen.insert (n, made), if named then found.insert (.function name) else found)
+  let found := (if named then [name] else []) ++ (walked? env n).toList
+  modify fun (seen, all) => (seen.insert (n, made), all.insertMany (found.map .function))
   for (g, _) in ← callSites n do
     match g with
     | none => modify fun (seen, found) => (seen, found.insert .unknown)
@@ -568,8 +570,8 @@ program: this can be a part of what a rule moves. A constant of the source that 
 it too. Or `new` calls something more often, on the longest or the shortest way through the code, or in all branches together. On the
 shortest way a loop has no round. But that over the buckets has some, and a walk comes to one node of its tree at least. So if there is one
 of these, the functions of the library, and the function that is walked, are not compared there.
-For each round over the tree that `new` saves, it may start a loop of `Nat.fold`
-and take 10 small steps more at a node: this is the loop that it has there. Or it calls something twice that `f` may call once, or the same in each round of a loop what `f` may call before it: Lean's
+A walk that saves rounds may start 10 loops of `Nat.fold` at a node, and take 10 small steps more there for each round:
+these are the loops for the data of the node. Or it calls something twice that `f` may call once, or the same in each round of a loop what `f` may call before it: Lean's
 compiler can move a call into a loop, or have it at both places, and the counts hide this if `new` drops others. -/
 def moreWork? (f new : Name) : CoreM (Option String) := do
   let after := (← (once new).run ({}, [])).2.2
@@ -579,22 +581,26 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
   let env ← getEnv
   let used := (← getConstInfoDefn new).value.getUsedConstants
   let walks := used.filterMap (walked? env)
-  let table := used.any ofTable.contains || !walks.isEmpty
+  let table := used.any ofTable.contains
   let tangled ← tangled [f, new]
   let named (k : Key) := match k with | .function n | .sized n => toString n | .small => "a small step" | .unknown => "a stored function"
   for (choose, shortest) in [(max, false), (min, true), ((· + ·), false)] do
     let old ← (callsOf f).run' { root := f, choose, tangled }
     let calls ← (callsOf new).run' { root := f, choose, tangled }
     for (n, k) in calls.toList do
-      if shortest && table && (match n with | .small => true | .function g | .sized g => toolchain env g || walks.contains g | .unknown => false) then continue
-      -- the walk goes once through the tree, and a round over the tree that it saves pays at each node for some steps of the loop there
-      let pays := match n with | .small => true | .function g => [``Nat.fold, `Nat.foldTR.loop].contains (privateToUserName g) | _ => false
-      let saved := if pays then (walks.map fun g => old.getD (.function g) 0 - calls.getD (.function g) 0).sum else 0
-      if k > old.getD n 0 + 10 * 1000 * saved then return some (toString n)
+      if shortest && (table || !walks.isEmpty) && (match n with | .small => true | .function g | .sized g => toolchain env g || walks.contains g | .unknown => false) then continue
+      -- a walk goes once through the tree, and has loops over the rounds at each node. It saves 999 calls of 1000, so this allows 10 loops
+      let saved := (walks.map fun g => old.getD (.function g) 0 - calls.getD (.function g) 0).sum
+      let more := match n with
+        | .small => 10 * 1000 * saved
+        | .function g => if [``Nat.fold, `Nat.foldTR.loop].contains (privateToUserName g) then 11 * saved else 0
+        | _ => 0
+      if k > old.getD n 0 + more then return some (toString n)
   let loops ← loopsOf [f, new]
-  -- what a function of the program that calls itself does may run once, and `new` can have it without the function, for an argument that it knows
+  -- what a function of the program that calls itself does may run once, and `new` can have it without the function, for an argument that it knows.
+  -- Not so one that is walked: it comes to each node that the walk comes to
   let once := loops.toList.filterMap fun (n, circle) =>
-    if toolchain env (origin env n) && Compiler.getInlineAttribute? env (origin env n) != some .inlineIfReduce then none else some circle
+    if (toolchain env (origin env n) || walks.contains (origin env n)) && Compiler.getInlineAttribute? env (origin env n) != some .inlineIfReduce then none else some circle
   let old := (← (shallowest (loops.filter fun _ circle => !once.contains circle) f 0).run ({}, {})).2.2
   for (k, depth) in (← (repeated loops new new [] []).run ([], {})).2.2.toList do
     -- the loop over the buckets was one more around that over the elements: what it did once per bucket would be done once per element

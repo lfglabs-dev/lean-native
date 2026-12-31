@@ -109,6 +109,64 @@ def addBy (o : Offset) : T → T
 @[noinline] def n14 (t : T) (n : Nat) : T := let o := mkOffset n; Nat.fold 8 (fun _ _ t => roundBy o t) t
 "
 
+/-- A walk with more work than the rounds had, which dropped calls in a fold hide from the count. -/
+def hidden : String := "
+inductive U where
+  | leaf (v : Nat)
+  | box (a b : Nat) (t : U)
+  | node (l r : U)
+def U.build : Nat → U
+  | 0 => .leaf 1
+  | n + 1 => .node (.box n 2 (U.build n)) (U.build n)
+def U.sum : U → Nat
+  | .leaf v => v
+  | .box a b t => a + 3 * b + t.sum
+  | .node l r => l.sum + 2 * r.sum
+@[noinline] def long (x : Nat) : Nat := (List.range x).foldl (· + ·) 0
+@[noinline] def eight (x : Nat) : Nat × Nat := (long x, 8)
+def up : U → U
+  | .leaf v => .leaf (v + 1)
+  | .box a b t => let t' := up t; let c := b * 3; .box (a + 1) (c + c / 5) t'
+  | .node l r => let l' := up l; let r' := up r; .node r' l'
+def skip : U → U
+  | .leaf v => .leaf (v + 1)
+  | .box a b t => .box a b (skip t)
+  | .node l _ => .node (skip l) (skip l)
+def share (u v : Nat) : U → U
+  | .leaf x => .leaf x
+  | .box a b t => let w := u * v; .box (a + w) (b + w) (share u v t)
+  | .node l r => .node (share u v l) (share u v r)
+def share2 (u v : Nat) : U → U
+  | .leaf x => .leaf x
+  | .box a b t => .box (a + u * v) (b + u * v) (share2 u v t)
+  | .node l r => .node (share2 u v l) (share2 u v r)
+def apart (k : Nat) : U → U
+  | .leaf x => .leaf x
+  | .box a b t => .box (a + long k) (b + long (k + 1)) (apart k t)
+  | .node l r => .node (apart k l) (apart k r)
+def more (k : Nat) : U → U
+  | .leaf x => .leaf x
+  | .box a b t => .box (a + long k) b (more k t)
+  | .node l r => .node (more k l) (more k r)
+@[noinline] def y1 (t : U) : U := Nat.fold 5 (fun _ _ t => up t) t
+@[noinline] def y2 (k : Nat) (t : U) : U := Nat.fold 5 (fun _ _ t => more k t) t
+@[noinline] def y3 (x : Nat) (t : U) : Nat × U :=
+  ((eight x).1, Nat.fold (eight x).2 (fun _ _ t => up t) t)
+@[noinline] def n1 (t : U) : U := Nat.fold 3 (fun _ _ t => skip t) t
+@[noinline] def n2 (u v : Nat) (t : U) : U := Nat.fold 3 (fun _ _ t => share u v t) t
+@[noinline] def n3 (u v : Nat) (t : U) : U := Nat.fold 3 (fun _ _ t => share2 u v t) t
+@[noinline] def n4 (zs : Array Nat) (k : Nat) (t : U) : Nat × U :=
+  (((zs.map fun z => (long z, z)).map fun z => z.2).foldl (· + ·) 0, Nat.fold 3 (fun _ _ t => apart k t) t)
+@[noinline] def n5 (zs : Array U) (t : U) : Nat × U × U :=
+  let u := up t
+  (((zs.map up).map fun _ => 1).foldl (· + ·) 0, Nat.fold 8 (fun _ _ t => up t) u, u)
+#eval show IO Unit from do
+  for d in [0:5] do
+    let t := U.build d
+    let s := #[(y1 t).sum, (y2 d t).sum, (y3 d t).2.sum, (y3 d t).1, (n1 t).sum, (n2 d 7 t).sum, (n3 d 7 t).sum]
+    IO.println s!\"{s} {(n4 #[d] d t).1} {(n4 #[d] d t).2.sum} {(n5 #[t, t] t).1} {(n5 #[] t).2.1.sum} {(n5 #[] t).2.2.sum}\"
+"
+
 /-- Run everything on trees of six depths. -/
 def runs : String := "
 #eval show IO Unit from do
@@ -124,13 +182,13 @@ def reasons : List (String × String) := [("n1", "does not call itself on each s
   -- the function that `T.map` gets could be any, also `add`
   ("n13", "two places")]
 
-run_cmd Elab.Command.liftCoreM do
-  let src := trees ++ forms ++ lookalikes ++ runs
+/-- `y1`, `y2` and so on become one walk, the `n` stay, and those in `reasons` for this reason. -/
+def check (src : String) (walks : Nat) (reasons : List (String × String)) : CoreM Unit := do
   let (entries, _, new) ← build src
   let (_, _, old) ← build src (rewrite := false)
   unless new == old && !new.isEmpty do throwError "with rewrites:\n{new}\nwithout:\n{old}"
   let text (e : Json) (field : String) := (e.getObjValAs? String field).toOption.getD ""
-  for i in List.range 7 do
+  for i in List.range walks do
     let some e := entries.find? (text · "function" == s!"y{i + 1}") | throwError "y{i + 1} was not recognized"
     unless installed e && contains (toString e) "tree-walk" do throwError "{e}"
   for e in entries do
@@ -138,6 +196,10 @@ run_cmd Elab.Command.liftCoreM do
   for (f, why) in reasons do
     unless entries.any fun e => text e "function" == f && contains (text e "reason") why do
       throwError "{f}: not refused because of {why}: {entries.filter (text · "function" == f)}"
+
+run_cmd Elab.Command.liftCoreM do check (trees ++ forms ++ lookalikes ++ runs) 7 reasons
+run_cmd Elab.Command.liftCoreM do check hidden 3 [("n1", "does not call itself on each subterm"), ("n2", "share work"), ("n3", "share work"),
+  ("n4", "long could be called in each round of a loop"), ("n5", "two places")]
 
 /-- The refuted mutant: a walk that forgets that an odd number of rounds turns the tree around. -/
 inductive T | leaf (v : Nat) | node (l r : T)
