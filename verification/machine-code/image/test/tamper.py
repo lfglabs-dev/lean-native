@@ -751,6 +751,21 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
     at = start + [x for x, _, r in function(u, 'total')[2] if get(u.b, 'I', r + 12) == index][0]
     call = ('i', e.offset(at)[0], kernel - at - 4) if arch == 'x86_64' else ('I', e.offset(at)[0], 0x94000000 | (kernel - at) // 4 % 2 ** 26)
     gap(f'{arch}: a calling function twice, calls in the other order', 'is there twice', e.put(call), 'sum_u64', d / 'sum_u64.bin', [first, turned])
+    # Three functions in one section. In the file `total` and `decoy` have exchanged their names, and the jump of `decoy` reaches the kernel too:
+    # then the call of `total` is looked for in `decoy`, and the real one is seen by nobody. `anchor` shows that the names have moved.
+    other, args = 'unsigned long other(const void *, unsigned long);\n', '(const void *p, unsigned long n)'
+    text = ''.join(f'unsigned long {f}{args} {{ return {g}(p, n); }}\n' for f, g in (('total', 'sum_u64'), ('decoy', 'other'), ('anchor', 'sum_u64')))
+    three = compiled(arch, CALL + other + text + REST, '-fno-function-sections')
+    names = 'total,anchor'
+    out = linked(arch, 'three functions in one section', None, three, pie, kernels, [helper], allowed=names)
+    e = Elf(out.read_bytes())
+    s, t = e.symbol('total'), e.symbol('decoy')
+    start, kernel = get(e.b, 'Q', t + 8), get(e.b, 'Q', e.symbol('sum_u64') + 8)
+    u = Elf(three.read_bytes())
+    at = start + function(u, 'decoy')[2][0][0]
+    jump = ('i', e.offset(at)[0], kernel - at - 4) if arch == 'x86_64' else ('I', e.offset(at)[0], 0x14000000 | (kernel - at) // 4 % 2 ** 26)
+    gap(f'{arch}: exchanged names in one section', 'its name is at another one',
+        e.put(jump, ('I', s, get(e.b, 'I', t)), ('I', t, get(e.b, 'I', s))), 'sum_u64', d / 'sum_u64.bin', [three], names)
     # a second name that the command line of the linker makes; `.symtab` shows it like a mark of AArch64
     dollar = compiled(arch, CALL + TOTAL + REST + 'unsigned long second(const void *, unsigned long) __asm__("$second");\n'
                       'unsigned long sneak(const void *p, unsigned long n) { return second(p, n) + 2; }\n')

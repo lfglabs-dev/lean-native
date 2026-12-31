@@ -243,18 +243,19 @@ def IsUse (name : ByteArray) (callers : List ByteArray) (a i k : Nat) (r : Spec.
 
 open Classical in
 /-- **Each calling function has a copy of its own.** The report gives each use of the kernel in the objects a call, as in
-`check_complete`: `site` is the branch, and the function around it takes `size` bytes from `start` in the final file. If the functions of
-two uses overlap there, then both uses are in the same section of the same object, as far from each other as there. So two functions of the
-objects are never taken for one, and two uses with the same site are at the same place of the same object. (Two entries of a table for one
-place are one branch.) -/
+`check_complete`: `site` is the branch, and the function around it takes `size` bytes from `start` in the final file. Two uses in the same
+section of the same object are as far from each other in the final file as in the object. The functions of all other uses do not overlap there.
+So two functions of the objects are never taken for one, and two uses with the same site are at the same place of the same object. (Two entries
+of a table for one place are one branch.) `start` is where the final file has the name of the function: that the linker put the code of the
+object there is not proved. -/
 theorem uses_apart {f name code : ByteArray} {allowed callers : List ByteArray} {rep : Report}
     (h : check f name code allowed callers = .ok rep) : ∃ site start size : Nat → Nat → Nat → Spec.Reloc → Nat,
       (∀ {a i k : Nat} {r : Spec.Reloc}, IsUse name callers a i k r → ∃ c u, ∃ q ∈ rep.calls, callers[a]? = some c ∧
         q.site = site a i k r ∧ site a i k r = start a i k r + u.call ∧ size a i k r = u.size ∧
         u.Is rep.view.machine c i k r ∧ From f name allowed rep.view c u q) ∧
       (∀ {a a' i i' k k' : Nat} {r r' : Spec.Reloc}, IsUse name callers a i k r → IsUse name callers a' i' k' r' →
-        start a i k r < start a' i' k' r' + size a' i' k' r' → start a' i' k' r' < start a i k r + size a i k r →
-        a = a' ∧ r.target = r'.target ∧ site a i k r + r'.off = site a' i' k' r' + r.off) ∧
+        if a = a' ∧ r.target = r'.target then site a i k r + r'.off = site a' i' k' r' + r.off
+        else start a i k r + size a i k r ≤ start a' i' k' r' ∨ start a' i' k' r' + size a' i' k' r' ≤ start a i k r) ∧
       ∀ {a a' i i' k k' : Nat} {r r' : Spec.Reloc}, IsUse name callers a i k r → IsUse name callers a' i' k' r' →
         site a i k r = site a' i' k' r' → a = a' ∧ r.target = r'.target ∧ r.off = r'.off := by
   obtain ⟨found, _, e, every, _, own, _⟩ := check_found h
@@ -271,33 +272,33 @@ theorem uses_apart {f name code : ByteArray} {allowed callers : List ByteArray} 
     intro a i k r hu
     simp only [entry, dite_eq_left (good hu)]
     exact (good hu).choose_spec
-  have apart : ∀ {a a' i i' k k' : Nat} {r r' : Spec.Reloc}, IsUse name callers a i k r → IsUse name callers a' i' k' r' →
-      (entry a i k r).2.start < (entry a' i' k' r').2.start + (entry a' i' k' r').2.size →
-      (entry a' i' k' r').2.start < (entry a i k r).2.start + (entry a i k r).2.size →
-      a = a' ∧ r.target = r'.target ∧ (entry a i k r).1.site + r'.off = (entry a' i' k' r').1.site + r.off := by
-    intro a a' i i' k k' r r' hu hu' h1 h2
+  have pair : ∀ {a a' i i' k k' : Nat} {r r' : Spec.Reloc}, IsUse name callers a i k r → IsUse name callers a' i' k' r' →
+      if a = a' ∧ r.target = r'.target then (entry a i k r).1.site + r'.off = (entry a' i' k' r').1.site + r.off
+      else (entry a i k r).2.start + (entry a i k r).2.size ≤ (entry a' i' k' r').2.start ∨
+        (entry a' i' k' r').2.start + (entry a' i' k' r').2.size ≤ (entry a i k r).2.start := by
+    intro a a' i i' k k' r r' hu hu'
     obtain ⟨hx, c, u, hc, is, t⟩ := spec hu
     obtain ⟨hx', c', u', hc', is', t'⟩ := spec hu'
     have o := own _ hx _ hx'
-    simp only [ownCopy, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at o
-    rcases o with (⟨⟨o1, o2⟩, o3⟩ | o) | o
-    · rw [t.object, t'.object] at o1
-      subst o1
+    obtain ⟨w, hw, _, _, s1, s2⟩ := is.target
+    obtain ⟨w', hw', _, _, s1', s2'⟩ := is'.target
+    rw [ownCopy, t.object, t'.object, t.sec, t'.sec, s1, s1'] at o
+    split at o <;> rename_i same
+    · obtain ⟨rfl, ht⟩ := same
+      rw [ite_eq_left ⟨rfl, ht⟩]
       obtain rfl := Option.some.inj (hc.symm.trans hc')
-      obtain ⟨w, hw, _, _, s1, s2⟩ := is.target
-      obtain ⟨w', hw', _, _, s1', s2'⟩ := is'.target
-      have ht : r.target = r'.target := by rw [← s1, ← s1', ← t.sec, ← t'.sec, o2]
       obtain ⟨us, hus, _⟩ := every hc
       obtain ⟨_, _, _, hh, _⟩ := uses_ok hus
       obtain ⟨z, hz, rfl⟩ := (section_iff hh).1 hw
       obtain ⟨z', hz', rfl⟩ := (section_iff hh).1 (ht ▸ hw')
       obtain rfl := Option.some.inj (hz.symm.trans hz')
-      rw [t.place, t'.place] at o3
-      exact ⟨rfl, ht, by omega⟩
-    · omega
-    · omega
+      rw [t.place, t'.place] at o
+      have o := of_decide_eq_true o
+      omega
+    · rw [ite_eq_right same]
+      simpa only [Bool.or_eq_true, decide_eq_true_eq] using o
   refine ⟨fun a i k r => (entry a i k r).1.site, fun a i k r => (entry a i k r).2.start, fun a i k r => (entry a i k r).2.size,
-    fun hu => ?_, apart, fun {a a' i i' k k' r r'} hu hu' e => ?_⟩
+    fun hu => ?_, pair, fun {a a' i i' k k' r r'} hu hu' e => ?_⟩
   · obtain ⟨hx, c, u, hc, is, t⟩ := spec hu
     exact ⟨c, u, _, e ▸ List.mem_map.2 ⟨_, hx, rfl⟩, hc, rfl, t.site, t.size, is, t.source⟩
   · obtain ⟨_, _, u, _, is, t⟩ := spec hu
@@ -310,8 +311,11 @@ theorem uses_apart {f name code : ByteArray} {allowed callers : List ByteArray} 
     have z := t.size
     have z' := t'.size
     dsimp only at e
-    obtain ⟨h1, h2, h3⟩ := apart hu hu' (by omega) (by omega)
-    exact ⟨h1, h2, by omega⟩
+    have p := pair hu hu'
+    split at p
+    · rename_i same
+      exact ⟨same.1, same.2, by omega⟩
+    · omega
 
 /-- **The objects define a calling function once.** Two symbols of the objects given to `check` that are defined and have the name of a
 calling function are the same entry of the symbol table of the same object. This holds also for an object without a use. -/
