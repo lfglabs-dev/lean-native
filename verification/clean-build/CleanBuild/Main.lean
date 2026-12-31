@@ -20,9 +20,10 @@ unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
     | .ok c _ => pure c
     | .error e _ => refuse "ATTR" e
   time "file read"
-  let sysroot ← BuildExe.resolveLeanSysroot
-  -- `LEAN_PATH` is not looked at
-  searchPathRef.set [sysroot / "lib" / "lean"]
+  -- neither `LEAN_PATH` nor `PATH` nor the current directory is looked at
+  let lib := (sysroot% : System.FilePath) / "lib" / "lean"
+  searchPathRef.set [lib]
+  LeanNative.IR.toolchainLibCache.set (some lib)
   enableInitializersExecution
   let base ← importModules d.imports {} (loadExts := true) (level := .private)
   time "toolchain imported"

@@ -23,3 +23,7 @@ lean_exe «clean-build» where
 lean_exe «check-decode» where
   root := `CleanBuild.CheckDecode
   supportInterpreter := true
+
+lean_exe forge where
+  root := `CleanBuild.Forge
+  supportInterpreter := true
