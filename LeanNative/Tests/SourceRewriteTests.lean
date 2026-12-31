@@ -156,6 +156,9 @@ run_cmd Elab.Command.liftCoreM do
     if ← SourceRewrite.wanted (src ++ fold ++ run) then throwError "wanted: {src}"
   for name in ["maxRecDepth 900", "linter.unusedVariables false", "autoImplicit true"] do
     unless ← SourceRewrite.wanted (s!"set_option {name}\n" ++ fold ++ run) do throwError "not wanted: {name}"
+  for command in ["#dump_async_env_state\n", "#where\n", "#info_trees in\n"] do
+    if ← SourceRewrite.wanted (fold ++ command ++ run) then throwError "wanted: {command}"
+  unless ← SourceRewrite.wanted (fold ++ run ++ "#eval #v[1].size\n#print axioms f\n") do throwError "not wanted"
   for head in ["import Lean\n", "import Init\nimport Lean.Elab.Command\n", "import Mine\n"] do
     if ← SourceRewrite.wanted (head ++ fold) then throwError "wanted: {head}"
   if ← SourceRewrite.wanted "def f (a : Array Nat) : Nat := a.size\n" then throwError "wanted without a fold"
@@ -291,6 +294,17 @@ run_cmd Elab.Command.liftCoreM do
     (.keeps "more", costly ++ "@[noinline] def run (a : Array Nat) : Nat := (a.map costly).foldl Nat.add 0 + (a.map costly).foldl Nat.max 0\n", ""),
     (.installs, costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := costly n; (a.map (· + k)).foldl Nat.add (costly n)\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- Lean would compute an instance or a test in each round that `f` computes once, and the rule drops another call of the same function
+    (.keeps "in each round", "class Offset where\n  offset : Nat\n@[noinline] def heavy (n : Nat) : Offset := ⟨(List.replicate n n).length⟩\n" ++
+      "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n@[noinline] def f (n : Nat) (a : Array Nat) : Nat :=\n" ++
+      "  (move (heavy n, 0) ((a.map fun x => (x, (heavy x).offset)).map (·.1))).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    (.keeps "in each round", costly ++ "class Offset where\n  offset : Nat\n@[instance_reducible] def mkOffset (n : Nat) : Offset := ⟨costly n⟩\n" ++
+      "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := (a.map fun x => (costly (x % 2), x + p.1.offset + p.2)).map (·.2)\n" ++
+      "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (move (mkOffset n, 0) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    (.keeps "in each round", "def move {p : Prop} (d : Decidable p × Nat) (a : List Nat) : List Nat := (a.map fun x => (decide ([x] = [x]), if @decide p d.1 then x + d.2 else x)).map (·.2)\n" ++
+      "@[noinline] def f (l1 l2 a : List Nat) : Nat := (move ((inferInstance : Decidable (l1 = l2)), 1) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList a.toList a.toList\n", ""),
+    -- a loop in a loop that depends on the outer one is no such call
+    (.installs, "@[noinline] def f (b a : Array Nat) : Nat := (a.map fun x => b.foldl (fun s y => s + x * y) 0).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a a\n", ""),
     -- Lean knows `ord` in both functions, so neither maps `big`
     (.installs, "@[noinline] def f (a big : List Nat) : Nat × List Nat :=\n  let ord := Ordering.lt\n  ((a.map (· + 1)).foldl (· + ·) (let q := match big.map (· * 3) with | [] => 1 | x :: _ => x\n" ++
       "    match ord with | .lt => 0 | .eq => q | .gt => q + 1), big)\n@[noinline] def run (a : Array Nat) := f a.toList a.toList\n", ""),

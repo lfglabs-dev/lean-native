@@ -370,7 +370,7 @@ the runtime.
   - A value of a type for which `isData` holds runs no code of its own.
   - The code of a function of the program is that of its definition. So `wanted` (`LeanNative/Driver/SourceRewrite.lean`) takes
     only sources that import nothing but `Init` and `Std`, have none of its words anywhere, such as `implemented_by`,
-    `csimp`, `extern`, `macro`, `dbg`, `unsafe`, `markLinear`, `Ptr`, `Exclusive`, `ShareCommon` and `initialize`, that say `inline` in attributes only, whose attributes are all in `plainAttributes`, and that set no option but `plainOptions`, for others change the compiled code or show it (`trace.Compiler`). All
+    `csimp`, `extern`, `macro`, `dbg`, `unsafe`, `markLinear`, `Ptr`, `Exclusive`, `ShareCommon` and `initialize`, that say `inline` in attributes only, whose attributes are all in `plainAttributes`, that name no command with `#` but `plainCommands`, for others list the environment, and that set no option but `plainOptions`, for others change the compiled code or show it (`trace.Compiler`). All
     others go to `Lean.Elab.runFrontend`.
   - A program sees only through these words which values are one object in memory, or how many were made (`withPtrEq`, `withPtrAddr`,
     `withIsExclusive`, `ptrEq` of references, `ShareCommon`, heartbeats): `f._fused` can return one object where `f` returns two that are equal. The
@@ -383,9 +383,9 @@ the runtime.
     Lean copies into its callers or their loops: by an attribute, or because an instance goes in or out.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
-    and keeps work that is done once before the loop. If Lean's compiler moves it into the loop, the count of the calls refuses `f._fused`.
-- **Not tested:** Running out of memory or stack, which the new definition does at other sizes. Work that Lean does in a loop although
-  the source has it before the loop is done once by `f._fused`, also if the loop has no round. The count of the calls is no proof of
+    and keeps work that is done once before the loop. If Lean's compiler moves it into the loop, `Silent.steady?` refuses `f._fused`: in
+    the loops that Lean made of it, no call may have the same arguments in each round, but for small steps.
+- **Not tested:** Running out of memory or stack, which the new definition does at other sizes. The count of the calls is no proof of
   the cost: it does not know how often a loop runs or how much work an argument makes.
 
 ### Replacement gate

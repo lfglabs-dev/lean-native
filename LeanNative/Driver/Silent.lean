@@ -183,7 +183,7 @@ def sameToCallers (f new : Name) : CoreM Bool :=
 
 /-- Functions that take little work with any argument. -/
 def small (env : Environment) (n : Name) : Bool :=
-  (env.find? n).any (·.isCtor) || [``Array.mkEmpty, ``Array.emptyWithCapacity, ``Array.push, ``Array.size].contains n ||
+  (env.find? n).any (·.isCtor) || [``Array.mkEmpty, ``Array.emptyWithCapacity, ``Array.push, ``Array.size, ``Array.usize, ``ByteArray.size].contains n ||
     (toolchain env n && isExtern env n && isPureC n && ![`Array, `String, `Substring, `ByteArray, `FloatArray].contains n.getRoot)
 
 /-- What is counted. The names are the program's and the toolchain's, so they can not meet the other two. -/
@@ -403,9 +403,59 @@ partial def twice? (f new : Name) : CoreM (Option Key) := do
       before := one :: before
   return none
 
+open Compiler.LCNF in
+/-- A call in a loop that Lean's compiler made of `f` that is the same in each round: none of its arguments comes from what changes. Lean
+moves some work there that `f` has before a loop, such as an instance. The count does not show it if the rule dropped another call of the same
+function. `moves` are the parameters of `n` that change, and `around` says if a call of `n` is in a loop already. -/
+partial def steady? (f n : Name) (moves : List Nat) (around : Bool) : StateT (List (Name × List Nat × Bool)) CoreM (Option Key) := do
+  if (← get).contains (n, moves, around) then return none
+  modify ((n, moves, around) :: ·)
+  let env ← getEnv
+  let some d := impureExt.getState env |>.find? n | return none
+  let .code c := d.value | return none
+  let loops g := (valuesIn env g).any fun | .fap h .. => h == g | _ => false
+  let round := around || loops n
+  let (lets, joins, jumps) := ((c.forM fun
+    | .let l _ => modify fun (ls, js, ks) => (l :: ls, js, ks)
+    | .jp d _ => modify fun (ls, js, ks) => (ls, d :: js, ks)
+    | .jmp x as => modify fun (ls, js, ks) => (ls, js, (x, as) :: ks)
+    | _ => pure () : StateM (List (LetDecl .impure) × List (FunDecl .impure) × List (FVarId × Array (Arg .impure))) Unit).run ([], [], [])).2
+  let next (g : Name) (i : Nat) (x : FVarId) := lets.any fun l => match l.value with
+    | .fap h as _ => h == g && (match as[i]? with | some (.fvar y) => y != x | _ => true)
+    | _ => false
+  -- what changes: parameters, what is made from them, and what a join point gets, if a jump gives it that or if there are two jumps
+  let mut changes : Std.HashSet FVarId := {}
+  for (p, i) in d.params.zipIdx do if moves.contains i || next n i p.fvarId then changes := changes.insert p.fvarId
+  let mut size := changes.size + 1
+  while size != changes.size do
+    size := changes.size
+    for l in lets.reverse do if anyFVar changes.contains l.value then changes := changes.insert l.fvarId
+    for d in joins do
+      let here := jumps.filter (·.1 == d.fvarId)
+      for (p, i) in d.params.zipIdx do
+        if here.length > 1 || here.any fun (_, as) => as[i]?.any (anyFVar changes.contains) then changes := changes.insert p.fvarId
+  let changing (as : Array (Arg .impure)) := as.toList.zipIdx.filterMap fun (a, i) => if anyFVar changes.contains a then some i else none
+  for l in lets do
+    let same := round && !anyFVar changes.contains l.value
+    let found ← match l.value with
+      | .fap _ #[] _ => pure none
+      | .fap g as _ =>
+        if g == n || (env.find? g).any (·.isCtor) || small env g then pure none
+        else if isMade env f g && !(same && loops g) then steady? f g (changing as) round
+        else pure (if same then some (.function (origin env g)) else none)
+      -- a function for a loop of the library, which gives it the other arguments
+      | .pap g as _ =>
+        let all := ((impureExt.getState env |>.find? g).map (·.params.size)).getD 0
+        if isMade env f g then steady? f g (changing as ++ (List.range all).drop as.size) true else pure none
+      | .fvar .. => pure (if same then some .unknown else none)
+      | _ => pure none
+    if found.isSome then return found
+  return none
+
 /-- Why a call of `new` can take more work than one of `f`. Either `f` reads something that takes work and that Lean computes once for the
 program: this can be a part of what a rule moves. A constant of the source that can hold no function is no part of it, but `new` has to read
-it too. Or `new` calls something more often, on the longest or the shortest way through the code, or in all branches together. -/
+it too. Or `new` calls something more often, on the longest or the shortest way through the code, or in all branches together. Or it calls
+something twice, or in each round of a loop, that `f` may call once. -/
 def moreWork? (f new : Name) : CoreM (Option String) := do
   let after := (← (once new).run ({}, [])).2.2
   for n in (← (once f).run ({}, [])).2.2 do
@@ -417,7 +467,8 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
     let calls ← (callsOf new).run' { root := f, choose, tangled }
     for (n, k) in calls.toList do
       if k > old.getD n 0 then return some (toString n)
-  return (← twice? f new).map fun k =>
-    s!"two places of the new code could share a call of {match k with | .function n => toString n | _ => "a stored function"}"
+  let named (k : Key) := match k with | .function n => toString n | _ => "a stored function"
+  if let some k ← twice? f new then return some s!"two places of the new code could share a call of {named k}"
+  return (← (steady? f new [] false).run' []).map fun k => s!"{named k} would be called in each round with the same arguments"
 
 end LeanNative.Driver.Silent

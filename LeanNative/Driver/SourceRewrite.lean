@@ -144,6 +144,14 @@ def compilerWords : List String := ["csimp", "implemented_by", "extern", "export
   "Ptr", "ptrEq", "Exclusive", "ShareCommon", "shareCommon", "Heartbeats", "allocprof", "initialize",
   "mapTR", "filterTR"]
 
+/-- The commands with `#` that a source may use, and `#v[…]`. Others, such as `#dump_async_env_state`, list what is in the environment. -/
+def plainCommands : List String := ["eval", "check", "check_failure", "print", "reduce", "synth", "guard", "guard_expr", "guard_msgs", "v"]
+
+/-- Is each word after a `#` one of `plainCommands`? -/
+def onlyPlainCommands (src : String) : Bool := (src.splitOn "#").drop 1 |>.all fun text =>
+  let word := (text.takeWhile fun c => c.isAlphanum || c == '_').toString
+  word.isEmpty || plainCommands.contains word
+
 /-- The attributes that leave a function the code of its definition. Others do not, such as `init`, which computes a constant when the
 program starts, or are not known here. -/
 def plainAttributes : List String := ["inline", "always_inline", "noinline", "inline_if_reduce", "specialize", "nospecialize", "simp", "ext",
@@ -182,7 +190,7 @@ def onlyPlainOptions (src : String) : Bool := (src.splitOn "set_option").drop 1 
 /-- Only a source of this kind is elaborated here: it has a fold, it imports nothing but `Init` and `Std`, and it says nothing to
 the compiler about the code of a function. `elaborate` looks at the imported files too. -/
 def wanted (src : String) : IO Bool := do
-  unless mentions src "foldl" && !compilerWords.any (mentions src) && onlyPlainAttributes src && noInlineTerm src && onlyPlainOptions src do return false
+  unless mentions src "foldl" && !compilerWords.any (mentions src) && onlyPlainAttributes src && noInlineTerm src && onlyPlainOptions src && onlyPlainCommands src do return false
   let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext src "")
   return (headerToImports header).all fun i => ofLibrary i.module
 where ofLibrary (m : Name) := m.getRoot == `Init || m.getRoot == `Std
