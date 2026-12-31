@@ -74,8 +74,7 @@ def same (why text src : String) : Want × String × String := (.keeps why, src 
 
 run_cmd Elab.Command.liftCoreM <| check [
   (.installs, fold ++ run, ""),
-  -- the options of the source do not weaken the check, and do not stop the rewrite
-  (.installs, "set_option Elab.async true\nset_option debug.skipKernelTC true\n" ++ fold ++ run, ""),
+  (.installs, "set_option Elab.async true\n" ++ fold ++ run, ""),
   (.installs `N.f._fused, "namespace N\nprivate def helper (a : Array Nat) := a.map (· + 1)\n" ++
     "@[noinline] def f (a : Array Nat) : Nat := (helper a).foldl (· + ·) 0\nend N\nopen N\n" ++ run, ""),
   -- commands with effects are no obstacle, each runs once; and the source may use the name
@@ -153,7 +152,7 @@ run_cmd Elab.Command.liftCoreM do
     unless ← SourceRewrite.wanted (fold ++ src ++ run) do throwError "not wanted: {src}"
   for src in ["set_option compiler.extract_closed false\n", "set_option /- -/ compiler.extract_closed false\n", "set_option «compiler».small 9 in\n",
       "set_option weak.compiler.small 9\n", "set_option trace.Compiler.result true in\n", "set_option trace.Compiler true\n", "set_option trace true\n",
-      "set_option profiler true\n", "set_option diagnostics true\n", "set_option linterx true\n"] do
+      "set_option profiler true\n", "set_option debug.skipKernelTC true\n", "set_option diagnostics true\n", "set_option linterx true\n"] do
     if ← SourceRewrite.wanted (src ++ fold ++ run) then throwError "wanted: {src}"
   for name in ["maxRecDepth 900", "linter.unusedVariables false", "autoImplicit true"] do
     unless ← SourceRewrite.wanted (s!"set_option {name}\n" ++ fold ++ run) do throwError "not wanted: {name}"

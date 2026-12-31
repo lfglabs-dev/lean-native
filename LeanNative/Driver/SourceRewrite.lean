@@ -172,7 +172,7 @@ def noInlineTerm (src : String) : Bool :=
 
 /-- The options that a source may set, with those below them. Others change the code that the compiler makes, or show it: with
 `trace.Compiler.result` a source can see which function `run` calls, and `#guard_msgs` makes an error of it. -/
-def plainOptions : List Name := [`autoImplicit, `relaxedAutoImplicit, `linter, `pp, `maxRecDepth, `Elab.async, `debug.skipKernelTC]
+def plainOptions : List Name := [`autoImplicit, `relaxedAutoImplicit, `linter, `pp, `maxRecDepth, `Elab.async]
 
 /-- Does the source set `plainOptions` only? -/
 def onlyPlainOptions (src : String) : Bool := (src.splitOn "set_option").drop 1 |>.all fun text =>
