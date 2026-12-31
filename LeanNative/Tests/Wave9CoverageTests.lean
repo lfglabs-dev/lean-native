@@ -165,6 +165,7 @@ private def loadThresholdCountdown (withLoad : Bool) : LNIR0.Decl :=
     .call 12 (.scalar .i64) "g" [1] k
 #guard (RangePlan.plan (loadThresholdCountdown false)).isNone
 #guard (RangePlan.plan (loadThresholdCountdown true)).isSome
+#guard backToTests (loadThresholdCountdown true) == some true
 
 -- 2b. Negative pin: closure-calling rounds (`lean_native_rt_apply_1`) remain refused with `.round`.
 private def applyLoopDecl : LNIR0.Decl :=

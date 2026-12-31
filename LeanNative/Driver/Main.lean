@@ -134,10 +134,11 @@ private def runNatCountdown (workDir : System.FilePath) : IO Bool := do
   IO.println s!"[self-test] Nat countdown PASSED: {inputs} -> {out.quote}"
   return true
 
-/-- Loops that start above `2^63` and get a small counter from what a conversion, `Int.natAbs`, another parameter or a size
-says. Each allocates on a path back that is not taken, and has some `2^61` rounds left, so it ends in time only if it goes
-back to the entry tests and LLVM reduces the fast loop to a closed form. LLVM does that for all of them with the default
-options of `build-exe` where these optimize `stock.o` too (`canFatLto`), and only for `count` without LTO. -/
+/-- Loops that start above `2^63` and get small by counting down, or at once by what a conversion, `Int.natAbs`, another
+parameter, a size or a loaded element says. `bytes` loads an element in each round; the others allocate, or in `load` load an
+element and call a loop, on a path back that is not taken. `2^61` or more rounds are left, so a loop ends in time only if it
+goes back to the entry tests and LLVM reduces the fast loop to a closed form. LLVM does that for all of them with the default
+options of `build-exe` where these optimize `stock.o` too (`canFatLto`), and only for the first three cases without LTO. -/
 private def runWayBack (workDir : System.FilePath) : IO Bool := do
   let src := (workDir / "WayBack.lean").toString
   let bin := (workDir / "wayback").toString
@@ -155,6 +156,13 @@ private def runWayBack (workDir : System.FilePath) : IO Bool := do
     once "absolute" "Int" "z" "z.natAbs" ++
     once "other" "Nat" "m" "m" ++
     once "size" "Array Nat" "xs" "(xs.size.toUInt64 <<< 60).toNat" ++
+    once "element" "Array Nat" "xs" "xs[0]!" ++
+    "@[noinline] def bytes (xs : ByteArray) : Nat → UInt64 → UInt64\n  | 0, acc => acc\n" ++
+    "  | n + 1, acc => bytes xs n (acc + (xs.get! 1).toUInt64)\n" ++
+    "@[noinline] def mix : Nat → UInt64 → UInt64\n  | 0, acc => acc\n" ++
+    "  | k + 1, acc => mix k ((acc ^^^ k.toUInt64) * 1099511628211 + acc / 7)\n" ++
+    "@[noinline] def load (save : Bool) (xs : ByteArray) : Nat → UInt64 → UInt64\n  | 0, acc => acc\n" ++
+    "  | n + 1, acc => load save xs n (if save then mix (xs.get! n).toNat acc else acc + n.toUInt64)\n" ++
     "def main : List String → IO Unit\n" ++
     "  | [f, a, b] => do\n" ++
     "    let n := a.toNat!\n" ++
@@ -164,6 +172,9 @@ private def runWayBack (workDir : System.FilePath) : IO Bool := do
     "      | \"wrap\" => s!\"{wrap false n 0 []}\"\n" ++
     "      | \"absolute\" => s!\"{absolute false (-m) true n 0 []}\"\n" ++
     "      | \"other\" => s!\"{other false m true n 0 []}\"\n" ++
+    "      | \"element\" => s!\"{element false #[m] true n 0 []}\"\n" ++
+    "      | \"bytes\" => s!\"[{bytes ⟨#[3, 5]⟩ n 0}]\"\n" ++
+    "      | \"load\" => s!\"[{load false ⟨#[3, 5]⟩ n 0}]\"\n" ++
     "      | _ => s!\"{size false #[1, 2] true n 0 []}\"\n" ++
     "  | _ => pure ()\n"
   let (mod, recp, stockC) ← classifyAndEmitSource src .hybrid TargetArch.hostDefault (pure "off")
@@ -171,9 +182,10 @@ private def runWayBack (workDir : System.FilePath) : IO Bool := do
   let _ ← buildExecutableFromClassified mod recp stockC bin TargetArch.hostDefault "-O3" ltoMode
   let sum (n : Nat) := n * (n - 1) / 2
   let m := 2 ^ 61
-  let cases := [("count", 2 ^ 63 + 1, sum (2 ^ 63 + 1)), ("wrap", 2 ^ 64 + m, sum m),
-    ("absolute", 2 ^ 65, 2 ^ 65 - 1 + sum m), ("other", 2 ^ 65, 2 ^ 65 - 1 + sum m), ("size", 2 ^ 65, 2 ^ 65 - 1 + sum m)]
-  let cases := if ltoMode == "thin" then cases else cases.take 1
+  let cases := [("count", 2 ^ 63 + 1, sum (2 ^ 63 + 1)), ("bytes", 2 ^ 63 + 1, 5 * (2 ^ 63 + 1)), ("load", 2 ^ 63 + 1, sum (2 ^ 63 + 1)),
+    ("wrap", 2 ^ 64 + m, sum m), ("absolute", 2 ^ 65, 2 ^ 65 - 1 + sum m), ("other", 2 ^ 65, 2 ^ 65 - 1 + sum m),
+    ("size", 2 ^ 65, 2 ^ 65 - 1 + sum m), ("element", 2 ^ 65, 2 ^ 65 - 1 + sum m)]
+  let cases := if ltoMode == "thin" then cases else cases.take 3
   let mut ok := true
   for (f, n, result) in cases do
     match ← runBounded bin #[f, toString n, toString m] with
