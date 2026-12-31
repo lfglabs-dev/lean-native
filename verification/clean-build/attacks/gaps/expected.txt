@@ -1,0 +1,55 @@
+borrowed | accepted | prints 2 2 3 7 2
+both_borrowed | accepted | prints 2 2 3 7 2
+casesOn_remark | CLEAN KERNEL Color.casesOn is not what Lean makes
+computed_fields | accepted | prints 2 2 3 7 2
+constructor_remark | CLEAN KERNEL P.mk.noConfusion is not what Lean makes
+ctor_false | CLEAN KERNEL boom is in the file, and nothing makes it
+ctor_false_used | CLEAN KERNEL boom needs itself
+ctor_of_file | CLEAN KERNEL Color.pink is in the file, and nothing makes it
+ctor_of_toolchain | CLEAN KERNEL Nat.third is in the file, and nothing makes it
+ctor_with_code | CLEAN (kernel) unknown constant 'evil'
+honest_simp | accepted | prints 9
+honest_types | accepted | prints 2 2 3 7 2
+no_such_extension | accepted | prints 2 2 3 7 2
+no_such_extension | unknown 1 Mine.ext
+noncomputable_with_code | accepted | prints 2 2 3 7 2
+own_boxed | accepted | prints 1 2 3 7 2
+own_boxed_code | CLEAN NAME Color.ctorIdx._impl._boxed: code from Color and f
+own_ctorIdx_first | accepted | prints 2 2 3 7 2
+own_red | accepted | prints 1 2 3 7 2
+own_red_code | CLEAN NAME Color.ctorElim._redArg._boxed: code from Color an
+own_unused | accepted | prints 2 2 3 7 2
+postponed | accepted | prints 2 2 3 7 2
+postponed | unknown 1 Lean.postponedCompileDeclsExt
+projection_all | accepted | prints 2 2 3 7 2
+projection_binder | accepted | prints 2 2 3 7 2
+projection_borrowed | CLEAN KERNEL P.a is not what Lean makes
+projection_hints | accepted | prints 2 2 3 7 2
+projection_names | accepted | prints 2 2 3 7 2
+projection_other_remark | CLEAN KERNEL Q.f is not what Lean makes
+projection_remark | CLEAN KERNEL P.a is not what Lean makes
+rec_of_file | CLEAN KERNEL Color.rec_1 is in the file, and nothing makes i
+rec_of_nothing | CLEAN KERNEL no constant [anonymous]
+rec_of_toolchain | CLEAN KERNEL Nat.rec2 is in the file, and nothing makes it
+rec_type_borrowed | CLEAN REC s._unsafe_rec has another type than s
+rec_with_code | CLEAN (kernel) unknown constant 'evil'
+remark_beside_dropped | accepted | prints 2 2 3 7 2
+remark_beside_kept | accepted | prints 2 2 3 7 2
+remark_beside_syntax | accepted | prints 2 2 3 7 2
+remark_dropped | accepted | prints 2 2 3 7 2
+remark_no_and_yes | accepted | prints 2 2 3 7 2
+remark_twice | accepted | prints 2 2 3 7 2
+simp_axiom | CLEAN KERNEL ax is an axiom
+simp_by_opaque | accepted | prints 9
+simp_definition | accepted | prints 9
+simp_false_opaque | CLEAN KERNEL u: its group has u
+simp_nothing | accepted | prints 9
+simp_of_toolchain | accepted | prints 9
+simp_opaque | accepted | prints 9
+simp_other_names | accepted | prints 9
+simp_partial | CLEAN (kernel) invalid declaration, safe declaration must no
+simp_shape | CLEAN invalid 'csimp' theorem, only constant replacement the
+simp_sorry | CLEAN ATTR csimp t rests on an axiom
+simp_theorem | accepted | prints 9
+simp_unsafe | CLEAN (kernel) invalid declaration, it uses unsafe declarati
+simp_unsafe_definition | accepted | prints 9

@@ -198,7 +198,7 @@ def compile (label : Name) (names : Array Name) : M Unit := do
 
 /-- The constant is new, and the file has the same. -/
 def agree (n : Name) : M Unit := do
-  let some mine := (← getEnv).constants.find? n | stop "KERNEL" m!"{n} is missing"
+  let some mine := (← getEnv).constants.find? n | stop "KERNEL" m!"{n} is in the file, and nothing makes it"
   let some c := (← read).consts[n]? | stop "KERNEL" m!"Lean makes {n}, the file does not have it"
   if unsafe sameConst c mine then return
   -- names of bound variables may differ: Lean makes fresh ones
@@ -427,8 +427,10 @@ def everything : M Unit := do
     else ensure n
   for (f, levels, value) in (← get).equations do equationHolds f levels value
   let env ← getEnv
-  for (n, _) in c.consts do if (← get).done.contains n then agree n
-  for (n, _) in env.constants.map₂.toList do agree n
+  -- the constants of the file and the new ones of the environment are the same set, and each is the same: also a constructor or
+  -- recursor that no type makes, which `ensure` passes over
+  for (n, _) in c.consts do agree n
+  for (n, _) in env.toKernelEnv.constants.map₂.toList do agree n
   for (n, g) in c.implementedBy do
     unless Compiler.getImplementedBy? env n == some g do stop "ATTR" m!"{n}: implemented_by {g} is not used"
   for (n, _) in c.claims.exports do note "export name left out" n
