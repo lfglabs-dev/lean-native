@@ -382,8 +382,7 @@ partial def reached (f n : Name) (made := true) : StateT (Std.HashSet (Name × B
 
 /-- What two calls in the code of `new` can both run, with that of each function that Lean's compiler made of it. If the two are not in one
 function, then somewhere above them two calls in one function lead to them, so only these are compared. A stored function can be any.
-Calls that are not the same in `new` can be one in `f`: `new` has the code of a helper where `f` calls it, and a loop that became a
-function of its own does not know the values that it gets. And the count does not tell if `new` drops other calls of the same function. -/
+Calls that are not the same in `new` can be one in `f`: `new` has the code of a helper where `f` calls it. And the count does not tell if `new` drops other calls of the same function. -/
 partial def twice? (f new : Name) : CoreM (Option Key) := do
   let env ← getEnv
   let rec all (seen : List (Name × List (Option Name))) : List Name → CoreM (List (Name × List (Option Name)))
