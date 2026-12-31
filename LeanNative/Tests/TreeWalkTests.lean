@@ -182,24 +182,27 @@ def reasons : List (String × String) := [("n1", "does not call itself on each s
   -- the function that `T.map` gets could be any, also `add`
   ("n13", "two places")]
 
-/-- `y1`, `y2` and so on become one walk, the `n` stay, and those in `reasons` for this reason. -/
-def check (src : String) (walks : Nat) (reasons : List (String × String)) : CoreM Unit := do
+/-- `y1`, `y2` and so on become one walk, the `n` stay, those in `reasons` for this reason, and those in `joined` get their folds joined
+without it. -/
+def check (src : String) (walks : Nat) (reasons : List (String × String)) (joined : List String := []) : CoreM Unit := do
   let (entries, _, new) ← build src
   let (_, _, old) ← build src (rewrite := false)
   unless new == old && !new.isEmpty do throwError "with rewrites:\n{new}\nwithout:\n{old}"
   let text (e : Json) (field : String) := (e.getObjValAs? String field).toOption.getD ""
+  let rules (e : Json) := ((e.getObjValAs? (List Json) "rules").toOption.getD []).map (text · "rule")
   for i in List.range walks do
     let some e := entries.find? (text · "function" == s!"y{i + 1}") | throwError "y{i + 1} was not recognized"
     unless installed e && contains (toString e) "tree-walk" do throwError "{e}"
   for e in entries do
-    if (text e "function").startsWith "n" && installed e then throwError "{e}"
+    if (text e "function").startsWith "n" && installed e != joined.contains (text e "function") then throwError "{e}"
+    if (text e "function").startsWith "n" && (rules e).contains "tree-walk" then throwError "{e}"
   for (f, why) in reasons do
-    unless entries.any fun e => text e "function" == f && contains (text e "reason") why do
+    unless entries.any fun e => text e "function" == f && contains (toString e) why do
       throwError "{f}: not refused because of {why}: {entries.filter (text · "function" == f)}"
 
 run_cmd Elab.Command.liftCoreM do check (trees ++ forms ++ lookalikes ++ runs) 7 reasons
 run_cmd Elab.Command.liftCoreM do check hidden 3 [("n1", "does not call itself on each subterm"), ("n2", "share a call of Nat.mul"), ("n3", "share a call of Nat.mul"),
-  ("n4", "long could be called in each round of a loop"), ("n5", "two places")]
+  ("n4", "long could be called in each round of a loop"), ("n5", "two places")] ["n4"]
 
 /-- The refuted mutant: a walk that forgets that an odd number of rounds turns the tree around. -/
 inductive T | leaf (v : Nat) | node (l r : T)

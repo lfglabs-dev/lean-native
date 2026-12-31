@@ -129,7 +129,7 @@ def quick : DecidableEq Nat := fun x b => Nat.decEq x b
 "
 
 /-- Lean leaves out the test, because both branches are the same after a step or two, and with it the key. In `m1` and `m2` other calls of
-`costly` go away, so the count does not show the new ones. `m3` keeps the test. -/
+`costly` go away, so the count does not show the new ones. `m3` keeps the test. The others still get their folds joined. -/
 def noTest : String := "
 @[noinline] def costly (x : Nat) := (List.replicate x 1).length
 @[noinline] def m1 (a : Array Nat) := (Array.range 128).map fun b => ((a.map fun x => (costly (x % 2), x)).map (·.2)).foldl (fun s x => if costly x == b then s + 0 else s) b
@@ -146,7 +146,7 @@ run_cmd Elab.Command.liftCoreM do
     let (entries, _, new) ← build source
     let (_, _, old) ← build source (rewrite := false)
     unless new == old && !new.isEmpty do throwError "with rewrites:\n{new}\nwithout:\n{old}"
-    let on f := entries.any fun e => (e.getObjValAs? String "function").toOption == some f && installed e
+    let on f := entries.any fun e => (e.getObjValAs? String "function").toOption == some f && installed e && !contains (toString e) "without bucket-table"
     unless yes.all on && !no.any on do throwError "{entries}"
 
 end LeanNative.Tests.BucketTable
