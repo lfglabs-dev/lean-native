@@ -41,7 +41,7 @@ From a fresh clone of the bundle (clang and lld 18.1.3, gcc 13.3, GNU ld 2.42, q
 | Check | Result |
 |---|---|
 | build `image` / `arm64/lower` / `installed` | 4 s, 0.6 GB / 74 s, 2.8 GB / 5 s, 0.8 GB |
-| axioms of `check_sound`, `callers_sound`, `uses_complete`, `check_complete`, `calls_allowed`, `loaded_exists`, `call_correct`, `object_call_correct` | propext, Classical.choice, Quot.sound |
+| `test/Axioms.lean`, and those of the two theorems of `installed`: axioms of `check_sound`, `callers_sound`, `uses_complete`, `check_complete`, `calls_allowed`, `kernel_undefined`, `kernel_named_once`, `loaded_exists`, `call_correct`, `object_call_correct` | propext, Classical.choice, Quot.sound |
 | leanchecker, 7 modules `Image.*` and `Installed.Call` | exit 0, exit 0 |
 | `test/link.sh`: AArch64 non-PIE and static PIE under qemu; x86-64 the same, and with libc by lld and GNU ld, native | 8 programs, u64 sum and u32 compaction (x86-64: the proved step in a C loop), 23 cases each, 0 failures |
 | `test/accept.sh`: clang, gcc and musl-gcc, -O0 to -O3, -Os and more flags, lld and GNU ld, static, non-PIE, PIE, static PIE | 534 programs accepted; 334 of them run with the right result |

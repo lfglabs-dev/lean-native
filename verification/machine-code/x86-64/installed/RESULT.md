@@ -1,6 +1,6 @@
 # From the linked file to the result on x86-64
 
-Package `installed`: `../../image` (unchanged) joined with `../lower`. No sorry, `native_decide`, `bv_decide` or new axiom.
+Package `installed`: `../../image` joined with `../lower`. No sorry, `native_decide`, `bv_decide` or new axiom.
 ## Theorems (`Installed/Call.lean`)
 - `call_correct`: `compile k` gives the bytes; `Image.check` accepts the linked file; `m` is a memory with `Image.Loaded`; the machine agrees
   with `m` (`Agree`); `k.inBounds xs`; RIP is at a branch that the checker reports; the caller has done its part (`Ready`, System V). Then
@@ -53,7 +53,7 @@ The counts of `test/link.sh` with running programs, `leanchecker` and `audit-spe
 (the final `image`) the build, the axioms, `leanchecker` and `test/tamper.py` were repeated with the same results; the programs were not run there (no AVX-512).
 The same was done once more after `Agree.phys` was weakened and the strict-aliasing error in `test/main.c` was repaired.
 
-## What this uses of `image` (as on main da43e7cd, code unchanged)
+## What this uses of `image` (names as on main da43e7cd; since then `check` also takes the allowed callers)
 - In statements: `check`, `Report` (`view`, `addr`, `calls`, `sites`), `View.machine`, `Machine.x86_64`, `Loaded`, `Memory` (`byte`, `w`, `x`, `phys`), `Installed`,
   `Reaches`, `signed`, and new `From`, `Caller` (`call`, `byte`), `isCall`.
 - In proofs of `Call.lean`: `check_sound`, `callers_sound`; `Installed.bytes`, `.perms`, `.alone`, `.calls`; `From.copied`, `Copied.kind`; `Reaches` and `check_ok` taken apart

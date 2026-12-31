@@ -226,7 +226,7 @@ theorem refusal_computes_nothing (mask : Nat) (f : Array UInt32 → Array UInt32
 
 /-- **Every premise of `ComputesArray 518 filterNumber` holds together**: an accepted file, a load of it, a checked call, a machine that the
 CPU model calls valid, memory that agrees, and the caller's part. With the mask 3 the code has to give the array. -/
-theorem call_met : Image.check filterProgram tailName (bytesOf 518 filterNumber) [passName] [passObject] = .ok filterReport ∧
+theorem premises_met : Image.check filterProgram tailName (bytesOf 518 filterNumber) [passName] [passObject] = .ok filterReport ∧
     filterReport.view.machine = .x86_64 ∧ Image.Loaded 4096 filterProgram filterReport.view 0 (memoryOf filterProgram) ∧
     0x4000b0 ∈ filterReport.sites ∧ host.Valid .manual ∧ footprint.Valid ∧
     Agree (Used (0 + filterReport.addr) 518 (0 + 0x4000b0)) (memoryOf filterProgram) footprint (view v₀) (tailMemory filterProgram) ∧
