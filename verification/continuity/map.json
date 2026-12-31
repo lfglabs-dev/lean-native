@@ -301,6 +301,15 @@
       "symbol": "define?"
      },
      "note": "the same for one walk over a tree instead of one per round; the proof is an induction over the tree, and the kernel also checks the theorems of `WalkLaws` in the environment of the program"
+    },
+    {
+     "file": "LeanNative/Driver/LinearSearch.lean",
+     "symbol": "rewrite",
+     "called_from": {
+      "file": "LeanNative/Driver/SourceRewrite.lean",
+      "symbol": "define?"
+     },
+     "note": "the same for a loop to the first hit in sorted data that starts near it, after a search; `grind` proves that the test stays true, and the kernel also checks the theorems of `SearchLaws` in the environment of the program"
     }
    ],
    "checkers": [
@@ -359,6 +368,11 @@
     {
      "file": "LeanNative/Tests/TreeWalkTests.lean",
      "what": "which rounds over a tree become one walk, which must stay, and equal results of both",
+     "ci": true
+    },
+    {
+     "file": "LeanNative/Tests/LinearSearchTests.lean",
+     "what": "which loops start later, which must stay, equal results of both, and the number of tests",
      "ci": true
     },
     {

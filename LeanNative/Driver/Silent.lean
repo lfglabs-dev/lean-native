@@ -299,6 +299,11 @@ a bucket starts with is counted as in a loop, for it is a function that the call
 def ofTable : List Name := [.num `LeanNative 0 ++ `Driver.BucketLaws.started, .num `LeanNative 0 ++ `Driver.BucketLaws.listed]
 def isOfTable (env : Environment) (n : Name) : Bool := ofTable.contains (origin env n)
 
+/-- Is `n` a function with which `LinearSearch` lets a loop start later? No source can write this name. It runs `SearchLaws.skip` with the bound
+and the test of the loop, which `LinearSearch.short` has found to take a few steps each, and then the loop has less to do: both together test
+at most once more than the loop did alone (`SearchLaws.tests_le`). So it is not counted. -/
+def isSkip (n : Name) : Bool := n matches .num (.str _ "_skip") _
+
 /-- The function of which `TreeWalk` made the walk `n`, which does all rounds of a loop over it. No source can write this name. -/
 def walked? (env : Environment) (n : Name) : Option Name := match origin env n with | .num (.str g "_walk") _ => some g | _ => none
 
@@ -334,7 +339,7 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
   if s.around.contains n then
     set { s with loops := s.loops.insert n }
     return {}
-  if isOfTable env n then return {}
+  if isOfTable env n || isSkip (origin env n) then return {}
   if s.tangled.contains n then return {(.function (origin env n), 1)}
   -- a function of the toolchain has no code here
   let itself : Calls := {(if small env n && !s.byName then .small else .function (origin env n), 1)}
@@ -412,7 +417,7 @@ def callSites (n : Name) : CoreM (List (Option Name)) := do
   all.filterMapM fun
     | .fvar .. => return some none
     | .fap g #[] _ => return if !library g && (← (holds g).run' {}) then some g else none
-    | .fap g as _ | .pap g as _ => return if g == n || (env.find? g).any (·.isCtor) || isOfTable env g || library g && isExtern env g || atEnd g as then none else some g
+    | .fap g as _ | .pap g as _ => return if g == n || (env.find? g).any (·.isCtor) || isOfTable env g || isSkip (origin env g) || library g && isExtern env g || atEnd g as then none else some g
     | _ => return none
 
 /-- What a call of `n` can run: the functions of the program, and `.unknown` for a stored function; and with `made` also the functions of
@@ -533,7 +538,7 @@ partial def repeated (loops : NameMap Name) (f n : Name) (varies : List Bool) (a
         if isMade env f g then repeated loops f g [] around
         continue
       if !as.any (isOne all) && (!small env g || isSized env g) && !short g as then same (if isSized env g then .sized g else .function (origin env g))
-      if isMade env f g then repeated loops f g (as.toList.map (isOne all)) around
+      if isMade env f g && !isSkip (origin env g) then repeated loops f g (as.toList.map (isOne all)) around
     -- a function for a loop of the library, which gives it the other arguments; this loop is not the one that `g` can be itself
     | .pap g as _ => if isMade env f g then
       let count := ((impureExt.getState env |>.find? g).map (·.params.size)).getD 0

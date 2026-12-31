@@ -65,13 +65,24 @@ def term (e : Expr) : Writer Nat := do
     | .fvar _ | .mvar _ => pure "b 0"
   modifyGet fun t => (t.terms.size, { t with lines := t.lines.push line, terms := t.terms.insert e t.terms.size })
 
+/-- The body of the function `n`, which calls itself for a part of an argument, as in its source, with each `match` opened. -/
+def body? (env : Environment) (n : Name) : Option Expr := do
+  guard <| (← (← env.find? n).value?).getUsedConstants.any (· matches .str _ "brecOn")
+  let raw := Compiler.mkUnsafeRecName n
+  let value ← (← env.find? raw).value? (allowOpaque := true)
+  let opened := value.replace fun e => do
+    let .const m us := e.getAppFn | none
+    guard (Match.Extension.getMatcherInfo? env m).isSome
+    return ((← env.find? m).instantiateValueLevelParams! us).beta e.getAppArgs
+  return (opened.replace fun e => if e.isConstOf raw then some (.const n e.constLevels!) else none).headBeta
+
 /-- The declarations that `n` rests on and that are not in Lean's library, first the ones that others need. -/
 def closure (env : Environment) (n : Name) (fuel : Nat := 64) : StateM (Array ConstantInfo × NameSet) Unit := do
   let fuel + 1 := fuel | return
   if (← get).2.contains n || (env.getModuleIdxFor? n).any fun i => !(`LeanNative).isPrefixOf env.header.moduleNames[i.toNat]! then return
   modify fun (a, s) => (a, s.insert n)
   let some c := env.find? n | return
-  let value := (c.value? (allowOpaque := true)).getD c.type
+  let value := (body? env n <|> c.value? (allowOpaque := true)).getD c.type
   for d in c.type.getUsedConstants ++ value.getUsedConstants do closure env d fuel
   modify fun (a, s) => (a.push c, s)
 
@@ -81,11 +92,21 @@ elab "carried% " "[" ids:ident,* "]" : term => do
   let ((), all, _) := (roots.forM (closure env ·)).run (#[], {})
   let write : Writer Unit := all.forM fun c => do
     let tag := if c matches .thmInfo _ then "T" else "D"
-    let some v := c.value? (allowOpaque := true) | return
+    let body := body? env c.name
+    let tag := if body.isSome then "R" else tag
+    let some v := body <|> c.value? (allowOpaque := true) | return
     let params ← c.levelParams.mapM name
     let line := " ".intercalate <| [tag] ++ ([← name (here c.name), ← term c.type, ← term v] ++ params).map toString
     modify fun t => { t with lines := t.lines.push line }
   return mkStrLit ("\n".intercalate (write.run {}).2.lines.toList)
+
+/-- Define a function that calls itself in `body`, as if the program had it: Lean finds the recursion, compiles it, and can copy it for a
+function that it takes. The kernel checks it. -/
+def define (c : ConstantVal) (body : Expr) : CoreM Unit := do
+  let d : Elab.PreDefinition := { c with
+    ref := .missing, kind := .def, modifiers := { attrs := #[{ name := `specialize }] }, declName := c.name, binders := .missing
+    value := body, termination := .none }
+  MetaM.run' <| Elab.Term.TermElabM.run' <| Elab.structuralRecursion ({}, {}) #[d] #[none]
 
 /-- Give the declarations of `text` to the kernel, except those that are there. -/
 def add (text : String) : CoreM Unit := do
@@ -121,7 +142,8 @@ def add (text : String) : CoreM Unit := do
     | _ =>
       if (← getEnv).contains (n 0) then continue
       let c : ConstantVal := { name := n 0, levelParams := (k.drop 3).map (names[·]!), type := e 1 }
-      addDecl <| if tag == "T" then .thmDecl { c with value := e 2 }
+      if tag == "R" then define c (e 2)
+      else addDecl <| if tag == "T" then .thmDecl { c with value := e 2 }
         else .defnDecl { c with value := e 2, hints := .abbrev, safety := .safe }
 
 /-- Compile `g` as a function that is never part of a caller, which could have a `let` for what the loop reads. -/
@@ -129,5 +151,20 @@ def compileApart (g : Name) : CoreM Unit := do
   setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) g .noinline))
   Compiler.nospecializeAttr.setTag g
   compileDecls #[g]
+
+/-- The first name of this kind that is free. -/
+def fresh (base : Name) : MetaM Name := do
+  let mut k := 1
+  while (← getEnv).contains (.num base k) do k := k + 1
+  return .num base k
+
+/-- `value` with its free variables as parameters, as a function that Lean compiles alone; applied to them. -/
+def alone (name : Name) (value : Expr) : MetaM Expr := do
+  let vars ← (collectFVars {} value).addDependencies
+  let params := ((← getLCtx).sortFVarsByContextOrder vars.fvarIds).map mkFVar
+  let value ← instantiateMVars (← mkLambdaFVars params value)
+  addDecl <| .defnDecl { name, levelParams := [], type := ← inferType value, value, hints := .abbrev, safety := .safe }
+  compileApart name
+  return mkAppN (.const name []) params
 
 end LeanNative.Driver.Carried

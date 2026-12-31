@@ -1,5 +1,6 @@
 import LeanNative.Driver.BucketTable
 import LeanNative.Driver.TreeWalk
+import LeanNative.Driver.LinearSearch
 import LeanNative.Driver.Silent
 
 /-! # Proved rewrites of a program's definitions, while the program is elaborated
@@ -77,7 +78,7 @@ def define? (tried : IO.Ref (List String)) (out : List String) (f : Name) : Core
   let some (.defnInfo info) := env.find? f | return none
   if info.safety != .safe || f == `main || (privateToUserName f).isInternalDetail || isNoncomputable env f || hasInitAttr env f then return none
   -- cheap: most functions have no loop of a kind that a rule knows
-  unless info.value.getUsedConstants.any starts.contains do return none
+  unless info.value.getUsedConstants.any fun c => starts.contains c || LinearSearch.candidate env c do return none
   if ← isRecursiveDefinition f then return none
   -- a function with a rewrite of its own is called, not opened: its new loop would be lost
   let helper c := !Silent.toolchain env c && !((Compiler.CSimp.ext.getState env).map.contains c)
@@ -93,8 +94,9 @@ def define? (tried : IO.Ref (List String)) (out : List String) (f : Name) : Core
     let r ← use "fold-fusion" (FoldFusion.rewrite rules) t.new
     let loops ← IO.mkRef #[]
     let w ← use "tree-walk" (TreeWalk.rewrite (.walk loops) rules) r.new
-    let found := t.found ++ r.found ++ w.found
-    let left := t.left ++ r.left ++ w.left
+    let l ← use "linear-search" (LinearSearch.rewrite f) w.new
+    let found := t.found ++ r.found ++ w.found ++ l.found
+    let left := t.left ++ r.left ++ w.left ++ l.left
     if found.isEmpty then
       return if left.isEmpty then none else some { fn := f, refused := some ("; ".intercalate left) }
     let keep (why : String) : MetaM (Option Entry) := return some { fn := f, refused := some why }
@@ -133,16 +135,16 @@ def define? (tried : IO.Ref (List String)) (out : List String) (f : Name) : Core
         else Silent.moreWork? f (apartName f 2)
       set core; set types
       if let some why := why then return ← keep why
-    define fused w.new
+    define fused l.new
     -- a caller must not see that the new function gives back an array that the old one used up
     let lent := (← Silent.onlyLent f fused).filterMap (xs[·]?)
     unless lent.isEmpty do
       setEnv before
-      define fused (← takes (takesName f) lent w.new)
+      define fused (← takes (takesName f) lent l.new)
     unless ← Silent.sameArguments f fused do return ← keep "its callers would compute other arguments"
     unless ← Silent.sameToCallers f fused do return ← keep "Lean would know less about it in its callers"
     if w.found.isEmpty then if let some why ← Silent.moreWork? f fused then return ← keep why
-    let mut pf ← mkEqTrans (← mkEqTrans t.proof r.proof) w.proof
+    let mut pf ← mkEqTrans (← mkEqTrans (← mkEqTrans t.proof r.proof) w.proof) l.proof
     for x in xs.reverse do pf ← mkAppM ``funext #[← mkLambdaFVars #[x] pf]
     let thm := theoremName f
     addDecl <| .thmDecl {
@@ -202,6 +204,9 @@ def onlyPlainCommands (src : String) : Bool := (src.splitOn "#").drop 1 |>.all f
 /-- A command without any of these words defines no function for a rule: the folds, `Nat.repeat`, and the outer loops of a table. -/
 def loopWords : List String := ["fold", "repeat", "range", "ofFn"]
 
+/-- Every command after one with such a word can call a function that counts up, for which `LinearSearch` may know a search. -/
+def countWords : List String := ["+ 1", "+1"]
+
 /-- The attributes that leave a function the code of its definition. Others do not, such as `init`, which computes a constant when the
 program starts, or are not known here. -/
 def plainAttributes : List String := ["inline", "always_inline", "noinline", "inline_if_reduce", "specialize", "nospecialize", "simp", "ext",
@@ -240,7 +245,7 @@ def onlyPlainOptions (src : String) : Bool := (src.splitOn "set_option").drop 1 
 /-- Only a source of this kind is elaborated here: it has a loop, it imports nothing but `Init` and `Std`, and it says nothing to
 the compiler about the code of a function. `elaborate` looks at the imported files too. -/
 def wanted (src : String) : IO Bool := do
-  unless loopWords.any (mentions src) && !compilerWords.any (mentions src) && onlyPlainAttributes src && noInlineTerm src && onlyPlainOptions src && onlyPlainCommands src do return false
+  unless (loopWords ++ countWords).any (mentions src) && !compilerWords.any (mentions src) && onlyPlainAttributes src && noInlineTerm src && onlyPlainOptions src && onlyPlainCommands src do return false
   let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext src "")
   return (headerToImports header).all fun i => ofLibrary i.module
 where ofLibrary (m : Name) := m.getRoot == `Init || m.getRoot == `Std
@@ -285,6 +290,7 @@ def elaborate (src filePath : String) (modName : Name) (options : Options) :
   let mut running : Array Command.State := #[{ front.commandState with messages }]
   let mut failed := messages.hasErrors
   let mut done := failed
+  let mut counts := false
   if failed then report messages
   while !done do
     -- `Frontend.processCommand`, which would drop the errors of the parser
@@ -296,7 +302,9 @@ def elaborate (src filePath : String) (modName : Name) (options : Options) :
       { front with parserState := parsed, cmdPos := front.parserState.pos, commands := front.commands.push stx }
     done := Parser.isTerminalCommand stx
     running := running.push { next.commandState with messages := syntaxErrors ++ next.commandState.messages }
-    let folds := loopWords.any (mentions (String.Pos.Raw.extract src front.parserState.pos next.parserState.pos))
+    let text := String.Pos.Raw.extract src front.parserState.pos next.parserState.pos
+    counts := counts || countWords.any (mentions text)
+    let folds := counts || loopWords.any (mentions text)
     front := { next with commandState := { next.commandState with messages := {}, snapshotTasks := #[] } }
     unless done || folds do continue
     for command in running do

@@ -171,6 +171,10 @@ run_cmd Elab.Command.liftCoreM do
     "def add (k : Nat) (a : Array Nat) := a.map (· + k)\n@[noinline] def size (b : Array Nat) (i j : Nat) := b.size + i + j\n" ++
     s!"@[noinline] def f (a : Array Nat) : Nat := {b}\n" ++ run
   check [
+    -- `f` is looked at after the next command with a word for a rule. By then compiled code calls it. First, because after a `+ 1` each
+    -- command is looked at
+    (.keeps "compiled before", "local notation \"total\" b => Array.foldl (· + ·) 0 b 0 (Array.size b)\n@[noinline] def f (a : Array Nat) : Nat := total (a.map Nat.succ)\n" ++
+      "@[inline] opaque g (a : Array Nat) : Nat := f a\n@[noinline] def run (a : Array Nat) : Nat := g a + f a + a.foldl (· + ·) 0\n", ""),
     -- code that need not end, and a panic without `!` in the name
     (.keeps "implemented_by", count "def g (x : Nat) : Nat := Id.run do\n  let mut y := x\n  while y == 0 do y := 0\n  return y\n", ""),
     (.keeps "may not end", count "def g (x : Nat) : Nat := if x == 0 then g x else x\npartial_fixpoint\n", ""),
@@ -195,8 +199,6 @@ run_cmd Elab.Command.liftCoreM do
       "  let x := (a.map (· + 1)).foldl (· + ·) 0\n  ⟨x, .up rfl⟩\n@[noinline] def run (a : Array Nat) := (f a).1\n", ""),
     (.keeps "(kernel)", "@[noinline] def f (a : Array Nat) : { n : Nat // n = (a.map (· + 1)).foldl (· + ·) 0 } :=\n" ++
       "  let x := (a.map (· + 1)).foldl (· + ·) 0\n  ⟨x, rfl⟩\n@[noinline] def run (a : Array Nat) := (f a).1\n", ""),
-    (.keeps "compiled before", "local notation \"total\" b => Array.foldl (· + ·) 0 b 0 (Array.size b)\n@[noinline] def f (a : Array Nat) : Nat := total (a.map (· + 1))\n" ++
-      "@[inline] opaque g (a : Array Nat) : Nat := f a\n@[noinline] def run (a : Array Nat) : Nat := g a + f a + a.foldl (· + ·) 0\n", ""),
     (.keeps "compiled before", "def run (a : Array Nat) : Nat := g a + 1\n" ++
       "where @[noinline] g (a : Array Nat) : Nat := (a.map (· + 1)).foldl (· + ·) 0\n", "")]
 

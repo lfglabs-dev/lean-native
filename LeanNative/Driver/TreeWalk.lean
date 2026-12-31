@@ -240,21 +240,6 @@ def isKnown (env : Environment) (e : Expr) : Bool :=
   | .app f a => f.isAppOfArity ``OfNat.ofNat 2 && f.appArg!.isRawNatLit && !e.hasFVar && !e.hasLooseBVars && library a || isKnown env f && isKnown env a
   | _ => false
 
-/-- The first name of this kind that is free. -/
-def fresh (base : Name) : MetaM Name := do
-  let mut k := 1
-  while (← getEnv).contains (.num base k) do k := k + 1
-  return .num base k
-
-/-- `value` with its free variables as parameters, as a function that Lean compiles alone; applied to them. -/
-def alone (name : Name) (value : Expr) : MetaM Expr := do
-  let vars ← (collectFVars {} value).addDependencies
-  let params := ((← getLCtx).sortFVarsByContextOrder vars.fvarIds).map mkFVar
-  let value ← instantiateMVars (← mkLambdaFVars params value)
-  addDecl <| .defnDecl { name, levelParams := [], type := ← inferType value, value, hints := .abbrev, safety := .safe }
-  Carried.compileApart name
-  return mkAppN (.const name []) params
-
 /-- What a search for walks does with the loops that it finds. -/
 inductive Mode where
   /-- put the walk in the place of the loop, and add the loop as a function to `loops` -/
@@ -291,7 +276,7 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
   let whole ← mkLambdaFVars (((← getLCtx).sortFVarsByContextOrder (collectFVars {} loop).fvarIds).map mkFVar) loop
   if let .apart f loops := mode then
     unless loops.contains whole do return none
-    let new := mkAppN (← alone (← fresh (f ++ `_loop)) loop) given
+    let new := mkAppN (← Carried.alone (← Carried.fresh (f ++ `_loop)) loop) given
     return some { rule := "apart", parts := [], new, proof := ← mkExpectedTypeHint (← mkEqRefl e) (← mkEq e new) }
   -- What `pass` gets is a variable in the walk, too: Lean does not know it in `pass` either. Else a step could go away in the walk only and hide
   -- another one that it has more, or a constructor could fall apart into fields that share work. Only a function or an instance is put in its place, for the walk to
@@ -348,7 +333,7 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
     | .error why => return some why
     | .ok slots => withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
       let m := if count.isSome then rounds else m
-      let old ← alone (← fresh (fn.getAppFn.constName! ++ `_loop)) (← mkLambdaFVars #[x] (← repeated general m x))
+      let old ← Carried.alone (← Carried.fresh (fn.getAppFn.constName! ++ `_loop)) (← mkLambdaFVars #[x] (← repeated general m x))
       let (walk, _) ← define s general m slots
       Silent.longer? old.getAppFn.constName! walk.getAppFn.constName! s.info.ctors (kept == none')
   -- An argument for which Lean makes no copy stays a variable in the second one: what goes away with its value could hide a step that is there twice
@@ -369,7 +354,7 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
       let (walk, thm) ← make m
       let guarded ← mkAppM ``ite #[← mkEq m (mkNatLit 0), x, ← mkAppM ``ite #[← mkEq m (mkNatLit 1), mkApp fn x, mkApp walk x]]
       let proof := mkAppN (.const (Carried.here ``WalkLaws.guarded) [← getDecLevel s.type]) #[s.type, fn, m, x, mkApp walk x, mkApp thm x]
-      let start ← alone (← fresh (fn.getAppFn.constName! ++ `_start)) (← mkLambdaFVars #[m, x] guarded)
+      let start ← Carried.alone (← Carried.fresh (fn.getAppFn.constName! ++ `_start)) (← mkLambdaFVars #[m, x] guarded)
       pure (mkAppN start #[n, t], (← mkLambdaFVars #[m, x] proof).beta #[n, t])
   if let .walk loops := mode then loops.modify (·.push whole)
   let proof ← mkEqTrans first (← mkExpectedTypeHint proof (← mkEq (← repeated f n t) new))
