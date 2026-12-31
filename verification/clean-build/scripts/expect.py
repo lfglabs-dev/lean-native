@@ -12,7 +12,9 @@ def table(path, expected):
             line, sep, why = line.partition(' # ')
             if not sep or not why.strip(): sys.exit(f'{path}: no reason beside {line}')
         name, _, rest = line.partition(' | ')
-        if name in out: sys.exit(f'{path}: {name} is there twice')
+        if name in out:
+            if expected: sys.exit(f'{path}: {name} is there twice')
+            name = f'{name}, another line: {rest}'
         out[name] = re.sub(r'^rc=1 \| REFUSED ', '', ' '.join(rest.split()))
     return out
 got, want = table(sys.argv[1], False), table(sys.argv[2], True)

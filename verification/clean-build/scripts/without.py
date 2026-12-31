@@ -1,6 +1,6 @@
 # without.py <copy of this directory> <new work directory> [regular expression: only the rows whose label it finds]: takes one check out at a time, in the copy, and runs the step 1 files. A test
 # that still passes without its check tests nothing. Then the same with the forged files of `forge.sh`, with `forged.sh vote3` and `forged.sh gaps`,
-# with `units.lean`, with the comparison of the decoder and with `around.py`. Fails if a row marked as `needed` has no test that fails. Also changes a digest, and puts a symbolic link into a copy of the library.
+# with `units.lean`, with the comparison of the decoder and with `around.py`. Fails if a row marked as `needed` has no test that fails, or if a row could not be measured. Also changes a digest, and puts a symbolic link into a copy of the library.
 import pathlib,re,shutil,subprocess,sys
 D,W=map(pathlib.Path,sys.argv[1:3]); only=re.compile(sys.argv[3] if len(sys.argv)>3 else '')
 W.mkdir(); W=W.resolve(); D=D.resolve()
@@ -45,13 +45,14 @@ def run(label,edits,tests=step1,needed=False):
     if not only.search(label): return
     run.n+=1
     keep={f:(C/f).read_text() for f,_,_ in edits}
-    for e in edits: edit(*e)
     try:
+        for e in edits: edit(*e)
         b=subprocess.run(['lake','-d',str(D),'build','clean-build','ordinary-dump','forge','check-decode'],capture_output=True,text=True)
         assert b.returncode==0,b.stdout[-3000:]
         rows,bad=tests(str(W/str(run.n)))
         print(f'{label} | honest: {rows[0][1]}{"" if rows[0][1] in ("accepted","as expected","as Lean reads it") else " "+rows[0][3][:90]} | tests that fail: {" ".join(bad) or "none"}',flush=True)
         if needed and not bad: run.untested.append(label)
+    except AssertionError as e: print(f'{label} | NOT MEASURED: {str(e)[-1500:]!r}',flush=True); run.untested.append(label)
     finally:
         for f,s in keep.items(): (C/f).write_text(s)
 run.n=0; run.before=[]; run.untested=[]
@@ -168,4 +169,4 @@ for what,a,b in [
     ('arguments of `specialize`','return (n, ← (← array a).mapM nat)','return (n, (← (← array a).mapM nat).reverse.push 0)'),
     ('how many entries','c := { c with others := c.others.push (ext, es.size) }','c := { c with others := c.others.push (ext, 1) }')]:
     need(f'gap 6, entries read in another way: {what}',(A,a,b),decoder)
-print(f'{run.n} rows, needed and without a test that fails: {run.untested or "none"}'); sys.exit(bool(run.untested))
+print(f'{run.n} rows, needed and without a test that fails, or not measured: {run.untested or "none"}'); sys.exit(bool(run.untested))
