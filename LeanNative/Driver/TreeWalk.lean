@@ -295,19 +295,24 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
   -- another one that it has more, or a constructor could fall apart into fields that share work. Only a function is put in its place, for the walk to
   -- call it directly; but how a constructor falls apart is what it is without this
   let args := fn.getAppArgs
-  let kinds ← args.mapM fun a => do
-    let type ← inferType a
-    return (a.isFVar || (← isTypeFormer a) || (← isClass? type).isSome, (← whnf type).isForall)
+  -- also two arguments that are the same are two variables, as in `pass`; but not one that is part of the type of another
+  let types ← args.mapM inferType
+  let kinds ← (args.zip types).mapM fun (a, type) => do
+    let ofType := a.isFVar && types.any (·.containsFVar a.fvarId!)
+    if ofType && args.count a > 1 then throwError "an argument in a type is there twice"
+    return (ofType || (← isTypeFormer a) || (← isClass? type).isSome, !a.isFVar && (← whnf type).isForall)
   let given := kinds.any fun (known, isFunction) => !known && isFunction
-  let hidden (functions : Bool) := (args.zip kinds).filterMap fun (a, known, isFunction) => if known || isFunction && !functions then none else some a
-  let within {α : Type} [Inhabited α] (hidden : Array Expr) (k : Array Expr → Expr → MetaM α) : MetaM α := do
-    withLocalDeclsD (← hidden.mapM fun a => do let type ← inferType a; return (`g, fun _ => pure type)) fun gs => do
-      let general := mkAppN fn.getAppFn (args.map fun a => match hidden.idxOf? a with | some i => gs[i]! | none => a)
+  let places (functions : Bool) := (Array.range args.size).filter fun i => let (known, isFunction) := kinds[i]!; !known && (functions || !isFunction)
+  let hidden (functions : Bool) := (places functions).map (args[·]!)
+  let within {α : Type} [Inhabited α] (functions : Bool) (k : Array Expr → Expr → MetaM α) : MetaM α := do
+    let places := places functions
+    withLocalDeclsD (places.map fun i => (`g, fun _ => pure types[i]!)) fun gs => do
+      let general := mkAppN fn.getAppFn ((Array.range args.size).map fun i => match places.idxOf? i with | some j => gs[j]! | none => args[i]!)
       unless ← isTypeCorrect general do throwError "the type of an argument depends on another one"
       k gs general
   let mut whole? := []
   for c in s.info.ctors do
-    match ← within (hidden true) fun _ general => slots? s general c with
+    match ← within true fun _ general => slots? s general c with
     | .error why => return ← refuse why
     | .ok a =>
       let moves := (a.getD #[]).zipIdx.any fun | (.sub j, i) => i != j | _ => false
@@ -331,7 +336,7 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
   -- a walk alone against the loop alone; and with the functions in their place, as it is installed, if Lean makes a copy of `pass` for them. Then the
   -- environment and the numbers of new variables are as before
   let (core, types) := (← getThe Core.State, ← getThe Meta.State)
-  let compare (functions : Bool) : MetaM (Option String) := within (hidden functions) fun _ general => do
+  let compare (functions : Bool) : MetaM (Option String) := within functions fun _ general => do
     match ← slotsOf general with
     | .error why => return some why
     | .ok slots => withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
@@ -344,7 +349,7 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
     | why => pure why
   set core; set types
   if let some why := why then return ← refuse why
-  let make (m : Expr) := within (hidden false) fun gs general => do
+  let make (m : Expr) := within false fun gs general => do
     let .ok slots ← slotsOf general | throwError "it is another function now"
     let (walk, thm) ← define s general m slots
     return (walk.replaceFVars gs (hidden false), thm.replaceFVars gs (hidden false))
