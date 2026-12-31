@@ -7,13 +7,15 @@ import LeanNative.Proofs.Continuity.TwoWordAdmission
 /-!
 # `.impure` LCNF -> emitted & parsed LLVM IR continuity (`IngestEmitContinuity`)
 
-Composes Track C's `IngestSoundFinal.ingest_sound_final` (`.impure` `LCNFEval` -> `LNIR0`
+Composes Track C's `IngestSoundFinal.ingest_sound_final` (`.impure` `LCNFEvalOn CtorObj` -> `LNIR0`
 `OmniEval` on the ingested module) directly with `EmitContinuity.pipeline_emit_llvm_sim_fn`
 (`optimizeModule` -> `BuildExe.closeNativeCone` `selected` ->
 `ExtAttrs.emitModuleLLVMExtAttr?` -> `LLVMAst.parseModule` -> `LLVMAst.execFn`).
 
 1. `lcnf_pipeline_emit_llvm_sim_fn`: universal composition for any `.impure` program in the
-   Track C fragment and any declaration lowered to the raw module emitted by `pipeEmitFnOK`.
+   Track C fragment and any declaration lowered to the raw module emitted by `pipeEmitFnOK`. The run stores into
+   constructors only (`CtorObj`); `lcnf_pipeline_emit_llvm_sim_fn_any` is without this condition, and its premise
+   `ShimAgree` is false of C for arrays.
 2. `inc64_lcnf_emitted_end_to_end`: non-vacuous universal `2^64` instance on
    `sampleImpureAddOneLCNF` (`"l_inc64"`): `LCNFEval` on `x` -> parsed `.ll` `execFn`
    returns `x + 1`.
@@ -60,7 +62,7 @@ open LeanNative.Proofs.Passes.InlOwn
     Scope note: because `pipeEmitFnOK` targets the closed scalar / non-mutating LLVM lowering
     fragment (`jCode` + `callModJOK`), `lcnf_pipeline_emit_llvm_sim_fn` proves `Q v h` at the
     unchanged entry heap `h` (no heap mutation or external FFI calls along the emitted slice). -/
-theorem lcnf_pipeline_emit_llvm_sim_fn
+theorem lcnf_pipeline_emit_llvm_sim_fn_on {ok : HeapObj → Prop}
     {lp : LProg} {ext : ExtOracle} {extSig : Sig}
     (pkgPfx filePath : String) (raw : Module)
     (callees : List (Lean.Name × CalleeInfo))
@@ -71,7 +73,7 @@ theorem lcnf_pipeline_emit_llvm_sim_fn
     (hXA : ApplyResultsConform lp.applyCall)
     (hO : OracleAgree callees lp.extCall (progOf ext raw).extCall)
     (hOA : ApplyAgree lp.applyCall (progOf ext raw).extCall)
-    (hShim : ShimAgree (progOf ext raw))
+    (hShim : ShimAgreeOn ok (progOf ext raw))
     (hm : ingestDecls pkgPfx callees lp.decls = .ok raw.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
     {A : String → Bool} (hRen : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A raw = true)
@@ -101,7 +103,7 @@ theorem lcnf_pipeline_emit_llvm_sim_fn
         ObsClosed roots Q →
         ArgsLL d.params vals args →
         ArgsNorm vals →
-        LCNFEval lp ρ [] h code Q →
+        LCNFEvalOn ok lp ρ [] h code Q →
         ∃ d' fnEmit,
           (selected filePath raw fb arch).findDecl? fn = some d' ∧
           (optimizeModule raw).1.findDecl? fn = some d' ∧
@@ -118,12 +120,20 @@ theorem lcnf_pipeline_emit_llvm_sim_fn
   refine ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, ?_⟩
   intro dL d code roots ρ h Q vals args hd hlow hdRaw hcode hI hbind hAdm hObs hArgsLL hArgsN hEv
   obtain ⟨envN, hbindN, hOmni, _⟩ :=
-    ingest_sound_final hP hPF hX hXA hO hOA hShim hm hs hd hlow hcode hI hbind hEv
+    ingest_sound hP hPF hX hXA hO hOA hShim hm hs fapLocalSim_holds fapExtSim_holds hd hlow hcode hI hbind hEv
   exact H d roots envN h Q vals args hdRaw (hAdm envN hbindN) hObs hbindN hArgsLL hArgsN hOmni
+
+/-- `lcnf_pipeline_emit_llvm_sim_fn_on` for runs that store into constructors only. -/
+theorem lcnf_pipeline_emit_llvm_sim_fn : type_of% (@lcnf_pipeline_emit_llvm_sim_fn_on CtorObj) :=
+  @lcnf_pipeline_emit_llvm_sim_fn_on CtorObj
+
+/-- `lcnf_pipeline_emit_llvm_sim_fn_on` without a condition on stores. -/
+theorem lcnf_pipeline_emit_llvm_sim_fn_any : type_of% (@lcnf_pipeline_emit_llvm_sim_fn_on AnyObj) :=
+  @lcnf_pipeline_emit_llvm_sim_fn_on AnyObj
 
 /-- **The same with the laws of `RuntimeLawsFrom`**, so for programs that may call functions which return a held object.
     There is no ownership check. As above, the emitted function `fn` itself calls no external function. -/
-theorem lcnf_pipeline_emit_llvm_sim_fn_from
+theorem lcnf_pipeline_emit_llvm_sim_fn_from_on {ok : HeapObj → Prop}
     {lp : LProg} {ext : ExtOracle}
     (pkgPfx filePath : String) (raw : Module)
     (callees : List (Lean.Name × CalleeInfo))
@@ -134,7 +144,7 @@ theorem lcnf_pipeline_emit_llvm_sim_fn_from
     (hXA : ApplyResultsConform lp.applyCall)
     (hO : OracleAgree callees lp.extCall (progOf ext raw).extCall)
     (hOA : ApplyAgree lp.applyCall (progOf ext raw).extCall)
-    (hShim : ShimAgree (progOf ext raw))
+    (hShim : ShimAgreeOn ok (progOf ext raw))
     (hm : ingestDecls pkgPfx callees lp.decls = .ok raw.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
     {A : String → Bool} {N : Nat} (L : RuntimeLawsFrom A ext N raw)
@@ -159,7 +169,7 @@ theorem lcnf_pipeline_emit_llvm_sim_fn_from
         ObsUp roots Q →
         ArgsLL d.params vals args →
         ArgsNorm vals →
-        LCNFEval lp ρ [] h code Q →
+        LCNFEvalOn ok lp ρ [] h code Q →
         ∃ d' fnEmit,
           (selected filePath raw fb arch).findDecl? fn = some d' ∧
           (optimizeModule raw).1.findDecl? fn = some d' ∧
@@ -176,8 +186,16 @@ theorem lcnf_pipeline_emit_llvm_sim_fn_from
   refine ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, ?_⟩
   intro dL d code roots ρ h Q vals args hd hlow hdRaw hcode hI hbind hAdm hObs hArgsLL hArgsN hEv
   obtain ⟨envN, hbindN, hOmni, _⟩ :=
-    ingest_sound_final hP hPF hX hXA hO hOA hShim hm hs hd hlow hcode hI hbind hEv
+    ingest_sound hP hPF hX hXA hO hOA hShim hm hs fapLocalSim_holds fapExtSim_holds hd hlow hcode hI hbind hEv
   exact H d roots envN h Q vals args hdRaw (hAdm envN hbindN) hObs hbindN hArgsLL hArgsN hOmni
+
+/-- `lcnf_pipeline_emit_llvm_sim_fn_from_on` for runs that store into constructors only. -/
+theorem lcnf_pipeline_emit_llvm_sim_fn_from : type_of% (@lcnf_pipeline_emit_llvm_sim_fn_from_on CtorObj) :=
+  @lcnf_pipeline_emit_llvm_sim_fn_from_on CtorObj
+
+/-- `lcnf_pipeline_emit_llvm_sim_fn_from_on` without a condition on stores. -/
+theorem lcnf_pipeline_emit_llvm_sim_fn_from_any : type_of% (@lcnf_pipeline_emit_llvm_sim_fn_from_on AnyObj) :=
+  @lcnf_pipeline_emit_llvm_sim_fn_from_on AnyObj
 
 /-! ## 2. The single-declaration `inc64` instance -/
 
@@ -416,13 +434,13 @@ private theorem inc64_topoJ_le (k : Nat) (hk : 8193 ≤ k) :
 /-- The maximally permissive `LNIR0` oracle, used only to instantiate the universal
     `lcnf_pipeline_emit_llvm_sim_fn`. The conclusion of `inc64_lcnf_emitted_end_to_end` does not
     mention `ext`, and `inc64Lp` makes no `extCall` step on the LCNF side (`extCall := False`);
-    every `extCall`-side hypothesis of `lcnf_pipeline_emit_llvm_sim_fn` (`ShimAgree`,
+    every `extCall`-side hypothesis of `lcnf_pipeline_emit_llvm_sim_fn` (`ShimAgreeOn CtorObj`,
     `ExtRenameOn`, `ExtNorm`, `ExtOwnSig`, `ExternDet`) is universal over
     `extCall` outcomes and therefore holds for the `True` oracle. -/
 private def inc64OpenExt : ExtOracle := fun _ _ _ _ => True
 
-private theorem inc64_openExt_shim :
-    ShimAgree (progOf inc64OpenExt inc64Module) where
+private theorem inc64_openExt_shim {ok : HeapObj → Prop} :
+    ShimAgreeOn ok (progOf inc64OpenExt inc64Module) where
   ext := by
     intro s hs
     show inc64Module.decls.find? (fun x => x.name == s) = none
@@ -491,7 +509,7 @@ theorem inc64_lcnf_emitted_end_to_end :
         (LCNFEvalWit.inc64_bind x) (fun env hbind => by have h1 := (inc64_adm x).1; rw [h1] at hbind; cases hbind; exact (inc64_adm x).2.1)
         (LeanNative.Proofs.Passes.AiPccJoinProofs.obsClosed_word (x + 1#64))
         (inc64_adm x).2.2.1 (inc64_adm x).2.2.2
-        (LCNFEval.mono (LCNFEvalWit.inc64_lcnfEval inc64Lp x {}) fun v h' hq => hq.1)
+        (LCNFEvalOn.mono (LCNFEvalWit.inc64_lcnfEval inc64Lp x {}) fun v h' hq => hq.1)
     refine ⟨fnEmit, hfn, ?_⟩
     intro k hk'
     obtain ⟨lv, v, ty, hx, hq, hvl, hty⟩ := hk k (inc64_topoJ_le k hk')

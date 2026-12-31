@@ -87,9 +87,10 @@ theorem OmniEval.frame {prog : ProgEnv} {env jps h c Q} (hb : PersBelow h) (hX :
   OmniEval.keeps (frame_opClosed h) hX hr (.refl hb)
 
 /-- The same for impure LCNF. A run that would `del` a persistent object does not exist. -/
-theorem LCNFEval.frame {prog : LProg} {ρ jps h c Q} (hb : PersBelow h) (hX : CallKeeps (Frame h) prog.extCall)
-    (hA : CallKeeps (Frame h) prog.applyCall) (hr : LCNFEval prog ρ jps h c Q) :
-    LCNFEval prog ρ jps h c fun v h' => Q v h' ∧ Frame h h' :=
+theorem LCNFEval.frame {ok : HeapObj → Prop} {prog : LProg} {ρ jps h c Q} (hb : PersBelow h)
+    (hX : CallKeeps (Frame h) prog.extCall)
+    (hA : CallKeeps (Frame h) prog.applyCall) (hr : LCNFEvalOn ok prog ρ jps h c Q) :
+    LCNFEvalOn ok prog ρ jps h c fun v h' => Q v h' ∧ Frame h h' :=
   LCNFEval.keeps (frame_opClosed h) hX hA hr (.refl hb)
 
 end LeanNative.Proofs.Persistent

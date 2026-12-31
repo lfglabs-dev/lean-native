@@ -94,7 +94,7 @@ theorem build_emit_llvm_rt_from {A : String → Bool} {ext : ExtOracle} {N : Nat
     run roots env h Q vals args φ mem globals (hp ▸ hA) hQ (hp ▸ hb) (hp ▸ hty) hbel hrel (hr roots env h Q hA hQ hE)⟩
 
 /-- `lcnf_pipeline_emit_llvm_sim_fn_from` for a build: from the compiler's `LCNF` to the emitted text. -/
-theorem lcnf_build_emit_llvm_sim_fn_from
+theorem lcnf_build_emit_llvm_sim_fn_from_on {ok : HeapObj → Prop}
     {lp : LProg} {ext : ExtOracle}
     (pkgPfx filePath : String) (raw : Module)
     (callees : List (Lean.Name × CalleeInfo))
@@ -105,7 +105,7 @@ theorem lcnf_build_emit_llvm_sim_fn_from
     (hXA : ApplyResultsConform lp.applyCall)
     (hO : OracleAgree callees lp.extCall (progOf ext raw).extCall)
     (hOA : ApplyAgree lp.applyCall (progOf ext raw).extCall)
-    (hShim : ShimAgree (progOf ext raw))
+    (hShim : ShimAgreeOn ok (progOf ext raw))
     (hm : ingestDecls pkgPfx callees lp.decls = .ok raw.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
     {A : String → Bool} {N : Nat} (L : RuntimeLawsFrom A ext N (unpackLoops raw)) (hU : UnpackLawful A ext raw)
@@ -130,7 +130,7 @@ theorem lcnf_build_emit_llvm_sim_fn_from
         ObsUp roots Q →
         ArgsLL d.params vals args →
         ArgsNorm vals →
-        LCNFEval lp ρ [] h code Q →
+        LCNFEvalOn ok lp ρ [] h code Q →
         ∃ d' fnEmit,
           (selected filePath (unpackLoops raw) fb arch).findDecl? fn = some d' ∧
           (optimizeAll raw).findDecl? fn = some d' ∧
@@ -146,8 +146,16 @@ theorem lcnf_build_emit_llvm_sim_fn_from
   refine ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, ?_⟩
   intro dL d code roots ρ h Q vals args hd hlow hdRaw hcode hI hbind hAdm hObs hArgsLL hArgsN hEv
   obtain ⟨envN, hbindN, hOmni, _⟩ :=
-    ingest_sound_final hP hPF hX hXA hO hOA hShim hm hs hd hlow hcode hI hbind hEv
+    ingest_sound hP hPF hX hXA hO hOA hShim hm hs fapLocalSim_holds fapExtSim_holds hd hlow hcode hI hbind hEv
   exact H d roots envN h Q vals args hdRaw (hAdm envN hbindN) hObs hbindN hArgsLL hArgsN hOmni
+
+/-- `lcnf_build_emit_llvm_sim_fn_from_on` for runs that store into constructors only. -/
+theorem lcnf_build_emit_llvm_sim_fn_from : type_of% (@lcnf_build_emit_llvm_sim_fn_from_on CtorObj) :=
+  @lcnf_build_emit_llvm_sim_fn_from_on CtorObj
+
+/-- `lcnf_build_emit_llvm_sim_fn_from_on` without a condition on stores. -/
+theorem lcnf_build_emit_llvm_sim_fn_from_any : type_of% (@lcnf_build_emit_llvm_sim_fn_from_on AnyObj) :=
+  @lcnf_build_emit_llvm_sim_fn_from_on AnyObj
 
 /-- The stage leaves `SipRound` as it is, so the theorems about its optimized module are about what a build runs. -/
 theorem unpackLoops_sipRound : unpackLoops sipRoundRawModule = sipRoundRawModule :=
