@@ -346,7 +346,7 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 563 lines
+`LeanNative/Driver/Silent.lean`, 584 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
@@ -392,8 +392,8 @@ the runtime.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
     `LeanNative/Driver/BucketTable.lean` and `LeanNative/Driver/TreeWalk.lean` all code of the loops that they replace. All keep work that is done once before a loop out
-    of it. If Lean's compiler moves it into the loop, `Silent.repeated` and `Silent.sunk` refuse
-    `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` may not call in fewer loops.
+    of it. If Lean's compiler moves it into the loop, `Silent.repeated` and `Silent.shallowest` refuse
+    `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` has to call as well, and not in fewer loops of the library.
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. The count of the calls is no proof of
   the cost: it does not know how often a loop runs or how much work an argument makes.
 
