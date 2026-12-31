@@ -3224,7 +3224,7 @@
   },
   "extern-det": {
    "by": "runtime law",
-   "states": "[`ExternDet`](runtime-laws.md#ExternDet): an outside function has one result for the same arguments and heap."
+   "states": "[`ExternDet`](runtime-laws.md#ExternDet): if the outside semantics admits each of two postconditions for a call, it admits both together. This does not say that the call has one result."
   },
   "extern-serial": {
    "by": "runtime law",
@@ -3694,7 +3694,7 @@
   },
   "rt-exclusive": {
    "by": "runtime law",
-   "states": "[`RtLawsOn.exclusive`](runtime-laws.md#RtLawsOn.exclusive): `lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. The register names two kinds of objects that `Rel` must not admit."
+   "states": "[`RtLawsOn.exclusive`](runtime-laws.md#RtLawsOn.exclusive): `lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap, and 0 for an immediate. The register names two kinds of objects that `Rel` must not admit."
   },
   "rt-box": {
    "by": "runtime law",
@@ -3722,7 +3722,7 @@
   },
   "rt-raises": {
    "by": "runtime law",
-   "states": "[`ExtRaises`](runtime-laws.md#ExtRaises): a declared function with the bound `w` in `grow` raises no count by more than `w`, and leaves alone the cells in `P`, which no argument reaches. Assumed. False for each `w` for a function that can return an object in `P`."
+   "states": "[`ExtRaises`](runtime-laws.md#ExtRaises): a declared function with the bound `w` in `grow` raises the count of no cell without the mark `pers` by more than `w`, and leaves alone the cells in `P`, to which no argument and no cell outside `P` points. Assumed. False for each `w` for a function that can return an object in `P`."
   },
   "rt-tags": {
    "by": "runtime law",
@@ -12805,7 +12805,7 @@
   },
   {
    "id": "runtime-heap-blind",
-   "statement": "Outside functions that the program calls do not depend on addresses (`ExtRenameOn`) or on unreachable cells (`ExtDeadOn`), under every renaming. In other theorems: they always give the same result, and act one after the other.",
+   "statement": "Outside functions that the program calls do not depend on addresses (`ExtRenameOn`) or on unreachable cells (`ExtDeadOn`), under every renaming. In other theorems: two postconditions of one call can be joined (`ExternDet`), and a call that is admitted has an outcome (`ExternSerial`).",
    "where": "`opt`, `par-install`.",
    "if_false": "For `get_stdout` and `get_stderr` the two laws are false, and for functions that look at addresses. Then the older theorems (`optimizeModule_refinesUp`, `optimizeModule_modRefinesOn_own` and those built on them) say nothing about a program that calls one, so nothing about any program that prints with `IO.println` and keeps that call. A wrong result needs code that uses the address; none is known.",
    "today": "TRUSTED.md names the laws and says that they are false for some functions, among them `get_stdout` and `get_stderr`. The names (also `unbox` and `unbox_uint32` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in the spec card. `Measure.lean` has the first six as lists, also excludes `string_dec_eq` and `sarray_dec_eq` as a precaution, and admits otherwise only functions of the table `RuntimeAbi`. The compiler has no such list. `RuntimeLawTests.lean` tests the laws on 493 compiled functions; it does not compare the results of the two stream functions. The model never uses an address twice; C does.",

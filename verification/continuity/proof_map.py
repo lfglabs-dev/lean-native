@@ -944,8 +944,41 @@ def isOracle (type : Expr) : MetaM Bool := do
     let some x := xs[1]? | return false
     return xs.size > 2 && (← whnf (← inferType x)).isAppOf ``List
 
-/-- An assumption: as the map has it, its place, the constants in it, and whether it applies an outside function itself:
-a variable, or the field of a program. -/
+/-- The type of a constant that gives outside functions. A condition on a function, its arguments and a heap has the form of `isOracle`
+too, but neither takes what is asked of the results nor gives a result. -/
+def givesOracle (type : Expr) : MetaM Bool := do
+  unless ← isOracle type do return false
+  forallTelescopeReducing type fun xs b => do
+    return !b.isProp || (← whnf (← inferType xs.back!)).isForall
+
+/-- Outside functions, or a structure with a field of them: a program, for example. -/
+def holdsOracle (type : Expr) : MetaM Bool := do
+  if ← isOracle type then return true
+  let .const s us := (← whnf type).getAppFn | return false
+  unless isStructure (← getEnv) s do return false
+  let c := getStructureCtor (← getEnv) s
+  forallTelescope (c.type.instantiateLevelParams c.levelParams us) fun ys _ => ys.anyM fun y => do isOracle (← inferType y)
+
+/-- A constant that speaks about outside functions: a predicate, a type or a program that takes them as an argument, alone or as a field
+of a program, or a constant that gives them. -/
+def takesOracle (n : Name) : MetaM Bool := do
+  let type := (← getConstInfo n).type
+  if ← forallTelescope type fun _ b => givesOracle b then return true
+  forallTelescopeReducing type fun xs b => do
+    unless b.isSort || (!(← isProp b) && (← holdsOracle b)) do return false
+    xs.anyM fun x => do holdsOracle (← inferType x)
+
+/-- `e` with the value of each local definition (`let`) in its place. -/
+def withoutLets (e : Expr) : MetaM Expr :=
+  Meta.transform e (pre := fun e => do
+    if let .letE _ _ v b _ := e then return .visit (b.instantiate1 v)
+    let .fvar x := e.getAppFn | return .continue
+    let some v ← x.getValue? | return .continue
+    return .visit (v.beta e.getAppArgs))
+
+/-- An assumption: as the map has it, its place, the constants in it, and whether it speaks about outside functions itself: it applies
+them (a variable, the field of a program, or what a constant gives), or it has them as an argument of something that `takesOracle` does
+not report, such as `=`. -/
 structure Found where
   row : Json
   place : Name
@@ -956,15 +989,23 @@ def assumption (site : String) (name : Name) (type : Expr) (out : IO.Ref (Array 
   let name := name.eraseMacroScopes
   let direct ← IO.mkRef false
   let env ← getEnv
-  Meta.forEachExpr type fun e => do
-    let .app f _ := e | return
+  let full ← withoutLets type
+  Meta.forEachExpr full fun e => do
+    let .app f a := e | return
+    if ← direct.get then return
     let head := f.getAppFn
-    let field ← match head.constName? with
-      | some n => pure ((env.getProjectionFnInfo? n).any (·.numParams < f.getAppNumArgs)) <&&> ofProject n
+    let gives ← match head.constName? with
+      | some n => ofProject n <&&> (pure ((env.getProjectionFnInfo? n).any (·.numParams < f.getAppNumArgs)) <||>
+          forallTelescope (← getConstInfo n).type fun xs b => pure (xs.size ≤ f.getAppNumArgs) <&&> givesOracle b)
       | none => pure (head.isFVar || head.isProj)
-    if field then if ← isOracle (← inferType f) then direct.set true
+    if gives then if ← isOracle (← inferType f) then direct.set true
+    if ← isOracle (← inferType a) then
+      let named ← match head.constName? with
+        | some n => ofProject n <&&> (takesOracle n <||> (pure (env.getProjectionFnInfo? n).isSome <&&> takesOracle n.getPrefix))
+        | none => pure false
+      unless named do direct.set true
   let row := Json.mkObj [("name", toString name), ("type", ← text type), ("in", site)]
-  let found : Found := ⟨row, site.toName ++ name, ← named type, ← direct.get⟩
+  let found : Found := ⟨row, site.toName ++ name, ← named full, ← direct.get⟩
   out.modify (·.push found)
 
 /-- The fields of a structure in `bundles`, each as an assumption. -/
@@ -1001,10 +1042,13 @@ partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Ar
         data.modify fun d => if d.contains t then d else d.push t
       walk site seen body out data outside
   | .letE n t v b _ => withLetDecl n t v fun x => walk site seen (b.instantiate1 x) out data outside
-  | .proj .. | .mvar .. | .fvar .. => return
+  | .proj .. | .mvar .. => return
   | _ =>
     let f := e.getAppFn
     let args := e.getAppArgs
+    if let .fvar x := f then
+      if let some v ← x.getValue? then walk site seen (v.beta args) out data outside
+      return
     if f.isLambda then return ← walk site seen e.headBeta out data outside
     match f.constName? with
     | some ``And | some ``Or => for a in args do walk site seen a out data outside
