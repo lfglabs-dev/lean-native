@@ -62,9 +62,22 @@ def callerAt (f : ByteArray) (v : View) (syms : List Sym) (c : ByteArray) (u : C
   sameFunction v.machine u (u.byte c) (fun i => f.get! (o + i))
   return s.value
 
-/-- Every use of `name` in the object `c`, as addresses in the final file. A use that is no direct call is refused. -/
-def callSites (f : ByteArray) (v : View) (syms : List Sym) (name c : ByteArray) : Read (List Nat) := do
-  (← uses v.machine name c).mapM fun u => return (← callerAt f v syms c u) + u.call
+/-- A call of the kernel in the final file. -/
+structure Call where
+  /-- The address of the branch, without the load base. -/
+  site : Nat
+  /-- The function whose range holds the branch. -/
+  caller : ByteArray
+  deriving DecidableEq
+
+/-- Every use of `name` in the object `c`, in the final file. Refused: a use that is no direct call, and a call in a function
+that is not `allowed`. All symbols of the object count whose range holds the call. -/
+def callSites (f : ByteArray) (v : View) (syms : List Sym) (name : ByteArray) (allowed : List ByteArray) (c : ByteArray) :
+    Read (List Call) := do
+  (← uses v.machine name c).mapM fun u => do
+    need (u.holders.all allowed.contains)
+      s!"{", ".intercalate (u.holders.map shown)} may not call the kernel"
+    return { site := (← callerAt f v syms c u) + u.call, caller := u.name }
 
 /-! ## The whole check -/
 
@@ -72,26 +85,42 @@ structure Report where
   view : View
   /-- The address of the kernel, without the load base. -/
   addr : Nat
-  /-- The addresses of the calls. -/
-  sites : List Nat
+  calls : List Call
 
-/-- Does the final file `f` hold `code` as the function `name`, and do all calls in the objects `callers` reach it? -/
-def check (f name code : ByteArray) (callers : List ByteArray) : Read Report := do
+/-- The addresses of the calls. -/
+def Report.sites (r : Report) : List Nat := r.calls.map (·.site)
+
+/-- Does this symbol of the final file name an address from `a` to `a + n`? Not symbols of sections, files and thread-local
+variables, undefined ones, and the marks `$x` and `$d` of AArch64. -/
+def names (f : ByteArray) (m : Machine) (a n : Nat) (s : Sym) : Bool :=
+  s.sec ≠ 0 && ![3, 4, 6].contains (s.info % 16) && a ≤ s.value && s.value < a + n &&
+    !(m = .aarch64 && s.info = 0 && s.size = 0 && byteAt f s.name = some 0x24)
+
+/-- No symbol for the dynamic linker has the name of the kernel `k` or an address in it. -/
+def notDynamic (f name : ByteArray) (m : Machine) (secs : List Sec) (k : Sym) (t : Sec) : Read Unit := do
+  if t.type = 11 then
+    need ((← symbols f secs t).all fun s => !(named f name s || names f m k.value k.size s))
+      "the kernel is a dynamic symbol: it can be replaced"
+
+/-- Does the final file `f` hold `code` as the function `name`, do all calls in the objects `callers` reach it, and are they
+all in functions with a name in `allowed`? -/
+def check (f name code : ByteArray) (allowed callers : List ByteArray) : Read Report := do
+  need (name.data.all (· ≠ 0)) "a name with a zero byte"
   let view ← view f
   let h ← header f
   let syms ← symtab f h.secs
   let k ← function f syms name
   need (k.size = code.size) "the symbol has another size than the code"
-  for t in h.secs do
-    if t.type = 11 then need (!(← symbols f h.secs t).any (named f name)) "the kernel is a dynamic symbol: it can be replaced"
+  h.secs.forM (notDynamic f name view.machine h.secs k)
   need (k.value % 16 = 0) "the kernel is not aligned"
   let o ← quiet view k.value code.size
   need (sameBytes f o code) "the bytes are not the proved bytes"
   need (h.segs.all fun s => s.type = 0 || s.type = 1 || s.type = 0x6474e551 || k.value + code.size ≤ s.vaddr ||
     s.vaddr + s.memsz ≤ k.value) "another program header touches the kernel"
-  let sites := (← callers.mapM (callSites f view syms name)).flatten
-  need (!sites.isEmpty) "no call of the kernel"
-  need (sites.all (goodSite f view k.value)) "a call does not reach the kernel"
-  return { view, addr := k.value, sites }
+  need (syms.all fun s => named f name s || !names f view.machine k.value code.size s) "the kernel has a second symbol"
+  let calls := (← callers.mapM (callSites f view syms name allowed)).flatten
+  need (!calls.isEmpty) "no call of the kernel"
+  need (calls.all fun q => goodSite f view k.value q.site) "a call does not reach the kernel"
+  return { view, addr := k.value, calls }
 
 end Image
