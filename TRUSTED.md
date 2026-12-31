@@ -370,7 +370,8 @@ the runtime.
   A walk (`TreeWalk`) counts as a call of the function of which it does all rounds, and where it calls this function, on a node
   without subterms, that counts for one node. The code of the walk is looked into as that of `f._fused` (`Silent.isMade`). If it saves
   rounds over the tree, it may start 10 loops of `Nat.fold` at a node, and take 10 small steps more there for each round: these are the
-  loops for the data of the node. As beside a table, the functions of the library are not compared on the shortest way, and neither
+  loops for the data of the node. Two of these loops may not both do the same step in each round that is not of a fixed size, such as
+  `Nat.mul` of two parameters: one round of `f` can do it once for both. As beside a table, the functions of the library are not compared on the shortest way, and neither
   is the walked function.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.

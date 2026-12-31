@@ -83,20 +83,6 @@ def underLets {α : Type} (act : Array Expr → Expr → MetaM α) (e : Expr) (l
   | fuel + 1, .letE n t v b _ => withLetDecl n t v fun x => underLets act (b.instantiate1 x) (lets.push x) fuel
   | _, e => act lets e
 
-/-- Collect the terms in `e` that take work and use no variable that is bound in `e`: this work is the same for each value of these.
-`head`: `e` gets more arguments. -/
-def sameWork (e : Expr) (head := false) : StateT (Std.HashSet Expr × Std.HashSet Expr) MetaM Unit := do
-  if !head then
-    if (← get).1.contains e then return
-    modify fun (seen, found) => (seen.insert e, found)
-    if e.isApp && e.hasFVar && !e.hasLooseBVars then
-      unless ← isAtom e do modify fun (seen, found) => (seen, found.insert e)
-  match e with
-  | .app f a => sameWork f true; sameWork a
-  | .letE _ _ v b _ => sameWork v; sameWork b
-  | .lam _ _ b _ | .mdata _ b | .proj _ _ b => sameWork b
-  | _ => pure ()
-
 /-- What `fn` does with the constructor `c`. `none`: not known, but `c` has no subterms, so all rounds can be done there. -/
 def slots? (s : Shape) (fn : Expr) (c : Name) : MetaM (Except String (Option (Array Slot))) := do
   s.withFields c fun ys isSub => do
@@ -107,7 +93,6 @@ def slots? (s : Shape) (fn : Expr) (c : Name) : MetaM (Except String (Option (Ar
       return unknown s!"it does not keep the constructor {c}"
     let mut slots := #[]
     let mut places := #[]
-    let mut work : Std.HashSet Expr := {}
     for z in rhs.getAppArgs.extract s.params.size rhs.getAppNumArgs, y in ys, sub in isSub do
       let bare := (← inlined lets z).consumeMData
       if sub then
@@ -120,10 +105,6 @@ def slots? (s : Shape) (fn : Expr) (c : Name) : MetaM (Except String (Option (Ar
       else
         let change ← mkLambdaFVars #[y] (← mkLetFVars lets z)
         if ys.any (change.containsFVar ·.fvarId!) then return unknown s!"the data of {c} depend on each other"
-        -- each field gets a loop of its own, which would do this work again
-        let (_, _, own) ← (sameWork change).run ({}, {})
-        if own.any work.contains then return unknown s!"two data of {c} share work"
-        work := work.insertMany own
         slots := slots.push (.data change)
     return .ok (some slots)
 

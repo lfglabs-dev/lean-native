@@ -454,30 +454,6 @@ partial def reached (f n : Name) (made := true) : StateT (Std.HashSet (Name × B
       if !toolchain env (origin env g) || isMade env f g then reached f g made
       else if made then modify fun (seen, found) => (seen, found.insert (.function (origin env g)))
 
-/-- What two calls in the code of `new` can both run, with that of each function that Lean's compiler made of it. If the two are not in one
-function, then somewhere above them two calls in one function lead to them, so only these are compared, and not two in different branches. A stored function can be any.
-Calls that are not the same in `new` can be one in `f`: `new` has the code of a helper where `f` calls it. And the count does not tell if `new` drops other calls of the same function. -/
-partial def twice? (f new : Name) : CoreM (Option Key) := do
-  let env ← getEnv
-  let rec all (seen : List (Name × List (Option Name × Place))) : List Name → CoreM (List (Name × List (Option Name × Place)))
-    | [] => return seen
-    | n :: todo => do
-      if seen.any (·.1 == n) then all seen todo else
-      let sites ← callSites n
-      all ((n, sites) :: seen) ((sites.filterMap (·.1)).filter (isMade env f) ++ todo)
-  for (_, sites) in ← all [] [new] do
-    let mut before : List (Std.HashSet Key × Place) := []
-    for (g, place) in sites do
-      let one ← match g with
-        | none => pure {.unknown}
-        | some g => if toolchain env (origin env g) && !isMade env f g then pure {.function (origin env g)} else pure (← (reached f g).run ({}, {})).2.2
-      for (other, there) in before do
-        unless together place there do continue
-        if let some k := one.toList.find? other.contains then return some k
-        if one.contains .unknown && !other.isEmpty || other.contains .unknown && !one.isEmpty then return some .unknown
-      before := (one, place) :: before
-  return none
-
 /-- The functions that can call themselves again, directly or through others, each with a name for its circle. -/
 def loopsOf (roots : List Name) : CoreM (NameMap Name) := do
   let env ← getEnv
@@ -565,6 +541,36 @@ partial def repeated (loops : NameMap Name) (f n : Name) (varies : List Bool) (a
     | .fvar x as => if !all.contains x && !as.any (isOne all) then same .unknown
     | _ => pure ()
 
+/-- What two calls in the code of `new` can both run, with that of each function that Lean's compiler made of it. If the two are not in one
+function, then somewhere above them two calls in one function lead to them, so only these are compared, and not two in different branches. A stored function can be any.
+Calls that are not the same in `new` can be one in `f`: `new` has the code of a helper where `f` calls it. And the count does not tell if `new` drops other calls of the same function.
+With `apart`, `new` has a loop for each field of a node where `f` had one round for all: then what two loops do the same in each round counts too,
+also a small step that `isSized`. -/
+partial def twice? (loops : NameMap Name) (apart : Bool) (f new : Name) : CoreM (Option Key) := do
+  let env ← getEnv
+  let rec all (seen : List (Name × List (Option Name × Place))) : List Name → CoreM (List (Name × List (Option Name × Place)))
+    | [] => return seen
+    | n :: todo => do
+      if seen.any (·.1 == n) then all seen todo else
+      let sites ← callSites n
+      all ((n, sites) :: seen) ((sites.filterMap (·.1)).filter (isMade env f) ++ todo)
+  for (_, sites) in ← all [] [new] do
+    let mut before : List (Std.HashSet Key × Place) := []
+    for (g, place) in sites do
+      let one ← match g with
+        | none => pure {.unknown}
+        | some g => if toolchain env (origin env g) && !isMade env f g then pure {.function (origin env g)} else pure (← (reached f g).run ({}, {})).2.2
+      let mut one := one
+      if let some g := g then
+        if apart && isMade env f g then
+          for (k, _) in (← (repeated loops f g [] []).run ([], {})).2.2.toList do if k matches .sized _ then one := one.insert k
+      for (other, there) in before do
+        unless together place there do continue
+        if let some k := one.toList.find? other.contains then return some k
+        if one.contains .unknown && !other.isEmpty || other.contains .unknown && !one.isEmpty then return some .unknown
+      before := (one, place) :: before
+  return none
+
 /-- Why a call of `new` can take more work than one of `f`. Either `f` reads something that takes work and that Lean computes once for the
 program: this can be a part of what a rule moves. A constant of the source that can hold no function is no part of it, but `new` has to read
 it too. Or `new` calls something more often, on the longest or the shortest way through the code, or in all branches together. On the
@@ -605,7 +611,7 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
   for (k, depth) in (← (repeated loops new new [] []).run ([], {})).2.2.toList do
     -- the loop over the buckets was one more around that over the elements: what it did once per bucket would be done once per element
     unless (old.get? k).any (· ≥ if table then depth + 1 else depth) do return some s!"{named k} could be called in each round of a loop instead of before it"
-  if let some k ← twice? f new then return some s!"two places of the new code could share a call of {named k}"
+  if let some k ← twice? loops (!walks.isEmpty) f new then return some s!"two places of the new code could share a call of {named k}"
   return none
 
 end LeanNative.Driver.Silent

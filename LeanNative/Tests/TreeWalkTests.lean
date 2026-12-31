@@ -138,7 +138,7 @@ def share (u v : Nat) : U → U
   | .node l r => .node (share u v l) (share u v r)
 def share2 (u v : Nat) : U → U
   | .leaf x => .leaf x
-  | .box a b t => .box (a + u * v) (b + u * v) (share2 u v t)
+  | .box a b t => .box (a + u * v) (b ^^^ Nat.mul u v) (share2 u v t)
   | .node l r => .node (share2 u v l) (share2 u v r)
 def apart (k : Nat) : U → U
   | .leaf x => .leaf x
@@ -198,7 +198,7 @@ def check (src : String) (walks : Nat) (reasons : List (String × String)) : Cor
       throwError "{f}: not refused because of {why}: {entries.filter (text · "function" == f)}"
 
 run_cmd Elab.Command.liftCoreM do check (trees ++ forms ++ lookalikes ++ runs) 7 reasons
-run_cmd Elab.Command.liftCoreM do check hidden 3 [("n1", "does not call itself on each subterm"), ("n2", "share work"), ("n3", "share work"),
+run_cmd Elab.Command.liftCoreM do check hidden 3 [("n1", "does not call itself on each subterm"), ("n2", "share a call of Nat.mul"), ("n3", "share a call of Nat.mul"),
   ("n4", "long could be called in each round of a loop"), ("n5", "two places")]
 
 /-- The refuted mutant: a walk that forgets that an odd number of rounds turns the tree around. -/
