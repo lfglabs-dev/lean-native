@@ -194,7 +194,7 @@ inductive Key where
   | small
   /-- a function that came in as a value -/
   | unknown
-  /-- a small one that `isSized`: counted again, only for `sunk` -/
+  /-- a small one that `isSized`: only for `repeated` and `shallowest` -/
   | sized (n : Name)
 deriving BEq, Hashable
 
@@ -316,7 +316,7 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
   let env ← getEnv
   if s.tangled.contains n then return {(.function (origin env n), 1)}
   -- a function of the toolchain has no code here
-  let itself : Calls := if isSized env n then {(.small, 1), (.sized n, 1)} else {(if small env n then .small else .function (origin env n), 1)}
+  let itself : Calls := {(if small env n then .small else .function (origin env n), 1)}
   let some d := impureExt.getState env |>.find? n | return itself
   let .code c := d.value | return itself
   set { s with around := n :: s.around }
@@ -515,7 +515,7 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
     let old ← (callsOf f).run' { root := f, choose, tangled }
     let calls ← (callsOf new).run' { root := f, choose, tangled }
     for (n, k) in calls.toList do
-      if !(n matches .sized _) && k > old.getD n 0 then return some (toString n)
+      if k > old.getD n 0 then return some (toString n)
   let loops ← loopsOf [f, new]
   let old := (← (shallowest loops f 0).run ({}, {})).2.2
   for (k, depth) in (← (repeated loops new new [] []).run ([], {})).2.2.toList do
