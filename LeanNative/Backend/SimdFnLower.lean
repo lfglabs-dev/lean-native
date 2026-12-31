@@ -516,7 +516,7 @@ def paramRegsDisjoint (llParams : List LLVMParam)
     ["ln.simd.vhi", "vi", "vacc", "vcmp", "vi.next", "vacc.next",
      "ri", "racc", "rcmp", "ri.next", "racc.next"] ++
     instrDefs vecBodyInstrs ++ instrDefs remBodyInstrs
-  llParams.all fun p => !p.name.startsWith "ln.simd." && !reserved.contains p.name
+  llParams.all fun p => !reserved.contains p.name
 
 /-- Power-of-two lane-width predicate supported by `buildParamVectorLoopFn`. -/
 def validPow2Lanes (lanes : Nat) : Bool :=
