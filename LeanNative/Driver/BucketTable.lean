@@ -15,7 +15,7 @@ It looks at terms only. As in `FoldFusion` nothing here is trusted for the equat
 namespace LeanNative.Driver.BucketTable
 open Lean Meta FoldFusion
 
-def laws : String := carried% [BucketLaws.nat, BucketLaws.list, BucketLaws.array, BucketLaws.ofFn, BucketLaws.list_range,
+def laws : String := carried% [BucketLaws.nat, BucketLaws.list, BucketLaws.array, BucketLaws.ofFn, BucketLaws.started, BucketLaws.list_range,
   BucketLaws.uint8, BucketLaws.uint16, BucketLaws.uint32, BucketLaws.uint64]
 
 /-- The least number of buckets for a table. With fewer, the passes over the input can be faster: each is a loop without a write,
@@ -26,6 +26,12 @@ def fewest : Nat := 128
 /-- The functions that a table adds to those of the program. -/
 def added : List Name := [``Array.modify, ``Array.range, ``Array.map, ``Array.toList, ``Nat.fold, ``Array.foldl, ``List.foldl,
   ``UInt8.toNat, ``UInt16.toNat, ``UInt32.toNat, ``UInt64.toNat]
+
+/-- The carried function `n`, compiled for the program. -/
+def compiled (n : Name) : MetaM Name := do
+  let n := Carried.here n
+  if (Compiler.getInlineAttribute? (← getEnv) n).isNone then Carried.compileApart n
+  return n
 
 /-- How the outer loop is written. -/
 inductive Outer where
@@ -153,7 +159,7 @@ def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) :=
   let range ← mkAppM ``Array.range #[m]
   let table ← withLocalDeclD `table (← mkAppM ``Array #[← inferType state]) fun t => do
     let body ← mkLetFVars kept (← mkAppM ``Array.modify #[t, place, entry])
-    inner.with (← mkLambdaFVars (if inner.arity == 3 then vars.push t else #[t] ++ vars) body) (← mkAppM ``Array.map #[start, range])
+    inner.with (← mkLambdaFVars (if inner.arity == 3 then vars.push t else #[t] ++ vars) body) (← mkAppM (← compiled ``BucketLaws.started) #[m, start])
   let rounds ← mkLambdaFVars #[b] round
   let old ← mkAppM ``Array.map #[rounds, range]
   let proof ← match fused with
@@ -169,9 +175,7 @@ def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) :=
     | .array => pure (table, proof)
     | .ofFn => pure (table, ← mkEqTrans (← mkAppM (Carried.here ``BucketLaws.ofFn) #[m, rounds]) proof)
     | .list =>
-      let listed := Carried.here ``BucketLaws.listed
-      if (Compiler.getInlineAttribute? (← getEnv) listed).isNone then Carried.compileApart listed
-      let toList := mkApp (mkConst listed [← getDecLevel (← inferType state)]) (← inferType state)
+      let toList := mkApp (mkConst (← compiled ``BucketLaws.listed) [← getDecLevel (← inferType state)]) (← inferType state)
       pure (mkApp toList table, ← mkEqTrans (← mkAppM (Carried.here ``BucketLaws.list_range) #[m, rounds]) (← mkCongrArg toList proof))
   return some { rule := "bucket-table", parts := [toString buckets], new, proof := ← mkExpectedTypeHint proof (← mkEq e new) }
 

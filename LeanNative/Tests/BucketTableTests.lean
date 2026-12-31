@@ -82,20 +82,23 @@ def LeanNative.Driver.BucketLaws.array : Nat := 8
 #eval IO.println s!\"{f #[3, 5, 3]} {g [3, 5, 3]} {seen} {LeanNative.Driver.BucketLaws.uint64}\"
 "
 
-/-- Only the conversion of a table is free. -/
+/-- `c1` and `c2`: Lean shares the two conversions of `big` in the new function as in the old one. `c3`: there would be two for one, beside a
+table that makes a list. `c4`: Lean knows `ord`, so no function goes through `big`. -/
 def conversions : String := "
 def pick (t : Nat) (a : Array Nat) : Array Nat := a.map fun x => if t == 0 then x else x + 1
 def first (big : Array Nat) : Nat := match big.toList with | [] => 0 | x :: _ => x
 @[noinline] def c1 (big a : Array Nat) : Nat := let t := match big.toList with | [] => 0 | x :: _ => x; (pick t (a.map (· * 2))).foldl (fun s x => s + x) (match big.toList with | [] => 0 | x :: _ => x)
 @[noinline] def c2 (big a : Array Nat) : List Nat × Nat := let t := match big.toList with | [] => 0 | x :: _ => x; ((List.range 128).map fun b => a.foldl (fun s x => if x == b then s + 1 else s) 0, (pick t (a.map (· * 2))).foldl (fun s x => s + x) (match big.toList with | [] => 0 | x :: _ => x))
+@[noinline] def c3 (a b : Array Nat) : List Nat × Nat := ((List.range 128).map fun b => a.foldl (fun s x => if x == b then s + 1 else s) 0, (b.map fun x => (Array.range x).toList.length).foldl Nat.add 0 + (b.map fun x => (Array.range x).toList.length).foldl Nat.max 0)
+@[noinline] def c4 (a : Array Nat) (big : List Nat) : Nat × List Nat := let t := Array.ofFn (n := 128) fun b => (a.filter (· == b.val)).foldl (fun s x => s + x + 1) 0; let ord := Ordering.lt; (t.size + (a.map (· + 1)).foldl (· + ·) (let q := big.foldl (fun s u => big.foldl (fun s v => s + (u ^^^ v)) s) 0; match ord with | .lt => 0 | .eq => q | .gt => q + 1), big)
 @[noinline] def d1 (a : Array Nat) : List Nat × List Nat := ((List.range 128).map fun b => a.foldl (fun s x => if x == b then s + 1 else s) 0, (List.range 200).map fun b => a.foldl (fun s x => if x == b then s + x else s) 0)
-#eval IO.println s!\"{c1 #[1, 2] #[3, 4]} {c2 #[1, 2] #[3, 4]} {d1 #[3, 5, 3]}\"
+#eval IO.println s!\"{c1 #[1, 2] #[3, 4]} {c2 #[1, 2] #[3, 4]} {d1 #[3, 5, 3]} {c3 #[3, 5, 3] #[4, 5]} {c4 #[3, 5, 3] [1, 2]}\"
 "
 
-#guard Silent.listed == Carried.here ``BucketLaws.listed
+#guard Silent.ofTable == [``BucketLaws.started, ``BucketLaws.listed].map Carried.here
 
 run_cmd Elab.Command.liftCoreM do
-  for (source, yes, no) in [(names, ["f", "g"], []), (conversions, ["d1"], ["c1", "c2"])] do
+  for (source, yes, no) in [(names, ["f", "g"], []), (conversions, ["c1", "c2", "c4", "d1"], ["c3"])] do
     let (entries, _, new) ← build source
     let (_, _, old) ← build source (rewrite := false)
     unless new == old && !new.isEmpty do throwError "with rewrites:\n{new}\nwithout:\n{old}"

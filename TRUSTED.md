@@ -346,7 +346,7 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 440 lines
+`LeanNative/Driver/Silent.lean`, 437 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
@@ -363,9 +363,10 @@ the runtime.
   (`twice?`). A call of a stored function counts as any, and a constant that can hold a function as a call of it. Of the library only the
   calls in that code itself are compared, and neither C functions nor the reversal with which
   the loops of `List.map` and `List.filter` end, for `wanted` takes no source that names one of these loops.
-  Free are up to 100 small steps, counted in the same way, so none in a loop; among them is `Array.set`, which copies an array that is shared. A loop of the
-  toolchain may stand in place of another one. The conversion of a finished table to a list (`Silent.listed`, a name that no source can
-  write) is not counted: it stands for the loop that made this list.
+  A table (`BucketTable`) starts and becomes a list with two functions that no source can name (`Silent.ofTable`). They are not counted, for
+  together they stand for the loop over the buckets; what a bucket starts with is counted. On the shortest way this loop has no round by the
+  count, but a table has 128 buckets or more, so there the functions of the library are not compared if there is a table. `Array.set` counts
+  as a small step, although it copies an array that is shared.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
   - A C function for which `isPureC` holds has no effect, does not panic and ends, but for memory that runs out (read from the calls in the runtime library of Lean 4.37.1). So does the toolchain's code under a
@@ -373,7 +374,7 @@ the runtime.
   - A value of a type for which `isData` holds runs no code of its own.
   - The code of a function of the program is that of its definition. So `wanted` (`LeanNative/Driver/SourceRewrite.lean`) takes
     only sources that import nothing but `Init` and `Std`, have none of its words anywhere, such as `implemented_by`,
-    `csimp`, `extern`, `macro`, `dbg`, `unsafe`, `markLinear`, `Ptr`, `Exclusive`, `ShareCommon` and `initialize`, that say `inline` in attributes only, whose attributes are all in `plainAttributes`, and that set no option of the compiler. All
+    `csimp`, `extern`, `macro`, `dbg`, `unsafe`, `markLinear`, `Ptr`, `Exclusive`, `ShareCommon` and `initialize`, that say `inline` in attributes only, whose attributes are all in `plainAttributes`, and that set no option but `plainOptions`, for others change the compiled code or show it (`trace.Compiler`). All
     others go to `Lean.Elab.runFrontend`.
   - A program sees only through these words which values are one object in memory, or how many were made (`withPtrEq`, `withPtrAddr`,
     `withIsExclusive`, `ptrEq` of references, `ShareCommon`, heartbeats): `f._fused` can return one object where `f` returns two that are equal. The
@@ -387,8 +388,7 @@ the runtime.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
     `LeanNative/Driver/BucketTable.lean` all code of the loops that it replaces. Both keep work that is done once before a loop out
-    of it. `apart` makes a loop that reads such work a function with parameters for it, and Lean's compiler keeps that one out of
-    its callers, as `@[noinline, nospecialize]` asks.
+    of it. If Lean's compiler moves it into the loop, the count of the calls refuses `f._fused`.
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. Work that Lean does in a loop although
   the source has it before the loop is done once by `f._fused`, also if the loop has no round. The count of the calls is no proof of
   the cost: it does not know how often a loop runs or how much work an argument makes.

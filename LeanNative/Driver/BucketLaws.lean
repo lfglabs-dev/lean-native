@@ -65,8 +65,10 @@ theorem array {α : Type v} {σ : Type u} (m : Nat) (a : Array α) (test : α �
 /-- The other ways to write the outer loop. -/
 theorem ofFn {σ : Type u} (m : Nat) (f : Nat → σ) : Array.ofFn (n := m) (fun b => f b.val) = (Array.range m).map f := by
   apply Array.ext <;> simp
-/-- The list of a finished table. It has a name of its own because `Silent` lets only this conversion go: it stands for the loop with
-which `List.map` made that list. -/
+/-- The table before the first element. This and `listed` have names of their own because `Silent` does not count their loops: together they
+stand for the loop over the buckets. -/
+def started {σ : Type u} (m : Nat) (start : Nat → σ) : Array σ := (Array.range m).map start
+/-- The list of a finished table, for a program that makes a list. -/
 def listed {σ : Type u} (table : Array σ) : List σ := table.toList
 theorem list_range {σ : Type u} (m : Nat) (f : Nat → σ) : (List.range m).map f = listed ((Array.range m).map f) := by simp [listed]
 
