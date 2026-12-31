@@ -10,7 +10,7 @@ other. If the caller has a proof that `a` is sorted, the test stays true once it
 from which the loop gives the same: `firstGE a q i` becomes `firstGE a q (skip a.size (fun i _ => a[i] ≥ q) i)`. The rule knows such a
 function by its equation, not by its name: one argument counts up to a bound, one test ends it, all other arguments stay. The proof that the
 test stays true comes from `grind`, out of what the scope of the call says about `i` and `i + 1`: hypotheses, and proofs in structures.
-Without one the loop stays. Nothing here is trusted for the equation. -/
+Without one the loop stays. Nothing here is trusted for the equation, but `short` is for the work: `Silent` does not count what the search does. -/
 
 namespace LeanNative.Driver.LinearSearch
 open Lean Meta FoldFusion
@@ -56,14 +56,25 @@ def near (i : Expr) (h : Expr) : MetaM Expr := do
     else return h
   go h [i, ← mkAppM ``HAdd.hAdd #[i, mkNatLit 1]] 8
 
+/-- What `act` gives, or `none` if it fails or takes more than about a tenth of a second: most functions have no search. -/
+def orNone {α : Type} (act : MetaM (Option α)) : MetaM (Option α) := do
+  let (core, types) := (← getThe Core.State, ← getThe Meta.State)
+  tryCatchRuntimeEx (withCurrHeartbeats <| withTheReader Core.Context ({ · with maxHeartbeats := 5000 * 1000 }) act)
+    fun _ => do set core; set types; return none
+
+/-- The facts that say something about the position `i` and a variable of `e`. -/
+def about (i e : Expr) (known : Array Expr) : MetaM (Array Expr) :=
+  known.filterMapM fun h => do
+    let h ← near i h
+    let type ← instantiateMVars (← inferType h)
+    return if type.containsFVar i.fvarId! && type.hasAnyFVar fun x => x != i.fvarId! && e.containsFVar x then some h else none
+
 /-- A proof of `goal`, that a test stays true at the next position, from the facts. -/
-def prove? (goal : Expr) (known : Array Expr) : MetaM (Option Expr) := observing? go
+def prove? (goal : Expr) (known : Array Expr) : MetaM (Option Expr) := orNone (some <$> go)
 where go : MetaM Expr := do
   forallBoundedTelescope goal (some 3) fun xs goal => do
     let #[i, _, _] := xs | throwError "another goal"
-    let known ← known.filterMapM fun h => do
-      let h ← near i h
-      return if (← inferType h).containsFVar i.fvarId! then some h else none
+    let known ← about i goal known
     let m ← mkFreshExprSyntheticOpaqueMVar goal.headBeta
     let mut goal' := m.mvarId!
     for h in known ++ xs[1:] do
@@ -73,11 +84,17 @@ where go : MetaM Expr := do
     unless left.isEmpty do throwError "open"
     mkLambdaFVars xs (← instantiateMVars m)
 
+/-- Is `e` an instance of the library, for a type and a literal? One of the program, or one written at its place, could take work. -/
+def fromLibrary (env : Environment) (depth : Nat) (e : Expr) : Bool := Id.run do
+  let depth + 1 := depth | return false
+  return e.getAppFn.constName?.any (fun c => Silent.toolchain env c && isInstanceCore env c) &&
+    e.getAppArgs.all fun a => a.isRawNatLit || a.isConst && !(a.constName?.any fun c => (env.find? c).any (!·.type.isSort)) || fromLibrary env depth a
+
 /-- Can `e` be computed again at each test, for no more than the loop paid for a variable? -/
-def cheap : Expr → Bool
+def cheap (env : Environment) : Expr → Bool
   | .fvar _ | .lit _ | .const .. | .sort _ => true
-  | .mdata _ e | .proj _ _ e => cheap e
-  | e => e.isAppOfArity ``OfNat.ofNat 3 && e.appFn!.appArg!.isRawNatLit
+  | .mdata _ e | .proj _ _ e => cheap env e
+  | e => e.isAppOfArity ``OfNat.ofNat 3 && e.appFn!.appArg!.isRawNatLit && fromLibrary env 4 e.appArg!
 
 /-- `act` with a `let` for each argument of the call `e` that takes work: the loop got its value, and so must the test. -/
 def withValues (e : Expr) (act : Expr → MetaM (Option (Expr × Expr))) : MetaM (Option (Expr × Expr)) := do
@@ -87,28 +104,45 @@ def withValues (e : Expr) (act : Expr → MetaM (Option (Expr × Expr))) : MetaM
       let some (new, proof) ← act (mkAppN e.getAppFn args) | return none
       let new ← mkLetFVars lets new (usedLetOnly := false)
       return some (new, ← mkExpectedTypeHint (← mkLetFVars lets proof (usedLetOnly := false)) (← mkEq e new))
-    let field := (a.getAppFn.constName?.bind env.getProjectionFnInfo?).any fun i => !i.fromClass && a.getAppNumArgs == i.numParams + 1 && cheap a.appArg!
+    let field := (a.getAppFn.constName?.bind env.getProjectionFnInfo?).any fun i => !i.fromClass && a.getAppNumArgs == i.numParams + 1 && cheap env a.appArg!
     let type ← inferType a
-    if cheap a || field || (← isProp type) || (← isType a) then go todo lets (args.push a)
+    if cheap env a || field || (← isProp type) || (← isType a) then go todo lets (args.push a)
     else withLetDecl `arg type a fun x => go todo (lets.push x) (args.push x)
   go e.getAppArgs.toList #[] #[]
 
-/-- Steps on a number that take no longer than reading it, however big it is. A product or a quotient could. -/
-def linear : List Name := [``Nat.decEq, ``Nat.decLt, ``Nat.decLe, ``Nat.beq, ``Nat.ble, ``Nat.add, ``Nat.sub, ``Nat.pred, ``Nat.succ,
-  ``Int.decEq, ``Int.instDecidableEq, ``Int.decLt, ``Int.decLe, ``Int.add, ``Int.sub, ``Int.neg, ``Int.ofNat]
+/-- The order of two numbers without a fixed width. It makes no new number, and it takes long only for two big ones that begin the same. -/
+def order : List Name := [``Nat.decLt, ``Nat.decLe, ``Int.decLt, ``Int.decLe]
 
-/-- Does `e`, the test or the bound of the loop, take a few steps of the library for each element? `skip` tests elements behind the first hit, which the loop never
-reached. If it had a loop of its own, one of them could take longer than the whole old loop. Lean compiles it alone to show what it calls,
-with the variables `lets` as arguments: their values are computed once. -/
-def short (f : Name) (lets : List FVarId) (e : Expr) : MetaM Bool := do
+/-- Does `e`, the test, the bound or the start of the loop, take a few steps of a fixed size? `skip` tests elements behind the first hit, which the
+loop never reached. If it had a loop of its own, or made a new number from a big one, one of them could take longer than the whole old loop.
+Lean compiles it alone to show what it calls, with the variables `lets` as arguments: their values are computed once. A name says nothing: a
+function of the program can be called `UInt64.f`. With `compares`, one comparison `order` may be among the steps. -/
+def short (f : Name) (lets : List FVarId) (e : Expr) (compares := false) : MetaM Bool := do
   if let x :: lets := lets then
-    return ← withLocalDeclD `arg (← x.getType) fun y => short f lets (e.replaceFVar (.fvar x) y)
+    return ← withLocalDeclD `arg (← x.getType) fun y => short f lets (e.replaceFVar (.fvar x) y) compares
   let (core, types) := (← getThe Core.State, ← getThe Meta.State)
   let name ← Carried.fresh (f ++ `_test)
   let _ ← Carried.alone name e
   let calls ← (Silent.callsOf name).run' { root := name, choose := max, byName := true }
+  -- a constant that Lean made of a part without variables is computed when it is read first, which the loop perhaps never did
+  let constants := (← (Silent.once name).run ({}, [])).2.2
+  let ready ← constants.allM fun c => do
+    return core.env.contains c && (← Silent.isValue c) || !(← (Silent.takesWork name c).run' {})
   set core; set types
-  return calls.toList.all fun (k, _) => match k with | .small => true | .function n => Silent.isFixed n || linear.contains n | _ => false
+  let env ← getEnv
+  unless ready do return false
+  let compared := calls.fold (init := 0) fun k n times => match n with | .function n => if order.contains n then k + times else k | _ => k
+  return compared ≤ (if compares then 1 else 0) && calls.toList.all fun (k, _) => match k with
+    | .small => true
+    | .function n => order.contains n || Silent.small env n && Silent.isFixed n
+    | _ => false
+
+/-- Does `P` compare something with a value that stays the same for all `i`? -/
+def withFixed (i h : Expr) (P : Expr) : Bool :=
+  let fixed (e : Expr) := !e.containsFVar i.fvarId! && !e.containsFVar h.fvarId!
+  match P.getAppFnArgs with
+  | (``LT.lt, #[_, _, a, b]) | (``LE.le, #[_, _, a, b]) | (``GT.gt, #[_, _, a, b]) | (``GE.ge, #[_, _, a, b]) => fixed a || fixed b
+  | _ => false
 
 /-- `e` as a function of its own, with the variables `lets` as arguments. -/
 def apart (f : Name) (lets : List FVarId) (e : Expr) : MetaM Expr := do
@@ -140,7 +174,11 @@ def start? (f : Name) (log : IO.Ref Log) (known : Array Expr) (unfold : Name) (e
         let (``ite, #[_, P, dec, a, b]) := inner.getAppFnArgs | return none
         let next := at' (← mkAppM ``HAdd.hAdd #[i, mkNatLit 1])
         let (law, hit) ← if ← isDefEq b next then pure (Carried.here ``SearchLaws.first, a) else if ← isDefEq a next then pure (Carried.here ``SearchLaws.firstNot, b) else return none
-        unless (← short f lets.toList (mkApp2 (mkConst ``Decidable.decide) P dec)) && (← short f lets.toList n) do
+        -- first what is quick to see: without a fact about the data there is no proof, but for a test of the position itself
+        let ofPosition := (P.getAppFnArgs.2.extract 2 4).contains i
+        if !ofPosition && (← about i (← zetaDeltaFVars P lets) known).isEmpty then return some (.inl "nothing says that the test stays true along the data")
+        unless (← short f lets.toList (mkApp2 (mkConst ``Decidable.decide) P dec) (compares := withFixed i h P)) && (← short f lets.toList n) &&
+            (← short f lets.toList args[k]!) do
           return some (.inl "the test could take longer for an element that the loop does not reach")
         let fn ← mkLambdaFVars #[i] (at' i)
         let ih (x : Expr) := mkLambdaFVars #[i, h] x
@@ -170,9 +208,15 @@ def skip? (f : Name) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := do
   let .const g _ := e.getAppFn | return none
   -- the new call is looked at again
   if !candidate (← getEnv) g || e.getAppArgs.any (·.getAppFn.constName?.any Silent.isSkip) then return none
-  let some unfold ← getUnfoldEqnFor? g (nonRec := false) | return none
-  let known := (← (← getLCtx).getFVars.mapM (facts ·)).flatten
-  let some (new, proof) ← withValues e (start? f log known unfold) | return none
+  -- what a proof needs of the program, and Lean's compiler with it, stays only if there is one
+  let before ← getEnv
+  let found ← orNone (α := Expr × Expr) do
+    let some unfold ← getUnfoldEqnFor? g (nonRec := false) | return none
+    let known := (← (← getLCtx).getFVars.mapM (facts ·)).flatten
+    let some (new, proof) ← withValues e (start? f log known unfold) | return none
+    let _ ← ofExceptKernelException (Kernel.check (← getEnv) (← getLCtx) (← instantiateMVars proof))
+    return some (new, proof)
+  let some (new, proof) := found | setEnv before; return none
   return some { rule := "linear-search", parts := [toString g], new, proof }
 
 /-- The body of the function `f` with such a start for each such loop. -/

@@ -299,8 +299,8 @@ a bucket starts with is counted as in a loop, for it is a function that the call
 def ofTable : List Name := [.num `LeanNative 0 ++ `Driver.BucketLaws.started, .num `LeanNative 0 ++ `Driver.BucketLaws.listed]
 def isOfTable (env : Environment) (n : Name) : Bool := ofTable.contains (origin env n)
 
-/-- Is `n` a function with which `LinearSearch` lets a loop start later? No source can write this name. It runs `SearchLaws.skip` with the bound
-and the test of the loop, which `LinearSearch.short` has found to take a few steps each, and then the loop has less to do: both together test
+/-- Is `n` a function with which `LinearSearch` lets a loop start later? No source can write this name. It runs `SearchLaws.skip` with the bound,
+the start and the test of the loop, which `LinearSearch.short` has found to take a few steps each, and then the loop has less to do: both together test
 at most once more than the loop did alone (`SearchLaws.tests_le`). So it is not counted. -/
 def isSkip (n : Name) : Bool := n matches .num (.str _ "_skip") _
 

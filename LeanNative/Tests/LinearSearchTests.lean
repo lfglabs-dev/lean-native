@@ -6,7 +6,7 @@ namespace LeanNative.Tests.LinearSearch
 open Lean LeanNative.Driver SourceRewrite
 
 /-- The same search, written in different ways: other types, orders, directions of the test, places of the counter, results, and forms of
-the fact that the data is sorted. -/
+the fact that the data is sorted. `y7` starts at a number that only looks like a literal: its value is computed once, before the loop around the search. -/
 def forms : String := "
 structure Sorted where
   keys : Array UInt32
@@ -22,6 +22,8 @@ def findEnd (ends : Array Nat) (pos i : Nat) : Nat := if h : i < ends.size then 
 @[noinline] def y5 (a : Array Nat) (_ : ∀ i j (_ : i ≤ j) (h : j < a.size), a[i] ≤ a[j]) (pos : Nat) : Nat := findEnd a pos 3
 def costly (n : Nat) : Nat := n.fold (fun i _ s => s + i) 0
 @[noinline] def y6 (a : Array Nat) (_ : ∀ i, (h : i + 1 < a.size) → a[i] ≤ a[i + 1]) (n : Nat) : Nat := findEnd a (costly n) 0
+def firstOver (q i : Nat) : Nat := if i < 1000 then if i ≥ q then i else firstOver q (i + 1) else 1000
+@[noinline] def y7 (n q : Nat) : Nat × Nat := (costly n, Nat.fold 100 (fun j _ s => s + firstOver (q + j) (@OfNat.ofNat Nat (nat_lit 0) ⟨costly n % 10⟩)) 0)
 "
 
 /-- Loops of nearly the same form for which a search is wrong, nobody has a proof for it, or somebody could see it. -/
@@ -51,6 +53,19 @@ def firstSlow (a : Array Nat) (q i : Nat) : Nat := if h : i < a.size then if slo
 @[noinline] def n10 (a : Array Nat) (_ : ∀ i, (h : i + 1 < a.size) → slow a[i] ≤ slow a[i + 1]) (q : Nat) : Nat := firstSlow a q 0
 def firstSquare (a : Array Nat) (q i : Nat) : Nat := if h : i < a.size then if a[i] * a[i] ≥ q then i else firstSquare a q (i + 1) else a.size
 @[noinline] def n11 (a : Array Nat) (_ : ∀ i, (h : i + 1 < a.size) → a[i] * a[i] ≤ a[i + 1] * a[i + 1]) (q : Nat) : Nat := firstSquare a q 0
+def UInt64.delay (n : Nat) : Nat := n.fold (fun _ _ s => s + 1) 0
+def firstDelay (a : Array Nat) (q i : Nat) : Nat := if h : i < a.size then if UInt64.delay a[i] ≥ q then i else firstDelay a q (i + 1) else a.size
+@[noinline] def n12 (a : Array Nat) (_ : ∀ i, (h : i + 1 < a.size) → UInt64.delay a[i] ≤ UInt64.delay a[i + 1]) (q : Nat) : Nat := firstDelay a q 0
+def firstNext (a : Array Nat) (q i : Nat) : Nat := if h : i < a.size then if a[i] + 1 ≥ q then i else firstNext a q (i + 1) else a.size
+@[noinline] def n13 (a : Array Nat) (_ : ∀ i, (h : i + 1 < a.size) → a[i] + 1 ≤ a[i + 1] + 1) (q : Nat) : Nat := firstNext a q 0
+def firstTwo (t : Array (Nat × Nat)) (q r i : Nat) : Nat := if h : i < t.size then if t[i].1 ≥ q ∧ t[i].2 ≥ r then i else firstTwo t q r (i + 1) else t.size
+@[noinline] def n14 (t : Array (Nat × Nat)) (_ : ∀ i, (h : i + 1 < t.size) → t[i].1 ≤ t[i + 1].1 ∧ t[i].2 ≤ t[i + 1].2) (q : Nat) : Nat := firstTwo t q q 0
+def firstLazy (a : Array Nat) (q i : Nat) : Nat := if h : i < a.size then if (if a[i] < 1000 then q else slow 100000) ≥ a[i] then firstLazy a q (i + 1) else i else a.size
+@[noinline] def n15 (a : Array Nat) (q : Nat) (_ : ∀ i, (h : i + 1 < a.size) → ¬ (if a[i] < 1000 then q else slow 100000) ≥ a[i] → ¬ (if a[i + 1] < 1000 then q else slow 100000) ≥ a[i + 1]) : Nat := firstLazy a q 0
+inductive Tree where | leaf (v : Nat) | node (l r : Tree)
+def Tree.up : Tree → Tree | .leaf v => .leaf (v + 1) | .node l r => .node l.up r.up
+def Tree.sum : Tree → Nat | .leaf v => v | .node l r => l.sum + r.sum
+@[noinline] def n16 (x : Sorted) (q : UInt32) (t : Tree) : Nat := ((9 : Nat).fold (fun _ _ t => t.up) t).sum + firstGE x.keys q 0 + firstGE x.keys q 0
 "
 
 /-- Run everything on data with repeated values and all queries around it, also behind the end and from the end on. -/
@@ -70,25 +85,29 @@ def sorted32 (a : Array UInt32) : Sorted := if h : ∀ i : Fin a.size, (h : i.va
       if h : ∀ i : Fin down.size, ∀ j : Fin down.size, i.val ≤ j.val → down[j] ≤ down[i] then IO.print s!\"{y3 down (fun i k => h ⟨i, by omega⟩ ⟨i + 1, k⟩ (by simp)) (50 - (q : Int))} \"
       if h : nat.toList.Pairwise (· ≤ ·) then IO.print s!\"{y4 nat h q} \"
       let q := q.toUInt32
-      IO.print s!\"{n1 #[5, 1, 9] q} {n2 x q} {n3 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n4 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) q} {n5 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n6 x q} {n7 x q} {n10 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n11 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n8 ⟨9, (· * 7), fun _ _ => by omega⟩ q.toNat}\"
+      IO.print s!\"{n1 #[5, 1, 9] q} {n2 x q} {n3 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n4 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) q} {n5 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n6 x q} {n7 x q} {n10 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n11 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n12 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n13 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n14 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {y7 50 q.toNat} {n15 #[] 1 (fun _ h => absurd h (Nat.not_lt_zero _))} {n16 x q (.node (.leaf 1) (.leaf 2))} {n8 ⟨9, (· * 7), fun _ _ => by omega⟩ q.toNat}\"
     IO.println \"\"
 "
 
 def reasons : List (String × String) :=
   [("n1", "stays true"), ("n2", "stays true"), ("n3", "stays true"), ("n4", "stays true"), ("n5", "stays true"),
    -- the search looks at elements behind the first hit, and one of them could take for ever: by a stored function, a loop, or a product of big numbers
-   ("n8", "does not reach"), ("n10", "does not reach"), ("n11", "does not reach")]
+   ("n8", "does not reach"), ("n10", "does not reach"), ("n11", "does not reach"),
+   -- a loop with the name of a step of the library, a new number made from a big one, and a second comparison of numbers that can be big
+   ("n12", "does not reach"), ("n13", "does not reach"), ("n14", "does not reach"),
+   -- a constant that is computed when it is read first
+   ("n15", "does not reach")]
 
 run_cmd Elab.Command.liftCoreM do
   let (entries, _, new) ← build (forms ++ lookalikes ++ runs)
   let (_, _, old) ← build (forms ++ lookalikes ++ runs) (rewrite := false)
   unless new == old && !new.isEmpty do throwError "with rewrites:\n{new}\nwithout:\n{old}"
   let text (e : Json) (field : String) := (e.getObjValAs? String field).toOption.getD ""
-  for i in List.range 6 do
+  for i in List.range 7 do
     let some e := entries.find? (text · "function" == s!"y{i + 1}") | throwError "y{i + 1} was not recognized"
     unless installed e && contains (toString e) "linear-search" do throwError "{e}"
   for e in entries do
-    if (text e "function").startsWith "n" && installed e then throwError "{e}"
+    if (text e "function").startsWith "n" && installed e && contains (toString e) "linear-search" then throwError "{e}"
   for (f, why) in reasons do
     unless entries.any fun e => text e "function" == f && contains (text e "reason") why do throwError "{f}: not refused because of {why}: {entries}"
 

@@ -94,7 +94,8 @@ def define? (tried : IO.Ref (List String)) (out : List String) (f : Name) : Core
     let r ← use "fold-fusion" (FoldFusion.rewrite rules) t.new
     let loops ← IO.mkRef #[]
     let w ← use "tree-walk" (TreeWalk.rewrite (.walk loops) rules) r.new
-    let l ← use "linear-search" (LinearSearch.rewrite f) w.new
+    -- not beside a walk: the checks below compare the code of the walk alone, and would not see the search
+    let l ← if w.found.isEmpty then use "linear-search" (LinearSearch.rewrite f) w.new else pure { new := w.new, proof := ← mkEqRefl w.new }
     let found := t.found ++ r.found ++ w.found ++ l.found
     let left := t.left ++ r.left ++ w.left ++ l.left
     if found.isEmpty then
@@ -177,9 +178,9 @@ def attempt (f : Name) (early : Bool) : CoreM (Option Entry) := do
   let first ← one []
   let some why := first.bind (·.refused) | return first
   if early then return first
-  let found ← tried.get
-  for out in [["tree-walk"], ["bucket-table"], ["tree-walk", "bucket-table"]] do
-    unless out.all found.contains do continue
+  for out in [["linear-search"], ["tree-walk"], ["bucket-table"], ["tree-walk", "bucket-table"], ["linear-search", "tree-walk"], ["linear-search", "bucket-table"],
+      ["linear-search", "tree-walk", "bucket-table"]] do
+    unless out.all (← tried.get).contains do continue
     if let some e ← one out then
       if e.refused.isNone then return some { e with left := s!"without {" and ".intercalate out}: {why}" :: e.left }
   return first

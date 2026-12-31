@@ -368,8 +368,9 @@ the runtime.
   count, but a table has 128 buckets or more, so there the functions of the library are not compared if there is a table. `Array.set` counts
   as a small step, although it copies an array that is shared.
   `LinearSearch` lets a loop to the first hit start later, at an index that a function `f._skip` finds with the test of the loop. No source can write
-  this name (`Silent.isSkip`), and calls of it are not counted: `LinearSearch.short` lets it hold only a bound and a test that call nothing but steps of a fixed size,
-  and comparisons, sums and differences of numbers, for it tests elements that the loop alone would not reach. `SearchLaws.tests_le` proves that
+  this name (`Silent.isSkip`), and calls of it are not counted: `LinearSearch.short` lets it hold only a bound, a start and a test that call nothing but
+  C functions of the library with steps of a fixed size, and in the test one comparison of a `Nat` or `Int` with a value that stays the same, for it tests elements that the loop alone would not reach.
+  It is trusted for that. `SearchLaws.tests_le` proves that
   it and the loop after it test at most once more than the loop alone; that the compiled code tests as often as the definition says is trusted.
   A walk (`TreeWalk`) is not compared inside of `f._fused`. For the checks above, each loop that it replaces is a function of its own in
   `f._fused`, and the walk is compared with this function alone (`Silent.longer?`), where no other call that goes away can hide one: for each constructor
@@ -401,7 +402,7 @@ the runtime.
     Lean copies into its callers or their loops: by an attribute, or because an instance goes in or out.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
-    `LeanNative/Driver/BucketTable.lean`, `LeanNative/Driver/TreeWalk.lean` and `LeanNative/Driver/LinearSearch.lean` all code of the loops that they replace. All keep work that is done once before a loop out
+    `LeanNative/Driver/BucketTable.lean` and `LeanNative/Driver/TreeWalk.lean` all code of the loops that they replace. `LeanNative/Driver/LinearSearch.lean` leaves its loop where it is. All keep work that is done once before a loop out
     of it. If Lean's compiler moves it into the loop, `Silent.repeated` and `Silent.shallowest` refuse
     `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` has to call as well, and not in fewer loops of the library.
     Beside a table it has to be one loop more, because the loop over the buckets is gone. A test that could decide without the
