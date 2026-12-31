@@ -1,0 +1,411 @@
+import CleanBuild.Claims
+import LeanNative.Driver.KernelRoute
+import Lean.Elab.PreDefinition.Structural.Eqns
+import Lean.Elab.PreDefinition.PartialFixpoint.Eqns
+import Lean.Meta.Constructions.SparseCasesOn
+import Lean.Util.CollectAxioms
+
+/-! A program compiled again from `Main.olean` and the toolchain alone, in a process that runs no code of the user.
+
+Every constant of the file goes through Lean's kernel. The constructions whose names the compiler treats in a special way
+(`casesOn`, `noConfusion`, `ctorIdx`, projections, `match` functions) are made or marked by Lean here and compared with the file.
+A recursive function is compiled from `f._unsafe_rec`, about which the kernel says nothing, so the equation between both is
+proved here. The claims that are used, and the reason, are at each use. Everything else is refused or left out. -/
+
+namespace CleanBuild
+open Lean Meta LeanNative LeanNative.Driver LeanNative.Replace.Gate
+
+def structuralProof : Name → Expr → MetaM Expr := hidden% Lean.Elab.PreDefinition.Structural.Eqns Lean.Elab.Structural.mkProof
+def deltaLHSUntilFix : Name → Name → MVarId → MetaM MVarId :=
+  hidden% Lean.Elab.PreDefinition.PartialFixpoint.Eqns Lean.Elab.PartialFixpoint.deltaLHSUntilFix
+def rwFixEqWith : Name → Name → Nat → MVarId → MetaM MVarId :=
+  hidden% Lean.Elab.PreDefinition.PartialFixpoint.Eqns Lean.Elab.PartialFixpoint.rwFixEqWith
+
+def sparseInfoExt : MapDeclarationExtension SparseCasesOnInfo :=
+  hidden% Lean.Meta.Constructions.SparseCasesOn Lean.Meta.sparseCasesOnInfoExt
+
+structure Ctx where
+  base : Environment
+  consts : Std.HashMap Name ConstantInfo
+  claims : Claims
+  compiled : NameSet
+  inline : NameMap Nat
+  reducibility : NameMap Nat
+  specialize : NameMap (Array Nat)
+  tags : NameMap (Array Name)
+  instances : NameMap Nat
+  implementedBy : NameMap Name
+  init : NameMap (Name × Bool)
+
+structure St where
+  done : NameSet := {}
+  open_ : NameSet := {}
+  /-- group whose compilation made the code of a name -/
+  madeBy : NameMap Name := {}
+  seen : Nat := 0
+  notes : Array (String × Name) := #[]
+  /-- function, level parameters, the body that was compiled -/
+  equations : Array (Name × List Name × Expr) := #[]
+
+abbrev M := ReaderT Ctx (StateRefT St MetaM)
+
+def stop {α : Type} (code : String) (detail : MessageData) : M α := throwError m!"{code} {detail}"
+def note (what : String) (n : Name) : M Unit := modify fun s => { s with notes := s.notes.push (what, n) }
+
+/-- A theorem with this statement, proved by one of `proofs`. The proof goes through the kernel, so nothing about how it was
+found matters. -/
+def proves (levels : List Name) (type : Expr) (proofs : List (String × MetaM Expr)) : MetaM (Except MessageData String) := do
+  let mut why := m!""
+  for (way, proof) in proofs do
+    try
+      let ok ← withoutModifyingEnv do
+        let value ← instantiateMVars (← proof)
+        let name := `_clean.equation
+        addDecl (.thmDecl { name, levelParams := levels, type, value })
+        return (← collectAxioms name).all allowedAxioms.contains
+      if ok then return .ok way
+      why := m!"{why}\n{way}: axioms"
+    catch e => why := m!"{why}\n{way}: {e.toMessageData}"
+  return .error why
+
+/-- `f = body` for all arguments, where `body` is what is compiled for `f`. -/
+def equationHolds (f : Name) (levels : List Name) (value : Expr) : M Unit := do
+  let us := levels.map mkLevelParam
+  let type ← lambdaTelescope value fun xs body => do mkForallFVars xs (← mkEq (mkAppN (mkConst f us) xs) body)
+  let env ← getEnv
+  let arity := value.getNumHeadLambdas
+  let known := [f.str "eq_def"].filterMap fun n => if env.contains n then some ("theorem of the file", pure (mkConst n us)) else none
+  let byRfl : MetaM Expr := lambdaTelescope value fun xs body => do mkLambdaFVars xs (← mkEqRefl body)
+  let blocks := (closure env.find? f).1.toList.filterMap fun (n, _) =>
+    if env.contains (n.str "_fix_eq") then some n else none
+  let byFix := blocks.flatMap fun n => (List.range (arity + 1)).map fun fixed => ("partial_fixpoint", do
+    withOptions (tactic.hygienic.set · false) <| lambdaTelescope value fun xs body => withNewMCtxDepth do
+      let goal ← mkFreshExprSyntheticOpaqueMVar (← mkEq (mkAppN (mkConst f us) xs) body)
+      let g ← deltaLHSUntilFix f .anonymous goal.mvarId!
+      let g ← rwFixEqWith n (n.str "_fix_eq") fixed g
+      withAtLeastTransparency .all <| withOptions (smartUnfolding.set · false) g.refl
+      mkLambdaFVars xs (← instantiateMVars goal))
+  match ← proves levels type (known ++ [("rfl", byRfl), ("structural recursion", structuralProof f type)] ++ byFix) with
+  | .ok way => note s!"equation: {way}" f
+  | .error why => stop "REC" m!"no proof that {f} satisfies the equation of what is compiled for it{why}"
+
+/-- How a `match` function takes its arguments, from its type: parameters, motive, discriminants, one function for each case.
+The compiler replaces such a function by its value, so a function marked without being one keeps its meaning. -/
+def matcherInfo? (levels : List Name) (type : Expr) : MetaM (Option MatcherInfo) := forallTelescope type fun xs result => do
+  let motive := result.getAppFn
+  let some p := xs.idxOf? motive | return none
+  let n := result.getAppNumArgs
+  if p + 1 + n > xs.size || result.getAppArgs != xs.extract (p + 1) (p + 1 + n) then return none
+  let mut alts := #[]
+  for x in xs.extract (p + 1 + n) xs.size do
+    let some k ← forallTelescope (← inferType x) fun ys r => do
+        unless r.getAppFn == motive do return none
+        -- a case without fields takes a `Unit` that its result does not speak about
+        return some (ys.size, ys.size == 1 && (← inferType ys[0]!).isConstOf ``Unit && !r.containsFVar ys[0]!.fvarId!)
+      | return none
+    alts := alts.push { numFields := if k.2 then 0 else k.1, numOverlaps := 0, hasUnitThunk := k.2 }
+  let u? ← forallTelescope (← inferType motive) fun _ r => return match r with
+    | .sort (.param u) => levels.idxOf? u
+    | _ => none
+  return some { numParams := p, numDiscrs := n, altInfos := alts, uElimPos? := u?, discrInfos := .replicate n {}, overlaps := {} }
+
+/-- The inductive type and the constructors of what may be a match with a case for all other constructors. -/
+def sparseShape? (type : Expr) : MetaM (Option (Name × Array Name)) := forallTelescope type fun xs result => do
+  let motive := result.getAppFn
+  unless xs.contains motive && result.getAppNumArgs > 0 do return none
+  let major := result.appArg!
+  let some i := xs.idxOf? major | return none
+  let .const ind _ := (← inferType major).getAppFn | return none
+  let mut ctors := #[]
+  for x in xs.extract (i + 1) (xs.size - 1) do
+    let c? ← forallTelescope (← inferType x) fun _ r => return if r.isApp then r.appArg!.getAppFn.constName? else none
+    let some c := c? | return none
+    ctors := ctors.push c
+  return some (ind, ctors)
+
+def ofEx {α : Type} (x : Except String α) : M α := match x with | .ok a => pure a | .error e => stop "ATTR" e
+
+/-- The claims about `n` that steer the optimizer. A wrong one gives slower or larger code, or a program that does not
+compile. `macro_inline` replaces a call by the value of the constant. -/
+def mark (n : Name) : M Unit := do
+  let c ← read
+  if let some k := c.inline.find? n then
+    let some kind := [.inline, .noinline, .macroInline, .inlineIfReduce, .alwaysInline][k]? | stop "ATTR" m!"{n}: unknown inline kind"
+    unless Compiler.getInlineAttribute? (← getEnv) n == some kind do
+      setEnv (← ofEx (Compiler.setInlineAttribute (← getEnv) n kind))
+  if let some ps := c.specialize.find? n then
+    setEnv (← ofEx (Compiler.specializeAttr.setParam (← getEnv) n ps))
+  for t in (c.tags.find? n).getD #[] do
+    for a in [Compiler.nospecializeAttr, Compiler.weakSpecializeAttr, neverExtractAttr] do
+      if a.ext.name == t then modifyEnv (a.ext.addEntry · n)
+  if let some k := c.reducibility.find? n then
+    let some s := [.reducible, .semireducible, .irreducible, .implicitReducible, .instanceReducible][k]?
+      | stop "ATTR" m!"{n}: unknown reducibility"
+    unless (← getReducibilityStatus n) == s do setReducibilityStatus n s
+  if let some prio := c.instances.find? n then addInstance n .global prio
+
+/-- Another body, or a value made at the start: only for a constant about whose value the kernel has nothing to say, and of
+the same type. -/
+def redirect (n : Name) : M Unit := do
+  let c ← read
+  let info ← getConstInfo n
+  if let some g := c.implementedBy.find? n then
+    if Compiler.getImplementedBy? (← getEnv) n != some g then
+      let some gi := (← getEnv).find? g | stop "ATTR" m!"implemented_by: no {g}"
+      unless info matches .opaqueInfo _ do stop "ATTR" m!"{n} has a value, and implemented_by says it is {g}"
+      if gi.isUnsafe then stop "ATTR" m!"{n}: implemented_by {g}, which is unsafe"
+      unless info.levelParams == gi.levelParams && info.type == gi.type do stop "ATTR" m!"{n}: implemented_by {g} of another type"
+      setEnv (← ofEx (Compiler.setImplementedBy (← getEnv) n g))
+      note "opaque, code by implemented_by" n
+  if let some (g, builtin) := c.init.find? n then
+    if g.isAnonymous then
+      unless info.type == mkApp (mkConst ``IO) (mkConst ``Unit) do stop "ATTR" m!"{n}: init, and no `IO Unit`"
+    else
+      let some gi := (← getEnv).find? g | stop "ATTR" m!"init: no {g}"
+      unless info matches .opaqueInfo _ do stop "ATTR" m!"{n} has a value, and init says it is made by {g}"
+      unless gi.type == mkApp (mkConst ``IO) info.type do stop "ATTR" m!"{n}: init {g} of another type"
+    setEnv (← ofEx ((if builtin then builtinInitAttr else regularInitAttr).setParam (← getEnv) n g))
+    note "made at the start of the program" n
+
+/-- Notes who made the code that is new. Code under a name that the file also has as a constant, or that has code already,
+could take the place of the other: `own` are the constants whose code this is. -/
+def record (label : Name) (own : Name → Bool) : M Unit := do
+  let c ← read
+  let made := (Compiler.LCNF.declOrderExt.getState (← getEnv)).1
+  let fresh := made.take (made.length - (← get).seen)
+  modify fun st => { st with seen := made.length }
+  for n in fresh do
+    if let some other := (← get).madeBy.find? n then stop "NAME" m!"{n}: code from {label} and from {other}"
+    if c.consts.contains n && !own n then stop "NAME" m!"{label} makes code for {n}, which is a constant of the file"
+    if (IR.findEnvDecl c.base n).isSome then stop "NAME" m!"{n} has code in the toolchain"
+    modify fun s => { s with madeBy := s.madeBy.insert n label }
+
+def compile (label : Name) (names : Array Name) : M Unit := do
+  Lean.compileDecls names (logErrors := false)
+  record label fun n => names.any fun m => (Compiler.isUnsafeRecName? m).getD m == n
+
+/-- The constant is new, and the file has the same. -/
+def agree (n : Name) : M Unit := do
+  let some mine := (← getEnv).constants.find? n | stop "KERNEL" m!"{n} is missing"
+  let some c := (← read).consts[n]? | stop "KERNEL" m!"Lean makes {n}, the file does not have it"
+  if unsafe sameConst c mine then return
+  -- names of bound variables may differ: Lean makes fresh ones
+  let kind : ConstantInfo → Option (Nat × DefinitionSafety)
+    | .defnInfo d => some (0, d.safety)
+    | .thmInfo _ => some (1, .safe)
+    | .opaqueInfo o => some (2, if o.isUnsafe then .unsafe else .safe)
+    | _ => none
+  unless (kind c).isSome && kind c == kind mine && c.levelParams == mine.levelParams && c.type == mine.type &&
+      c.value? (allowOpaque := true) == mine.value? (allowOpaque := true) do
+    stop "KERNEL" m!"{n} is not what Lean makes"
+  note "same up to names of bound variables" n
+
+def addBlock (v : InductiveVal) : M Unit := do
+  let c ← read
+  let get (n : Name) : M ConstantInfo := match c.consts[n]? with | some i => pure i | none => stop "KERNEL" m!"no {n}"
+  let types ← v.all.mapM fun n => do
+    let .inductInfo t ← get n | stop "KERNEL" m!"{n} is no type"
+    return { name := n, type := t.type, ctors := ← t.ctors.mapM fun k => return { name := k, type := (← get k).type } : InductiveType }
+  addDecl (.inductDecl v.levelParams v.numParams types v.isUnsafe)
+  -- the kernel adds recursors for nested types that `Declaration.getNames` does not name; as in `addAuxRecs` of Lean
+  for n in v.all do
+    let mut i := 1
+    while true do
+      let env ← getEnv
+      let some info := env.toKernelEnv.find? ((n.str "rec").appendIndexAfter i) | break
+      let async ← env.addConstAsync info.name .recursor
+      async.commitConst async.asyncEnv (info? := info)
+      async.commitCheckEnv async.asyncEnv
+      setEnv async.mainEnv
+      i := i + 1
+  for n in v.all do
+    -- `addClass` computes its entry from the type
+    if c.claims.classes.contains n then
+      match addClass (← getEnv) n with | .ok e => setEnv e | .error e => stop "ATTR" e
+  for n in v.all do
+    let some (.inductInfo t) := (← getEnv).find? n | stop "KERNEL" m!"no {n}"
+    let [ctor] := t.ctors | continue
+    let fields := (c.claims.projections.filter (·.2.1 == ctor)).qsort (·.2.2.1 < ·.2.2.1)
+    if fields.isEmpty then continue
+    unless fields.mapIdx (fun i f => f.2.2.1 == i) |>.all (·) do stop "ATTR" m!"{n}: projections"
+    -- the binder marks of the parameters are the user's (`(α)` or `{α}`): taken from the type in the file
+    let decls ← fields.mapM fun (p, _) => do
+      let info ← get p
+      return { ref := .missing, projName := p, paramInfoOverrides := (binders info.type t.numParams).map some : StructProjDecl }
+    mkProjections n decls (isClass (← getEnv) n)
+  Lean.compileDecls v.all.toArray (logErrors := false)
+  for n in v.all do
+    mkCasesOn n; mkRecOn n; mkCtorIdx n; mkCtorElim n; mkNoConfusion n; mkBelow n
+  for n in v.all do mkBRecOn n
+  -- these constants are compared with the file at the end, like all others
+  let env ← getEnv
+  record v.name env.contains
+where
+  binders : Expr → Nat → List BinderInfo
+    | .forallE _ _ b i, k + 1 => i :: binders b k
+    | _, _ => []
+
+def addConst (c : ConstantInfo) : M Unit := do
+  match c with
+  | .thmInfo v => addDecl (.thmDecl v)
+  | .opaqueInfo v => addDecl (.opaqueDecl v)
+  | .defnInfo v => addDecl (.defnDecl v)
+  | _ => stop "KERNEL" m!"{c.name} is no definition"
+
+def finish (n : Name) : M Unit := modify fun s => { s with done := s.done.insert n }
+
+def allOf : ConstantInfo → List Name
+  | .defnInfo d => d.all
+  | c => [c.name]
+
+mutual
+
+/-- Puts what `n` needs, `n` and its code into the environment. -/
+partial def ensure (n : Name) : M Unit := do
+  let c ← read
+  if (c.base.find? n).isSome || (← get).done.contains n then return
+  let some info := c.consts[n]? | stop "KERNEL" m!"no constant {n}"
+  if let some f := Compiler.isUnsafeRecName? n then
+    unless c.consts.contains f do stop "REC" m!"{n} without {f}"
+    ensure f
+    unless (← get).done.contains n do stop "REC" m!"{n} is not part of {f}"
+    return
+  if (← get).open_.contains n then stop "KERNEL" m!"{n} needs itself"
+  modify fun s => { s with open_ := s.open_.insert n }
+  match info with
+  | .ctorInfo v => ensure v.induct
+  | .recInfo v => ensure (v.all.headD .anonymous)
+  | .inductInfo v =>
+    modify fun s => { s with open_ := v.all.foldl (·.insert ·) s.open_ }
+    for t in v.all do
+      let some (.inductInfo w) := c.consts[t]? | stop "KERNEL" m!"{t} is no type"
+      let own (m : Name) := v.all.contains m || w.ctors.contains m
+      for i in c.consts[t]? :: w.ctors.map (c.consts[·]?) do
+        for m in ((i.map (·.type.getUsedConstants)).getD #[]) do unless own m do ensure m
+    addBlock v
+    for (m, _) in c.consts do
+      if !(← get).done.contains m && (← getEnv).constants.contains m then
+        finish m
+        mark m
+        if (← getEnv).contains m then enableRealizationsForConst m
+  | .axiomInfo _ => stop "KERNEL" m!"{n} is an axiom"
+  | .quotInfo _ => stop "KERNEL" m!"{n} is a quotient constant"
+  | .thmInfo _ =>
+    place info
+    if c.claims.csimp.contains n then
+      -- the entry is computed from the statement; everything the theorem speaks about is compiled already
+      unless (← collectAxioms n).all allowedAxioms.contains do stop "ATTR" m!"csimp {n} rests on an axiom"
+      Compiler.CSimp.add n .global
+  | .defnInfo _ | .opaqueInfo _ => code info
+
+/-- The constant alone, after what it needs. -/
+partial def place (info : ConstantInfo) : M Unit := do
+  for m in mentions info do unless m == info.name do ensure m
+  if (← get).done.contains info.name then return
+  let n := info.name
+  if n.isStr && n.getString!.startsWith "_sparseCasesOn" then
+    if let some (ind, ctors) ← sparseShape? info.type then
+      let shape? ← withoutModifyingEnv do
+        try
+          let name ← mkSparseCasesOn ind ctors
+          let some own := (← getEnv).find? name | return none
+          unless own.levelParams == info.levelParams && own.type == info.type && own.value? == info.value? do return none
+          return getSparseCasesOnInfoCore (← getEnv) name
+        catch _ => return none
+      if let some shape := shape? then
+        modifyEnv fun env => (sparseInfoExt.insert env n shape)
+        modifyEnv (markSparseCasesOn · n)
+      else note "looks like a sparse casesOn and is none" n
+  addConst info
+  finish n
+  if (← read).claims.matchers.contains n then
+    let some i ← matcherInfo? info.levelParams info.type | stop "ATTR" m!"{n} has not the type of a match function"
+    modifyEnv (Meta.Match.Extension.addMatcherInfo · n i)
+  mark n
+  -- last, because proofs about `n` see the entries of this moment
+  enableRealizationsForConst n
+
+partial def code (info : ConstantInfo) : M Unit := do
+  let c ← read
+  let n := info.name
+  for m in (c.implementedBy.find? n).toList ++ ((c.init.find? n).map (·.1)).toList do
+    -- an entry of a function that Lean makes for a type comes back with the type
+    if !m.isAnonymous && c.consts.contains m && !(n matches .str _ "ctorIdx") then ensure m
+  if info.isUnsafe || info.isPartial then
+    let group : List DefinitionVal ← (allOf info).mapM fun (m : Name) => match (c.consts[m]? : Option ConstantInfo) with
+      | some (.defnInfo d) => pure d
+      | _ => stop "KERNEL" m!"{n}: its group has {m}"
+    let own := group.map (·.name)
+    unless own.contains n do stop "KERNEL" m!"{n} is not in its own group"
+    modify fun s => { s with open_ := own.foldl (·.insert ·) s.open_ }
+    for d in group do
+      for m in mentions (.defnInfo d) do unless own.contains m do ensure m
+    addDecl (.mutualDefnDecl group)
+    for m in own do finish m; enableRealizationsForConst m; mark m; redirect m; note "unsafe or partial constant" m
+    let wanted := own.filter fun m => c.compiled.contains m
+    unless wanted.isEmpty do compile n wanted.toArray
+    return
+  place info
+  let u := Compiler.mkUnsafeRecName n
+  match c.consts[u]? with
+  | some (.defnInfo d) =>
+    if (← get).done.contains u then return
+    if !c.compiled.contains n then
+      return
+    let group : List (Name × DefinitionVal) ← d.all.mapM fun (m : Name) => match (c.consts[m]? : Option ConstantInfo), Compiler.isUnsafeRecName? m with
+      | some (ConstantInfo.defnInfo d), some f => pure (f, d)
+      | _, _ => stop "REC" m!"{u}: its group has {m}"
+    unless group.any (·.1 == n) do stop "REC" m!"{u} is not in its own group"
+    let own := group.map (·.2.name)
+    for (f, _) in group do
+      let some i := c.consts[f]? | stop "REC" m!"no {f}"
+      modify fun s => { s with open_ := s.open_.insert f }
+      unless i matches .defnInfo _ | .opaqueInfo _ do stop "REC" m!"{f} is no definition"
+      if (← get).madeBy.contains f then stop "REC" m!"{f} has code already"
+      place i
+      redirect f
+    for (_, d) in group do
+      for m in mentions (.defnInfo d) do unless own.contains m do ensure m
+    addDecl (.mutualDefnDecl (group.map (·.2)))
+    for m in own do finish m
+    for (f, d) in group do
+      let some i := c.consts[f]? | stop "REC" m!"no {f}"
+      -- marks such as `borrow` are in the type, and the compiler reads the type of the second one
+      unless i.levelParams == d.levelParams && unsafe sameExpr i.type d.type do stop "REC" m!"{d.name} has another type than {f}"
+      if i matches .opaqueInfo _ then note "opaque, code by _unsafe_rec" f
+      else
+        let value := d.value.replace fun e => match e with
+          | .const m us => (Compiler.isUnsafeRecName? m).map (mkConst · us)
+          | _ => none
+        -- proved at the end: the proof may use lemmas that come later in the file
+        modify fun s => { s with equations := s.equations.push (f, d.levelParams, value) }
+    compile n own.toArray
+  | some _ => stop "REC" m!"{u} is no definition"
+  | none =>
+    redirect n
+    if c.compiled.contains n || c.init.contains n then compile n #[n]
+
+end
+
+/-- Everything of the file, in the order of the source text as far as the file tells it. -/
+def everything : M Unit := do
+  let c ← read
+  for (n, k) in c.claims.refused do stop "ATTR" m!"{k} entries of {n}"
+  let placed := c.claims.position.filter (c.consts.contains ·.1) |>.qsort fun a b =>
+    a.2.1 < b.2.1 || a.2.1 == b.2.1 && (a.2.2 < b.2.2 || a.2.2 == b.2.2 && Name.lt a.1 b.1)
+  for (n, _) in placed do ensure n
+  for n in (c.consts.toArray.map (·.1)).qsort Name.lt do
+    if let some f := Compiler.isUnsafeRecName? n then
+      ensure f
+      unless (← get).done.contains n do note "not used" n
+    else ensure n
+  for (f, levels, value) in (← get).equations do equationHolds f levels value
+  let env ← getEnv
+  for (n, _) in c.consts do if (← get).done.contains n then agree n
+  for (n, _) in env.constants.map₂.toList do agree n
+  for (n, g) in c.implementedBy do
+    unless Compiler.getImplementedBy? env n == some g do stop "ATTR" m!"{n}: implemented_by {g} is not used"
+  for (n, _) in c.claims.exports do note "export name left out" n
+  unless (← get).madeBy.contains `main do stop "MAIN" "no code for `main`"
+
+end CleanBuild
