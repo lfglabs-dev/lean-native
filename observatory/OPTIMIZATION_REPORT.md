@@ -22,8 +22,8 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | `CongruenceDag.DagStep` hardcoded algebraic constructors | 6 |
 | `Driver/Optimize.lean` raw string-emitted helper theorems | 0 |
 | `PipelineRefines.lean` manual `ModRefines.mono_adm` calls | 1 |
-| Trusted entries (`TRUSTED.md`, hard cap `<= 6`) | 4 |
-| Trusted files / total trusted LOC | 4 files / 4265 LOC |
+| Trusted entries (`TRUSTED.md`, hard cap `<= 6`) | 5 |
+| Trusted files / total trusted LOC | 5 files / 4823 LOC |
 
 ## 3. Partitioned Corpus & 4-Stage Survival Funnel
 
@@ -45,7 +45,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 ## 4. Sites with and without a Rewrite
 
-`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler built from `4ce2c7791e5f` (tree `ad0b5ccb2ee6`, SHA-256 of the binary `3500f86472e0`), ordinary suite `4ce2c7791e5f`, native-benchmarks `9fc314315ed9`. Later compiler changes show only after a new `--collect-decisions`.
+`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler built from `b8f1c801beb8` (tree `dda169b4e7fb`, SHA-256 of the binary `f25f046dbbe7`), ordinary suite `b8f1c801beb8`, native-benchmarks `8a29a68ce0f1`. Later compiler changes show only after a new `--collect-decisions`.
 
 **These are counts of code sites, not speed.** A reason is the answer of the pass's own decision, not an interpretation; `stopped-at-…` names the instruction where its walk ended. A pass that runs twice has two stages and counts a site in both.
 
@@ -218,53 +218,53 @@ clang writes remarks and not loops. Where the remarks of a function do not say w
 
 | Suite | LTO | Pass | Sites | Vectorized | Cannot tell | Functions with a refusal | Of these with a call | Refused sites with one obstacle only | Callgrind Ir in functions with a refusal |
 | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ordinary (24) | off | `loop-vectorize` | 200 | 0 | 0 | 170 | 144 (85 %) | 21 of 200 | 78.2 % |
-| ordinary (24) | off | `slp-vectorizer` | 806 | 2 | 0 | 265 | does not apply | 804 of 804 | 78.7 % |
-| ordinary (24) | thin | `loop-vectorize` | 100 | 0 | 0 | 62 | 59 (95 %) | 5 of 100 | not measured |
-| ordinary (24) | thin | `slp-vectorizer` | 557 | 7 | 0 | 90 | does not apply | 550 of 550 | not measured |
-| native-benchmarks (13) | off | `loop-vectorize` | 255 | 12 | 0 | 223 | 94 (42 %) | 128 of 243 | 60.2 % |
-| native-benchmarks (13) | off | `slp-vectorizer` | 962 | 2 | 0 | 385 | does not apply | 960 of 960 | 68.2 % |
-| native-benchmarks (13) | thin | `loop-vectorize` | 67 | 3 | 0 | 37 | 34 (92 %) | 8 of 64 | not measured |
-| native-benchmarks (13) | thin | `slp-vectorizer` | 317 | 1 | 0 | 60 | does not apply | 316 of 316 | not measured |
+| ordinary (24) | off | `loop-vectorize` | 202 | 0 | 0 | 172 | 146 (85 %) | 21 of 202 | 78.2 % |
+| ordinary (24) | off | `slp-vectorizer` | 816 | 2 | 0 | 268 | does not apply | 814 of 814 | 78.7 % |
+| ordinary (24) | thin | `loop-vectorize` | 98 | 0 | 0 | 62 | 59 (95 %) | 5 of 98 | not measured |
+| ordinary (24) | thin | `slp-vectorizer` | 551 | 7 | 0 | 90 | does not apply | 544 of 544 | not measured |
+| native-benchmarks (13) | off | `loop-vectorize` | 247 | 8 | 0 | 219 | 90 (41 %) | 128 of 239 | 60.2 % |
+| native-benchmarks (13) | off | `slp-vectorizer` | 959 | 2 | 0 | 384 | does not apply | 957 of 957 | 68.2 % |
+| native-benchmarks (13) | thin | `loop-vectorize` | 65 | 4 | 0 | 37 | 34 (92 %) | 8 of 61 | not measured |
+| native-benchmarks (13) | thin | `slp-vectorizer` | 320 | 1 | 0 | 61 | does not apply | 319 of 319 | not measured |
 
 | Suite | LTO | Pass | Refused sites | Obstacles named, with the number of sites |
 | :--- | :--- | :--- | ---: | :--- |
-| ordinary | off | `loop-vectorize` | 200 | `NonReductionValueUsedOutsideLoop` 195, `CantVectorizeLibcall` 168, `CantComputeNumberOfIterations` 155, `NoInductionVariable` 155, `NoCFGForSelect` 144, `UnknownLatchExitCountEarlyExitLoop` 137, `CantVectorizeInstruction` 21, `UnsupportedUncountableLoop` 11, `EarlyExitTooManySuccessors` 6, `InterleavingNotBeneficial` 3, `VectorizationNotBeneficial` 3, `WritesInEarlyExitLoop` 1 |
-| ordinary | off | `slp-vectorizer` | 804 | `NotPossible` 428, `NotBeneficial` 375, `HorSLPNotBeneficial` 1 |
-| ordinary | thin | `loop-vectorize` | 100 | `NonReductionValueUsedOutsideLoop` 99, `CantVectorizeLibcall` 92, `CantComputeNumberOfIterations` 88, `NoInductionVariable` 88, `NoCFGForSelect` 86, `UnknownLatchExitCountEarlyExitLoop` 76, `UnsupportedUncountableLoop` 7, `CantVectorizeInstruction` 6, `EarlyExitTooManySuccessors` 6, `InterleavingNotBeneficial` 1, `VectorizationNotBeneficial` 1 |
-| ordinary | thin | `slp-vectorizer` | 550 | `NotBeneficial` 279, `NotPossible` 270, `HorSLPNotBeneficial` 1 |
-| native-benchmarks | off | `loop-vectorize` | 243 | `NonReductionValueUsedOutsideLoop` 235, `CantVectorizeLibcall` 105, `NoCFGForSelect` 95, `UnknownLatchExitCountEarlyExitLoop` 76, `CantComputeNumberOfIterations` 73, `NoInductionVariable` 70, `CantVectorizeInstruction` 35, `InterleavingNotBeneficial` 7, `VectorizationNotBeneficial` 7, `LoopContainsUnsupportedSwitch` 1, `UnsupportedUncountableLoop` 1 |
-| native-benchmarks | off | `slp-vectorizer` | 960 | `NotPossible` 730, `NotBeneficial` 218, `HorSLPNotBeneficial` 12 |
-| native-benchmarks | thin | `loop-vectorize` | 64 | `NonReductionValueUsedOutsideLoop` 60, `CantVectorizeLibcall` 50, `NoCFGForSelect` 43, `CantComputeNumberOfIterations` 40, `NoInductionVariable` 39, `UnknownLatchExitCountEarlyExitLoop` 39, `CantVectorizeInstruction` 12, `InterleavingNotBeneficial` 4, `VectorizationNotBeneficial` 4, `LoopContainsUnsupportedSwitch` 2, `UnsupportedUncountableLoop` 2 |
-| native-benchmarks | thin | `slp-vectorizer` | 316 | `NotPossible` 197, `NotBeneficial` 115, `HorSLPNotBeneficial` 4 |
+| ordinary | off | `loop-vectorize` | 202 | `NonReductionValueUsedOutsideLoop` 197, `CantVectorizeLibcall` 170, `CantComputeNumberOfIterations` 157, `NoInductionVariable` 157, `NoCFGForSelect` 146, `UnknownLatchExitCountEarlyExitLoop` 137, `CantVectorizeInstruction` 21, `UnsupportedUncountableLoop` 13, `EarlyExitTooManySuccessors` 6, `InterleavingNotBeneficial` 3, `VectorizationNotBeneficial` 3, `WritesInEarlyExitLoop` 1 |
+| ordinary | off | `slp-vectorizer` | 814 | `NotPossible` 430, `NotBeneficial` 383, `HorSLPNotBeneficial` 1 |
+| ordinary | thin | `loop-vectorize` | 98 | `NonReductionValueUsedOutsideLoop` 97, `CantVectorizeLibcall` 90, `CantComputeNumberOfIterations` 86, `NoInductionVariable` 86, `NoCFGForSelect` 84, `UnknownLatchExitCountEarlyExitLoop` 74, `UnsupportedUncountableLoop` 7, `CantVectorizeInstruction` 6, `EarlyExitTooManySuccessors` 6, `InterleavingNotBeneficial` 1, `VectorizationNotBeneficial` 1 |
+| ordinary | thin | `slp-vectorizer` | 544 | `NotBeneficial` 275, `NotPossible` 268, `HorSLPNotBeneficial` 1 |
+| native-benchmarks | off | `loop-vectorize` | 239 | `NonReductionValueUsedOutsideLoop` 231, `CantVectorizeLibcall` 101, `NoCFGForSelect` 91, `UnknownLatchExitCountEarlyExitLoop` 77, `CantComputeNumberOfIterations` 74, `NoInductionVariable` 71, `CantVectorizeInstruction` 30, `InterleavingNotBeneficial` 7, `VectorizationNotBeneficial` 7, `LoopContainsUnsupportedSwitch` 1, `UnsupportedUncountableLoop` 1 |
+| native-benchmarks | off | `slp-vectorizer` | 957 | `NotPossible` 727, `NotBeneficial` 218, `HorSLPNotBeneficial` 12 |
+| native-benchmarks | thin | `loop-vectorize` | 61 | `NonReductionValueUsedOutsideLoop` 57, `CantVectorizeLibcall` 47, `CantComputeNumberOfIterations` 40, `NoCFGForSelect` 40, `NoInductionVariable` 39, `UnknownLatchExitCountEarlyExitLoop` 39, `CantVectorizeInstruction` 9, `InterleavingNotBeneficial` 4, `VectorizationNotBeneficial` 4, `LoopContainsUnsupportedSwitch` 2, `UnsupportedUncountableLoop` 2 |
+| native-benchmarks | thin | `slp-vectorizer` | 319 | `NotPossible` 200, `NotBeneficial` 115, `HorSLPNotBeneficial` 4 |
 
 By the one reason of each site:
 
 | Suite | LTO | Pass | Reason | Sites | Functions | Programs | Callgrind Ir in such functions |
 | :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: |
-| ordinary | off | `loop-vectorize` | `CantVectorizeLibcall` | 168 | 144 | 24 | 72.0 % |
+| ordinary | off | `loop-vectorize` | `CantVectorizeLibcall` | 170 | 146 | 24 | 72.0 % |
 | ordinary | off | `loop-vectorize` | `NonReductionValueUsedOutsideLoop` | 27 | 22 | 6 | 6.0 % |
 | ordinary | off | `loop-vectorize` | `VectorizationNotBeneficial` | 3 | 3 | 1 | not measured |
 | ordinary | off | `loop-vectorize` | `NoInductionVariable` | 2 | 2 | 1 | 0.9 % |
-| ordinary | off | `slp-vectorizer` | `NotPossible` | 428 | 176 | 24 | 70.4 % |
-| ordinary | off | `slp-vectorizer` | `NotBeneficial` | 375 | 197 | 24 | 74.8 % |
+| ordinary | off | `slp-vectorizer` | `NotPossible` | 430 | 178 | 24 | 70.4 % |
+| ordinary | off | `slp-vectorizer` | `NotBeneficial` | 383 | 200 | 24 | 74.8 % |
 | ordinary | off | `slp-vectorizer` | `HorSLPNotBeneficial` | 1 | 1 | 1 | 3.3 % |
-| ordinary | thin | `loop-vectorize` | `CantVectorizeLibcall` | 92 | 59 | 23 | not measured |
+| ordinary | thin | `loop-vectorize` | `CantVectorizeLibcall` | 90 | 59 | 23 | not measured |
 | ordinary | thin | `loop-vectorize` | `NonReductionValueUsedOutsideLoop` | 7 | 6 | 6 | not measured |
 | ordinary | thin | `loop-vectorize` | `VectorizationNotBeneficial` | 1 | 1 | 1 | not measured |
-| ordinary | thin | `slp-vectorizer` | `NotBeneficial` | 279 | 85 | 24 | not measured |
-| ordinary | thin | `slp-vectorizer` | `NotPossible` | 270 | 54 | 24 | not measured |
+| ordinary | thin | `slp-vectorizer` | `NotBeneficial` | 275 | 85 | 24 | not measured |
+| ordinary | thin | `slp-vectorizer` | `NotPossible` | 268 | 54 | 24 | not measured |
 | ordinary | thin | `slp-vectorizer` | `HorSLPNotBeneficial` | 1 | 1 | 1 | not measured |
 | native-benchmarks | off | `loop-vectorize` | `NonReductionValueUsedOutsideLoop` | 131 | 130 | 13 | 8.6 % |
-| native-benchmarks | off | `loop-vectorize` | `CantVectorizeLibcall` | 105 | 94 | 13 | 59.3 % |
+| native-benchmarks | off | `loop-vectorize` | `CantVectorizeLibcall` | 101 | 90 | 13 | 59.3 % |
 | native-benchmarks | off | `loop-vectorize` | `VectorizationNotBeneficial` | 7 | 7 | 3 | 15.1 % |
-| native-benchmarks | off | `slp-vectorizer` | `NotPossible` | 730 | 328 | 13 | 68.2 % |
+| native-benchmarks | off | `slp-vectorizer` | `NotPossible` | 727 | 325 | 13 | 68.2 % |
 | native-benchmarks | off | `slp-vectorizer` | `NotBeneficial` | 218 | 94 | 13 | 30.9 % |
 | native-benchmarks | off | `slp-vectorizer` | `HorSLPNotBeneficial` | 12 | 3 | 1 | 1.1 % |
-| native-benchmarks | thin | `loop-vectorize` | `CantVectorizeLibcall` | 50 | 34 | 13 | not measured |
+| native-benchmarks | thin | `loop-vectorize` | `CantVectorizeLibcall` | 47 | 34 | 13 | not measured |
 | native-benchmarks | thin | `loop-vectorize` | `NonReductionValueUsedOutsideLoop` | 9 | 9 | 9 | not measured |
 | native-benchmarks | thin | `loop-vectorize` | `VectorizationNotBeneficial` | 4 | 4 | 2 | not measured |
 | native-benchmarks | thin | `loop-vectorize` | `LoopContainsUnsupportedSwitch` | 1 | 1 | 1 | not measured |
-| native-benchmarks | thin | `slp-vectorizer` | `NotPossible` | 197 | 47 | 13 | not measured |
+| native-benchmarks | thin | `slp-vectorizer` | `NotPossible` | 200 | 48 | 13 | not measured |
 | native-benchmarks | thin | `slp-vectorizer` | `NotBeneficial` | 115 | 35 | 13 | not measured |
 | native-benchmarks | thin | `slp-vectorizer` | `HorSLPNotBeneficial` | 4 | 1 | 1 | not measured |
