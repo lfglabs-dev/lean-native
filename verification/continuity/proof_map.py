@@ -433,7 +433,8 @@ PACKAGES = {
 # Structures that hold the premises of a theorem together. Where a theorem asks for one, each field is read as a premise of its own.
 BUNDLES = ('LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom', 'LeanNative.Proofs.Lowering.RtSim.RtLawsOn')
 # A closed text that is closed only where it stands: elsewhere the same words would be an assumption about the heap.
-ONLY_IN = {('run', 'LeanNative.Proofs.Passes.Own.persAt h a = false'): 'LeanNative.Proofs.Passes.Own.RcInv'}
+ONLY_IN = {('run', 'LeanNative.Proofs.Passes.Own.persAt h a = false'): 'LeanNative.Proofs.Passes.Own.RcInv',
+           ('run', 'n ∈ u.holders'): 'Image.From'}
 # The edges that may be called proved, each with its general theorems. The roles stand in `map.json`, and only the premises of a
 # general theorem count: with another role an open premise would no longer stop the word.
 PROVED = {'print': ['LeanNative.Proofs.verifyModuleRoundtrip_parse_pp']}

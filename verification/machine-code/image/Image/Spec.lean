@@ -25,9 +25,10 @@ structure Section where
   info : Nat
   entry : Nat
 
-/-- The number of sections. With 0xff00 sections or more `e_shnum` is 0, and the first section header has the number. -/
+/-- The number of sections. With 0xff00 sections or more `e_shnum` is 0, and the first section header has the number; without a table
+(`e_shoff` is 0) there is none. -/
 def Count (f : ByteArray) (n : Nat) : Prop :=
-  Num f 2 60 n ∧ n ≠ 0 ∨ Num f 2 60 0 ∧ ∃ start, Num f 8 40 start ∧ Num f 8 (start + 32) n
+  Num f 2 60 n ∧ n ≠ 0 ∨ Num f 2 60 0 ∧ ∃ start, Num f 8 40 start ∧ start ≠ 0 ∧ Num f 8 (start + 32) n
 
 /-- Section `i` of the file is `s`. -/
 def IsSection (f : ByteArray) (i : Nat) (s : Section) : Prop :=

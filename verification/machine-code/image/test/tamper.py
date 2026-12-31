@@ -641,10 +641,10 @@ def objects(arch, second, CALL, REST, pie, kernels, visible):
     linked(arch, 'two callers', None, twice, pie, kernels, allowed='total,sneak')
     gap(f'{arch}: a second caller that is not allowed', 'sneak may not call the kernel', linked(arch, 'two callers, one allowed', 'sneak may not call the kernel', twice, pie, kernels).read_bytes(), 'sum_u64', code, [twice])
     gap(f'{arch}: no allowed caller', 'total may not call the kernel', out, 'sum_u64', code, [user], 'sneak,tota,totals,sum_u64')
-    second_name = compiled(arch, CALL + TOTAL + REST + 'unsigned long wrong(const void *, unsigned long) __attribute__((alias("total")));')
-    program = linked(arch, 'a caller with two allowed names', None, second_name, pie, kernels, allowed='total,wrong').read_bytes()
+    turnedname = compiled(arch, CALL + TOTAL + REST + 'unsigned long wrong(const void *, unsigned long) __attribute__((alias("total")));')
+    program = linked(arch, 'a caller with two allowed names', None, turnedname, pie, kernels, allowed='total,wrong').read_bytes()
     for names in 'total', 'wrong':
-        gap(f'{arch}: a caller with a second name', 'may not call the kernel', program, 'sum_u64', code, [second_name], names)
+        gap(f'{arch}: a caller with a second name', 'may not call the kernel', program, 'sum_u64', code, [turnedname], names)
     for what, text in (('constant data', 'extern void *const table; void *const table = sum_u64;'),
                        ('a table of functions', '__attribute__((section(".init_array"), used)) static void *table = sum_u64;'),
                        ('the middle', 'void *table = (char *)sum_u64 + 8;'),
@@ -734,10 +734,38 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
     fake = compiled(arch, 'unsigned long sum_u64(void) { return 7; }')
     linked(arch, 'other kernel first', 'another size|not the proved', user, pie + ['-Wl,--allow-multiple-definition'], kernels, [fake])
     # two objects define `total`: the symbol is the first one, but the code of the second one stays in the file and calls the kernel too
-    twin = compiled(arch, CALL + TOTAL + REST)
-    out = linked(arch, 'a calling function twice, one object given', None, user, pie + ['-Wl,--allow-multiple-definition'], kernels, [twin])
-    for what, callers in ('two objects', [user, twin]), ('one object twice', [user, user]):
+    one, twin = (compiled(arch, CALL + TOTAL + REST) for _ in range(2))
+    out = linked(arch, 'a calling function twice, one object given', None, one, pie + ['-Wl,--allow-multiple-definition'], kernels, [twin])
+    for what, callers in ('two objects', [one, twin]), ('one object twice', [one, one]):
         gap(f'{arch}: a calling function twice, {what} given', 'is there twice', out.read_bytes(), 'sum_u64', d / 'sum_u64.bin', callers)
+    # The same two calls in the other order. In the file the call of `other` in the first copy is made to reach the kernel: then each object has a
+    # call at the place where it wants one, both in the first copy, and the call in the second copy is seen by nobody.
+    two = CALL + 'unsigned long other(const void *, unsigned long);\nunsigned long total(const void *p, unsigned long n) { unsigned long a = %s(p, n); return a + %s(p, n); }\n'
+    first, turned = (compiled(arch, two % names + REST) for names in (('sum_u64', 'other'), ('other', 'sum_u64')))
+    helper = compiled(arch, 'unsigned long other(const void *p, unsigned long n) { return n; }')
+    out = linked(arch, 'two calls in the other order, one object given', None, first, pie + ['-Wl,--allow-multiple-definition'], kernels, [turned, helper])
+    e = Elf(out.read_bytes())
+    start, kernel = get(e.b, 'Q', e.symbol('total') + 8), get(e.b, 'Q', e.symbol('sum_u64') + 8)
+    u = Elf(first.read_bytes())
+    index = (u.symbol('other') - u.section('.symtab')[1]) // 24
+    at = start + [x for x, _, r in function(u, 'total')[2] if get(u.b, 'I', r + 12) == index][0]
+    call = ('i', e.offset(at)[0], kernel - at - 4) if arch == 'x86_64' else ('I', e.offset(at)[0], 0x94000000 | (kernel - at) // 4 % 2 ** 26)
+    gap(f'{arch}: a calling function twice, calls in the other order', 'is there twice', e.put(call), 'sum_u64', d / 'sum_u64.bin', [first, turned])
+    # a second name that the command line of the linker makes; `.symtab` shows it like a mark of AArch64
+    dollar = compiled(arch, CALL + TOTAL + REST + 'unsigned long second(const void *, unsigned long) __asm__("$second");\n'
+                      'unsigned long sneak(const void *p, unsigned long n) { return second(p, n) + 2; }\n')
+    local = TMP / f'local-{arch}.map'
+    local.write_text('{ local: *; };')
+    out = linked(arch, 'a second name with $', 'starts with $' if arch == 'aarch64' else 'has a second symbol', dollar, pie + ['-Wl,--defsym=$second=sum_u64+0', f'-Wl,--version-script={local}'], kernels)
+    if arch == 'aarch64':
+        gap(f'{arch}: a second name with $', 'starts with $', out.read_bytes(), 'sum_u64', d / 'sum_u64.bin', [dollar])
+    # the second `total` does not call the kernel at all
+    quiet = compiled(arch, 'unsigned long total(const void *p, unsigned long n) { return n + 1; }')
+    out = linked(arch, 'a calling function twice, the other one without a use', 'define a calling function twice', user,
+                 pie + ['-Wl,--allow-multiple-definition'], kernels, [quiet], callers=[user, quiet])
+    gap(f'{arch}: a calling function twice, the other one without a use', 'define a calling function twice', out.read_bytes(), 'sum_u64', d / 'sum_u64.bin', [user, quiet])
+    both = compiled(arch, CALL + 'unsigned long total(const void *p, unsigned long n) { return sum_u64(p, n) + 3 * sum_u64(p, n + 1); }\n' + REST)
+    linked(arch, 'two calls in one function', None, both, pie, kernels)
     wrap = compiled(arch, 'unsigned long __wrap_sum_u64(void) { return 7; }')
     linked(arch, 'wrapped', 'does not reach', user, pie + ['-Wl,--wrap=sum_u64'], kernels, [wrap])
     linked(arch, 'no call', 'no call', user, pie, kernels, callers=[d / 'main-pie.o'])

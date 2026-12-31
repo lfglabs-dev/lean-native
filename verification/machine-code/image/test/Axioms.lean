@@ -16,6 +16,7 @@ open Image
 #print axioms uses_complete
 #print axioms check_complete
 #print axioms uses_apart
+#print axioms caller_defined_once
 #print axioms calls_allowed
 #print axioms kernel_undefined
 #print axioms kernel_named_once

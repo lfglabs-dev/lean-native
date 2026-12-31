@@ -21,8 +21,10 @@ CPU model) and `../arm64/installed` (joins it with `compile_correct`). `vendor/`
   It rests on **`uses_complete`**, the same for one object and `uses`. What a section, a symbol and a relocation are, is said in
   `Image/Spec.lean`: relations on the bytes, written from the System V ABI, without an import and without the reader of the checker. See
   "Which uses, of which objects".
-- **`uses_apart`** `Image/Complete.lean`: each of these relocations has a branch of its own in the final file. Two of them with the same branch are at
-  the same place of the same object. So a calling function that a link holds twice is not taken for one.
+- **`uses_apart`** `Image/Complete.lean`: if the calling functions of two of these relocations overlap in the final file, both relocations are in the same section
+  of the same object, as far from each other as in the file. So two calling functions of the objects are not taken for one, and two of these relocations at
+  different places have two different branches. Two entries for the same place, which no compiler writes, count as one branch.
+- **`caller_defined_once`** `Image/Complete.lean`: the given objects define each calling function once, also if a second definition has no use of the kernel.
 - **`calls_allowed`** `Image/Complete.lean`: every one of the `calls` lies in the range of a function of the final file that has the reported
   name, and this name is `allowed`. `kernel_undefined`: no caller object defines the kernel. `kernel_named_once`: no symbol of another name
   in the final file has an address in the kernel, except undefined ones, those of sections, files and thread-local variables, and on AArch64 local marks
@@ -35,7 +37,7 @@ CPU model) and `../arm64/installed` (joins it with `compile_correct`). `vendor/`
 - **`call_correct`** `../arm64/installed`: `compile k = some bytes`, accepted file, loaded memory, `inBounds`, and pc at a reported
   branch: the model goes to the kernel and, if arguments and buffer are in place, the kernel returns with `K.denote k xs` (`After`)
   to the link register it was entered with. **`object_call_correct`** adds that the branch is the `bl` or `b` of the caller object. After
-  a `b` the return is not to the next instruction. `call_correct` keeps its old statement and follows from it.
+  a `b` the return is not to the next instruction. `call_correct` follows from it; its statement is the old one with the argument `allowed`.
 - **`BUILD-EXE.md`**: what is missing until build-exe can choose this path, with the CPU check and who proves `inBounds`.
 
 ## Tests
@@ -57,6 +59,9 @@ accepted, 202 of them run with the right result (some pairs of compiler and link
 The three counts of programs and checks above are from before the last rules (first segment, sizes, `DT_RELACOUNT`, `_DYNAMIC`, names). With these rules, on a machine
 without AVX-512, GNU ld for AArch64 and musl: 220 programs of `accept.sh` accepted, none of them run; 67362 checks of `tamper.py`, 0 wrong answers. The AArch64 programs of
 `link.sh` ran under qemu, 23 cases each, 0 failures.
+
+With the rules on calling functions that are there twice and on names with `$` (this version, clang and lld 18.1.3, GNU ld for x86-64 only): `tamper.py` with `OLD` 67594 checks, 0 wrong answers. The checker
+before these rules accepts a calling function that is there twice with its calls in the other order, and one whose second copy has no use, on both machines.
 
 `accept.sh` does not run the musl programs and those of `test/rewrite.c`, which only make the linkers rewrite instructions.
 The checks of `tamper.py` are mostly changed programs; some are unchanged ones and valid links that must be accepted. It changes every kernel byte, every bit of
@@ -170,13 +175,18 @@ The statement is about the objects that are given to `check`, and about no other
 The gaps that this closes, each with a test in `test/tamper.py` that the checker before accepts:
 - **A use in a section that is not loaded** was left out without a word.
 - **A calling function that is in the file twice.** Two objects define `total`, and the linker may keep both (`--allow-multiple-definition`): the symbol is the first one, but
-  the code of the second one stays and has its own call. The checker before reported the first call two times and said nothing of the second. Now the sites must differ.
+  the code of the second one stays and has its own call. The checker before reported the first call two times and said nothing of the second. It is not enough that the calls
+  differ: if the two functions call the kernel and a helper in the opposite order, and in the first copy both calls reach the kernel, then each object has a call at the place where it wants
+  one, and the second copy is still not seen. So now two calling functions may not overlap in the final file, and no two symbols of the objects may define the name of one.
 - **`sh_link` was not read.** The checker took all symbols from the one `.symtab`. In the test the relocations name a section that is a copy of it with another symbol
   for one number, but has the type `SHT_PROGBITS`. That is no table of symbols, so it is a malformed object and not a use by `Spec`; no compiler makes it, and lld reads the `.symtab`
   whatever `sh_link` says.
 
-Not covered by the theorem: objects that nobody gave to `check`; an address of the kernel that is computed without its symbol; a second name for the *calling* function
-in the final file; symbols that the command line of the linker makes (`--defsym`), as far as `.symtab` does not show them (those that it shows are refused, `kernel_named_once`).
+Not covered by the theorem: objects that nobody gave to `check`, so also a second copy of a calling function that comes from such an object; an address of the kernel that is computed without its symbol; a second name for the *calling* function
+in the final file; symbols that the command line of the linker makes (`--defsym`), as far as `.symtab` does not show them (those that it shows are refused, `kernel_named_once`; the marks
+of AArch64 that it leaves out start with `$`, and an object that needs a function with such a name is refused). **A use is found by its name.** An object that is written for it can reach the kernel
+without the name: it holds an empty section `.text.sum_u64`, which the linkers join with the one of the kernel, and calls the start of this section. Both linkers link that, and `check` accepts it without
+a word. The same holds for each address outside its own section. No compiler writes such a call, but `check` does not protect against an object that was made to deceive it.
 `SHT_LLVM_ADDRSIG` lists symbol numbers; it is no relocation and nothing loads it.
 
 ## Caller binding
@@ -204,8 +214,8 @@ A prefix `66` before the branch is refused, also when it is in the object and wh
 - x86-64: the theorem of this package ends at `Installed`. `../x86-64/installed` joins it with the processor model and the proved lowering
   (`x86-64/lower`). The x86-64 bytes tested here are those of the sum and of one proved compaction step of 16 words
   (`Kernels.Compact.code`); the loop around the step is C test code. These tests need AVX-512 to run.
-- Refused although harmless: stripped files, `--emit-relocs`, two calling functions with one name, also if the linker keeps only one of them (COMDAT groups, `--icf`),
-  an object that is given twice, a kernel called through a table (`gcc -fno-plt`), other code models
+- Refused although harmless: stripped files, `--emit-relocs`, a calling function that the objects define twice, also if the linker keeps only one of them (COMDAT groups), two
+  calling functions that the linker made one (`--icf`), an object with a use that is given twice, a kernel called through a table (`gcc -fno-plt`), other code models
   than small (x86-64), calling functions with a branch to a linker's veneer in place of an instruction (errata of Cortex-A53). LTO callers cannot be checked.
 - A hidden weak kernel symbol becomes local when linked and is then accepted; the final file shows no difference.
 - Unknown segment, section or relocation types of other toolchains are refused until someone adds them. Only ELF, only 64-bit little-endian.

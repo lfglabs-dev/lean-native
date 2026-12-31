@@ -70,14 +70,35 @@ structure Call where
   caller : ByteArray
   deriving DecidableEq
 
-/-- Every use of `name` in the object `c`, in the final file. Refused: a use that is no direct call, and a call in a function
+/-- Where a call comes from, and where the function around it lies in the final file. -/
+structure Origin where
+  /-- The number of the object, the number of the section there, and the place of the branch in the file of the object. -/
+  object : Nat
+  sec : Nat
+  place : Nat
+  /-- The address of the calling function in the final file, and its size. -/
+  start : Nat
+  size : Nat
+
+/-- Two calls lie in one copy of the code of one section of one object, or in functions that do not overlap in the final file. -/
+def ownCopy (x y : Call × Origin) : Bool :=
+  x.2.object = y.2.object && x.2.sec = y.2.sec && x.2.place + y.1.site = y.2.place + x.1.site ||
+    x.2.start + x.2.size ≤ y.2.start || y.2.start + y.2.size ≤ x.2.start
+
+/-- The symbols of the objects that define `name`: number of the object, number of the symbol. `tables` are their symbols. -/
+def definers (callers : List ByteArray) (tables : List (List Sym)) (name : ByteArray) : List (Nat × Nat) :=
+  (callers.zip tables).zipIdx.flatMap fun ((c, t), a) =>
+    (t.zipIdx.filter fun (s, _) => s.sec ≠ 0 && named c name s).map fun (_, j) => (a, j)
+
+/-- Every use of `name` in the object `c`, number `a`, in the final file. Refused: a use that is no direct call, and a call in a function
 that is not `allowed`. All symbols of the object count whose range holds the call. -/
-def callSites (f : ByteArray) (v : View) (syms : List Sym) (name : ByteArray) (allowed : List ByteArray) (c : ByteArray) :
-    Read (List Call) := do
+def callSites (f : ByteArray) (v : View) (syms : List Sym) (name : ByteArray) (allowed : List ByteArray) (c : ByteArray) (a : Nat) :
+    Read (List (Call × Origin)) := do
   (← uses v.machine name c).mapM fun u => do
     need (u.holders.all allowed.contains)
       s!"{", ".intercalate (u.holders.map shown)} may not call the kernel"
-    return { site := (← callerAt f v syms c u) + u.call, caller := u.name }
+    let s ← callerAt f v syms c u
+    return ({ site := s + u.call, caller := u.name }, { object := a, sec := u.sec, place := u.place + u.call, start := s, size := u.size })
 
 /-! ## The whole check -/
 
@@ -102,8 +123,8 @@ def notDynamic (f name : ByteArray) (m : Machine) (secs : List Sec) (k : Sym) (t
     need ((← symbols f secs t).all fun s => !(named f name s || names f m k.value k.size s))
       "the kernel is a dynamic symbol: it can be replaced"
 
-/-- Does the final file `f` hold `code` as the function `name`, do all calls in the objects `callers` reach it, each with a
-branch of its own, and are they all in functions with a name in `allowed`? -/
+/-- Does the final file `f` hold `code` as the function `name`, do all calls in the objects `callers` reach it, each calling
+function with a copy of its own there, and are they all in functions with a name in `allowed`? -/
 def check (f name code : ByteArray) (allowed callers : List ByteArray) : Read Report := do
   need (name.data.all (· ≠ 0)) "a name with a zero byte"
   let view ← view f
@@ -118,10 +139,14 @@ def check (f name code : ByteArray) (allowed callers : List ByteArray) : Read Re
   need (h.segs.all fun s => s.type = 0 || s.type = 1 || s.type = 0x6474e551 || k.value + code.size ≤ s.vaddr ||
     s.vaddr + s.memsz ≤ k.value) "another program header touches the kernel"
   need (syms.all fun s => named f name s || !names f view.machine k.value code.size s) "the kernel has a second symbol"
-  let calls := (← callers.mapM (callSites f view syms name allowed)).flatten
+  let found := (← callers.zipIdx.mapM fun (c, a) => callSites f view syms name allowed c a).flatten
+  let calls := found.map (·.1)
   need (!calls.isEmpty) "no call of the kernel"
   need (calls.all fun q => goodSite f view k.value q.site) "a call does not reach the kernel"
-  need (decide (calls.map (·.site)).Nodup) "two calls of the objects are one call in the file: a calling function is there twice"
+  need (found.all fun x => found.all (ownCopy x)) "two functions of the objects are one in the file: a calling function is there twice"
+  let tables ← callers.mapM fun c => do symtab c (← header c).secs
+  need (calls.all fun q => (definers callers tables q.caller).all fun x => (definers callers tables q.caller).all (x == ·))
+    "the objects define a calling function twice"
   return { view, addr := k.value, calls }
 
 end Image

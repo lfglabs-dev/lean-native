@@ -8,7 +8,7 @@ import Plans.Programs
 On one concrete call, the tail `jmp` of the programs in `Plans/Programs.lean`, with the array 3, 5, 6, 7, 9:
 
 * `filter_computes`: the entry of `filterPlan` computes `multiplesOf3`;
-* `call_met`: every premise of `ComputesArray` is true of the constructed state;
+* `premises_met`: every premise of `ComputesArray` is true of the constructed state;
 * `refusal_computes_nothing`: code that answers 0 to every call computes no function, for no mask;
 * `filter_unique`, `filter_not`: the entry of `filterPlan` computes no function that gives another array for this one.
 
