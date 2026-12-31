@@ -235,9 +235,116 @@
    ]
   },
   {
+   "id": "rewrite",
+   "after": [
+    "front"
+   ],
+   "from": "elaborated environment",
+   "to": "environment of the source with proved definitions for some functions",
+   "class": "validated",
+   "routes": [
+    "hybrid",
+    "hybrid-off",
+    "kernel",
+    "dataflow"
+   ],
+   "steps": [
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "elaborate",
+     "called_from": {
+      "file": "LeanNative/Driver/BuildExe.lean",
+      "symbol": "withElaboratedFile"
+     },
+     "note": "in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites`, and only for a source that `wanted` takes"
+    },
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "afterCommand",
+     "called_from": {
+      "file": "LeanNative/Driver/SourceRewrite.lean",
+      "symbol": "elaborate"
+     },
+     "note": "looks at the functions after each command with a fold; the environment stays as it was where a rewrite fails"
+    },
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "define?",
+     "called_from": {
+      "file": "LeanNative/Driver/SourceRewrite.lean",
+      "symbol": "attempt"
+     }
+    },
+    {
+     "file": "LeanNative/Driver/FoldFusion.lean",
+     "symbol": "rewrite",
+     "called_from": {
+      "file": "LeanNative/Driver/SourceRewrite.lean",
+      "symbol": "define?"
+     },
+     "note": "proposes, and names what it moves; not trusted for the equation, trusted to name all of it"
+    }
+   ],
+   "checkers": [
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "wanted",
+     "when": "for the source, before it is elaborated",
+     "proved": "no. Leaves every source to stock Lean that can give a function other code than its definition"
+    },
+    {
+     "file": "LeanNative/Driver/SourceRewrite.lean",
+     "symbol": "checked",
+     "when": "for each rewrite",
+     "proved": "no. Lean's kernel checks `f = f._fused` at once, whatever options the source sets, and `define?` allows the three standard axioms only"
+    },
+    {
+     "file": "LeanNative/Driver/Silent.lean",
+     "symbol": "reach?",
+     "when": "for each function that is moved",
+     "proved": "no. All code that it can run is known to be silent and to end"
+    },
+    {
+     "file": "LeanNative/Driver/Silent.lean",
+     "symbol": "isData",
+     "when": "for each element and variable of a function that is moved",
+     "proved": "no. Refuses values that may hold code of the caller"
+    },
+    {
+     "file": "LeanNative/Driver/Silent.lean",
+     "symbol": "sameArguments",
+     "when": "for each new definition",
+     "proved": "no. The compiled code of both functions uses the same parameters; `sameToCallers` compares which ones they borrow and what they can return"
+    },
+    {
+     "file": "LeanNative/Driver/Silent.lean",
+     "symbol": "moreWork?",
+     "when": "for each new definition",
+     "proved": "no. Counts the calls in the compiled code of both functions; it does not know how often a loop runs"
+    }
+   ],
+   "not_covered": [
+    "That Lean's compiler uses the theorem as it is stated belongs to the edge `lcnf`, as for the `csimp` theorems of the core library.",
+    "The time and the memory of the new definition."
+   ],
+   "tests": [
+    {
+     "file": "LeanNative/Tests/FoldFusionTests.lean",
+     "what": "what is joined, what is left alone, and a wrong join that the kernel refuses",
+     "ci": true
+    },
+    {
+     "file": "LeanNative/Tests/SourceRewriteTests.lean",
+     "what": "installation, and each reason to refuse",
+     "ci": true
+    }
+   ]
+  },
+  {
    "id": "lcnf",
    "after": [
     "front",
+    "rewrite",
     "olean"
    ],
    "from": "declaration in the environment",

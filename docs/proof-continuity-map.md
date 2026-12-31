@@ -56,12 +56,12 @@ Who gives a premise:
 
 | Route | How to get it | CI | Edges in order |
 |---|---|---|---|
-| `hybrid`: hybrid, with ThinLTO | `build-exe X.lean --backend=hybrid`, where `canFatLto` holds (the clang of the toolchain, not macOS, the probe `fatLtoLinks` links) and no kernel is replaced. `--backend=hybrid` must be written: without it the command uses `lnir` | yes | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [lto](#lto), [link](#link), [run](#run) |
-| `hybrid-off`: hybrid, without LTO | `--backend=hybrid --lto=off`; also what the default is where `canFatLto` fails | yes; the only route with a check of the linked bytes (one program) | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
+| `hybrid`: hybrid, with ThinLTO | `build-exe X.lean --backend=hybrid`, where `canFatLto` holds (the clang of the toolchain, not macOS, the probe `fatLtoLinks` links) and no kernel is replaced. `--backend=hybrid` must be written: without it the command uses `lnir` | yes | [front](#front), [rewrite](#rewrite), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [lto](#lto), [link](#link), [run](#run) |
+| `hybrid-off`: hybrid, without LTO | `--backend=hybrid --lto=off`; also what the default is where `canFatLto` fails | yes; the only route with a check of the linked bytes (one program) | [front](#front), [rewrite](#rewrite), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
 | `olean`: hybrid from a compiled module | `--from-olean M`, or `LEAN_NATIVE_USE_PREBUILT_OLEAN=1` with a fresh `.olean`; without LTO unless asked | yes | [olean](#olean), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
-| `kernel`: hybrid with a replaced loop kernel | the hybrid route when `KernelRoute.attempt` finds a theorem that the gate accepts; always without LTO; not with `--enable-dataflow` or `--no-kernel` | `KernelRouteTests` when the test library is built | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [offer](#offer), [handover](#handover), [install](#install), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
+| `kernel`: hybrid with a replaced loop kernel | the hybrid route when `KernelRoute.attempt` finds a theorem that the gate accepts; always without LTO; not with `--enable-dataflow` or `--no-kernel` | `KernelRouteTests` when the test library is built | [front](#front), [rewrite](#rewrite), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [offer](#offer), [handover](#handover), [install](#install), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
 | `threads`: hybrid with a threaded loop | `--backend=hybrid --enable-dataflow --dataflow-workers=W`, W from 2 to 16, x86-64 Linux with glibc; any refusal builds one of the other routes | the checks on modules; no threaded program is built and run there | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [dataflow](#dataflow), [opt](#opt), [cone](#cone), [par-plan](#par-plan), [par-install](#par-install), [lower](#lower), [heap](#heap), [par-lower](#par-lower), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [par-link](#par-link), [run](#run) |
-| `dataflow`: hybrid with loops rewritten for vectorizing | `--backend=hybrid --enable-dataflow` | yes | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [dataflow](#dataflow), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
+| `dataflow`: hybrid with loops rewritten for vectorizing | `--backend=hybrid --enable-dataflow` | yes | [front](#front), [rewrite](#rewrite), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [dataflow](#dataflow), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
 | `emit-llvm`: only the LLVM text | `emit-llvm X.lean`; ends at the edge `print`. Without an input it prints a fixed sample | only the fixed sample | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print) |
 | `lnir`: everything native, no stock C | `--backend=lnir`, and `build-exe` without `--backend`; refuses a program that does not lower whole | yes | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [whole](#whole), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [lnir-main](#lnir-main), [shims](#shims), [object](#object), [link](#link), [run](#run) |
 | `machine-code`: machine code from Lean, by hand | no command of `lean-native` goes this way. The packages in `verification/machine-code/` have own commands: `x86-entry offer`, `accept`, `check`, `arm64-code object`, `check` and `image object`, `check`. A person must link the program | no build. CI checks the manifests of the CPU models (`manifest.py`), not the theorems | [mc-gate](#mc-gate), [mc-compile](#mc-compile), [mc-entry](#mc-entry), [mc-link](#mc-link), [mc-load](#mc-load), [mc-word](#mc-word), [mc-call](#mc-call), [mc-wrapper](#mc-wrapper), [mc-cpu](#mc-cpu) |
@@ -72,6 +72,7 @@ Who gives a premise:
 |---|---|---|---|
 | [front](#front) | Lean source file → elaborated environment | **trusted** | - |
 | [olean](#olean) | compiled module (.olean) → environment and impure LCNF | **trusted** | - |
+| [rewrite](#rewrite) | elaborated environment → environment of the source with proved definitions for some functions | **validated** | - |
 | [lcnf](#lcnf) | declaration in the environment → impure LCNF body | **trusted** | - |
 | [fold](#fold) | impure LCNF → impure LCNF with constants of known value replaced | **conditionally proved** | 1 runtime law |
 | [ingest](#ingest) | impure LCNF → LNIR0 | **conditionally proved** | 18 runtime law; 17 nobody |
@@ -139,6 +140,33 @@ Done by:
 Assumed: The `.olean` file was made from the source that the user means (only its time and its header are looked at), and the LCNF passes that are run again on its mono phase give what the compiler would have given.
 
 Tests: `LeanNative/Tests/ToolchainExportHybridTests.lean` (in CI); `LeanNative/Tests/IngestCliGateTests.lean` (in CI).
+
+### rewrite
+
+elaborated environment → environment of the source with proved definitions for some functions. **validated**. Routes: `hybrid`, `hybrid-off`, `kernel`, `dataflow`.
+
+Done by:
+
+- `elaborate` in `LeanNative/Driver/SourceRewrite.lean`, called from `withElaboratedFile`: in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites`, and only for a source that `wanted` takes
+- `afterCommand` in `LeanNative/Driver/SourceRewrite.lean`, called from `elaborate`: looks at the functions after each command with a fold; the environment stays as it was where a rewrite fails
+- `define?` in `LeanNative/Driver/SourceRewrite.lean`, called from `attempt`
+- `rewrite` in `LeanNative/Driver/FoldFusion.lean`, called from `define?`: proposes, and names what it moves; not trusted for the equation, trusted to name all of it
+
+Checked by:
+
+- `wanted` in `LeanNative/Driver/SourceRewrite.lean`, for the source, before it is elaborated. Checker proved: no. Leaves every source to stock Lean that can give a function other code than its definition
+- `checked` in `LeanNative/Driver/SourceRewrite.lean`, for each rewrite. Checker proved: no. Lean's kernel checks `f = f._fused` at once, whatever options the source sets, and `define?` allows the three standard axioms only
+- `reach?` in `LeanNative/Driver/Silent.lean`, for each function that is moved. Checker proved: no. All code that it can run is known to be silent and to end
+- `isData` in `LeanNative/Driver/Silent.lean`, for each element and variable of a function that is moved. Checker proved: no. Refuses values that may hold code of the caller
+- `sameArguments` in `LeanNative/Driver/Silent.lean`, for each new definition. Checker proved: no. The compiled code of both functions uses the same parameters; `sameToCallers` compares which ones they borrow and what they can return
+- `moreWork?` in `LeanNative/Driver/Silent.lean`, for each new definition. Checker proved: no. Counts the calls in the compiled code of both functions; it does not know how often a loop runs
+
+Not covered:
+
+- That Lean's compiler uses the theorem as it is stated belongs to the edge `lcnf`, as for the `csimp` theorems of the core library.
+- The time and the memory of the new definition.
+
+Tests: `LeanNative/Tests/FoldFusionTests.lean` (in CI) what is joined, what is left alone, and a wrong join that the kernel refuses; `LeanNative/Tests/SourceRewriteTests.lean` (in CI) installation, and each reason to refuse.
 
 ### lcnf
 

@@ -114,6 +114,8 @@ structure BackendReceipt where
   dataflowFallback        : Nat := 0
   /-- Set when the import closure allows the static link of the Lean runtime (`onlyInitAndStd`). -/
   staticRuntime           : Bool := false
+  /-- One JSON object per function that `SourceRewrite` recognized. -/
+  rewrites                : List String := []
   deriving Repr, DecidableEq, Inhabited, BEq
 
 /-- JSON string escaping: the quote, the backslash and every character below U+0020. -/
@@ -166,6 +168,7 @@ def toJson (r : BackendReceipt) : String :=
   s!"\"enable_dataflow\":{r.enableDataflow}," ++
   s!"\"dataflow_rewritten\":{r.dataflowRewritten}," ++
   s!"\"dataflow_fallback\":{r.dataflowFallback}," ++
+  (if r.rewrites.isEmpty then "" else s!"\"rewrites\":[{String.intercalate "," r.rewrites}],") ++
   s!"\"row4_gate_holds\":{r.row4GateHolds}}"
 
 end BackendReceipt
