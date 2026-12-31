@@ -400,6 +400,10 @@ partial def code (info : ConstantInfo) : M Unit := do
       -- marks such as `borrow` are in the type, and the compiler reads the type of the second one
       unless i.levelParams == d.levelParams && unsafe sameExpr i.type d.type do stop "REC" m!"{d.name} has another type than {f}"
       if let .opaqueInfo o := i then
+        unless group.any fun (f, _) => c.compiled.contains f do
+          note "opaque and not reached: its code is not looked at, and not made" f
+          modify fun s => { s with loose := s.loose.insert f false }
+          continue
         -- no theorem can say more of such a constant than of any value of its type
         unless ← isPartialValue o.type o.value do stop "REC" m!"{f} is opaque and no `partial` function, and its code is {d.name}"
         note "partial, its code is not compared with anything" f
@@ -417,6 +421,23 @@ partial def code (info : ConstantInfo) : M Unit := do
     if c.compiled.contains n then compile n #[n]
 
 end
+
+/-- What the code of `main` may use: through values, second bodies, and the right sides of the equations for the compiler. Anything
+else gets no code; if the compiler asks for it all the same, the program does not compile. -/
+partial def reached (c : Ctx) : NameSet := Id.run do
+  let csimp := c.claims.csimp.filterMap fun t => (c.consts[t]?).bind fun i => i.type.eq?.map fun (_, a, b) => (a, b)
+  let mut seen : NameSet := {}
+  let mut todo := [`main]
+  while true do
+    let n :: rest := todo | break
+    todo := rest
+    if seen.contains n then continue
+    let some i := c.consts[n]? | continue
+    seen := seen.insert n
+    if i matches .thmInfo _ then continue
+    todo := (mentions i).toList ++ Compiler.mkUnsafeRecName n :: (c.implementedBy.find? n).toList ++ todo
+    for (a, b) in csimp do if a.getAppFn.constName? == some n then todo := b.getUsedConstants.toList ++ todo
+  return seen
 
 /-- Everything of the file, in the order of the source text as far as the file tells it. -/
 def everything : M Unit := do
@@ -441,6 +462,8 @@ def everything : M Unit := do
       unless (← get).equations.any (·.1 == f) || (← get).loose.contains f do stop "REC" m!"{n} is there, and no equation was asked of it"
     else ensure n
   for (f, levels, value) in (← get).equations do equationHolds f levels value
+  for (f, compiled) in (← get).loose do
+    if !compiled && (← get).madeBy.contains f then stop "REC" m!"{f} is not reached, and has code"
   let env ← getEnv
   for (n, _) in c.consts do if (← get).done.contains n then agree n
   for (n, _) in env.constants.map₂.toList do agree n
