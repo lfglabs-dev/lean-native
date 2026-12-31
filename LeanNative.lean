@@ -9,6 +9,7 @@ import LeanNative.Dataflow.SegmentScan
 import LeanNative.Dataflow.DomainPrune
 import LeanNative.Dataflow.F2Affine
 import LeanNative.Dataflow.TreeCatamorphism
+import LeanNative.Dataflow.AffineNest
 import LeanNative.IR.LCNFIngest
 import LeanNative.Transform.WordAlg
 import LeanNative.Transform.CopyForward

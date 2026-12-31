@@ -323,7 +323,7 @@ theorem twoRounds_refines {ext : ExtOracle}
     ModRefines ext UnboxSim.unboxAdm m (twoRounds m) :=
   (twoRounds_contract hX hN m ⟨hSet, hArr⟩).2
 
-/-- Post-`PerceusReuse` algebraic, loop, SIMD, `select`, and word-peephole block (stages 11–14). -/
+/-- Post-`RangeSpec` algebraic, loop, SIMD, `select`, and word-peephole block (stages 12–15). -/
 def postPerceus (m : Module) : Module :=
   WordPeephole.runModule
     (SelectConvert.runModule
@@ -331,13 +331,14 @@ def postPerceus (m : Module) : Module :=
         (KWayLoopReassoc.runModule m)))
 
 def beforeCountdown (m : Module) :=
-  postPerceus (PerceusReuse.runModule (twoRounds (InlineGuard.runModule m)))
+  PerceusReuse.runModule (twoRounds (InlineGuard.runModule m))
 
 /-- Identify the actual input of each stage, ignoring receipts. -/
 theorem optimizeModule_fst (m : Module) :
     (optimizeModule m).1 =
       SignedDivBranch.runModule
-        (RangeSpec.runModule RangePlan.plan (beforeCountdown m)) := by
+        (postPerceus
+          (RangeSpec.runModule RangePlan.plan (beforeCountdown m))) := by
   rw [← optimizeModuleCore_eq]
   simp only [optimizeModuleCore, defaultPasses, List.foldl,
     beforeCountdown, postPerceus, twoRounds, arrayRep, firstRound, initializers, copyUnbox]
@@ -379,7 +380,7 @@ theorem wordPeephole_refinesOn {ext : ExtOracle} (A : String → Bool)
   (weakenAdm (fun _ _ _ _ _ => unboxAdm_wpAdm)
     (ofPassSound (WordPeepholePass.wordPeephole_passSound (extNorm_extOn A hN))) m trivial).2
 
-/-- `PassContract` for stages 2–14 (`InlineGuard m ↦ beforeCountdown m`), lifting the restricted
+/-- `PassContract` for stages 2–10 (`InlineGuard m ↦ beforeCountdown m`), lifting the restricted
     oracle `extOn A ext` back to `ext` via `PassContract.onExtOn`. -/
 theorem postInline_contract {ext : ExtOracle} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀)
@@ -389,14 +390,12 @@ theorem postInline_contract {ext : ExtOracle} {A : String → Bool}
     PassContract ext UnboxSim.unboxAdm
       (fun m => extCallsIn A m = true ∧ LocalUnique (SinkBoxDrop.runModule (twoRounds m)))
       (fun _ => True)
-      (fun m => postPerceus (PerceusReuse.runModule (twoRounds m))) := by
+      (fun m => PerceusReuse.runModule (twoRounds m)) := by
   have hc := onExtOn
-    (seqSame
-      (seqGuardedSame
-        (twoRounds_contract (fun n₀ => extRename_extOn (hX n₀)) (extNorm_extOn A hN))
-        (weakenAdm (fun _ _ _ _ _ => unboxAdm_perceusAdm)
-          (perceus_localUnique_contract (fun n₀ => extRename_extOn (hX n₀)))))
-      (postPerceus_contract (extNorm_extOn A hN)))
+    (seqGuardedSame
+      (twoRounds_contract (fun n₀ => extRename_extOn (hX n₀)) (extNorm_extOn A hN))
+      (weakenAdm (fun _ _ _ _ _ => unboxAdm_perceusAdm)
+        (perceus_localUnique_contract (fun n₀ => extRename_extOn (hX n₀)))))
   exact weaken (fun _ _ _ _ _ h => h)
     (fun _ ⟨hcall, hlu⟩ => ⟨hcall, ⟨initOK_extOn A (.inl hSet), arrayOK_extOn A (.inl hArr)⟩, hlu⟩)
     (fun _ h => h) hc
@@ -413,31 +412,35 @@ private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
   exact (seqGuarded (ofPointwise (pass := InlineGuard.runModule) hInline)
     (postInline_contract hX hN hSet hArr) m ⟨rfl, hCalls, hLU⟩).2
 
-/-- `PassContract` for the final two stages (`RangeSpec ∘ SignedDivBranch`),
+/-- `PassContract` for the final six stages (`RangeSpec ∘ postPerceus ∘ SignedDivBranch`),
     threading `ObjExt m.externSigs ext` into `RangeSpec` via `seq`. -/
-theorem afterCountdown_contract {ext : ExtOracle} (range : RangeShimSpec ext) :
-    PassContract ext entryAdm
+theorem afterCountdown_contract {ext : ExtOracle}
+    (hN : ∀ m, ExtNorm (progOf ext m)) (range : RangeShimSpec ext) :
+    PassContract ext (conjAdm entryAdm UnboxSim.unboxAdm)
       (fun m => ObjExt m.externSigs ext)
       (fun _ => True)
-      (fun m => SignedDivBranch.runModule (RangeSpec.runModule RangePlan.plan m)) := by
+      (fun m => SignedDivBranch.runModule (postPerceus (RangeSpec.runModule RangePlan.plan m))) := by
   have h2 : PassContract ext entryAdm (fun m => ObjExt m.externSigs ext) (fun _ => True)
       (RangeSpec.runModule RangePlan.plan) :=
     fun m hObj => ⟨trivial, (runModule_passSound range _ m hObj).2⟩
-  have h3 : PassContract ext (fun _ _ _ _ _ => True) (fun _ => True) (fun _ => True)
+  have h3 : PassContract ext UnboxSim.unboxAdm (fun _ => True) (fun _ => True) postPerceus :=
+    postPerceus_contract hN
+  have h4 : PassContract ext (fun _ _ _ _ _ => True) (fun _ => True) (fun _ => True)
       SignedDivBranch.runModule :=
     ofPassSound (SignedDivBranchProofs.signedDivBranch_passSound ext (fun _ _ _ _ _ => True))
   exact weaken (fun _ _ _ _ _ h => ⟨h, trivial⟩) (fun _ h => h) (fun _ _ => trivial)
-    (seq h2 h3)
+    (seq (seq h2 h3) h4)
 
-/-- The last two stages refine what the first twelve return. -/
-theorem afterCountdown_refines {ext : ExtOracle} (range : RangeShimSpec ext)
+/-- The last six stages refine what the first ten return. -/
+theorem afterCountdown_refines {ext : ExtOracle}
+    (hN : ∀ m, ExtNorm (progOf ext m)) (range : RangeShimSpec ext)
     {m : Module} (objects : ObjExt m.externSigs ext) :
-    ModRefines ext entryAdm
+    ModRefines ext (conjAdm entryAdm UnboxSim.unboxAdm)
       (beforeCountdown m) (optimizeModule m).1 := by
   rw [optimizeModule_fst]
   have hObj : ObjExt (beforeCountdown m).externSigs ext := by
     rw [beforeCountdown_externSigs]; exact objects
-  exact (afterCountdown_contract range (beforeCountdown m) hObj).2
+  exact (afterCountdown_contract hN range (beforeCountdown m) hObj).2
 
 /-- All sixteen stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
 theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
@@ -454,7 +457,8 @@ theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
   have hObj : ObjExt (beforeCountdown m).externSigs ext := by
     rw [beforeCountdown_externSigs]; exact objects
   have h1 := ofPointwise (pass := beforeCountdown) (before_refines hX hCalls hN hSet hArr hInline hLU)
-  exact (seqGuarded h1 (afterCountdown_contract range) m ⟨rfl, hObj⟩).2
+  exact (weakenAdm (fun _ _ _ _ _ ⟨hp, he⟩ => ⟨hp, he, hp.2⟩)
+    (seqGuarded h1 (afterCountdown_contract hN range)) m ⟨rfl, hObj⟩).2
 
 /-- **Cross-subsystem composition (`PassContract` Application 3)**:
     composes the sixteen-stage `LNIR0` pipeline with `DagLand.landDagModule` certified e-graph landing. -/
@@ -487,7 +491,11 @@ theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitte
     (keep : idle RangePlan.plan (beforeCountdown m) = true) :
     ModRefines ext (pipelineAdm AdmI) m (optimizeModule m).1 := by
   rw [optimizeModule_fst, runModule_idle keep]
-  exact (before_refines hX hCalls hN hSet hArr hInline hLU).trans
+  have hPost : ModRefines ext (pipelineAdm AdmI)
+      (beforeCountdown m) (postPerceus (beforeCountdown m)) :=
+    ModRefines.mono_adm (fun _ _ _ _ _ h => h.2)
+      ((postPerceus_contract hN (fun _ => True) (beforeCountdown m) trivial).2)
+  exact ((before_refines hX hCalls hN hSet hArr hInline hLU).trans hPost).trans
     (SignedDivBranchProofs.signedDivBranch_passSound ext _ _ trivial).2
 
 /-- When InlineCases leaves `m` unchanged, no InlineCases admission is needed. -/

@@ -66,11 +66,11 @@ def defaultPasses : List LNIRPass :=
   , { name := "copy-forward", runModule := CopyForward.runModule }
   , { name := "unbox-scalar-tuple", runModule := UnboxScalarTuple.runModule }
   , { name := "perceus-reuse", runModule := PerceusReuse.runModule }
+  , { name := "range-spec", runModule := RangeSpec.runModule Analysis.RangePlan.plan }
   , { name := "kway-loop-reassoc", runModule := KWayLoopReassoc.runModule }
   , { name := "simd-loop-specialize", runModule := SimdLoopSpecialize.runModule }
   , { name := "select-convert", runModule := SelectConvert.runModule }
   , { name := "word-peephole", runModule := WordPeephole.runModule }
-  , { name := "range-spec", runModule := RangeSpec.runModule Analysis.RangePlan.plan }
   , { name := "signed-div-branch", runModule := SignedDivBranch.runModule }
   ]
 

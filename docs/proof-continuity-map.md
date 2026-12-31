@@ -148,9 +148,11 @@ elaborated environment → environment of the source with proved definitions for
 Done by:
 
 - `elaborate` in `LeanNative/Driver/SourceRewrite.lean`, called from `withElaboratedFile`: in place of `BuildExe.elaborateFile`, only for `--backend=hybrid` without `--no-rewrites`, and only for a source that `wanted` takes
-- `afterCommand` in `LeanNative/Driver/SourceRewrite.lean`, called from `elaborate`: looks at the functions after each command with a fold; the environment stays as it was where a rewrite fails
+- `afterCommand` in `LeanNative/Driver/SourceRewrite.lean`, called from `elaborate`: looks at the functions after each command with a loop; the environment stays as it was where a rewrite fails
 - `define?` in `LeanNative/Driver/SourceRewrite.lean`, called from `attempt`
 - `rewrite` in `LeanNative/Driver/FoldFusion.lean`, called from `define?`: proposes, and names what it moves; not trusted for the equation, trusted to name all of it
+- `rewrite` in `LeanNative/Driver/BucketTable.lean`, called from `define?`: the same for one pass over a table instead of one pass per bucket; the kernel also checks the theorems of `BucketLaws` in the environment of the program
+- `rewrite` in `LeanNative/Driver/TreeWalk.lean`, called from `define?`: the same for one walk over a tree instead of one per round; the proof is an induction over the tree, and the kernel also checks the theorems of `WalkLaws` in the environment of the program
 
 Checked by:
 
@@ -166,7 +168,7 @@ Not covered:
 - That Lean's compiler uses the theorem as it is stated belongs to the edge `lcnf`, as for the `csimp` theorems of the core library.
 - The time and the memory of the new definition.
 
-Tests: `LeanNative/Tests/FoldFusionTests.lean` (in CI) what is joined, what is left alone, and a wrong join that the kernel refuses; `LeanNative/Tests/SourceRewriteTests.lean` (in CI) installation, and each reason to refuse.
+Tests: `LeanNative/Tests/FoldFusionTests.lean` (in CI) what is joined, what is left alone, and a wrong join that the kernel refuses; `LeanNative/Tests/BucketTableTests.lean` (in CI) which pairs of loops become a table, which must stay, and equal results of both; `LeanNative/Tests/TreeWalkTests.lean` (in CI) which rounds over a tree become one walk, which must stay, and equal results of both; `LeanNative/Tests/SourceRewriteTests.lean` (in CI) installation, and each reason to refuse.
 
 ### lcnf
 
