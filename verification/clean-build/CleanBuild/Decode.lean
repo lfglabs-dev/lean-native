@@ -158,19 +158,25 @@ partial def level (o : Obj) (depth : Nat := 0) : D Level := do
   modify fun m => { m with levels := m.levels.insert off u }
   return u
 
-/-- The remarks that a term can carry. Only simple values are kept; Lean's compiler asks for none of the others. -/
+/-- The remarks that a term can carry. Of a piece of syntax only the key is kept, with an empty piece for its value: elaborators leave it for
+their messages (`_recApp`, `_patWithRef`). Lean's compiler asks for one remark only, `borrowed`: that it is the only entry of its remark
+and that its value is `true` (`isMarkedBorrowed`, `annotation?`). So the number of entries has to be right, and it is. An integer is
+refused, no file of the toolchain has one; so is a key that occurs twice, which Lean never writes. -/
 def remarks (o : Obj) : D MData := do
   let mut out : MData := {}
   for e in ← list o do
     let kv ← ctor e 0 2
     let k ← name kv[0]!
+    if out.contains k then throw s!"two remarks {k} at one place"
     let v := kv[1]!
-    match ← tagOf v with
-    | 0 => out := out.insert k (.ofString (← string (← ctor v 0 1)[0]!))
-    | 1 => out := out.insert k (.ofBool (← flag v 0))
-    | 2 => out := out.insert k (.ofName (← name (← ctor v 2 1)[0]!))
-    | 3 => out := out.insert k (.ofNat (← nat (← ctor v 3 1)[0]!))
-    | _ => pure ()
+    let value : DataValue ← match ← tagOf v with
+      | 0 => pure (.ofString (← string (← ctor v 0 1)[0]!))
+      | 1 => pure (.ofBool (← flag v 0))
+      | 2 => pure (.ofName (← name (← ctor v 2 1)[0]!))
+      | 3 => pure (.ofNat (← nat (← ctor v 3 1)[0]!))
+      | 5 => pure (.ofSyntax .missing)
+      | _ => throw s!"the remark {k} has a value of a kind that is not read"
+    out := out.insert k value
   return out
 
 partial def expr (o : Obj) (depth : Nat := 0) : D Expr := do

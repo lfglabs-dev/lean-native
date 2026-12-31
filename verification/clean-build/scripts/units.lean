@@ -8,3 +8,37 @@ def own := [`f, `T.ctorElim]
   `IO.print._at_.IO.println._at_.f.spec_0.spec_0._boxed, `g._at_.f._lam_1.spec_3].all (ofOwn own)
 #guard [`g, `f.g, `f._redArg.g, `f._closed_, `f._closed_x, `f._closed, `f._override, `f._impl, `f._unsafe_rec, `T.casesOn, `T.ctorElim.x, `T,
   `f._at_.g.spec_0, `List.map._at_.g.spec_0, `List.map._at_.f.spec_, `List.map._at_.f, `spec_0, `_redArg, .num `f 1, .anonymous].all (!ofOwn own ·)
+
+/-! The comparison of constants: one difference at a time. -/
+def u := mkLevelParam `u
+def ty (n : Name) (i : BinderInfo) (d : MData) (l : Level) : Expr := .forallE n (.mdata d (.sort l)) (.sort l) i
+def c (n : Name := `x) (i : BinderInfo := .default) (d : MData := ⟨[(`borrowed, .ofBool true)]⟩) (us : List Name := [`u]) (l : Level := u)
+    (val : Expr := mkConst `a) (h : ReducibilityHints := .abbrev) (s : DefinitionSafety := .safe) (all : List Name := [`c]) : ConstantInfo :=
+  .defnInfo { name := `c, levelParams := us, type := ty n i d l, value := val, hints := h, safety := s, all }
+unsafe def same' (x y : ConstantInfo) : Bool := sameButNames x y && sameButNames y x
+@[implemented_by same'] opaque same (x y : ConstantInfo) : Bool
+def letE (n : Name) (nondep : Bool) : Expr := .letE n (mkConst `a) (mkConst `b) (.bvar 0) nondep
+def rule (r : Expr) (n : Nat := 0) : ConstantInfo := .recInfo {
+  name := `r, levelParams := [], type := mkConst `a, all := [`T], numParams := 0, numIndices := 0, numMotives := 1, numMinors := 0,
+  rules := [{ ctor := `k, nfields := n, rhs := r }], k := false, isUnsafe := false }
+#guard same (c) (c)
+#guard same (c) (c (n := `y))
+#guard same (c) (c (us := [`v]) (l := mkLevelParam `v))
+#guard same (c (val := letE `x true)) (c (val := letE `y true))
+#guard same (c (us := [`u, `v]) (val := mkConst `a [u, mkLevelParam `v])) (c (us := [`v, `u]) (l := mkLevelParam `v) (val := mkConst `a [mkLevelParam `v, u]))
+#guard [c (i := .implicit), c (i := .instImplicit), c (d := {}), c (d := ⟨[(`borrowed, .ofBool false)]⟩), c (d := ⟨[(`other, .ofBool true)]⟩),
+  c (d := ⟨[(`borrowed, .ofBool true), (`other, .ofBool true)]⟩), c (d := ⟨[(`borrowed, .ofNat 1)]⟩), c (us := [`v]), c (us := [`u, `v]), c (us := []),
+  c (l := .succ u), c (val := mkConst `b), c (val := .mdata {} (mkConst `a)), c (h := .opaque), c (h := .regular 1), c (s := .partial),
+  c (s := .unsafe), c (all := []), c (all := [`c, `d])].all (!same (c) ·)
+#guard !same (c (val := letE `x true)) (c (val := letE `x false))
+#guard !same (c (us := [`u, `v]) (val := mkConst `a [u, mkLevelParam `v])) (c (us := [`v, `u]) (val := mkConst `a [mkLevelParam `v, u]))
+#guard !same (c (us := [`u, `u])) (c (us := [`u, `v]))
+#guard !same (c (val := .bvar 0)) (c (val := .bvar 1))
+#guard !same (c (val := mkRawNatLit 1)) (c (val := mkRawNatLit 2))
+#guard !same (c (val := .proj `P 0 (mkConst `a))) (c (val := .proj `P 1 (mkConst `a)))
+#guard !same (c (val := .proj `P 0 (mkConst `a))) (c (val := .proj `Q 0 (mkConst `a)))
+#guard !same (c (val := .lam `x (mkConst `a) (.bvar 0) .default)) (c (val := .lam `x (mkConst `a) (.bvar 0) .implicit))
+#guard same (rule (.lam `x (mkConst `a) (.bvar 0) .default)) (rule (.lam `y (mkConst `a) (.bvar 0) .default))
+#guard !same (rule (.lam `x (mkConst `a) (.bvar 0) .default)) (rule (.lam `x (mkConst `a) (.bvar 0) .implicit))
+#guard !same (rule (mkConst `a)) (rule (mkConst `a) 1)
+#guard !same (rule (mkConst `a)) (rule (mkConst `b))

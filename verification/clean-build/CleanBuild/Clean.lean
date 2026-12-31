@@ -220,22 +220,70 @@ def compile (label : Name) (names : Array Name) : M Unit := do
   Lean.compileDecls names (logErrors := false)
   record label (names.toList.map fun m => (Compiler.isUnsafeRecName? m).getD m)
 
+/-- The same term but for the names of bound variables: marks of binders, remarks, the kind of a `let` and all else are compared.
+`ps` and `qs` are the level parameters of the two constants, the first of one stands for the first of the other. -/
+unsafe def sameTerm (ps qs : List Name) (x y : Expr) : Bool := Id.run do
+  let us := ps.map mkLevelParam
+  let level (u v : Level) : Bool := u == v.instantiateParams qs us
+  let mut seen : Std.HashSet (USize × USize) := {}
+  let mut todo := #[(x, y)]
+  while h : todo.size > 0 do
+    let (a, b) := todo.back
+    todo := todo.pop
+    let key := (ptrAddrUnsafe a, ptrAddrUnsafe b)
+    if seen.contains key then continue
+    seen := seen.insert key
+    match a, b with
+    | .bvar i, .bvar j => unless i == j do return false
+    | .sort u, .sort v => unless level u v do return false
+    | .const n us, .const m vs => unless n == m && us.length == vs.length && (us.zip vs).all fun (u, v) => level u v do return false
+    | .lit l, .lit k => unless l == k do return false
+    | .app f a, .app g b => todo := (todo.push (f, g)).push (a, b)
+    | .lam _ t a i, .lam _ s b j | .forallE _ t a i, .forallE _ s b j =>
+      unless i == j do return false
+      todo := (todo.push (t, s)).push (a, b)
+    | .letE _ t v a i, .letE _ s w b j =>
+      unless i == j do return false
+      todo := ((todo.push (t, s)).push (v, w)).push (a, b)
+    | .mdata d a, .mdata e b =>
+      unless sameData d e do return false
+      todo := todo.push (a, b)
+    | .proj n i a, .proj m j b =>
+      unless n == m && i == j do return false
+      todo := todo.push (a, b)
+    | _, _ => return false
+  return true
+
+/-- The same constant, field by field, but for the names of bound variables and of level parameters. -/
+unsafe def sameButNames (a b : ConstantInfo) : Bool :=
+  -- all that is no term, and no term may be missing: the derived `==` looks at every field that a later Lean may add too
+  let rest (c : ConstantInfo) : ConstantInfo :=
+    let val (v : ConstantVal) : ConstantVal := { v with levelParams := [], type := default }
+    match c with
+    | .axiomInfo v => .axiomInfo { v with toConstantVal := val v.toConstantVal }
+    | .defnInfo v => .defnInfo { v with toConstantVal := val v.toConstantVal, value := default }
+    | .thmInfo v => .thmInfo { v with toConstantVal := val v.toConstantVal, value := default }
+    | .opaqueInfo v => .opaqueInfo { v with toConstantVal := val v.toConstantVal, value := default }
+    | .quotInfo v => .quotInfo { v with toConstantVal := val v.toConstantVal }
+    | .inductInfo v => .inductInfo { v with toConstantVal := val v.toConstantVal }
+    | .ctorInfo v => .ctorInfo { v with toConstantVal := val v.toConstantVal }
+    | .recInfo v => .recInfo { v with toConstantVal := val v.toConstantVal, rules := v.rules.map ({ · with rhs := default }) }
+  let terms (c : ConstantInfo) : List Expr := c.type :: (c.value? (allowOpaque := true)).toList ++ match c with
+    | .recInfo r => r.rules.map (·.rhs)
+    | _ => []
+  let ps := a.levelParams
+  let qs := b.levelParams
+  let (xs, ys) := (terms a, terms b)
+  rest a == rest b && ps.length == qs.length && ps.eraseDups.length == ps.length && xs.length == ys.length &&
+    (xs.zip ys).all fun (x, y) => sameTerm ps qs x y
+
 /-- The constant is new, and the file has the same. -/
 def agree (n : Name) : M Unit := do
   let some mine := (← getEnv).constants.find? n | stop "KERNEL" m!"{n} is in the file, and nothing makes it"
   let some c := (← read).consts[n]? | stop "KERNEL" m!"Lean makes {n}, the file does not have it"
   if unsafe sameConst c mine then return
-  -- names of bound variables may differ: Lean makes fresh ones
-  let kind : ConstantInfo → Option (Nat × DefinitionSafety)
-    | .defnInfo d => some (0, d.safety)
-    | .thmInfo _ => some (1, .safe)
-    | .opaqueInfo o => some (2, if o.isUnsafe then .unsafe else .safe)
-    | _ => none
-  -- and of level parameters, which are bound by the constant
-  let rename (e : Expr) := e.instantiateLevelParams mine.levelParams (c.levelParams.map mkLevelParam)
-  unless (kind c).isSome && kind c == kind mine && c.levelParams.length == mine.levelParams.length && c.type == rename mine.type &&
-      c.value? (allowOpaque := true) == (mine.value? (allowOpaque := true)).map rename do
-    stop "KERNEL" m!"{n} is not what Lean makes"
+  -- Lean makes fresh names for some constructions
+  unless unsafe sameButNames c mine do stop "KERNEL" m!"{n} is not what Lean makes"
   note "same up to names of bound variables and level parameters" n
 
 def addBlock (v : InductiveVal) : M Unit := do
