@@ -40,6 +40,6 @@
 - `ShimAgree.del` (linking `lean_native_rt_del_object` to `<lean/lean.h>` `lean_del_object`, tested via the `DelShallow` heap-transition law on exclusive parent + heap-allocated child constructors and the planted recursive-decrement mutant `bad_del_object_dec` in `RuntimeLawTests`), `RangeShimSpec`, `ObjExt`, `RangeSpecBack.SumLaw` (a sum on `Nat` is not below a summand; only a premise of `stay_ok`, not of the refinement theorems; the law `Sum` in `RuntimeLawTests` tests it), and `BuildExe.whileCopies` fresh-compile provenance + toolchain `@[implemented_by]` bridges remain explicit `TRUSTED.md` / `ownership.json` / `map.json` boundaries.
 
 ### Outside Scope
-- That a loop ends sooner: no theorem speaks of time. The five programs in `lean-native self-test` run with a time limit, and end in time only because LLVM reduces the fast loop to a closed form. With `-O2` or without LTO it does not do that for all of them.
+- That a loop ends sooner: no theorem speaks of time. The eight programs in `lean-native self-test`, three of them with element loads, run with a time limit, and end in time only because LLVM reduces the fast loop to a closed form. With `-O2` or without LTO it does not do that for all of them.
 - A loop of join points without a self call (`RangePlan.hasCyclicJp`): it is tested once, on entry.
 - Unboxed flat scalar buffer representation for `Array UInt64` / `BitVec 64` finite-domain state packing (scheduled for Wave 10 `RepIso`).
