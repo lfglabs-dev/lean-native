@@ -240,7 +240,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 1203 lines\
-`LeanNative/Driver/BuildExe.lean`, 1487 lines
+`LeanNative/Driver/BuildExe.lean`, 1494 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -298,7 +298,7 @@ the runtime.
   `BuildExe.toolchainOnly` does so before it imports the toolchain's modules alone, to compile a
   definition again with the toolchain's own passes: for dataflow and the replacement gate below
   (`stockCandidates`), and for the eight toolchain loop templates (`whileCopies`). There is no second import for a
-  source file that is no `module` and whose imports, with all that these import, are modules of the toolchain: then this is
+  source file that is no `module` and whose imports, with all that these import, were loaded from the toolchain's library: then this is
   the environment that the file itself had after its imports and before its first command, without the store of
   `Lean.Meta.realizeConst`, which the later environments of the file share.
 - **Trusted:**
