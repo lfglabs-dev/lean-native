@@ -4,7 +4,7 @@ import LeanNative.Tests.StockCodegenPrograms
 /-!
 # The toolchain's `while` loop on the native backend
 
-This module holds the programs and what the tests share. `WhileLoopTests` and `WhileLoopRestTests` run `cases`, `WhileLoopNameTests` has
+This module holds the programs and what the tests share. `WhileLoopTests` runs `cases`, `WhileLoopNameTests` has
 programs with a function under a name of the toolchain, `WhileLoopToolchainTests` runs
 `toolchains` and `forged`, `WhileLoopRunTests` compares with stock Lean and `WhileLoopEndlessTests` runs the loops that do not end. Each module has
 its own time limit. Each imports the one before, so that they run one after the other: a process that `whileCopies` runs in can take 6 GB.
@@ -21,11 +21,9 @@ reuse or box.
 namespace LeanNative.Tests.WhileLoop
 open Lean LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
 
-/-- Prints for each declaration that Lean marks as unsafe whether ingest takes it, or both reasons why not: the one of
-`whileCopies` and the one that ingest gives. Lean's syntax does not allow the exact names of the loop and its copies: `rename`
-declares `old` again as `new`, `forge` writes only the compiled code of `old` as `new`. -/
-def probe (decls : String) : String := "import LeanNative.Driver.BuildExe\n" ++
-  "open Lean LeanNative.IR LeanNative.IR.LCNFIngest LeanNative.Driver.BuildExe\n" ++ "
+/-- Lean's syntax does not allow the exact names of the loop and its copies: `rename` declares `old` again as `new`, `forge` writes only
+the compiled code of `old` as `new`. Needs `whileName`. -/
+def helpers := "
 def rename (old new : Name) (specialize := false) : CoreM Unit := do
   let .defnInfo v ← getConstInfo old | throwError \"no definition\"
   let value := v.value.replace fun e => if e.isConstOf old then some (.const new e.constLevels!) else none
@@ -37,14 +35,48 @@ def forge (old new : Name) : CoreM Unit := do
   let some d := (Compiler.LCNF.impureExt.getState (← getEnv)).find? old | throwError \"no code\"
   modifyEnv (Compiler.LCNF.impureExt.modifyState · (·.insert new { d with name := new }))
 elab \"erased!\" : term => return .const whileName [← Meta.mkFreshLevelMVar, ← Meta.mkFreshLevelMVar]
-" ++ decls ++ "
-run_cmd Elab.Command.liftCoreM do
+"
+
+def imports := "import LeanNative.Driver.BuildExe
+open Lean LeanNative.IR LeanNative.IR.LCNFIngest LeanNative.Driver.BuildExe
+"
+
+/-- Prints for each declaration of the file that Lean marks as unsafe whether ingest takes it, or both reasons why not: the one of
+`whileCopies` and the one that ingest gives. -/
+def report := "def report : CoreM Unit := do
   let copies ← whileCopies
   let (m, refused) ← ingestLocalImpureModule (loops := ← acceptedCopies)
   IO.println s!\"loop {(← whileRefusal?).getD \"accepted\"}\"
   for (_, d) in (Compiler.LCNF.impureExt.getState (← getEnv)).toList do
     if !d.safe then
       IO.println s!\"{d.name}: {((copies.lookup d.name).getD \"no copy\").getD \"accepted\"}; {(refused.lookup (mangleDeclName \"\" d.name)).getD (if m.decls.any (·.name == mangleDeclName \"\" d.name) then \"native\" else \"not read\")}\"
+"
+
+/-- A program that reports on itself. -/
+def probe (decls : String) : String := imports ++ helpers ++ decls ++ report ++ "run_cmd Elab.Command.liftCoreM report\n"
+
+/-- A program that a build could have: it imports no module of ours. -/
+def plain (decls : String) : String := s!"import Lean\nopen Lean\ndef whileName : Name := mkPrivateNameCore `Init.While `repeatM.erased\n{helpers}{decls}"
+
+/-- Elaborates each of the given files and reports on it after a line with the name of the file. They all import only `Lean`, and that is
+loaded once: it takes far longer than a case. The environment is the one that `withElaboratedFile` gives, which `WhileLoopNameTests` uses. -/
+def reporter := imports ++ report ++ "def main (files : List String) : IO Unit := do
+  initSearchPath (← resolveLeanSysroot) (← oleanSearchDirs)
+  unsafe enableInitializersExecution
+  let modules := Elab.headerToImports (← Parser.parseHeader (Parser.mkInputContext \"import Lean\" \"\")).1
+  let lean := (← importModules modules {} (loadExts := true)).setMainModule `Probe
+  let base := importedOnlyExt.setState lean (some lean)
+  for file in files do
+    IO.println file
+    let text ← IO.FS.readFile file
+    let input := Parser.mkInputContext text file
+    let (header, state, messages) ← Parser.parseHeader input
+    unless (Elab.headerToImports header).map (·.module) == modules.map (·.module) do throw <| IO.userError \"other imports\"
+    let final := (← Elab.IO.processCommands input state (Elab.Command.mkState base messages)).commandState
+    if final.messages.hasErrors then
+      for m in final.messages.toList do IO.println (← m.toString)
+      throw <| IO.userError \"errors\"
+    discard <| report.toIO { fileName := file, fileMap := text.toFileMap } { env := final.env }
 "
 
 /-- What the build makes of `Stale.olean`, and then of its source: the reasons, and whether the loop is native. -/
@@ -199,9 +231,15 @@ run_cmd liftTermElabM do
   modifyEnv (markSparseCasesOn · `pick)
 def step (t : T Nat) : Nat := @pick Nat (fun _ => Nat) t (fun x n => x + n) (fun _ => 3)"
 
-/-- `(what is tried, declarations, unsafe declarations that ingest takes, unsafe declarations that it refuses with the reason)`. With
-the copies that nobody calls (`unused`) the lists hold every unsafe declaration. The first line of a pair of cases is the control: it
+/-- `(what is tried, declarations, unsafe declarations that ingest takes, unsafe declarations that it refuses with the reason)`. Those of
+`selfReporting` use functions of ours, so their files import them. With the copies that nobody calls (`unused`) the lists hold every unsafe declaration. The first line of a pair of cases is the control: it
 differs only in the condition. -/
+def selfReporting : List (String × String × List String × List (String × String)) :=
+  [ ("the text of the loop", sameText, [], ["again", "again._redArg", "again._redArg._lam_0"].map (·, "no copy"))
+  , ("another unsafe loop under the name of the `while` loop", arrayLoop ++ renamed, [],
+      [(arrayCopy, "no copy"), (at' ++ "f.spec_0", "copy: f reaches other code under a name of the loop")]) ]
+
+@[inherit_doc selfReporting]
 def cases : List (String × String × List String × List (String × String)) :=
   let no := "no copy"
   let nobody := "copy: of no safe definition"
@@ -213,8 +251,7 @@ def cases : List (String × String × List String × List (String × String)) :=
   let index := all no ["T.ctorIdx._impl", "T.ctorIdx._impl._redArg"]
   let nestedNames := whole "f" 1 ++ whole "f" 2
   let throughNames := s!"{at'}inner._at_.outer.spec_1.spec_1._redArg" :: whole "outer" 2
-  [ ("the text of the loop", sameText, [], [("again", no), ("again._redArg", no), ("again._redArg._lam_0", no)])
-  , ("a loop of a safe function", halves "def f", whole "f", [])
+  [ ("a loop of a safe function", halves "def f", whole "f", [])
   , ("a loop of a private function", halves "private def f" ++ "def g := f\n", whole "_private.Probe.0.f", [])
   , ("an unsafe function", halves "unsafe def f", [], ("f", no) :: all nobody (whole "f"))
   , ("a function without a proof that it ends", halves "partial def f" "if x > 9 then f (x / 2) else x / 2", [], ("f", no) :: all nobody (whole "f"))
@@ -291,8 +328,6 @@ def f (xs : Array Nat) : Nat := Id.run do
       [], all (other "f") (whole "f" ++ lams "f")) ]) ++
   [ ("a function with `_unsafe_rec` of its own", "partial def f (n : Nat) : Nat := if n == 0 then 0 else f (n / 2)\n", [], [("f", no)])
   , ("another unsafe loop of the toolchain", arrayLoop, [], [(arrayCopy, no)])
-  , ("another unsafe loop under the name of the `while` loop", arrayLoop ++ renamed, [],
-      [(arrayCopy, no), (at' ++ "f.spec_0", "copy: f reaches other code under a name of the loop")])
   -- a theorem `@loop = @other`: local, it is gone when we look, and has touched no `while`, because `Loop.forIn` is compiled already
   , ("a local theorem for the loop", loopTheorem ++ "section\nattribute [local csimp] t\n" ++ halves "def f" ++ "end\n" ++ halves "def g" "x / 3",
       whole "f" ++ whole "g", [])
@@ -555,18 +590,16 @@ def copied (h : Harness) (out f : String) : IO Bool := do
   return (ll.splitOn "\ndefine ").any fun d => ((d.splitOn "\n").headD "" |>.splitOn s!"repeatM_erased___at___00{f}_spec").length > 1 &&
     (d.splitOn "@lean_native_rt_is_scalar(").length > 1
 
-/-- Runs one case of `cases`. -/
-def check (h : Harness) (label decls : String) (takes : List String) (refuses : List (String × String)) : IO Unit := IO.FS.withTempDir fun dir => do
-  IO.FS.writeFile s!"{dir}/Probe.lean" (probe decls)
-  let r ← IO.Process.output { cmd := h.lean, env := h.env, args := #["-R", dir.toString, s!"{dir}/Probe.lean"] }
-  let lines := (r.stdout.splitOn "\n").filter fun l => (l.splitOn "; ").length == 2
+/-- Compares what `report` printed for a case with `takes` and `refuses`. -/
+def judge (h : Harness) (label out : String) (takes : List String) (refuses : List (String × String)) : IO Unit := do
+  let lines := (out.splitOn "\n").filter fun l => (l.splitOn "; ").length == 2
   -- ingest can refuse the code of a copy for another reason, as in any function
   let taken := lines.filter fun l => (l.splitOn ": accepted; ").length == 2 && !l.endsWith policy
   -- a reason for the whole file, or for the loop itself, holds for the unused copy, too
   let whole := ((refuses.map (·.2)).find? fun r => r == "loop: csimp" || r.startsWith "copy: the compiler's ").getD "copy: of no safe definition"
   let refuses := refuses ++ unused (takes ++ refuses.map (·.1)) whole
-  unless r.exitCode == 0 && lines.length == takes.length + refuses.length && taken.length == takes.length &&
+  unless lines.length == takes.length + refuses.length && taken.length == takes.length &&
       (takes.all fun f => taken.any (·.startsWith s!"{f}: ")) &&
-      refuses.all fun (f, reason) => lines.contains s!"{f}: {reason}; {policy}" || lines.contains s!"{f}: {reason}; not read" do h.fail s!"{label}: {r.stdout}{r.stderr}"
+      refuses.all fun (f, reason) => lines.contains s!"{f}: {reason}; {policy}" || lines.contains s!"{f}: {reason}; not read" do h.fail s!"{label}: {out}"
 
 end LeanNative.Tests.WhileLoop
