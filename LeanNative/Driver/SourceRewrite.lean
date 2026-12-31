@@ -53,11 +53,6 @@ def moved : List Name := BucketTable.added ++ [``Array.map, ``Array.filter, ``Ar
 
 /-- The loops at which the rules start. -/
 def starts : List Name := [``Array.foldl, ``List.foldl, ``Array.range, ``List.range, ``Array.ofFn]
-/-- Compile `g` as a function that is never part of a caller, which could have a `let` for what the loop reads. -/
-def compileApart (g : Name) : CoreM Unit := do
-  setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) g .noinline))
-  Compiler.nospecializeAttr.setTag g
-  compileDecls #[g]
 
 /-- `e` with each of the variables `lent` behind a call of the identity `name`, which takes its argument: Lean compiles it as a function
 with `@[export]`, none of whose parameters is borrowed. It is one only while it is compiled, so its name in C stays its own. -/
@@ -67,7 +62,7 @@ def takes (name : Name) (lent : List Expr) (e : Expr) : MetaM Expr := do
   addDecl <| .defnDecl { name, levelParams := [`u], type := ← inferType id, value := id, hints := .abbrev, safety := .safe }
   let exported := exportAttr.ext.getState (← getEnv)
   for n in [name, name ++ `_redArg] do setEnv (← ofExcept (exportAttr.setParam (← getEnv) n `taken))
-  compileApart name
+  Carried.compileApart name
   modifyEnv (exportAttr.ext.setState · exported)
   lent.foldrM (init := e) fun x e => do
     let type ← inferType x
@@ -107,8 +102,8 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
     let value ← FoldFusion.apart (loopName f) info.levelParams loops (← IO.mkRef 0) r.new
     let define (value : Expr) : MetaM Unit := do
       addDecl <| .defnDecl { info with name := fused, value := ← instantiateMVars (← mkLambdaFVars xs value), hints := .abbrev, all := [fused] }
-      compileApart fused
-    for g in ← loops.get do compileApart g
+      Carried.compileApart fused
+    for g in ← loops.get do Carried.compileApart g
     let before ← getEnv
     define value
     -- a caller must not see that the new function gives back an array that the old one used up
@@ -118,7 +113,7 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
       define (← takes (takesName f) lent value)
     unless ← Silent.sameArguments f fused do return ← keep "its callers would compute other arguments"
     unless ← Silent.sameToCallers f fused do return ← keep "Lean would know less about it in its callers"
-    if let some why ← Silent.moreWork? BucketTable.once f fused then return ← keep why
+    if let some why ← Silent.moreWork? f fused then return ← keep why
     let mut pf ← mkEqTrans t.proof r.proof
     for x in xs.reverse do pf ← mkAppM ``funext #[← mkLambdaFVars #[x] pf]
     let thm := theoremName f

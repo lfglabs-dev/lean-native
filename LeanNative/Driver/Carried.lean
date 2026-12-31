@@ -5,10 +5,14 @@ import Std.Data.HashMap
 
 A program imports Lean's library, not this one. `carried% [thm, …]` is the text of the theorems with all that their proofs use besides
 Lean's library, made when this library is built. `Carried.add` gives them to the kernel in the environment of the program, which
-checks them there again. So nothing here is trusted: a wrong text is not a proof. -/
+checks them there again. So nothing here is trusted: a wrong text is not a proof. There they have names that no source can write, so
+the rest of the program can neither use them nor collide with them. -/
 
 namespace LeanNative.Driver.Carried
 open Lean Meta
+
+/-- The name in the environment of a program for the declaration `n` of this library. -/
+def here (n : Name) : Name := n.replacePrefix `LeanNative (.num `LeanNative 0)
 
 /-- One line per distinct name, level or term, which refer to earlier lines of their kind by number. -/
 structure Text where
@@ -49,14 +53,14 @@ def term (e : Expr) : Writer Nat := do
   let line ← match e with
     | .bvar i => pure s!"b {i}"
     | .sort l => pure s!"o {← level l}"
-    | .const n us => pure (" ".intercalate (["c", toString (← name n)] ++ (← us.mapM level).map toString))
+    | .const n us => pure (" ".intercalate (["c", toString (← name (here n))] ++ (← us.mapM level).map toString))
     | .app f a => pure s!"a {← term f} {← term a}"
     | .lam n t b i => pure s!"l {← name n} {← term t} {← term b} {kind i}"
     | .forallE n t b i => pure s!"f {← name n} {← term t} {← term b} {kind i}"
     | .letE n t v b _ => pure s!"e {← name n} {← term t} {← term v} {← term b}"
     | .lit (.natVal k) => pure s!"k {k}"
     | .lit (.strVal s) => pure s!"q {s}"
-    | .proj n i b => pure s!"r {← name n} {i} {← term b}"
+    | .proj n i b => pure s!"r {← name (here n)} {i} {← term b}"
     | .mdata _ b => return ← term b
     | .fvar _ | .mvar _ => pure "b 0"
   modifyGet fun t => (t.terms.size, { t with lines := t.lines.push line, terms := t.terms.insert e t.terms.size })
@@ -79,7 +83,7 @@ elab "carried% " "[" ids:ident,* "]" : term => do
     let tag := if c matches .thmInfo _ then "T" else "D"
     let some v := c.value? (allowOpaque := true) | return
     let params ← c.levelParams.mapM name
-    let line := " ".intercalate <| [tag] ++ ([← name c.name, ← term c.type, ← term v] ++ params).map toString
+    let line := " ".intercalate <| [tag] ++ ([← name (here c.name), ← term c.type, ← term v] ++ params).map toString
     modify fun t => { t with lines := t.lines.push line }
   return mkStrLit ("\n".intercalate (write.run {}).2.lines.toList)
 
@@ -119,5 +123,11 @@ def add (text : String) : CoreM Unit := do
       let c : ConstantVal := { name := n 0, levelParams := (k.drop 3).map (names[·]!), type := e 1 }
       addDecl <| if tag == "T" then .thmDecl { c with value := e 2 }
         else .defnDecl { c with value := e 2, hints := .abbrev, safety := .safe }
+
+/-- Compile `g` as a function that is never part of a caller, which could have a `let` for what the loop reads. -/
+def compileApart (g : Name) : CoreM Unit := do
+  setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) g .noinline))
+  Compiler.nospecializeAttr.setTag g
+  compileDecls #[g]
 
 end LeanNative.Driver.Carried

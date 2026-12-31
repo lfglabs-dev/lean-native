@@ -72,4 +72,34 @@ def wrong (a : Array UInt8) : Array Nat := a.foldl (fun t x => t.modify x.toNat 
 def right (a : Array UInt8) : Array Nat := (Array.range 300).map fun b => a.foldl (fun c x => if x == b.toUInt8 then c + 1 else c) 0
 #guard wrong #[1] != right #[1]
 
+/-- A source sees nothing of the carried theorems: it can not name them, and can use their names in this library itself. -/
+def names : String := "
+@[noinline] def f (a : Array Nat) : Array Nat := (Array.range 128).map fun b => a.foldl (fun s x => if x == b then s + 1 else s) 0
+def seen : Nat := by first | (have _h := @LeanNative.Driver.BucketLaws.uint64; exact 1) | (open LeanNative.Driver.BucketLaws in exact 2) | exact 0
+def LeanNative.Driver.BucketLaws.uint64 : Nat := 7
+def LeanNative.Driver.BucketLaws.array : Nat := 8
+@[noinline] def g (a : List Nat) : List Nat := (List.range 128).map fun b => a.foldl (fun s x => if x == b then s + 1 else s) 0
+#eval IO.println s!\"{f #[3, 5, 3]} {g [3, 5, 3]} {seen} {LeanNative.Driver.BucketLaws.uint64}\"
+"
+
+/-- Only the conversion of a table is free. -/
+def conversions : String := "
+def pick (t : Nat) (a : Array Nat) : Array Nat := a.map fun x => if t == 0 then x else x + 1
+def first (big : Array Nat) : Nat := match big.toList with | [] => 0 | x :: _ => x
+@[noinline] def c1 (big a : Array Nat) : Nat := let t := match big.toList with | [] => 0 | x :: _ => x; (pick t (a.map (· * 2))).foldl (fun s x => s + x) (match big.toList with | [] => 0 | x :: _ => x)
+@[noinline] def c2 (big a : Array Nat) : List Nat × Nat := let t := match big.toList with | [] => 0 | x :: _ => x; ((List.range 128).map fun b => a.foldl (fun s x => if x == b then s + 1 else s) 0, (pick t (a.map (· * 2))).foldl (fun s x => s + x) (match big.toList with | [] => 0 | x :: _ => x))
+@[noinline] def d1 (a : Array Nat) : List Nat × List Nat := ((List.range 128).map fun b => a.foldl (fun s x => if x == b then s + 1 else s) 0, (List.range 200).map fun b => a.foldl (fun s x => if x == b then s + x else s) 0)
+#eval IO.println s!\"{c1 #[1, 2] #[3, 4]} {c2 #[1, 2] #[3, 4]} {d1 #[3, 5, 3]}\"
+"
+
+#guard Silent.listed == Carried.here ``BucketLaws.listed
+
+run_cmd Elab.Command.liftCoreM do
+  for (source, yes, no) in [(names, ["f", "g"], []), (conversions, ["d1"], ["c1", "c2"])] do
+    let (entries, _, new) ← build source
+    let (_, _, old) ← build source (rewrite := false)
+    unless new == old && !new.isEmpty do throwError "with rewrites:\n{new}\nwithout:\n{old}"
+    let on f := entries.any fun e => (e.getObjValAs? String "function").toOption == some f && installed e
+    unless yes.all on && !no.any on do throwError "{entries}"
+
 end LeanNative.Tests.BucketTable

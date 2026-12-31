@@ -23,9 +23,6 @@ which the C compiler turns into vector code. With the cheapest step, both take t
 buckets, and between 32 and 64 if all elements are in one bucket (ARM64). -/
 def fewest : Nat := 128
 
-/-- What the new definition calls once, after its loop. -/
-def once : List Name := [``Array.toList]
-
 /-- The functions that a table adds to those of the program. -/
 def added : List Name := [``Array.modify, ``Array.range, ``Array.map, ``Array.toList, ``Nat.fold, ``Array.foldl, ``List.foldl,
   ``UInt8.toNat, ``UInt16.toNat, ``UInt32.toNat, ``UInt64.toNat]
@@ -98,7 +95,7 @@ def place? (key bucket b m : Expr) (buckets : Nat) : MetaM (Option (Expr × (Exp
   let some (_, ofNat, toNat, law, values) := words.find? (·.1 == k) | return none
   unless buckets ≤ values && (← isDefEq bucket (mkApp (mkConst ofNat) b)) do return none
   return some (mkApp (mkConst toNat) key, fun h => do
-    mkAppM law #[key, b, m, ← mkDecideProof (← mkAppM ``LE.le #[m, mkNatLit values]), h])
+    mkAppM (Carried.here law) #[key, b, m, ← mkDecideProof (← mkAppM ``LE.le #[m, mkNatLit values]), h])
 
 /-- One pass instead of the loops in `e`, if `e` is such a pair of loops. -/
 def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := do
@@ -141,7 +138,7 @@ def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) :=
   let some (place, isPlace) ← place? key (← inlined lets bucket) b m buckets | return ← refuse "the key is not compared with the number of the bucket"
   -- all code of the old loops: it runs less often now
   if let some why ← rules.still? round then return ← refuse why
-  unless (← getEnv).contains ``BucketLaws.uint64 do Carried.add laws
+  unless (← getEnv).contains (Carried.here ``BucketLaws.uint64) do Carried.add laws
   let entry ← mkLambdaFVars #[state] yes
   let start ← mkLambdaFVars #[b] inner.start
   let same ← withLocalDeclD `h (← mkAppM ``LT.lt #[b, m]) fun h => do
@@ -151,7 +148,7 @@ def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) :=
     mkLambdaFVars (vars ++ #[b, h]) (← inlined lets proof)
   let given : Array Expr := #[← mkLambdaFVars (vars.push b) (← inlined lets test), ← mkLambdaFVars (vars.push b) (← inlined lets dec),
     ← mkLambdaFVars vars (← mkLetFVars kept place), ← mkLambdaFVars (vars.push state) (← mkLetFVars kept yes), start, same]
-  let proof ← mkAppOptM inner.law <|
+  let proof ← mkAppOptM (Carried.here inner.law) <|
     (if inner.arity == 3 then #[none, some inner.source, some m] else #[none, none, some m, some inner.source]) ++ given.map some
   let range ← mkAppM ``Array.range #[m]
   let table ← withLocalDeclD `table (← mkAppM ``Array #[← inferType state]) fun t => do
@@ -170,10 +167,12 @@ def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) :=
         (← mkEq (← mkAppM ``Array.map #[joined, range]) table))
   let (new, proof) ← match outer with
     | .array => pure (table, proof)
-    | .ofFn => pure (table, ← mkEqTrans (← mkAppM ``BucketLaws.ofFn #[m, rounds]) proof)
+    | .ofFn => pure (table, ← mkEqTrans (← mkAppM (Carried.here ``BucketLaws.ofFn) #[m, rounds]) proof)
     | .list =>
-      let toList := mkApp (mkConst ``Array.toList [← getDecLevel (← inferType state)]) (← inferType state)
-      pure (mkApp toList table, ← mkEqTrans (← mkAppM ``BucketLaws.list_range #[m, rounds]) (← mkCongrArg toList proof))
+      let listed := Carried.here ``BucketLaws.listed
+      if (Compiler.getInlineAttribute? (← getEnv) listed).isNone then Carried.compileApart listed
+      let toList := mkApp (mkConst listed [← getDecLevel (← inferType state)]) (← inferType state)
+      pure (mkApp toList table, ← mkEqTrans (← mkAppM (Carried.here ``BucketLaws.list_range) #[m, rounds]) (← mkCongrArg toList proof))
   return some { rule := "bucket-table", parts := [toString buckets], new, proof := ← mkExpectedTypeHint proof (← mkEq e new) }
 
 /-- Put a table in the place of every such pair of loops in `body`. -/
