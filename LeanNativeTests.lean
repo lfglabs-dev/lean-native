@@ -79,3 +79,4 @@ import LeanNative.Tests.TreeWalkTests
 import LeanNative.Tests.SourceRewriteTests
 import LeanNative.Tests.Wave9CoverageTests
 import LeanNative.Tests.Wave10RepIsoTests
+import LeanNative.Tests.Wave11AlgebraTests

@@ -48,7 +48,7 @@ def step (t : T) : T := pass t
 @[noinline] def y1 (t : T) : T := Nat.fold 8 (fun _ _ t => pass t) t
 @[noinline] def y2 (t : T) (n : Nat) (k : UInt32) : T := n.fold (fun _ _ t => add k t) t
 @[noinline] def y3 (t : T) : T := (List.range 5).foldl (fun t _ => turn t) t
-@[noinline] def y4 (t : T) (n : Nat) : T := (Array.range (n * 2)).foldl (fun t _ => t.map (fun x => x ^^^ 5)) (add 3 t)
+@[noinline] def y4 (t : T) (n : Nat) : T := (Array.range (n * 2)).foldl (fun t _ => t.map (fun x => x ^^^ 5)) t
 @[noinline] def y5 (t : T) : T := Nat.repeat pass 7 t
 @[noinline] def y6 (t : T) : T := (Nat.fold 3 (fun _ _ => step) t)
 @[noinline] def y7 (l : L Nat) (n : Nat) : L Nat := n.fold (fun _ _ l => l.up (· * 2 + 1)) l
@@ -97,6 +97,7 @@ def loud : T → T
 @[noinline] def n10 (t u : T) (n : Nat) : T := n.fold (fun _ _ t => add (heavy u) t) t
 @[noinline] def n11 (t : T) : T := Nat.fold 1 (fun _ _ t => pass t) t
 @[noinline] def n12 (f : UInt32 → UInt32) (t : T) : T := Nat.fold 3 (fun _ _ t => t.map f) t
+@[noinline] def n13 (t : T) (n : Nat) : T := (Array.range (n * 2)).foldl (fun t _ => t.map (fun x => x ^^^ 5)) (add 3 t)
 "
 
 /-- Run everything on trees of six depths. -/
@@ -105,12 +106,14 @@ def runs : String := "
   for d in [0:6] do
     let t := T.build d 1
     IO.println (repr (y1 t, y2 t d 9, y3 t, y4 t d, y5 t, y6 t, y7 (.of (List.range d)) (d - 1)))
-    IO.println (repr (n1 t, n2 t, n3 t, n4 t, n5 t, n6 (T.build (d % 3) 2), n7 t d, n8 t d, n9 t d, n10 t t d, n11 t, n12 (· + 3) t))
+    IO.println (repr (n1 t, n2 t, n3 t, n4 t, n5 t, n6 (T.build (d % 3) 2), n7 t d, n8 t d, n9 t d, n10 t t d, n11 t, n12 (· + 3) t, n13 t d))
 "
 
 def reasons : List (String × String) := [("n1", "does not call itself on each subterm"), ("n2", "does not call itself on each subterm"),
   ("n3", "does not keep the constructor"), ("n4", "depend on each other"), ("n5", "depend on each other"), ("n6", "dbgTrace"),
-  ("n7", "not a small constant"), ("n10", "once per round"), ("n12", "from the caller")]
+  ("n7", "not a small constant"), ("n10", "once per round"), ("n12", "from the caller"),
+  -- the function that `T.map` gets could be any, also `add`
+  ("n13", "two places")]
 
 run_cmd Elab.Command.liftCoreM do
   let src := trees ++ forms ++ lookalikes ++ runs

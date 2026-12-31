@@ -123,16 +123,19 @@ def collect_consolidation_ledger(root: Path = REPO_ROOT) -> dict:
     join_args = "".join((root / f"LeanNative/Transform/{n}.lean").read_text() for n in ("ScalarJoinArgs", "JoinSink"))
     countdown = (root / "LeanNative/Transform/NatCountdownSpec.lean").read_text()
 
-    rewrite_op_block = wp.split("def rewriteOp", 1)[1].split("def opFacts", 1)[0]
-    wp_arms = len(re.findall(r"^\s*\|\s*\.(add|sub|mul|udiv|urem|band|bor|bxor|shl|lshr|not|neg|select)\b",
-                             rewrite_op_block, flags=re.M))
+    # Scan the entire pure rewrite section (from RewrittenStep through opFacts), including binary,
+    # unary-involution (bitNot/arithNeg), ternary, and comparison (eq/ne) operator arms across helpers.
+    rewrite_op_block = wp.split("inductive RewrittenStep", 1)[1].split("def opFacts", 1)[0]
+    wp_arms = len(re.findall(
+        r"^\s*\|\s*\.(add|sub|mul|udiv|urem|band|bor|bxor|shl|lshr|not|neg|select|eq|ne|bitNot|arithNeg)\b",
+        rewrite_op_block, flags=re.M))
     dag_block = cd.split("inductive DagStep where", 1)[1].split("def factAt", 1)[0]
     dag_steps = len([l for l in re.findall(r"^\s*\|\s*([a-zA-Z0-9_]+)", dag_block, flags=re.M)
                      if l not in ("refl", "symm", "trans", "cong")])
     str_proofs = len(re.findall(r'"private theorem lnir_', opt))
     mono_adm = max(0, len(re.findall(r"ModRefines\.mono_adm\b", pipe_ref)) - 1)
     islands = {
-        "word_peephole_monolithic": "def rewriteOp" in wp,
+        "word_peephole_monolithic": wp_arms > 0,
         "congruence_dag_ad_hoc_steps": dag_steps > 0,
         "optimize_raw_string_theorems": str_proofs > 0,
         "aipcc_fixed_64bit_nat_model": "def wordBits : Nat := 64" in ai and "((Tnum64.ofTnum a).and (Tnum64.ofTnum b)).toTnum" not in ai,
@@ -1173,7 +1176,8 @@ def run_self_test() -> None:
     assert d1 == d2, "non-deterministic snapshot"
     doc = json.loads(d1)
     assert doc["knowledge_tiers"]["empirically_profitable_transformations"] >= 1
-    assert doc["consolidation_ledger"]["word_peephole_op_dispatch_arms"] == 13
+    assert doc["consolidation_ledger"]["word_peephole_op_dispatch_arms"] == 0
+    assert doc["consolidation_ledger"]["active_algebra_islands"] == 1
     assert doc["consolidation_ledger"]["tcb_footprint"]["within_cap"] is True
     by_id = {r["id"]: r for r in doc["committed_survival_funnel"]}
     assert by_id["WL-CRYPTO-SIPROUND.optimize-pipeline"]["stage1_ir_fires"] is False

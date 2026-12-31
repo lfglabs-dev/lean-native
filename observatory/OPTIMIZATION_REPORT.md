@@ -7,9 +7,9 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | Tier | Count |
 | :--- | ---: |
 | 1. Extracted examples | 14 |
-| 2. Distinct rules | 55 |
-| 3. Generalized theorem families | 18 |
-| 4. Verified mathematical statements (`AxiomAudit`) | 3601 |
+| 2. Distinct rules | 42 |
+| 3. Generalized theorem families | 23 |
+| 4. Verified mathematical statements (`AxiomAudit`) | 3749 |
 | 5. Integrated certified transformations | 18 |
 | 6. Empirically profitable transformations (`benchmarkGate` passed) | 2 |
 
@@ -17,8 +17,8 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 | Metric | Current Value |
 | :--- | ---: |
-| Active algebra representations (target: consolidate 5 -> 1 shared bridge) | 2 |
-| `WordPeephole.rewriteOp` monolithic dispatch arms | 13 |
+| Active algebra representations (target: consolidate 5 -> 1 shared bridge) | 1 |
+| `WordPeephole.rewriteOp` monolithic dispatch arms | 0 |
 | `CongruenceDag.DagStep` hardcoded algebraic constructors | 6 |
 | `Driver/Optimize.lean` raw string-emitted helper theorems | 0 |
 | `PipelineRefines.lean` manual `ModRefines.mono_adm` calls | 0 |

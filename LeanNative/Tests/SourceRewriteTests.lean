@@ -146,7 +146,7 @@ run_cmd Elab.Command.liftCoreM do
   -- a constant that is computed when the program starts, also if the source says so later; and lists that hide it
   for src in ["@[init g, noinline] def h : Nat := 0\n", "attribute [init g] f\n", "attribute [inline, init g] f\n", "attribute\n  [init g] f\n",
       "attribute /- ] -/ [init g] f\n", "@[inline /- ] -/, init g] def h : Nat := 0\n", "@[builtin_init g] def h : Nat := 0\n", "@[«init» g] def h : Nat := 0\n",
-      "@[computed_field] def h : Nat := 0\n", "initialize h : Nat ← return f #[1]\n", "attribute [inherit_doc «x]», init g] f\n", "@[inline -- ]\n, init g] def h : Nat := 0\n",
+      "def h (a : List Nat) := List.mapTR.loop (· + 1) a a\n", "@[computed_field] def h : Nat := 0\n", "initialize h : Nat ← return f #[1]\n", "attribute [inherit_doc «x]», init g] f\n", "@[inline -- ]\n, init g] def h : Nat := 0\n",
       "@[deprecated \"]\", init g] def h : Nat := 0\n", "@[never_extract] def h : Nat := 0\n"] do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
   for src in ["@[simp, inline] def h : Nat := 0\n", "attribute [local instance, -simp] h\n", "@[specialize 1] def h : Nat := 0\n"] do
@@ -231,8 +231,58 @@ run_cmd Elab.Command.liftCoreM do
     (.keeps "more", costly ++ "@[noinline] def run (a : Array Nat) : Nat :=\n  if a.size % 3 == 0 then a.foldl (fun s x => s + costly x + costly (x + 1) + x + x) 0\n" ++
       "  else if a.size % 3 == 1 then (a.map costly).foldl Nat.add 0 + (a.map costly).foldl Nat.max 0 else 0\n", ""),
     -- a call that the rule drops hides one that is made twice, before the loop and as its first value
-    (.keeps "two parts", "@[noinline] def tag (n : Nat) := n % 7\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let e := tag n; " ++
+    (.keeps "two places", "@[noinline] def tag (n : Nat) := n % 7\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let e := tag n; " ++
       "(a.map fun x => (x + e, List.range x)).foldl (fun s q => s + q.1 + (List.range n).length) (List.range n).length\n@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    (.keeps "two places", costly ++ "@[noinline] def left (n : Nat) := costly n + 1\n@[noinline] def right (n : Nat) := costly n + 2\n" ++
+      "@[noinline] def f (a b : List Nat) : Nat := (a.map left).foldl Nat.add 0 + (b.map right).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList [a.size]\n", ""),
+    -- in `f` both helpers become the same call; a loop that is a function of its own does not know `u` and `v`
+    (.keeps "two places", costly ++ "@[inline_if_reduce] def left (b : Bool) (n : Nat) : Nat := match b with | true => costly n | false => 0\n" ++
+      "@[inline_if_reduce] def right (b : Bool) (n : Nat) : Nat := match b with | true => costly n | false => 0\n" ++
+      "@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n  if n == 0 then 0 else\n  let u := true; let v := true\n" ++
+      "  ((a.map fun x => (x + 1, left (x == x) x + right (x == x) (x + 1))).map (·.1)).foldl Nat.add (left u n) + (a.map (· + 1)).foldl Nat.add (right v n)\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- a function in a pair
+    (.keeps "a stored function", costly ++ "@[noinline] def pack (n : Nat) : Nat × (Nat → Nat) := (n, fun m => costly (m + n))\n@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n" ++
+      "  if n == 0 then 0 else\n  let p := pack n\n  ((a.map fun x => (x + 1, (pack x).2 x + (pack x).2 (x + 1))).map (·.1)).foldl Nat.add (p.2 n) + p.2 n\n@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- two loops for which Lean's compiler makes one function: `f` maps once for both
+    (.keeps "two places", costly ++ "@[noinline] def f (a : List Nat) : Nat := let k := a.length; (a.map costly).foldl Nat.add k + (a.map costly).foldl Nat.add (k + 1) + " ++
+      "(a.map fun x => (x, costly (x % 3))).foldl (fun s p => s + p.1) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList\n", ""),
+    -- the same in one function: `f` knows `u` and `v`, so `l` and `m` are one list there
+    (.keeps "two places", costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n  if n == 0 then 0 else\n  let u := true; let v := true\n" ++
+      "  ((a.map fun x => (x + 1, costly x + costly (x + 1))).map (·.1)).foldl Nat.add (let l := (if u then a else []).map costly; let m := (if v then a else [0]).map costly; " ++
+      "l.headD 0 + m.headD 0)\n@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- a call of the library with what the loop changes, twice in one round
+    (.keeps "two places", "@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n  if n == 0 then 0 else\n  let u := true; let v := true\n" ++
+      "  ((a.map fun x => (x + 1, " ++ String.join ((List.range 30).map (s!"x * {·} + ")) ++ "(List.replicate x x).length + (List.replicate (x + 1) x).length + (List.replicate (x + 2) x).length)).map (·.1)).foldl (fun s x =>\n" ++
+      "    let l := List.replicate (if u then n else 1) s; let m := List.replicate (if v then n else 2) s; (s + x + l.headD 0 + m.headD 0) % 1000) 1\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- the same in two loops that are functions of their own: `f` is that of one list for both
+    (.keeps "two places", "@[noinline] def f (a b : List Nat) : Nat :=\n  let k := a.length\n  (a.map Nat.succ).foldl (fun s x => (List.replicate s x).headD 0 + x) k +\n" ++
+      "  (b.map Nat.succ).foldl (fun s x => (List.replicate s x).headD 0 + x + 1) k\n@[noinline] def run (a : Array Nat) : Nat := f a.toList [a.size]\n", ""),
+    -- `f` calls `helper n a` once; `new` has the code of the first and calls the second, and both run `costly`
+    (.keeps "two places", "@[noinline] def costly (_ : Bool) (n : Nat) (_ : List Nat) : Nat := (List.range n).foldl Nat.add 0\n" ++
+      "@[noinline] def helper (n : Nat) (a : List Nat) := (if costly true n a == 7 then a.reverse else a).map (· + 1)\n" ++
+      "@[noinline] def f (b : Bool) (n : Nat) (a : List Nat) : Nat := if b then (((helper n a).map fun x => (x + 1, (helper x a).headD 0 + costly true x a + x * 3 + x * 5 + 7)).map (·.1)).foldl Nat.add 0 +\n" ++
+      "  (helper n a).headD 0 else 0\n@[noinline] def run (a : Array Nat) : Nat := f true a.size a.toList\n", ""),
+    -- the function for `List.modify` is a constant in `new`, for `k` is known there
+    (.keeps "two places", costly ++ "@[noinline] def helper (k : Nat) (b a : List Nat) : List Nat := let t := (b.modify 0 fun x => costly (x + k)).headD 0; a.map (· + t + 1)\n" ++
+      "@[noinline] def f (c : Bool) (b a : List Nat) : Nat := if c then (((helper 0 b a).map fun x => (x + 1, ([x].modify 0 fun y => costly (y + x)).headD 0 + (helper x [] []).headD 0 + costly x +\n" ++
+      "  (if x == 0 then x * 3 + 7 else x * 5 + 11))).map (·.1)).foldl Nat.add 0 + (helper 0 b a).headD 0 else 0\n@[noinline] def run (a : Array Nat) : Nat := f true a.toList a.toList\n", ""),
+    -- a reversal in each round, in the version of the loop that both folds use: `f` maps once for both
+    (.keeps "List.reverse", "@[inline] def score (seed a : List Nat) := a.foldl (fun s x => x :: s.reverse) seed\n@[noinline] def f (seed : List Nat) (a : List (List Nat)) : Nat :=\n" ++
+      "  (a.map (score seed)).foldl (fun s p => s + p.headD 0) 0 + (a.map (score seed)).foldl (fun s p => s + p.headD 0) 1 +\n  (a.map fun x => (x.headD 0, score [] x)).foldl (fun s p => s + p.1) 0\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.toList [a.toList]\n", ""),
+    -- the function for `List.map` reverses, not its loop
+    (.keeps "List.reverse", "@[noinline] def f (a : List Nat) (b : List (List Nat)) := ((a.map Nat.succ).foldl Nat.add 0, b.map fun x => x.reverse, b.map fun x => 1 :: x.reverse)\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := let (n, b, c) := f a.toList [a.toList]; n + (b ++ c).length\n", ""),
+    -- only one branch runs; but one of them and the code after both do
+    (.installs, costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat := let s := (a.map Nat.succ).foldl Nat.add 0; if s % 3 == 0 then costly s else if s % 3 == 1 then costly n + 1 else 5\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    (.keeps "two places", costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat := let s := (a.map Nat.succ).foldl Nat.add 0; (if s % 3 == 0 then costly s else if s % 3 == 1 then s * s else 5) + costly n\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- each `List.map` that stays reverses its own list
+    (.installs, "@[noinline] def f (a : List Nat) : Nat × List Nat × List Nat := ((a.map Nat.succ).foldl Nat.add 0, a.map (· * 2), a.map (· * 3))\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := let (n, b, c) := f a.toList; n + b.headD 0 + c.headD 0\n", ""),
     -- a relation can be made by code that panics or does not end
     (.keeps "Array.get!Internal", "instance : Inhabited (LT Nat) := ⟨⟨Nat.lt⟩⟩\n@[noinline] def bad (a : Array Nat) : LT Nat := (Array.mkEmpty a.size : Array (LT Nat))[0]!\n" ++
       "@[noinline] def test (a : Array Nat) : Decidable (((Array.mkEmpty (a.size + 1) : Array (LT Nat)).push (bad a)).size = 1) := inferInstance\n" ++
@@ -272,6 +322,10 @@ run_cmd Elab.Command.liftCoreM do
       String.join ((List.range 40).map fun i => s!"def c{i + 2} := mix c{i + 1} c{i}\n") ++
       "@[noinline] def f (a : Array Nat) : Nat := (a.map Nat.succ).foldl Nat.add c41\n" ++ run, "")]
 
+-- two branches of one case; a join point, its own branches, and those of the case that jumps to it
+#guard !Silent.together [.inr 0] [.inr 1, .inr 0] && !Silent.together [.inl `j, .inr 0] [.inl `j, .inr 1]
+#guard Silent.together [.inr 0] [] && Silent.together [.inr 0, .inr 1] [.inr 0] && Silent.together [.inl `j, .inr 0] [.inr 1] && Silent.together [.inl `j, .inr 0] [.inl `k, .inr 1]
+
 -- the new function has to borrow the same arguments, and Lean has to know the same about the values that it returns
 @[noinline] def borrows (a : Array Nat) : Nat := a.size
 @[noinline] def takes (a : Array Nat) : Array Nat := a.push 1
@@ -283,14 +337,18 @@ run_cmd Elab.Command.liftCoreM do
 
 -- two functions that call each other: what one calls does not depend on which was looked at before
 run_cmd Elab.Command.liftCoreM <| IO.FS.withTempDir fun dir => do
-  IO.FS.writeFile (dir / "P.lean") ("@[noinline] def h (n : Nat) := n * n\nmutual\n@[noinline] def g : Nat → Nat → Nat\n  | 0, _ => 0\n  | n + 1, m => k n m + 1\n" ++
-    "@[noinline] def k : Nat → Nat → Nat\n  | 0, m => h m\n  | n + 1, m => g n m + 2\nend\n")
+  IO.FS.writeFile (dir / "P.lean") ("@[noinline] def h (n : Nat) := n * n\nmutual\n@[noinline] def g : Nat → Nat → Nat\n  | 0, m => h m\n  | n + 1, m => k n m + k n (m + 1)\n" ++
+    "@[noinline] def k : Nat → Nat → Nat\n  | 0, _ => 0\n  | n + 1, m => g n m + 2\nend\n@[noinline] def own : Nat → Nat → Nat\n  | 0, m => h m\n  | n + 1, m => own n m + 1\n")
   BuildExe.withElaboratedFile (dir / "P.lean").toString `Main do
-    let count (first : List Name) : CoreM Nat := do
+    let tangled ← Silent.tangled [`g, `own]
+    let count (first : List Name) (n : Name) : CoreM Silent.Calls := do
       let act := do for n in first do discard (Silent.callsOf n)
-                    return (← Silent.callsOf `g).getD (.function `h) 0
-      act.run' { root := `f, choose := max }
-    unless (← count []) == (← count [`k]) && (← count []) > 0 do throwError "{← count []}, {← count [`k]}"
+                    Silent.callsOf n
+      act.run' { root := `f, choose := max, tangled }
+    for n in [`g, `k] do
+      let (a, b, c) := (← count [] n, ← count [`g] n, ← count [`k] n)
+      unless a.toList == b.toList && a.toList == c.toList && a.getD (.function n) 0 == 1 do throwError "{n}: {a.toList}, {b.toList}, {c.toList}"
+    unless (← count [] `own).getD (.function `h) 0 == 1000 do throwError "{(← count [] `own).toList}"
 
 -- `f` uses its array up, so Lean computes `k` in `run` before the test; also with the new function, which would only borrow it
 run_cmd Elab.Command.liftCoreM do
