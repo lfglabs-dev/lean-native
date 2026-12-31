@@ -36,7 +36,6 @@ structure Ctx where
   tags : NameMap (Array Name)
   instances : NameMap Nat
   implementedBy : NameMap Name
-  init : NameMap (Name × Bool)
 
 structure St where
   done : NameSet := {}
@@ -150,28 +149,14 @@ def mark (n : Name) : M Unit := do
     unless (← getReducibilityStatus n) == s do setReducibilityStatus n s
   if let some prio := c.instances.find? n then addInstance n .global prio
 
-/-- Another body, or a value made at the start: only for a constant about whose value the kernel has nothing to say, and of
-the same type. -/
+/-- Another body. The only ones that are used are those that Lean gives itself to the functions of a type: neither the kernel nor
+a proof says anything about the others, also when the constant is opaque. -/
 def redirect (n : Name) : M Unit := do
   let c ← read
   let info ← getConstInfo n
   if let some g := c.implementedBy.find? n then
     if Compiler.getImplementedBy? (← getEnv) n != some g then
-      let some gi := (← getEnv).find? g | stop "ATTR" m!"implemented_by: no {g}"
-      unless info matches .opaqueInfo _ do stop "ATTR" m!"{n} has a value, and implemented_by says it is {g}"
-      if gi.isUnsafe then stop "ATTR" m!"{n}: implemented_by {g}, which is unsafe"
-      unless info.levelParams == gi.levelParams && info.type == gi.type do stop "ATTR" m!"{n}: implemented_by {g} of another type"
-      setEnv (← ofEx (Compiler.setImplementedBy (← getEnv) n g))
-      note "opaque, code by implemented_by" n
-  if let some (g, builtin) := c.init.find? n then
-    if g.isAnonymous then
-      unless info.type == mkApp (mkConst ``IO) (mkConst ``Unit) do stop "ATTR" m!"{n}: init, and no `IO Unit`"
-    else
-      let some gi := (← getEnv).find? g | stop "ATTR" m!"init: no {g}"
-      unless info matches .opaqueInfo _ do stop "ATTR" m!"{n} has a value, and init says it is made by {g}"
-      unless gi.type == mkApp (mkConst ``IO) info.type do stop "ATTR" m!"{n}: init {g} of another type"
-    setEnv (← ofEx ((if builtin then builtinInitAttr else regularInitAttr).setParam (← getEnv) n g))
-    note "made at the start of the program" n
+      stop "ATTR" m!"{n}: implemented_by {g}{if info matches .opaqueInfo _ then ", and it is opaque" else ""}"
 
 /-- Notes who made the code that is new. Code under a name that the file also has as a constant, or that has code already,
 could take the place of the other: `own` are the constants whose code this is. -/
@@ -340,9 +325,6 @@ partial def place (info : ConstantInfo) : M Unit := do
 partial def code (info : ConstantInfo) : M Unit := do
   let c ← read
   let n := info.name
-  for m in (c.implementedBy.find? n).toList ++ ((c.init.find? n).map (·.1)).toList do
-    -- an entry of a function that Lean makes for a type comes back with the type
-    if !m.isAnonymous && c.consts.contains m && !(n matches .str _ "ctorIdx") then ensure m
   if info.isUnsafe || info.isPartial then
     let group : List DefinitionVal ← (allOf info).mapM fun (m : Name) => match (c.consts[m]? : Option ConstantInfo) with
       | some (.defnInfo d) => pure d
@@ -384,18 +366,17 @@ partial def code (info : ConstantInfo) : M Unit := do
       let some i := c.consts[f]? | stop "REC" m!"no {f}"
       -- marks such as `borrow` are in the type, and the compiler reads the type of the second one
       unless i.levelParams == d.levelParams && unsafe sameExpr i.type d.type do stop "REC" m!"{d.name} has another type than {f}"
-      if i matches .opaqueInfo _ then note "opaque, code by _unsafe_rec" f
-      else
-        let value := d.value.replace fun e => match e with
-          | .const m us => (Compiler.isUnsafeRecName? m).map (mkConst · us)
-          | _ => none
-        -- proved at the end: the proof may use lemmas that come later in the file
-        modify fun s => { s with equations := s.equations.push (f, d.levelParams, value) }
+      if i matches .opaqueInfo _ then stop "REC" m!"{f} is opaque, and its code is {d.name}"
+      let value := d.value.replace fun e => match e with
+        | .const m us => (Compiler.isUnsafeRecName? m).map (mkConst · us)
+        | _ => none
+      -- proved at the end: the proof may use lemmas that come later in the file
+      modify fun s => { s with equations := s.equations.push (f, d.levelParams, value) }
     compile n own.toArray
   | some _ => stop "REC" m!"{u} is no definition"
   | none =>
     redirect n
-    if c.compiled.contains n || c.init.contains n then compile n #[n]
+    if c.compiled.contains n then compile n #[n]
 
 end
 

@@ -1,3 +1,4 @@
+import CleanBuild.Base
 import CleanBuild.Clean
 
 /-! `clean-build <Main.olean> <out> [name of the source]`: the name is only a label in the module. Writes `stock.c`, `module.json`, `fallbacks.json` and `order`, or refuses. -/
@@ -14,8 +15,6 @@ unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
     | .ok r => pure r
     | .error e => refuse "TABLE" e
   if d.isModule then refuse "TABLE" "a file of the module system"
-  for i in d.imports do
-    unless [`Init, `Std].contains i.module.getRoot do refuse "TABLE" s!"imports {i.module}"
   let claims ← match ((readClaims d).run file).run read with
     | .ok c _ => pure c
     | .error e _ => refuse "ATTR" e
@@ -24,8 +23,7 @@ unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
   let lib := (sysroot% : System.FilePath) / "lib" / "lean"
   searchPathRef.set [lib]
   LeanNative.IR.toolchainLibCache.set (some lib)
-  enableInitializersExecution
-  let base ← importModules d.imports {} (loadExts := true) (level := .private)
+  let base ← Base.load d.imports
   time "toolchain imported"
   let mut consts := {}
   for c in d.constants do
@@ -37,8 +35,7 @@ unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
     compiled := claims.compiled.foldl (·.insert ·) {}
     inline := toMap claims.inline, reducibility := toMap claims.reducibility, specialize := toMap claims.specialize
     tags := claims.tags.foldl (fun m (n, t) => m.insert n ((m.find? n).getD #[] |>.push t)) {}
-    instances := toMap claims.instances, implementedBy := toMap claims.implementedBy
-    init := toMap (claims.init.map (fun (a, b) => (a, b, false)) ++ claims.builtinInit.map (fun (a, b) => (a, b, true))) }
+    instances := toMap claims.instances, implementedBy := toMap claims.implementedBy }
   let act : CoreM St := do
     let (_, s) ← ((everything.run ctx).run {}).run'
     time' start "compiled"

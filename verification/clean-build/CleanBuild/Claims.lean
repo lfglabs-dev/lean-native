@@ -28,8 +28,6 @@ structure Claims where
   csimp : Array Name := #[]
   /-- change what a name means in the program -/
   implementedBy : Array (Name × Name) := #[]
-  init : Array (Name × Name) := #[]
-  builtinInit : Array (Name × Name) := #[]
   exports : Array (Name × Name) := #[]
   /-- refused whenever there is one: the extension and how many -/
   refused : Array (Name × Nat) := #[]
@@ -39,8 +37,9 @@ structure Claims where
 /-- Attributes without a parameter that the compiler asks for. -/
 def tagNames : List Name := [Compiler.nospecializeAttr.ext.name, Compiler.weakSpecializeAttr.ext.name, neverExtractAttr.ext.name]
 
-/-- Extensions through which a module adds to the compiler itself, or gives a function another body or calling convention. -/
-def refusedNames : List Name := [externAttr.ext.name, Compiler.LCNF.passManagerExt.name,
+/-- Extensions through which a module adds to the compiler itself, gives a function another body or calling convention, or runs
+something before `main`. -/
+def refusedNames : List Name := [externAttr.ext.name, regularInitAttr.ext.name, builtinInitAttr.ext.name, Compiler.LCNF.passManagerExt.name,
   Compiler.LCNF.Simp.ConstantFold.folderExt.name, (hidden% Lean.Compiler.LCNF.ToImpure Lean.Compiler.LCNF.taggedReturnAttr : TagAttribute).ext.name]
 
 def readClaims (d : Decode.Module) : D Claims := do
@@ -55,7 +54,11 @@ def readClaims (d : Decode.Module) : D Claims := do
     match ← tagOf o with
     | 0 => return (← ctor o 0 1)[0]!
     | _ => return (← ctor o 1 2)[1]!
+  -- Lean writes one block for each extension. Of two, or of two entries for one name, only one could be used below
+  let mut blocks : NameSet := {}
   for (ext, es) in d.entries do
+    if blocks.contains ext then throw s!"two blocks of {ext}"
+    blocks := blocks.insert ext
     if es.isEmpty then continue
     if ext == Compiler.inlineAttrs.ext.name then c := { c with inline := ← kinds es }
     else if ext == reducibilityCoreExt.name then c := { c with reducibility := ← kinds es }
@@ -94,11 +97,20 @@ def readClaims (d : Decode.Module) : D Claims := do
     else if ext == Compiler.CSimp.ext.ext.name then
       c := { c with csimp := ← es.mapM fun e => do name (← ctor (← inner e) 0 3)[2]! }
     else if ext == Compiler.implementedByAttr.ext.name then c := { c with implementedBy := ← pairs es }
-    else if ext == regularInitAttr.ext.name then c := { c with init := ← pairs es }
-    else if ext == builtinInitAttr.ext.name then c := { c with builtinInit := ← pairs es }
     else if ext == exportAttr.ext.name then c := { c with exports := ← pairs es }
     else if refusedNames.contains ext then c := { c with refused := c.refused.push (ext, es.size) }
     else c := { c with ignored := c.ignored.push (ext, es.size) }
+  once "inline" (c.inline.map (·.1)); once "reducibility" (c.reducibility.map (·.1)); once "specialize" (c.specialize.map (·.1))
+  for t in tagNames do once t.toString ((c.tags.filter (·.2 == t)).map (·.1))
+  once "instance" (c.instances.map (·.1)); once "class" c.classes; once "code" c.compiled; once "position" (c.position.map (·.1))
+  once "match" c.matchers; once "projection" (c.projections.map (·.1)); once "csimp" c.csimp
+  once "implemented_by" (c.implementedBy.map (·.1)); once "export" (c.exports.map (·.1))
   return c
+where
+  once (what : String) (ns : Array Name) : D Unit := do
+    let mut seen : NameSet := {}
+    for n in ns do
+      if seen.contains n then throw s!"two entries of {what} for {n}"
+      seen := seen.insert n
 
 end CleanBuild
