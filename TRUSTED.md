@@ -222,8 +222,8 @@ the runtime.
 
 - **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
   `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
-  it: `withElaboratedFile` before the elaboration of a user's `.lean` file, and
-  `withImportedOlean` and `toolchainOnly` before `Lean.importModules`. Each import that
+  it: `withElaboratedFile` before it elaborates a user's `.lean` file, with `BuildExe.elaborateFile` or
+  `SourceRewrite.elaborate`, and `withImportedOlean` and `toolchainOnly` before `Lean.importModules`. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
   that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate's
   `accept` import with `loadExts := false`, which runs no initializer.
@@ -240,7 +240,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 1203 lines\
-`LeanNative/Driver/BuildExe.lean`, 1494 lines
+`LeanNative/Driver/BuildExe.lean`, 1505 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -298,8 +298,8 @@ the runtime.
   `BuildExe.toolchainOnly` does so before it imports the toolchain's modules alone, to compile a
   definition again with the toolchain's own passes: for dataflow and the replacement gate below
   (`stockCandidates`), and for the eight toolchain loop templates (`whileCopies`). There is no second import for a
-  source file that is no `module` and whose imports, with all that these import, were loaded from the toolchain's library: then this is
-  the environment that the file itself had after its imports and before its first command, without the store of
+  source file that `BuildExe.elaborateFile` elaborated, that is no `module` and whose imports, with all that these import, were loaded
+  from the toolchain's library: then this is the environment that the file itself had after its imports and before its first command, without the store of
   `Lean.Meta.realizeConst`, which the later environments of the file share.
 - **Trusted:**
   - Lean's compiler puts code into a definition only along the steps that `policyDecls` follows. This was read off the
@@ -348,6 +348,50 @@ the runtime.
     the machine code and LLD links the bitcode: both name the same symbols.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
+
+### Rewrites of definitions
+
+`LeanNative/Driver/Silent.lean`, 547 lines
+
+- **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
+  `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
+  `propext`, `Classical.choice` and `Quot.sound`. `Silent` decides what the equation does not say: whether anybody can see
+  that a function is called at another time, or not at all. It follows the definitions that the function can run, and in
+  the toolchain also `implemented_by` and `csimp`, to C functions of the toolchain on numbers, strings and arrays. All of
+  `f` has to pass, not only what the rewrite moves. `Silent` also reads what Lean's compiler made of `f` and `f._fused`. To a
+  caller both have to look the same: they use the same parameters, borrow the same ones, and Lean knows the same about the values
+  that they return, for by these it drops and moves work in a caller. `f` may not read anything that takes work and that Lean
+  computes once for the program, but for constants of the source that hold no function and that `f._fused` reads too; a range is no work here, however long. And `f._fused` may not call anything more
+  often, on the longest or the shortest way through the code or in all branches together, where a call in a loop counts as 1000.
+  Functions that call each other, or themselves through a loop of the library, count as one step each. And no two calls in one function
+  that Lean's compiler makes and that can have code of `f._fused` (`isMade`) may be able to run the same function of the program, for `f` could have shared it
+  (`twice?`). A call of a stored function counts as any, and a constant that can hold a function as a call of it. Of the library only the
+  calls in that code itself are compared, and neither C functions nor the reversal with which
+  the loops of `List.map` and `List.filter` end, for `wanted` takes no source that names one of these loops.
+- **Trusted:**
+  - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
+  - A C function for which `isPureC` holds has no effect, does not panic and ends, but for memory that runs out (read from the calls in the runtime library of Lean 4.37.1). So does the toolchain's code under a
+    definition that Lean accepts without `partial_fixpoint`, and under the `implemented_by` functions that `step` follows.
+  - A value of a type for which `isData` holds runs no code of its own.
+  - The code of a function of the program is that of its definition. So `wanted` (`LeanNative/Driver/SourceRewrite.lean`) takes
+    only sources that import nothing but `Init` and `Std`, have none of its words anywhere, such as `implemented_by`,
+    `csimp`, `extern`, `macro`, `dbg`, `unsafe`, `markLinear`, `Ptr`, `Exclusive`, `ShareCommon` and `initialize`, that say `inline` in attributes only, whose attributes are all in `plainAttributes`, that name no command with `#` but `plainCommands`, for others list the environment, and that set no option but `plainOptions`, for others change the compiled code or show it (`trace.Compiler`). All
+    others go to `BuildExe.elaborateFile`.
+  - A program sees only through these words which values are one object in memory, or how many were made (`withPtrEq`, `withPtrAddr`,
+    `withIsExclusive`, `ptrEq` of references, `ShareCommon`, heartbeats): `f._fused` can return one object where `f` returns two that are equal. The
+    other functions of `Init` and `Std` 4.37.1 that reach such an operation run the same code of the program either way
+    (`mapMono` and the caches of `bv_decide`; a search through their definitions).
+  - Lean 4.37.1 lets a function with `@[export]` take all its arguments. `takes` in the same file sets this mark while it compiles an
+    identity `f._takes`, and removes it again, so that `f._fused` takes an array that `f` took.
+  - The compiled code that Lean stores for a function shows which parameters its callers have to compute (`getMonoDecl?`), and
+    which it borrows, what it returns, what it calls, and what is a constant that is computed once (`impureExt`, `getFunctionSummary?`). `define?` refuses a function that
+    Lean copies into its callers or their loops: by an attribute, or because an instance goes in or out.
+  - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
+    `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
+    and keeps work that is done once before the loop. If Lean's compiler moves it into the loop, `Silent.repeated` and `Silent.shallowest` refuse
+    `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` has to call as well, and not in fewer loops of the library.
+- **Not tested:** Running out of memory or stack, which the new definition does at other sizes. The count of the calls is no proof of
+  the cost: it does not know how often a loop runs or how much work an argument makes.
 
 ### Replacement gate
 

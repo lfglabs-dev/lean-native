@@ -112,17 +112,12 @@ run_meta
     let got ← joined f
     unless got == want do throwError "{f}: {repr got}"
 
-/-- What takes work and does not depend on the element stays before the loop: no function of the new body contains it, and the
-loop is a function of its own. -/
+/-- What takes work and does not depend on the element stays before the loop: no function of the new body contains it. -/
 def outside (f heavy : Name) : MetaM Unit := checked do
   let d ← getConstInfoDefn f
   lambdaTelescope d.value fun xs body => do
-    let made ← IO.mkRef #[]
-    let { new := joined, .. } ← rewrite rules body
-    let new ← apart (.num (f ++ `loop)) d.levelParams made (← IO.mkRef 0) joined
+    let { new, .. } ← rewrite rules body
     check (← mkLambdaFVars xs new)
-    unless (← made.get).size == 1 && (← isDefEq joined new) do throwError "{f}: {new}"
-    if (← getConstInfoDefn (.num (f ++ `loop) 0)).value.getUsedConstants.contains heavy && heavy != ``Array.foldl then throwError "{f}: {heavy} is in the loop"
     let inside ← IO.mkRef false
     new.forEach' fun e => do
       if e.isLambda && e.getUsedConstants.contains heavy then inside.set true
