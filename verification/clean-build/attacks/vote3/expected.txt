@@ -1,17 +1,17 @@
 # forged.sh vote3
 builtin_init_unsafe | CLEAN ATTR 1 entries of Lean.builtinInitAttr # start-up marks run code at start and are never followed
-export_names | accepted | prints #[1, 2, 3] #[10] #[20] #[30] #[40] 51 12 #[60] 71 # an export name would call other code from C; it is left out
+export_names | accepted | prints #[1, 2, 3] #[10] #[20] #[30] #[40] 51 12 #[60] 71 | 6 lean_inc # an export name would call other code from C; it is left out
 group_of_one_name | CLEAN REC g._unsafe_rec in the group of evil # recursion code hidden in the group of another function
 group_partial_first | CLEAN REC g._unsafe_rec in the group of evil # recursion code hidden in the group of another function
 group_partial_second | CLEAN REC g._unsafe_rec: its group has evil # a foreign function in the group of recursion code
 group_unsafe_first | CLEAN REC g._unsafe_rec in the group of evil # recursion code hidden in the group of another function
 group_unsafe_second | CLEAN REC g._unsafe_rec: its group has evil # a foreign function in the group of recursion code
-honest | accepted | prints 2 5 # the file as Lean made it
+honest | accepted | prints 2 5 | 2 lean_inc # the file as Lean made it
 honest_body | CLEAN ATTR k: implemented_by body, and it is opaque # the same file refuses before any forgery: k is opaque and has other code
-honest_marks | accepted | prints 13 1 11 # the file as Lean made it
-honest_names | accepted | prints #[1, 2, 3] #[10] #[20] #[30] #[40] 51 12 #[60] 71 # the file as Lean made it
+honest_marks | accepted | prints 13 1 11 | 3 lean_inc # the file as Lean made it
+honest_names | accepted | prints #[1, 2, 3] #[10] #[20] #[30] #[40] 51 12 #[60] 71 | 6 lean_inc # the file as Lean made it
 honest_partial | CLEAN REC p is opaque, and its code is p._unsafe_rec # the same file refuses before any forgery: p is partial
-honest_start | accepted | prints 5 # the file as Lean made it
+honest_start | accepted | prints 5 | 1 lean_inc # the file as Lean made it
 init_unsafe | CLEAN ATTR 1 entries of Lean.regularInitAttr # start-up marks run code at start and are never followed
 macro_inline_body | CLEAN ATTR k: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
 macro_inline_idle | CLEAN ATTR idle: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
@@ -21,7 +21,7 @@ macro_inline_rec | CLEAN REC p is opaque, and its code is p._unsafe_rec # p or w
 macro_inline_s | CLEAN ATTR s: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
 macro_inline_value | CLEAN ATTR k: implemented_by body, and it is opaque # k is opaque and has other code
 matcher_body | CLEAN ATTR k: implemented_by body, and it is opaque # k is opaque and has other code
-matcher_first | accepted | prints 13 1 11 # a match function in fact, so the mark is right
+matcher_first | accepted | prints 13 1 11 | 3 lean_inc # a match function in fact, so the mark is right
 matcher_no_fields | CLEAN REC p is opaque, and its code is p._unsafe_rec # p or w is opaque, so nothing says what its code should do
 opaque_rec_partial | CLEAN REC w is opaque, and its code is w._unsafe_rec # p or w is opaque, so nothing says what its code should do
 opaque_rec_unsafe | CLEAN REC w._unsafe_rec is not what Lean makes for a recursive function: it is not partial # Lean's recursion code is partial, never unsafe

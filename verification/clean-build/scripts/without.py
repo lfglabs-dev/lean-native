@@ -112,7 +112,7 @@ need('gap 2, any other name allowed for new code',(CL,'unless ofOwn own n do sto
 need('gap 2, an ending without its number',(CL,'if numbered then s.startsWith e && isNumber (s.drop e.length).copy else','if numbered then s.startsWith e else'),units)
 need('gap 2, `spec_` without looking for whom',(CL,'isNumber (s.drop 5).copy && (behind p.components).any (ofOwn own)','isNumber (s.drop 5).copy'),units)
 need('gap 3, what differs is only noted',(CL,'unless unsafe sameButNames c mine do stop','unless true || unsafe sameButNames c mine do stop'),gaps)
-need('gap 3, compared with `==` as before',(CL,'unless unsafe sameButNames c mine do stop','unless c.type == mine.type && c.value? == mine.value? do stop'),gaps)
+need('gap 3, compared with `==` as before',(CL,'unless unsafe sameButNames c mine do stop','let as (e : Expr) := e.instantiateLevelParams c.levelParams (mine.levelParams.map mkLevelParam)\n    unless as c.type == mine.type && c.value?.map as == mine.value? do stop'),gaps)
 for what,a,b in [
     ('marks of binders','      unless i == j do return false\n      todo := (todo.push (t, s)).push (a, b)','      todo := (todo.push (t, s)).push (a, b)'),
     ('the kind of a `let`','      unless i == j do return false\n      todo := ((todo','      todo := ((todo'),

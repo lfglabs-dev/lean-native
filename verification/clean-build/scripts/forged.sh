@@ -15,7 +15,8 @@ for d in "$W"/forged/*; do
   timeout 120 "$B" "$d/Main.olean" "$o" > "$o/log" 2> "$o/err" || rc=$?
   if [ $rc = 0 ]; then
     leanc -O1 -o "$o/bin" "$o/stock.c" > "$o/leanc.log" 2>&1 && r="prints $(timeout 10 "$o/bin" 2>&1 | tr '\n' ' ' | head -c 200)" || r="does not link"
-    echo "$p | accepted | $r"
+    # the lines with `lean_inc` show in which way the compiler read a remark `borrowed`; the output is the same in both
+    echo "$p | accepted | $r | $(grep -c lean_inc "$o/stock.c") lean_inc"
   else echo "$p | rc=$rc | $(grep -m1 REFUSED "$o/log" | cut -c1-200)"; fi
   # functions of the C text whose names are not the ones that Lean gives
   [ ! -e "$o/stock.c" ] || grep -oE '^(LEAN_EXPORT|static)[^(=;]* \*?[A-Za-z_0-9]+ *\([^;]*\) *\{' "$o/stock.c" | sed -E 's/ *\(.*//; s/.*[ *]//' |
