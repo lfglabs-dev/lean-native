@@ -405,7 +405,16 @@ def everything : M Unit := do
   for (n, k) in c.claims.refused do stop "ATTR" m!"{k} entries of {n}"
   let placed := c.claims.position.filter (c.consts.contains ·.1) |>.qsort fun a b =>
     a.2.1 < b.2.1 || a.2.1 == b.2.1 && (a.2.2 < b.2.2 || a.2.2 == b.2.2 && Name.lt a.1 b.1)
-  for (n, _) in placed do ensure n
+  let positions : NameSet := placed.foldl (fun s (n, _) => s.insert n) {}
+  -- an equation for the compiler that has no position, as the rewrites of `build-exe` have none, follows its function
+  let mut follow : NameMap (Array Name) := {}
+  for t in c.claims.csimp do
+    if let some i := c.consts[t]? then
+      if let some (_, .const f _, _) := i.type.eq? then
+        unless positions.contains t do follow := follow.insert f ((follow.find? f).getD #[] |>.push t)
+  for (n, _) in placed do
+    ensure n
+    for t in (follow.find? n).getD #[] do ensure t
   for n in (c.consts.toArray.map (·.1)).qsort Name.lt do
     if let some f := Compiler.isUnsafeRecName? n then
       ensure f
