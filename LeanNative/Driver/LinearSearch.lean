@@ -17,12 +17,15 @@ open Lean Meta FoldFusion
 
 def laws : String := carried% [SearchLaws.first, SearchLaws.firstNot]
 
-/-- Give the laws to the program, with `skip` as a function that Lean copies for each test, as `Carried.define` does for its loops. -/
+/-- Give the laws to the program, with `skip` as a part of its caller and `far` as a function that Lean copies for each test, as `Carried.define` does for its loops. -/
 def addLaws : MetaM Unit := do
   let skip := Carried.here ``SearchLaws.skip
   if (← getEnv).contains skip then return
   Carried.add laws
-  Attribute.add skip `specialize (← `(attr| specialize))
+  let far := Carried.here ``SearchLaws.far
+  Attribute.add far `specialize (← `(attr| specialize))
+  compileDecls #[far]
+  setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) skip .inline))
   compileDecls #[skip]
 
 /-- Is `g` a function of the program that calls itself? -/
@@ -123,26 +126,36 @@ def short (f : Name) (lets : List FVarId) (e : Expr) (compares := false) : MetaM
   let (core, types) := (← getThe Core.State, ← getThe Meta.State)
   let name ← Carried.fresh (f ++ `_test)
   let _ ← Carried.alone name e
-  let calls ← (Silent.callsOf name).run' { root := name, choose := max, byName := true }
-  -- a constant that Lean made of a part without variables is computed when it is read first, which the loop perhaps never did
-  let constants := (← (Silent.once name).run ({}, [])).2.2
-  let ready ← constants.allM fun c => do
-    return core.env.contains c && (← Silent.isValue c) || !(← (Silent.takesWork name c).run' {})
+  let calls (n : Name) := (Silent.callsOf n).run' { root := n, choose := max, byName := true }
+  let ofTest ← calls name
+  -- A constant that Lean made of a part without variables is computed when it is read first, which the loop perhaps never did: it has to be as
+  -- short. One of the source without functions is there from the start of the program.
+  let made ← (← (Silent.once name).run ({}, [])).2.2.filterM fun c => return !(core.env.contains c && (← Silent.isValue c))
+  let ofMade ← made.mapM fun c => return (core.env.contains c, ← calls c)
   set core; set types
   let env ← getEnv
-  unless ready do return false
-  let compared := calls.fold (init := 0) fun k n times => match n with | .function n => if order.contains n then k + times else k | _ => k
-  return compared ≤ (if compares then 1 else 0) && calls.toList.all fun (k, _) => match k with
+  let compared := ofTest.fold (init := 0) fun k n times => match n with | .function n => if order.contains n then k + times else k | _ => k
+  let fixed (k : Silent.Key) := match k with
     | .small => true
-    | .function n => order.contains n || Silent.small env n && Silent.isFixed n
+    | .function n => Silent.small env n && Silent.isFixed n
     | _ => false
+  return compared ≤ (if compares then 1 else 0) && ofMade.all (fun (old, calls) => !old && calls.toList.all (fixed ·.1)) &&
+    ofTest.toList.all fun (k, _) => fixed k || (match k with | .function n => order.contains n | _ => false)
 
-/-- Does `P` compare something with a value that stays the same for all `i`? -/
-def withFixed (i h : Expr) (P : Expr) : Bool :=
+/-- Is the test `P`, which `dec` decides, one comparison of a `Nat` or `Int` with a value that stays the same for all `i`? The comparison has to be
+the library's: an order of the program can compare anything. And neither side may compare, so that it is the one that `short` finds in the code. -/
+def withFixed (f : Name) (lets : List FVarId) (i h P dec : Expr) : MetaM Bool := do
+  let some (a, b, strict) := (match P.getAppFnArgs with
+    | (``LT.lt, #[_, _, a, b]) | (``GT.gt, #[_, _, b, a]) => some (a, b, true)
+    | (``LE.le, #[_, _, a, b]) | (``GE.ge, #[_, _, b, a]) => some (a, b, false)
+    | _ => none) | return false
   let fixed (e : Expr) := !e.containsFVar i.fvarId! && !e.containsFVar h.fvarId!
-  match P.getAppFnArgs with
-  | (``LT.lt, #[_, _, a, b]) | (``LE.le, #[_, _, a, b]) | (``GT.gt, #[_, _, a, b]) | (``GE.ge, #[_, _, a, b]) => fixed a || fixed b
-  | _ => false
+  unless fixed a || fixed b do return false
+  let law ← match (← whnfR (← inferType a)).constName? with
+    | some ``Nat => pure (if strict then ``Nat.decLt else ``Nat.decLe)
+    | some ``Int => pure (if strict then ``Int.decLt else ``Int.decLe)
+    | _ => return false
+  return (← withReducibleAndInstances <| isDefEq dec (mkApp2 (mkConst law) a b)) && (← short f lets a) && (← short f lets b)
 
 /-- `e` as a function of its own, with the variables `lets` as arguments. -/
 def apart (f : Name) (lets : List FVarId) (e : Expr) : MetaM Expr := do
@@ -177,7 +190,7 @@ def start? (f : Name) (log : IO.Ref Log) (known : Array Expr) (unfold : Name) (e
         -- first what is quick to see: without a fact about the data there is no proof, but for a test of the position itself
         let ofPosition := (P.getAppFnArgs.2.extract 2 4).contains i
         if !ofPosition && (← about i (← zetaDeltaFVars P lets) known).isEmpty then return some (.inl "nothing says that the test stays true along the data")
-        unless (← short f lets.toList (mkApp2 (mkConst ``Decidable.decide) P dec) (compares := withFixed i h P)) && (← short f lets.toList n) &&
+        unless (← short f lets.toList (mkApp2 (mkConst ``Decidable.decide) P dec) (compares := ← withFixed f lets.toList i h P dec)) && (← short f lets.toList n) &&
             (← short f lets.toList args[k]!) do
           return some (.inl "the test could take longer for an element that the loop does not reach")
         let fn ← mkLambdaFVars #[i] (at' i)

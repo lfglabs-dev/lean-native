@@ -369,7 +369,8 @@ the runtime.
   as a small step, although it copies an array that is shared.
   `LinearSearch` lets a loop to the first hit start later, at an index that a function `f._skip` finds with the test of the loop. No source can write
   this name (`Silent.isSkip`), and calls of it are not counted: `LinearSearch.short` lets it hold only a bound, a start and a test that call nothing but
-  C functions of the library with steps of a fixed size, and in the test one comparison of a `Nat` or `Int` with a value that stays the same, for it tests elements that the loop alone would not reach.
+  C functions of the library with steps of a fixed size, and in the test one comparison of a `Nat` or `Int` with a value that stays the same, by the library's order
+  (`withFixed`), for it tests elements that the loop alone would not reach. A constant that Lean makes of a part of them, and computes when it is read first, has to be as short.
   It is trusted for that. `SearchLaws.tests_le` proves that
   it and the loop after it test at most once more than the loop alone; that the compiled code tests as often as the definition says is trusted.
   A walk (`TreeWalk`) is not compared inside of `f._fused`. For the checks above, each loop that it replaces is a function of its own in

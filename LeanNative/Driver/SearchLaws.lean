@@ -32,9 +32,15 @@ def gallop (n : Nat) (p : (i : Nat) → i < n → Bool) (fuel lo step : Nat) : N
       if p (lo + step) h then halve n p step lo (lo + step) (Nat.le_of_lt h) else gallop n p fuel (lo + step + 1) (2 * step + 1)
     else halve n p (n - lo) lo n (Nat.le_refl n)
 
-/-- An index from `i` on with no hit before it, from which it is not far to the first one. -/
+/-- The rest of `skip` if there is no hit up to `i + 63`. It is apart so that the short part is inlined, which is all that a near hit needs. -/
+def far (n : Nat) (p : (i : Nat) → i < n → Bool) (i : Nat) : Nat := if n ≤ 4294967295 then gallop n p (n - i) (i + 64) 63 else i
+
+/-- An index from `i` on with no hit before it, from which it is not far to the first one. The loop only compares
+`n`, and `i` can be big too. So `skip` calculates with each of them only if it is small. -/
 def skip (n : Nat) (p : (i : Nat) → i < n → Bool) (i : Nat) : Nat :=
-  if h : i + 63 < n then if p (i + 63) h then i else gallop n p (n - i) (i + 64) 63 else i
+  if i ≤ 4294967295 then
+    if h : i + 63 < n then if p (i + 63) h then i else far n p i else i
+  else i
 
 /-- `p` stays true once it is true. -/
 def Stays (n : Nat) (p : (i : Nat) → i < n → Bool) : Prop := ∀ i (h : i + 1 < n), p i (by omega) → p (i + 1) h
@@ -82,15 +88,19 @@ theorem gallop_first (hm : Stays n p) (s fuel lo step : Nat) (enough : n - lo �
   | case4 lo step fuel h => exact halve_first hm s _ lo n _ (Nat.le_refl _) a b no fun h => by omega
 
 theorem skip_first (hm : Stays n p) (i : Nat) : i ≤ skip n p i ∧ ∀ j, i ≤ j → j < skip n p i → ∃ h : j < n, p j h = false := by
-  unfold skip
+  have stay : i ≤ i ∧ ∀ j, i ≤ j → j < i → ∃ h : j < n, p j h = false := ⟨Nat.le_refl _, fun j a b => by omega⟩
+  unfold skip far
+  split <;> try exact stay
   split
-  · split
-    · exact ⟨Nat.le_refl _, fun j a b => by omega⟩
-    · rename_i h no
+  · rename_i h
+    split <;> try exact stay
+    split
+    · rename_i no _
       obtain ⟨a, b, c, _⟩ := gallop_first hm i (n - i) (i + 64) 63 (by omega) (by omega) (by omega)
         fun j hj _ d => hm.before hj h (by omega) (by simpa using no)
       exact ⟨a, fun j d e => ⟨by omega, c j (by omega) d e⟩⟩
-  · exact ⟨Nat.le_refl _, fun j a b => by omega⟩
+    · exact stay
+  · exact stay
 
 /-- A function that goes on where there is no hit gives the same from `skip`. -/
 theorem loop_eq {β : Sort u} (g : Nat → β) (next : ∀ i h, p i h = false → g i = g (i + 1)) (hm : Stays n p) (i : Nat) : g i = g (skip n p i) := by
@@ -145,7 +155,9 @@ def gallopTests (n : Nat) (p : (i : Nat) → i < n → Bool) (fuel lo step : Nat
 
 /-- How often `skip` tests, and then the loop from there. -/
 def skipTests (n : Nat) (p : (i : Nat) → i < n → Bool) (i : Nat) : Nat :=
-  (if h : i + 63 < n then if p (i + 63) h then 1 else gallopTests n p (n - i) (i + 64) 63 + 1 else 0) + scanTests n p (skip n p i)
+  (if i ≤ 4294967295 then
+    if h : i + 63 < n then if p (i + 63) h then 1 else if n ≤ 4294967295 then gallopTests n p (n - i) (i + 64) 63 + 1 else 1 else 0
+  else 0) + scanTests n p (skip n p i)
 
 theorem halveTests_le (k fuel lo hi : Nat) (le : hi ≤ n) (short : hi - lo < 2 ^ k) : halveTests n p fuel lo hi le ≤ k := by
   induction k generalizing fuel lo hi with
@@ -212,16 +224,21 @@ theorem First.tests {s r : Nat} (f : First n p s r) : scanTests n p r ≤ 1 := b
 /-- `skip`, and the loop from there, test at most once more than the loop alone. -/
 theorem tests_le (hm : Stays n p) (i : Nat) : skipTests n p i ≤ scanTests n p i + 1 := by
   unfold skipTests
+  by_cases a : i ≤ 4294967295
+  case neg => simp only [skip, a, ite_false]; omega
+  simp only [skip, a, ite_true]
   by_cases h : i + 63 < n
   · by_cases hp : p (i + 63) h
-    · simp only [skip, h, hp, dite_true, ite_true]; omega
-    · have no : p (i + 63) h = false := by simpa using hp
+    · simp only [h, hp, dite_true, ite_true]; omega
+    · by_cases b : n ≤ 4294967295
+      case neg => simp only [far, h, hp, b, dite_true, ite_false]; simp; omega
+      have no : p (i + 63) h = false := by simpa using hp
       have e := scanTests_past hm 63 i h no
       have g := gallopTests_le hm 6 (n - i) (i + 64) 63 rfl
       have f := (gallop_first hm i (n - i) (i + 64) 63 (by omega) (by omega) (by omega) fun j hj _ d => hm.before hj h (by omega) no).tests
       simp only [show i + 63 + 1 = i + 64 by omega] at e
-      simp only [skip, h, no, dite_true]
+      simp only [far, h, no, b, dite_true, ite_true]
       simp; omega
-  · simp only [skip, h, dite_false]; omega
+  · simp only [h, dite_false]; omega
 
 end LeanNative.Driver.SearchLaws

@@ -66,6 +66,23 @@ inductive Tree where | leaf (v : Nat) | node (l r : Tree)
 def Tree.up : Tree → Tree | .leaf v => .leaf (v + 1) | .node l r => .node l.up r.up
 def Tree.sum : Tree → Nat | .leaf v => v | .node l r => l.sum + r.sum
 @[noinline] def n16 (x : Sorted) (q : UInt32) (t : Tree) : Nat := ((9 : Nat).fold (fun _ _ t => t.up) t).sum + firstGE x.keys q 0 + firstGE x.keys q 0
+structure Row where
+  key : UInt64
+  v : Nat
+  w : Nat
+instance : LE Row := ⟨fun a b => a.key ≤ b.key⟩
+@[inline] instance (a b : Row) : Decidable (a ≤ b) := if b.v ≤ b.w then inferInstanceAs (Decidable (a.key ≤ b.key)) else inferInstanceAs (Decidable (a.key ≤ b.key))
+def firstRow (t : Array Row) (q : Row) (i : Nat) : Nat := if h : i < t.size then if q ≤ t[i] then i else firstRow t q (i + 1) else t.size
+@[noinline] def n17 (t : Array Row) (q : Row) (_ : ∀ i, (h : i + 1 < t.size) → q ≤ t[i] → q ≤ t[i + 1]) : Nat := firstRow t q 0
+@[inline] def mark (p : Nat × Nat) : UInt8 := if p.1 ≤ p.2 then 1 else 0
+def firstPair (t : Array (Nat × Nat)) (i : Nat) : Nat := if h : i < t.size then if mark t[i] ≥ (1 : UInt8) then i else firstPair t (i + 1) else t.size
+@[noinline] def n18 (t : Array (Nat × Nat)) (_ : ∀ i, (h : i + 1 < t.size) → mark t[i] ≥ 1 → mark t[i + 1] ≥ 1) : Nat := firstPair t 0
+@[inline] def side (p : Nat × Nat) : Nat := if p.1 ≤ p.2 then 1 else 0
+def firstSide (t : Array (Nat × Nat)) (i : Nat) : Nat := if h : i < t.size then if side t[i] ≥ 1 then i else firstSide t (i + 1) else t.size
+@[noinline] def n19 (t : Array (Nat × Nat)) (_ : ∀ i, (h : i + 1 < t.size) → side t[i] ≥ 1 → side t[i + 1] ≥ 1) : Nat := firstSide t 0
+@[inline] def view (x : UInt32) : UInt32 := if x < 1000 then x else if (Array.range 100000).size == 0 then 1000 else x
+def firstView (a : Array UInt32) (q : UInt32) (i : Nat) : Nat := if h : i < a.size then if q < view a[i] then i else firstView a q (i + 1) else a.size
+@[noinline] def n20 (a : Array UInt32) (q : UInt32) (_ : ∀ i, (h : i + 1 < a.size) → q < view a[i] → q < view a[i + 1]) : Nat := firstView a q 0
 "
 
 /-- Run everything on data with repeated values and all queries around it, also behind the end and from the end on. -/
@@ -85,7 +102,7 @@ def sorted32 (a : Array UInt32) : Sorted := if h : ∀ i : Fin a.size, (h : i.va
       if h : ∀ i : Fin down.size, ∀ j : Fin down.size, i.val ≤ j.val → down[j] ≤ down[i] then IO.print s!\"{y3 down (fun i k => h ⟨i, by omega⟩ ⟨i + 1, k⟩ (by simp)) (50 - (q : Int))} \"
       if h : nat.toList.Pairwise (· ≤ ·) then IO.print s!\"{y4 nat h q} \"
       let q := q.toUInt32
-      IO.print s!\"{n1 #[5, 1, 9] q} {n2 x q} {n3 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n4 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) q} {n5 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n6 x q} {n7 x q} {n10 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n11 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n12 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n13 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n14 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {y7 50 q.toNat} {n15 #[] 1 (fun _ h => absurd h (Nat.not_lt_zero _))} {n16 x q (.node (.leaf 1) (.leaf 2))} {n8 ⟨9, (· * 7), fun _ _ => by omega⟩ q.toNat}\"
+      IO.print s!\"{n1 #[5, 1, 9] q} {n2 x q} {n3 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n4 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) q} {n5 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n6 x q} {n7 x q} {n10 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n11 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n12 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n13 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {n14 #[] (fun _ h => absurd h (Nat.not_lt_zero _)) 1} {y7 50 q.toNat} {n15 #[] 1 (fun _ h => absurd h (Nat.not_lt_zero _))} {n16 x q (.node (.leaf 1) (.leaf 2))} {n17 #[] ⟨0, 0, 0⟩ (fun _ h => absurd h (Nat.not_lt_zero _))} {n18 #[] (fun _ h => absurd h (Nat.not_lt_zero _))} {n19 #[] (fun _ h => absurd h (Nat.not_lt_zero _))} {n20 #[] q (fun _ h => absurd h (Nat.not_lt_zero _))} {n8 ⟨9, (· * 7), fun _ _ => by omega⟩ q.toNat}\"
     IO.println \"\"
 "
 
@@ -95,8 +112,10 @@ def reasons : List (String × String) :=
    ("n8", "does not reach"), ("n10", "does not reach"), ("n11", "does not reach"),
    -- a loop with the name of a step of the library, a new number made from a big one, and a second comparison of numbers that can be big
    ("n12", "does not reach"), ("n13", "does not reach"), ("n14", "does not reach"),
-   -- a constant that is computed when it is read first
-   ("n15", "does not reach")]
+   -- a constant that is computed when it is read first, also if it is only a range
+   ("n15", "does not reach"), ("n20", "does not reach"),
+   -- the comparison in the code is not the one that is written: an order of the program, or a second one below a comparison of a fixed size
+   ("n17", "does not reach"), ("n18", "does not reach"), ("n19", "does not reach")]
 
 run_cmd Elab.Command.liftCoreM do
   let (entries, _, new) ← build (forms ++ lookalikes ++ runs)
@@ -122,5 +141,7 @@ def hits (r : Nat) (i : Nat) (_ : i < 999) : Bool := i ≥ r
 #guard (List.range 1001).all fun r => SearchLaws.skipTests 999 (hits r) 0 ≤ SearchLaws.scanTests 999 (hits r) 0 + 1
 #guard (List.range 1001).any fun r => SearchLaws.skipTests 999 (hits r) 0 == SearchLaws.scanTests 999 (hits r) 0 + 1
 #guard SearchLaws.skipTests 1000000 (fun i _ => i ≥ 900000) 0 ≤ 50
+-- with a bound that is no small number it does nothing, as with a start behind the end
+#guard SearchLaws.skip (2 ^ 32) (fun i _ => i ≥ 900) 5 == 5 && SearchLaws.skip (2 ^ 32 - 1) (fun i _ => i ≥ 900) 5 == 900 && SearchLaws.skip 9 (fun i _ => i ≥ 5) (2 ^ 99) == 2 ^ 99
 
 end LeanNative.Tests.LinearSearch
