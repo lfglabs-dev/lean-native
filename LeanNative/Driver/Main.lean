@@ -86,6 +86,18 @@ def runWave1Rows (workDir : System.FilePath) : IO Bool := do
       ok := false
   return ok
 
+/-- Exit code and output of a program that ends within 20 seconds; `none` if it does not, as when the backend leaves a
+literal loop of `2^63` rounds. The output must fit in a pipe. -/
+private def runBounded (cmd : String) (args : Array String) : IO (Option (UInt32 × String)) := do
+  let child ← IO.Process.spawn { cmd, args, stdout := .piped }
+  for _ in [:200] do
+    if let some code ← child.tryWait then
+      return some (code, ← child.stdout.readToEnd)
+    IO.sleep 100
+  child.kill
+  discard child.wait
+  return none
+
 /-- Sum predecessors modulo 2^64. The large input takes two boxed steps before
 re-entering the scalar loop, which LLVM can reduce to a closed form. `last` does the same and allocates after
 its last round, which must not keep it from re-entering. -/
@@ -114,21 +126,66 @@ private def runNatCountdown (workDir : System.FilePath) : IO Bool := do
   let expected := String.join (inputs.toList.map fun n =>
     let sum := (9 + n * (n - 1) / 2).toUInt64
     s!"{sum}\n(some {sum})\n")
-  let child ← IO.Process.spawn { cmd := bin, args := inputs.map toString, stdout := .piped }
-  -- Bound the run in case the backend leaves a literal 2^63-iteration loop.
-  for _ in [:200] do
-    if let some code ← child.tryWait then
-      let out ← child.stdout.readToEnd
-      if code == 0 && out == expected then
-        IO.println s!"[self-test] Nat countdown PASSED: {inputs} -> {out.quote}"
-        return true
-      IO.eprintln s!"[self-test] FAIL: Nat countdown exit={code} stdout={out.quote} expected={expected.quote}"
-      return false
-    IO.sleep 100
-  child.kill
-  discard child.wait
-  IO.eprintln "[self-test] FAIL: Nat countdown timed out"
-  return false
+  let some (code, out) ← runBounded bin (inputs.map toString)
+    | IO.eprintln "[self-test] FAIL: Nat countdown timed out"; return false
+  unless code == 0 && out == expected do
+    IO.eprintln s!"[self-test] FAIL: Nat countdown exit={code} stdout={out.quote} expected={expected.quote}"
+    return false
+  IO.println s!"[self-test] Nat countdown PASSED: {inputs} -> {out.quote}"
+  return true
+
+/-- Loops that start above `2^63` and get a small counter from what a conversion, `Int.natAbs`, another parameter or a size
+says. Each allocates on a path back that is not taken, and has some `2^61` rounds left, so it ends in time only if it goes
+back to the entry tests and LLVM reduces the fast loop to a closed form. LLVM does that for all of them with the default
+options of `build-exe` where these optimize `stock.o` too (`canFatLto`), and only for `count` without LTO. -/
+private def runWayBack (workDir : System.FilePath) : IO Bool := do
+  let src := (workDir / "WayBack.lean").toString
+  let bin := (workDir / "wayback").toString
+  let loop (name ps next : String) :=
+    s!"@[noinline] def {name} (save : Bool) {ps} : Nat → UInt64 → List UInt64 → List UInt64\n" ++
+    "  | 0, acc, log => acc :: log\n" ++
+    s!"  | n + 1, acc, log => {name} save {next} (acc + n.toUInt64) (if save then acc :: log else log)\n"
+  let once (name p x next : String) :=
+    loop name s!"({x} : {p}) (start : Bool)" s!"{x} false (if start then {next} else n)" ++
+    "termination_by n => (start.toNat, n)\ndecreasing_by cases start <;> simp [Prod.lex_def]\n"
+  IO.FS.writeFile src <|
+    loop "count" "" "n" ++
+    loop "wrap" "" "n.toUInt64.toNat" ++
+    "termination_by n => n\ndecreasing_by\n  have : n.toUInt64.toNat = n % 2 ^ 64 := by simp [Nat.toUInt64]\n  omega\n" ++
+    once "absolute" "Int" "z" "z.natAbs" ++
+    once "other" "Nat" "m" "m" ++
+    once "size" "Array Nat" "xs" "(xs.size.toUInt64 <<< 60).toNat" ++
+    "def main : List String → IO Unit\n" ++
+    "  | [f, a, b] => do\n" ++
+    "    let n := a.toNat!\n" ++
+    "    let m := b.toNat!\n" ++
+    "    IO.println <| match f with\n" ++
+    "      | \"count\" => s!\"{count false n 0 []}\"\n" ++
+    "      | \"wrap\" => s!\"{wrap false n 0 []}\"\n" ++
+    "      | \"absolute\" => s!\"{absolute false (-m) true n 0 []}\"\n" ++
+    "      | \"other\" => s!\"{other false m true n 0 []}\"\n" ++
+    "      | _ => s!\"{size false #[1, 2] true n 0 []}\"\n" ++
+    "  | _ => pure ()\n"
+  let (mod, recp, stockC) ← classifyAndEmitSource src .hybrid TargetArch.hostDefault (pure "off")
+  let ltoMode ← defaultLtoMode .hybrid TargetArch.hostDefault false
+  let _ ← buildExecutableFromClassified mod recp stockC bin TargetArch.hostDefault "-O3" ltoMode
+  let sum (n : Nat) := n * (n - 1) / 2
+  let m := 2 ^ 61
+  let cases := [("count", 2 ^ 63 + 1, sum (2 ^ 63 + 1)), ("wrap", 2 ^ 64 + m, sum m),
+    ("absolute", 2 ^ 65, 2 ^ 65 - 1 + sum m), ("other", 2 ^ 65, 2 ^ 65 - 1 + sum m), ("size", 2 ^ 65, 2 ^ 65 - 1 + sum m)]
+  let cases := if ltoMode == "thin" then cases else cases.take 1
+  let mut ok := true
+  for (f, n, result) in cases do
+    match ← runBounded bin #[f, toString n, toString m] with
+    | none =>
+      IO.eprintln s!"[self-test] FAIL: way back to the fast loop: {f} {n} timed out"
+      ok := false
+    | some (code, out) =>
+      unless code == 0 && out == s!"[{result.toUInt64}]\n" do
+        IO.eprintln s!"[self-test] FAIL: way back to the fast loop: {f} {n} exit={code} stdout={out.quote} expected=[{result.toUInt64}]"
+        ok := false
+  if ok then IO.println s!"[self-test] way back to the fast loop PASSED (--lto={ltoMode}): {cases.map (·.1)}"
+  return ok
 
 def runSelfTest : IO UInt32 := do
   -- 1. LNIR0 -> LLVMAst lowering & roundtrip check
@@ -203,7 +260,8 @@ def runSelfTest : IO UInt32 := do
         IO.eprintln s!"[self-test] FAIL: duplicate-binder mutant strictRejected={strictRejected} rec={mutRec.toJson}"
       let rowsOk ← runWave1Rows workDir
       let countdownOk ← runNatCountdown workDir
-      pure (passed && mutantOk && rowsOk && countdownOk)
+      let wayBackOk ← runWayBack workDir
+      pure (passed && mutantOk && rowsOk && countdownOk && wayBackOk)
   finally
     try IO.FS.removeDirAll workDir catch _ => pure ()
   if !ok then return 1
