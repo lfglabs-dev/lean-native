@@ -359,7 +359,7 @@ the runtime.
   computes once for the program, but for constants of the source that hold no function and that `f._fused` reads too; a range is no work here, however long. And `f._fused` may not call anything more
   often, on the longest or the shortest way through the code or in all branches together, where a call in a loop counts as 1000.
   Functions that call each other, or themselves through a loop of the library, count as one step each. And no two calls in one function
-  that Lean's compiler makes of `f._fused` may be able to run the same function of the program, for `f` could have shared it
+  that Lean's compiler makes and that can have code of `f._fused` (`isMade`) may be able to run the same function of the program, for `f` could have shared it
   (`twice?`), unless they are in two branches of one case (`together`), of which only one runs. A call of a stored function counts as any, and a constant that can hold a function as a call of it. Of the library only the
   calls in that code itself are compared, and neither C functions nor the reversal with which
   the loops of `List.map` and `List.filter` end, for `wanted` takes no source that names one of these loops.
