@@ -102,7 +102,7 @@ def program():
     return data
 
 
-TREE = '3c0bca2d18368fe71d29d632dcc1cabb740f9847fbca11ee3347a16b3c25e739'
+TREE = '80097059bff1db21157426a54aef21897470d571995fc1e73561fe03d2094dfd'
 MACHINE_TREE = '4226298903957a26f050dc32d6ca4743dc565473fdda89cb5fc2a1dae1dd500d'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -916,11 +916,11 @@ def report(artifact_receipt: dict | None = None):
         ('copy-forward', 'CopyForward.runModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
         ('perceus-reuse', 'PerceusReuse.runModule'),
+        ('range-spec', 'RangeSpec.runModule'),
         ('kway-loop-reassoc', 'KWayLoopReassoc.runModule'),
         ('simd-loop-specialize', 'SimdLoopSpecialize.runModule'),
         ('select-convert', 'SelectConvert.runModule'),
         ('word-peephole', 'WordPeephole.runModule'),
-        ('range-spec', 'RangeSpec.runModule'),
         ('signed-div-branch', 'SignedDivBranch.runModule'),
     ]:
         raise ValueError('review default pass inventory')

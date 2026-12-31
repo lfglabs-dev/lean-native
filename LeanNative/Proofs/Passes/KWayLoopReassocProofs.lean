@@ -1,6 +1,8 @@
 import LeanNative.Transform.KWayLoopReassoc
 import LeanNative.Proofs.Dataflow.LowerProofs
 import LeanNative.Proofs.Passes.ModRefines
+import LeanNative.Proofs.Passes.Wave12KWayCountdown
+import LeanNative.Proofs.Passes.Wave12KWayArrayFold
 import LeanNative.Proofs.Par.ParCheck
 
 /-!
@@ -22,6 +24,8 @@ open LeanNative.Dataflow
 open LeanNative.Transform
 open LeanNative.Transform.KWayLoopReassoc
 open LeanNative.Proofs.Passes.ModRefines
+open LeanNative.Proofs.Passes.Wave12KWayCountdown
+open LeanNative.Proofs.Passes.Wave12KWayArrayFold
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
 
 private theorem clamp64 (x : BitVec 64) : ScalarTy.i64.clamp x = x := BitVec.and_allOnes
@@ -546,13 +550,27 @@ theorem matchAffineLoopClosed_eq {c : Code} {hi a b init : UInt64}
     exact Code.exactEq_sound _ _ hc.2
   · cases hm
 
+private theorem runDecl_name (d : Decl) : (KWayLoopReassoc.runDecl d).name = d.name := by
+  unfold KWayLoopReassoc.runDecl specializeDeclFull
+  by_cases hc : isArrayFoldCandDecl d = true
+  · simp only [hc, ↓reduceIte]
+    cases matchArrayFoldDecl? d <;> rfl
+  · simp only [hc, Bool.false_eq_true, ↓reduceIte]
+
+private theorem runDecl_params (d : Decl) : (KWayLoopReassoc.runDecl d).params = d.params := by
+  unfold KWayLoopReassoc.runDecl specializeDeclFull
+  by_cases hc : isArrayFoldCandDecl d = true
+  · simp only [hc, ↓reduceIte]
+    cases matchArrayFoldDecl? d <;> rfl
+  · simp only [hc, Bool.false_eq_true, ↓reduceIte]
+
 private theorem findDecl_runModule {decls : List Decl} {fn : String} {d : Decl}
     (h : decls.find? (·.name == fn) = some d) :
     (decls.map KWayLoopReassoc.runDecl).find? (·.name == fn) = some (KWayLoopReassoc.runDecl d) := by
   induction decls with
   | nil => simp at h
   | cons hd tl ih =>
-    have hname : (KWayLoopReassoc.runDecl hd).name = hd.name := rfl
+    have hname : (KWayLoopReassoc.runDecl hd).name = hd.name := runDecl_name hd
     simp only [List.find?_cons] at h
     simp only [List.map_cons, List.find?_cons, hname]
     cases hbeq : (hd.name == fn)
@@ -565,57 +583,55 @@ private theorem findDecl_runModule_none {decls : List Decl} {fn : String}
   induction decls with
   | nil => rfl
   | cons hd tl ih =>
-    have hname : (KWayLoopReassoc.runDecl hd).name = hd.name := rfl
+    have hname : (KWayLoopReassoc.runDecl hd).name = hd.name := runDecl_name hd
     simp only [List.find?_cons] at h
     simp only [List.map_cons, List.find?_cons, hname]
     cases hbeq : (hd.name == fn)
     · rw [hbeq] at h; exact ih h
     · rw [hbeq] at h; cases h
 
-private theorem specializeCode_self {progO : ProgEnv} {c : Code}
+private theorem legacyTop_callbacks {progO : ProgEnv} {c : Code}
     {env : VarEnv} {jps : JPEnv} {h : Heap} {Q : Val → Heap → Prop}
     (hEv : OmniEval progO env jps h c Q) :
-    OmniEval progO env jps h (specializeCode c) Q := by
-  unfold specializeCode
-  cases hm1 : matchSquareBodyParam? c with
-  | some p =>
-    rw [matchSquareBodyParam_eq hm1] at hEv
-    exact squareBodyParam_refine p.1 p.2 hEv
-  | none =>
-    cases hm2 : matchSquareBodyClosed? c with
-    | some p =>
-      rw [matchSquareBodyClosed_eq hm2] at hEv
-      exact squareBodyClosed_refine p.1 p.2 hEv
-    | none =>
-      cases hm3 : matchAffineLoopClosed? c with
-      | some p =>
-        obtain ⟨hi, a, b, init⟩ := p
-        rw [matchAffineLoopClosed_eq hm3] at hEv
-        exact affineLoopClosed_refine hi a b init hEv
-      | none =>
-        exact hEv
+    (∀ bound init, matchSquareBodyParam? c = some (bound, init) →
+      OmniEval progO env jps h (kWaySquareBodyParam4 bound init) Q) ∧
+    (∀ hi init, matchSquareBodyClosed? c = some (hi, init) →
+      OmniEval progO env jps h (kWaySquareBody 4 hi init) Q) ∧
+    (∀ hi a b init, matchAffineLoopClosed? c = some (hi, a, b, init) →
+      OmniEval progO env jps h (affineCollapsedBody hi a b init) Q) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro bound init hm
+    have hEq := matchSquareBodyParam_eq hm
+    rw [hEq] at hEv
+    exact squareBodyParam_refine (progR := progO) (progO := progO) bound init hEv
+  · intro hi init hm
+    have hEq := matchSquareBodyClosed_eq hm
+    rw [hEq] at hEv
+    exact squareBodyClosed_refine (progR := progO) (progO := progO) hi init hEv
+  · intro hi a b init hm
+    have hEq := matchAffineLoopClosed_eq hm
+    rw [hEq] at hEv
+    exact affineLoopClosed_refine (progR := progO) (progO := progO) hi a b init hEv
 
-private theorem unchanged_sim {ext : ExtOracle} {m : Module}
-    {c : Code} {env : VarEnv} {jps : JPEnv} {h : Heap} {Q : Val → Heap → Prop}
-    (hEv : OmniEval (progOf ext m) env jps h c Q) :
-    OmniEval (progOf ext (KWayLoopReassoc.runModule m)) env jps h c Q := by
-  induction hEv with
-  | ret hx hwf hQ => exact .ret hx hwf hQ
-  | letLit _ ih => exact .letLit ih
-  | letOp hargs heval _ ih => exact .letOp hargs heval ih
-  | alloc hobjs hscs halloc _ ih => exact .alloc hobjs hscs halloc ih
-  | reuse hslot hobjs hscs hreuse _ ih => exact .reuse hslot hobjs hscs hreuse ih
-  | rcInc hx hinc _ ih => exact .rcInc hx hinc ih
-  | rcDec hx hdec _ ih => exact .rcDec hx hdec ih
-  | cases hscrut hmatch _ ih => exact .cases hscrut hmatch ih
-  | jp _ ih => exact .jp ih
-  | jmp hargs hfind hbind _ ih => exact .jmp hargs hfind hbind ih
-  | guardTrue hg _ ih => exact .guardTrue hg ih
-  | guardFalse hg _ ih => exact .guardFalse hg ih
-  | callExtern hargs hno hcall _ ih =>
-    exact .callExtern hargs (findDecl_runModule_none hno) hcall ih
-  | callInternal hargs hfind hbind _ _ ihCallee ihK =>
-    exact .callInternal hargs (findDecl_runModule hfind) hbind (specializeCode_self ihCallee) ihK
+private theorem runDecl_dual_refine {progR progO : ProgEnv} (d : Decl)
+    (hfindD : progR.decls.find? (·.name == d.name) = some d)
+    {env : VarEnv} {h : Heap} {Q : Val → Heap → Prop}
+    (hDual : OmniEvalDual progR progO env [] h d.body Q) :
+    OmniEval progO env [] h (KWayLoopReassoc.runDecl d).body Q := by
+  unfold KWayLoopReassoc.runDecl specializeDeclFull
+  by_cases hc : isArrayFoldCandDecl d = true
+  · simp only [hc, ↓reduceIte]
+    cases hm : matchArrayFoldDecl? d with
+    | some cert =>
+      dsimp only
+      exact arrayFold_refine hfindD hm rfl hDual
+    | none =>
+      dsimp only
+      exact walkCode_refine (fun hC => legacyTop_callbacks hC)
+        (omniEvalDual_to_progO hDual) .nil true (fun _ => rfl) (d.maxVar + 1) (d.body.maxJp + 1)
+  · simp only [hc, Bool.false_eq_true, ↓reduceIte]
+    exact walkCode_refine (fun hC => legacyTop_callbacks hC)
+      (omniEvalDual_to_progO hDual) .nil true (fun _ => rfl) (d.maxVar + 1) (d.body.maxJp + 1)
 
 /-- **Whole-Module `PassSound` for `KWayLoopReassoc.runModule`**:
     Refines every module under every external oracle `ext` and admission `Adm`. -/
@@ -624,8 +640,25 @@ theorem kwayLoopReassoc_passSound (ext : ExtOracle) (Adm : DeclAdmitted) :
   intro m _
   refine ⟨trivial, ?_⟩
   intro fn d hfind
-  refine ⟨KWayLoopReassoc.runDecl d, findDecl_runModule hfind, rfl, ?_⟩
+  refine ⟨KWayLoopReassoc.runDecl d, findDecl_runModule hfind, runDecl_params d, ?_⟩
   intro _ env h Q _ _ hEv
-  exact specializeCode_self (unchanged_sim hEv)
+  have hfnEq : d.name = fn :=
+    beq_iff_eq.mp (List.find?_some (p := fun x : Decl => x.name == fn) hfind)
+  have hfindD : (progOf ext m).decls.find? (·.name == d.name) = some d := by
+    dsimp [progOf]; rw [hfnEq]; exact hfind
+  have hDual : OmniEvalDual (progOf ext m) (progOf ext (KWayLoopReassoc.runModule m))
+      env [] h d.body Q := by
+    refine omniEval_to_dual (progR := progOf ext m)
+      (progO := progOf ext (KWayLoopReassoc.runModule m)) ?_ ?_ rfl hEv
+    · intro fn1 d1 hf1
+      have hfn1Eq : d1.name = fn1 :=
+        beq_iff_eq.mp (List.find?_some (p := fun x : Decl => x.name == fn1) hf1)
+      have hfindD1 : (progOf ext m).decls.find? (·.name == d1.name) = some d1 := by
+        dsimp [progOf]; rw [hfn1Eq]; exact hf1
+      exact ⟨KWayLoopReassoc.runDecl d1, findDecl_runModule hf1, runDecl_params d1,
+        fun env1 h1 Q1 hD1 => runDecl_dual_refine d1 hfindD1 hD1⟩
+    · intro fn1 hno1
+      exact findDecl_runModule_none hno1
+  exact runDecl_dual_refine d hfindD hDual
 
 end LeanNative.Proofs.Passes.KWayLoopReassocProofs

@@ -63,7 +63,7 @@ theorem guardForward_up_contract {ext : ExtOracle} (N : Nat) (hN : ∀ m, ExtNor
   up_weakenAdm (fun _ _ _ _ _ hA => ⟨hA.1.1, hA.1.2.1.2.2.2⟩)
     (up (fun m _ => ⟨trivial, guardForward_modRefines hN m⟩))
 
-/-- `PassContractUp` for stages 3–14 (`CopyForward (InlineGuard m) ↦ beforeCountdown m`) under
+/-- `PassContractUp` for stages 3–10 (`CopyForward (InlineGuard m) ↦ beforeCountdown m`) under
     an oracle satisfying `ExtRename` and `ExtDeadFrom` from `N` onwards. -/
 theorem postForward_upFrom_contract {ext : ExtOracle} {N : Nat}
     (hX : ∀ n₀, N ≤ n₀ → ∀ m, ExtRename n₀ (progOf ext m))
@@ -72,7 +72,7 @@ theorem postForward_upFrom_contract {ext : ExtOracle} {N : Nat}
     (hSet : ScalarSetter.SetterSpec ext)
     (hArr : ArrayShimSpec ext) :
     PassContractUp ext (startsFrom N startAdm) (fun _ => True) (fun _ => True)
-      (fun m => postPerceus (PerceusReuse.runModule (copyUnbox (arrayRep (UnboxScalarTuple.runModule (initializers m)))))) := by
+      (fun m => PerceusReuse.runModule (copyUnbox (arrayRep (UnboxScalarTuple.runModule (initializers m))))) := by
   have h1 : PassContractUp ext (startsFrom N UnboxSim.unboxAdm)
       (fun m => (ScalarSetter.SetterSpec ext ∨ initializers m = m) ∧
         (ArrayShimSpec ext ∨ arrayRep (UnboxScalarTuple.runModule (initializers m)) =
@@ -84,14 +84,11 @@ theorem postForward_upFrom_contract {ext : ExtOracle} {N : Nat}
       PerceusReuse.runModule :=
     up_weakenAdm (fun _ _ _ _ _ hA => ⟨unboxAdm_perceusAdm hA.1, hA.2⟩)
       (perceus_upFrom_contract (hX N (Nat.le_refl N)) hXD)
-  have h3 : PassContractUp ext (startsFrom N UnboxSim.unboxAdm) (fun _ => True) (fun _ => True)
-      postPerceus :=
-    up_weakenAdm (fun _ _ _ _ _ hA => hA.1) (up (postPerceus_contract hN))
   exact up_weaken (fun _ _ _ _ _ hA => (⟨hA.1.2.1, hA.2⟩ : startsFrom N UnboxSim.unboxAdm _ _ _ _ _))
     (fun _ _ => ⟨.inl hSet, .inl hArr⟩) (fun _ h => h)
-    (up_seqSame (up_seqSame h1 h2) h3)
+    (up_seqSame h1 h2)
 
-/-- The first fourteen stages, for runs that start with all addresses below `N` allocated. -/
+/-- The first ten stages, for runs that start with all addresses below `N` allocated. -/
 theorem beforeCountdown_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String → Bool} {N : Nat}
     (hX : ExtRenameFrom A ext N) (hXD : ExtDeadOnFrom A ext N) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext)
@@ -125,8 +122,8 @@ theorem optimizeModule_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String 
     rw [beforeCountdown_externSigs]; exact objects
   exact (rel_seqGuardedSame modRefinesUpLaw
     (rel_ofPointwise (pass := beforeCountdown) (beforeCountdown_refinesUpFrom hX hXD hCalls hN hSet hArr))
-    (up_weakenAdm (fun _ _ _ _ _ hA => hA.1.2.2)
-      (up (afterCountdown_contract range)))
+    (up_weakenAdm (fun _ _ _ _ _ hA => ⟨hA.1.2.2, hA.1.2.1⟩)
+      (up (afterCountdown_contract hN range)))
     m ⟨rfl, hObj⟩).2
 
 theorem startsFrom_zero {Adm : DeclAdmitted} {ext : ExtOracle} {m m' : Module}
@@ -135,7 +132,7 @@ theorem startsFrom_zero {Adm : DeclAdmitted} {ext : ExtOracle} {m m' : Module}
   (up_weakenAdm (fun _ _ _ _ _ hA => ⟨hA, Nat.zero_le _⟩)
     (rel_ofPointwise (pass := fun _ => m') h) m rfl).2
 
-/-- The first fourteen stages. -/
+/-- The first ten stages. -/
 theorem beforeCountdown_refinesUp {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext)

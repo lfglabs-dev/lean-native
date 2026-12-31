@@ -168,7 +168,7 @@ def signedDivBranch : RecordedPass where
 def recordedPasses : List RecordedPass :=
   [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple
   , unboxScalarArray, bitpackArray, copyForward, unboxScalarTuple, perceusReuse
-  , kWayLoopReassoc, simdLoopSpecialize, selectConvert, wordPeephole, rangeSpec
+  , rangeSpec, kWayLoopReassoc, simdLoopSpecialize, selectConvert, wordPeephole
   , signedDivBranch ]
 
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
