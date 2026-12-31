@@ -120,9 +120,9 @@ theorem word_answer (hp : mixPlan name n op g i cs = some p) {ret : BitVec 64}
 execution from a call site returns to the caller with the number `prog xs`. The theorem needs `n ≤ 32`, `n ≤ m` and `0 < m ≤ 64` for elements of
 `n` bits and a result of `m` bits; `mixPlan` gives a plan only then (`mixPlan_some`). -/
 theorem mixed_correct {prog : Array α → β} (e : ∀ xs, prog xs = mixed op g i xs)
-    (hp : mixPlan name n op g i cs = some p) {f k : Found} {file fn code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
+    (hp : mixPlan name n op g i cs = some p) {f k : Found} {file fn code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
     (hc : checkMoved wordMoves (check p f k) (Installed.bits code) = true)
-    (hk : Image.check file fn code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {l : Image.Memory}
+    (hk : Image.check file fn code allowed callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {l : Image.Memory}
     (hl : Image.Loaded P file rep.view b l) (cpuProg : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites)
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (ha : Installed.Agree l s.mem) (hs : WordCall cpu xs s) :
     ∃ call : Bool, Reaches cpu cpuProg

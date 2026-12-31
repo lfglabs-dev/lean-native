@@ -389,10 +389,10 @@ theorem done_of_after {b : Vec.Registers} {mem' : Contents}
 /-! ## From the file to the result -/
 
 /-- For any correct bytes. -/
-theorem installed_correct {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
+theorem installed_correct {f name code : ByteArray} {allowed callers : List ByteArray} {r : Image.Report}
     (correct : ∀ {base ret a mem}, Before k fs xs (bits code) cfg fp v base ret a mem →
       Vec.Reaches cfg fp v (After k xs v ret a mem) a mem)
-    (hk : Image.check f name code callers = .ok r) (hv : r.view.machine = .x86_64) {P b : Nat}
+    (hk : Image.check f name code allowed callers = .ok r) (hv : r.view.machine = .x86_64) {P b : Nat}
     (hl : Image.Loaded P f r.view b m) (hs : site ∈ r.sites)
     (hm : Agree (Used (b + r.addr) code.size (b + site)) m fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (b + site))
@@ -415,8 +415,8 @@ theorem installed_correct {f name code : ByteArray} {callers : List ByteArray} {
 linked file, let `m` be a memory that the loader makes of it, and let the machine agree with `m`. If RIP is at a branch that
 the checker reports and the caller has done its part (`Ready`), then every run gets to the return, with the result
 `k.denote xs` (`Done`). -/
-theorem call_correct {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
-    (hc : compile k = some (bits code)) (hk : Image.check f name code callers = .ok r)
+theorem call_correct {f name code : ByteArray} {allowed callers : List ByteArray} {r : Image.Report}
+    (hc : compile k = some (bits code)) (hk : Image.check f name code allowed callers = .ok r)
     (hv : r.view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P f r.view b m) (hi : k.inBounds xs = true)
     (hs : site ∈ r.sites) (hm : Agree (Used (b + r.addr) code.size (b + site)) m fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (b + site))
@@ -425,8 +425,8 @@ theorem call_correct {f name code : ByteArray} {callers : List ByteArray} {r : I
   installed_correct (compile_correct hc hi) hk hv hl hs hm rip ready
 
 /-- The same for `compileFast`; `fs` are the CPU features that it reports. -/
-theorem callFast_correct {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
-    (hc : compileFast k = some (bits code, fs)) (hk : Image.check f name code callers = .ok r)
+theorem callFast_correct {f name code : ByteArray} {allowed callers : List ByteArray} {r : Image.Report}
+    (hc : compileFast k = some (bits code, fs)) (hk : Image.check f name code allowed callers = .ok r)
     (hv : r.view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P f r.view b m) (hi : k.inBounds xs = true)
     (hs : site ∈ r.sites) (hm : Agree (Used (b + r.addr) code.size (b + site)) m fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (b + site))
@@ -440,42 +440,45 @@ theorem callFast_correct {f name code : ByteArray} {callers : List ByteArray} {r
 def ObjectCall (c : ByteArray) (u : Image.Caller) : Bool := Image.isCall .x86_64 fun i => u.byte c (u.call + i)
 
 /-- The branch in memory is the one in the object. -/
-theorem isCall_of_object {f name c : ByteArray} {view : Image.View} {u : Image.Caller} (h : Image.From f name view c u site)
-    (hv : view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P f view b m) : isCall m (b + site) = ObjectCall c u := by
-  obtain ⟨a, rfl, copied⟩ := h.copied
+theorem isCall_of_object {f name c : ByteArray} {view : Image.View} {u : Image.Caller}
+    {allowed : List ByteArray} {q : Image.Call} (h : Image.From f name allowed view c u q) (hv : view.machine = .x86_64)
+    {P b : Nat} (hl : Image.Loaded P f view b m) : isCall m (b + q.site) = ObjectCall c u := by
+  obtain ⟨a, e, copied, _⟩ := h.copied
   have kind := (copied hl).kind
   rw [hv] at kind
-  rw [ObjectCall, ← kind, isCall, Image.isCall, Nat.add_zero, Nat.add_assoc]
+  rw [ObjectCall, ← kind, isCall, Image.isCall, Nat.add_zero, e, Nat.add_assoc]
   rfl
 
 /-- **From the file and the objects to the result.** As `call_correct`, but whether the branch is `call` or `jmp`, and so
 what the caller must do and where control returns, is read from the object `c` that the compiler wrote, not from the linked
 file. `From` says more: the whole function around the branch is the one in `c`, except for the instructions with a
 relocation, and no operand size prefix shortens the branch. -/
-theorem object_call_correct {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
-    (hc : compile k = some (bits code)) (hk : Image.check f name code callers = .ok r)
+theorem object_call_correct {f name code : ByteArray} {allowed callers : List ByteArray} {r : Image.Report}
+    (hc : compile k = some (bits code)) (hk : Image.check f name code allowed callers = .ok r)
     (hv : r.view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P f r.view b m) (hi : k.inBounds xs = true)
     (hs : site ∈ r.sites) (hm : Agree (Used (b + r.addr) code.size (b + site)) m fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (b + site)) :
-    ∃ c ∈ callers, ∃ u, Image.From f name r.view c u site ∧
+    ∃ c ∈ callers, ∃ u, ∃ q ∈ r.calls, q.site = site ∧ Image.From f name allowed r.view c u q ∧
       (Ready k (features k) xs cfg fp v (ObjectCall c u) back a mem →
         Vec.Reaches cfg fp v (Done k xs v (ObjectCall c u) (b + site) back a mem) a mem) := by
-  obtain ⟨c, hc', u, hu⟩ := (Image.callers_sound hk).2 site hs
-  refine ⟨c, hc', u, hu, ?_⟩
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hs
+  obtain ⟨c, hc', u, hu⟩ := (Image.callers_sound hk).2 q hq
+  refine ⟨c, hc', u, q, hq, rfl, hu, ?_⟩
   rw [← isCall_of_object hu hv hl]
   exact call_correct hc hk hv hl hi hs hm rip
 
 /-- The same for `compileFast`. -/
-theorem object_callFast_correct {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
-    (hc : compileFast k = some (bits code, fs)) (hk : Image.check f name code callers = .ok r)
+theorem object_callFast_correct {f name code : ByteArray} {allowed callers : List ByteArray} {r : Image.Report}
+    (hc : compileFast k = some (bits code, fs)) (hk : Image.check f name code allowed callers = .ok r)
     (hv : r.view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P f r.view b m) (hi : k.inBounds xs = true)
     (hs : site ∈ r.sites) (hm : Agree (Used (b + r.addr) code.size (b + site)) m fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (b + site)) :
-    ∃ c ∈ callers, ∃ u, Image.From f name r.view c u site ∧
+    ∃ c ∈ callers, ∃ u, ∃ q ∈ r.calls, q.site = site ∧ Image.From f name allowed r.view c u q ∧
       (Ready k fs xs cfg fp v (ObjectCall c u) back a mem →
         Vec.Reaches cfg fp v (Done k xs v (ObjectCall c u) (b + site) back a mem) a mem) := by
-  obtain ⟨c, hc', u, hu⟩ := (Image.callers_sound hk).2 site hs
-  refine ⟨c, hc', u, hu, ?_⟩
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hs
+  obtain ⟨c, hc', u, hu⟩ := (Image.callers_sound hk).2 q hq
+  refine ⟨c, hc', u, q, hq, rfl, hu, ?_⟩
   rw [← isCall_of_object hu hv hl]
   exact callFast_correct hc hk hv hl hi hs hm rip
 
@@ -484,8 +487,8 @@ theorem object_callFast_correct {f name code : ByteArray} {callers : List ByteAr
 /-- **From the file to the result, for whole machines**, as `compile_total`: if the caller's code ends well from every state
 after the return, then every fair run of the machine from the branch ends well. Store buffers, page faults, interrupts and
 the other processors are part of the model. -/
-theorem call_total {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
-    (hc : compile k = some (bits code)) (hk : Image.check f name code callers = .ok r)
+theorem call_total {f name code : ByteArray} {allowed callers : List ByteArray} {r : Image.Report}
+    (hc : compile k = some (bits code)) (hk : Image.check f name code allowed callers = .ok r)
     (hv : r.view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P f r.view b m) (hi : k.inBounds xs = true)
     (hs : site ∈ r.sites) {X : Demo.Setting} {u : UserRegs}
     (hm : Agree (Used (b + r.addr) code.size (b + site)) m X.footprint v v.mem)
@@ -499,8 +502,8 @@ theorem call_total {f name code : ByteArray} {callers : List ByteArray} {r : Ima
   Vec.Halts.total ((call_correct hc hk hv hl hi hs hm rip args).halts caller) valid alone ready plain idle
 
 /-- The same for `compileFast`. -/
-theorem callFast_total {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
-    (hc : compileFast k = some (bits code, fs)) (hk : Image.check f name code callers = .ok r)
+theorem callFast_total {f name code : ByteArray} {allowed callers : List ByteArray} {r : Image.Report}
+    (hc : compileFast k = some (bits code, fs)) (hk : Image.check f name code allowed callers = .ok r)
     (hv : r.view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P f r.view b m) (hi : k.inBounds xs = true)
     (hs : site ∈ r.sites) {X : Demo.Setting} {u : UserRegs}
     (hm : Agree (Used (b + r.addr) code.size (b + site)) m X.footprint v v.mem)
@@ -514,40 +517,42 @@ theorem callFast_total {f name code : ByteArray} {callers : List ByteArray} {r :
   Vec.Halts.total ((callFast_correct hc hk hv hl hi hs hm rip args).halts caller) valid alone ready plain idle
 
 /-- `object_call_correct` for whole machines. -/
-theorem object_call_total {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
-    (hc : compile k = some (bits code)) (hk : Image.check f name code callers = .ok r)
+theorem object_call_total {f name code : ByteArray} {allowed callers : List ByteArray} {r : Image.Report}
+    (hc : compile k = some (bits code)) (hk : Image.check f name code allowed callers = .ok r)
     (hv : r.view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P f r.view b m) (hi : k.inBounds xs = true)
     (hs : site ∈ r.sites) {X : Demo.Setting} {u : UserRegs}
     (hm : Agree (Used (b + r.addr) code.size (b + site)) m X.footprint v v.mem)
     (rip : u.rip = Bits.ofNat 64 (b + site))
     {s : UserMachine Linux.interface Linux.State} (valid : X.footprint.Valid) (alone : Alone X.footprint ⟨s, (), []⟩ 0 v)
     (ready : s.threads.get 0 = .ready u) (plain : Plain u) (idle : v.kernel.Plain 0) :
-    ∃ c ∈ callers, ∃ w, Image.From f name r.view c w site ∧
+    ∃ c ∈ callers, ∃ w, ∃ q ∈ r.calls, q.site = site ∧ Image.From f name allowed r.view c w q ∧
       (Ready k (features k) xs X.config X.footprint v (ObjectCall c w) back (Vec.registers u) v.mem →
         (∀ d mem', Done k xs v (ObjectCall c w) (b + site) back (Vec.registers u) v.mem d mem' →
           Vec.Halts X d { v with mem := mem' }) →
         Total x86Isa X.config X.scope.linux (.reliableOutput 1#64) ⟨s, (), []⟩ fun _ => (Demo.goal X.text).post) := by
-  obtain ⟨c, hc', w, hw⟩ := (Image.callers_sound hk).2 site hs
-  refine ⟨c, hc', w, hw, ?_⟩
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hs
+  obtain ⟨c, hc', w, hw⟩ := (Image.callers_sound hk).2 q hq
+  refine ⟨c, hc', w, q, hq, rfl, hw, ?_⟩
   rw [← isCall_of_object hw hv hl]
   exact fun args caller => call_total hc hk hv hl hi hs hm rip args caller valid alone ready plain idle
 
 /-- `object_callFast_correct` for whole machines. -/
-theorem object_callFast_total {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
-    (hc : compileFast k = some (bits code, fs)) (hk : Image.check f name code callers = .ok r)
+theorem object_callFast_total {f name code : ByteArray} {allowed callers : List ByteArray} {r : Image.Report}
+    (hc : compileFast k = some (bits code, fs)) (hk : Image.check f name code allowed callers = .ok r)
     (hv : r.view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P f r.view b m) (hi : k.inBounds xs = true)
     (hs : site ∈ r.sites) {X : Demo.Setting} {u : UserRegs}
     (hm : Agree (Used (b + r.addr) code.size (b + site)) m X.footprint v v.mem)
     (rip : u.rip = Bits.ofNat 64 (b + site))
     {s : UserMachine Linux.interface Linux.State} (valid : X.footprint.Valid) (alone : Alone X.footprint ⟨s, (), []⟩ 0 v)
     (ready : s.threads.get 0 = .ready u) (plain : Plain u) (idle : v.kernel.Plain 0) :
-    ∃ c ∈ callers, ∃ w, Image.From f name r.view c w site ∧
+    ∃ c ∈ callers, ∃ w, ∃ q ∈ r.calls, q.site = site ∧ Image.From f name allowed r.view c w q ∧
       (Ready k fs xs X.config X.footprint v (ObjectCall c w) back (Vec.registers u) v.mem →
         (∀ d mem', Done k xs v (ObjectCall c w) (b + site) back (Vec.registers u) v.mem d mem' →
           Vec.Halts X d { v with mem := mem' }) →
         Total x86Isa X.config X.scope.linux (.reliableOutput 1#64) ⟨s, (), []⟩ fun _ => (Demo.goal X.text).post) := by
-  obtain ⟨c, hc', w, hw⟩ := (Image.callers_sound hk).2 site hs
-  refine ⟨c, hc', w, hw, ?_⟩
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hs
+  obtain ⟨c, hc', w, hw⟩ := (Image.callers_sound hk).2 q hq
+  refine ⟨c, hc', w, q, hq, rfl, hw, ?_⟩
   rw [← isCall_of_object hw hv hl]
   exact fun args caller => callFast_total hc hk hv hl hi hs hm rip args caller valid alone ready plain idle
 

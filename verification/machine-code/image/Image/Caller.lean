@@ -211,19 +211,24 @@ def walk (same : Nat → Bool) (n : Nat) : Nat → List Patch → Bool
 
 /-! ## Uses in an object -/
 
+/-- A name in a message. -/
+def shown (name : ByteArray) : String := (String.fromUTF8? name).getD "?"
+
 /-- The only symbol of this name, if it is a function. -/
-def function (f : ByteArray) (syms : List Sym) (name : ByteArray) : Read Sym := do
-  let shown := (String.fromUTF8? name).getD "?"
+def function (f : ByteArray) (syms : List Sym) (name : ByteArray) : Read Sym :=
   match syms.filter (named f name) with
-  | [s] => do need s.func s!"{shown} is weak, undefined or no function"; return s
-  | [] => .error s!"no symbol {shown}"
-  | _ => .error s!"more than one symbol {shown}"
+  | [s] => do need s.func s!"{shown name} is weak, undefined or no function"; return s
+  | [] => .error s!"no symbol {shown name}"
+  | _ => .error s!"more than one symbol {shown name}"
 
 /-- A call of the kernel in an object. -/
 structure Caller where
   /-- The calling function. -/
   name : ByteArray
-  /-- Its place in the file of the object, and its size. -/
+  /-- The names of all symbols whose range holds the first byte of the branch, `name` among them. -/
+  holders : List ByteArray
+  /-- The number of its section, its place in the file of the object, and its size. -/
+  sec : Nat
   place : Nat
   size : Nat
   rels : List Rel
@@ -238,39 +243,65 @@ def callReloc : Machine → List Nat
   | .aarch64 => [282, 283]
   | .x86_64 => [2, 4]
 
-/-- Every use of `name` in the object `c`. A use that is no direct call is refused. -/
+/-- From the first byte of a direct branch to the place of its relocation. -/
+def Machine.branchField : Machine → Nat
+  | .aarch64 => 0
+  | .x86_64 => 1
+
+/-- The addend of a branch to the first byte of its target. -/
+def Machine.branchAddend : Machine → Nat
+  | .aarch64 => 0
+  | .x86_64 => 2 ^ 64 - 4
+
+/-- Section types that an object may have; only `SHT_RELA` (4) holds relocations. -/
+def objectSecs : List Nat := [0, 1, 2, 3, 4, 7, 8, 14, 15, 16, 17, 0x6fff4c03, 0x70000001, 0x70000003]
+
+/-- A name that is not `name`, but that a linker can resolve to it: `name@VERSION`, and `__real_name` with `--wrap`. -/
+def detour (f name : ByteArray) (s : Sym) : Bool :=
+  sameBytes f s.name (name.push 0x40) || named f ("__real_".toUTF8 ++ name) s
+
+/-- Relocation `i` of the table `s` for the section `t` names the kernel; `rs` are all relocations of `t`. -/
+def useAt (m : Machine) (c : ByteArray) (cs : List Sym) (s t : Sec) (rs : List Reloc) (r : Reloc) (i : Nat) :
+    Read Caller := do
+  need (t.flags.testBit 2 && (callReloc m).contains r.type) "a use of the kernel that is no direct call"
+  need ((← num c 8 (s.off + 24 * i + 16)) = m.branchAddend) "a call into the middle of the kernel"
+  need (m.branchField ≤ r.off && r.off + 4 ≤ t.size) "a call outside its section"
+  let start := r.off - m.branchField
+  need (branch m (fun k => c.get! (t.off + start + k)) |>.isSome) "a use of the kernel that is no direct call"
+  let some g := cs.find? fun g => g.func && g.sec = s.info && g.value ≤ start && start + m.branchSize ≤ g.value + g.size
+    | .error "a call outside every function"
+  need (g.value + g.size ≤ t.size) "a function outside its section"
+  let mine := (rs.filter fun r => g.value ≤ r.off && r.off < g.value + g.size).map fun r =>
+    { off := r.off - g.value, type := r.type, sym := r.sym,
+      weak := (cs[r.sym]?).any fun s => s.info / 16 = 2 && s.sec = 0 : Rel }
+  let holders := cs.filter fun q => q.sec = s.info && q.value ≤ start && start < q.value + q.size
+  return { name := cstring c g.name, holders := holders.map (cstring c ·.name), sec := s.info, place := t.off + g.value,
+           size := g.size, call := start - g.value, rels := mine.mergeSort fun a b => a.off ≤ b.off : Caller }
+
+/-- The uses in one section, if it is a table of relocations. `secs` and `cs` are the sections and symbols of the object. -/
+def usesIn (m : Machine) (name c : ByteArray) (secs : List Sec) (cs : List Sym) (s : Sec) : Read (List Caller) := do
+  need (objectSecs.contains s.type) s!"unknown section type {s.type} in the caller"
+  if s.type ≠ 4 then return []
+  need ((secs[s.link]?).any (·.type = 2)) "a relocation table that names no symbol table"
+  need (s.entry = 24) "a relocation table with another size of its entries"
+  let some t := secs[s.info]? | .error "a relocation table for no section"
+  need ((secs.filter fun q => q.type = 4 && q.info = s.info).length = 1) "two relocation tables for one section"
+  let rs ← relocs c s.off s.size
+  need (rs.all (·.sym < cs.length)) "a relocation with a symbol that does not exist"
+  let uses := rs.zipIdx.filter fun (r, _) => (cs[r.sym]?).any (named c name)
+  if uses.isEmpty then return []
+  need t.alloc "a use of the kernel in a section that is not loaded"
+  need (t.off + t.size ≤ c.size) "a section outside the file"
+  uses.mapM fun (r, i) => useAt m c cs s t rs r i
+
+/-- Every use of `name` in the object `c`, which must not define it. A use that is no direct call is refused.
+`Image/Complete.lean` proves that none is left out. -/
 def uses (m : Machine) (name c : ByteArray) : Read (List Caller) := do
   let hc ← header c
   need (hc.type = 1 && hc.machine = m) "the caller is no object for this machine"
   let cs ← symtab c hc.secs
   need ((cs.filter (named c name)).all fun s => s.info = 0x10 && s.sec = 0) "the caller has its own symbol for the kernel"
-  let found ← hc.secs.mapM fun s => do
-    need ([0, 1, 2, 3, 4, 7, 8, 14, 15, 16, 17, 0x6fff4c03, 0x70000001, 0x70000003].contains s.type)
-      s!"unknown section type {s.type} in the caller"
-    if s.type ≠ 4 then return []
-    let some t := hc.secs[s.info]? | .error "a relocation table for no section"
-    let rs ← relocs c s.off s.size
-    let uses := rs.zipIdx.filter fun (r, _) => (cs[r.sym]?).all (named c name)
-    if uses.isEmpty || !t.alloc then return []
-    need (t.off + t.size ≤ c.size) "a section outside the file"
-    let all := (← (hc.secs.filter fun q => q.type = 4 && q.info = s.info).mapM fun q => relocs c q.off q.size).flatten
-    uses.mapM fun (r, i) => do
-      need (t.flags.testBit 2 && (callReloc m).contains r.type) "a use of the kernel that is no direct call"
-      let (back, addend) := match m with
-        | .aarch64 => (0, 0)
-        | .x86_64 => (1, 2 ^ 64 - 4)
-      need ((← num c 8 (s.off + 24 * i + 16)) = addend) "a call into the middle of the kernel"
-      need (back ≤ r.off && r.off + 4 ≤ t.size) "a call outside its section"
-      let start := r.off - back
-      need (branch m (fun k => c.get! (t.off + start + k)) |>.isSome) "a use of the kernel that is no direct call"
-      let some g := cs.find? fun g => g.func && hc.secs[g.sec]? = some t && g.value ≤ start &&
-        start + m.branchSize ≤ g.value + g.size | .error "a call outside every function"
-      need (g.value + g.size ≤ t.size) "a function outside its section"
-      let mine := (all.filter fun r => g.value ≤ r.off && r.off < g.value + g.size).map fun r =>
-        { off := r.off - g.value, type := r.type, sym := r.sym,
-          weak := (cs[r.sym]?).any fun s => s.info / 16 = 2 && s.sec = 0 : Rel }
-      return { name := cstring c g.name, place := t.off + g.value, size := g.size, call := start - g.value,
-               rels := mine.mergeSort fun a b => a.off ≤ b.off : Caller }
-  return found.flatten
+  need (cs.all (!detour c name ·)) "the caller has a second name for the kernel, with a version or for --wrap"
+  return (← hc.secs.mapM (usesIn m name c hc.secs cs)).flatten
 
 end Image

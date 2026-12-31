@@ -79,11 +79,11 @@ programs, 699720 changes, 0 accepted.
     cd verification/machine-code/arm64/plans; lake build Plans arm64-code
     .lake/build/bin/arm64-code object codes.o filter_mod3 total_u32_u32_0_v
     # compile the callers for aarch64 and link them with codes.o; -z separate-loadable-segments
-    .lake/build/bin/arm64-code check program filter_mod3,total_u32_u32_0_v caller.o
+    .lake/build/bin/arm64-code check program filter_mod3,total_u32_u32_0_v FUNCTION,.. caller.o
     python3 -I test/linked.py                      # needs clang, lld and qemu-aarch64 (CC, QEMU)
 
 `check` makes the bytes again from the names; it does not read `codes.o`. It accepts if the checker of the entry accepts these bytes, the linked
-file has them under the name, and the calls from the given objects reach them. `Plans/Files.lean` proves this (`answer_checked`) and goes on to
+file has them under the name, and the calls from the given objects reach them and lie in the functions `FUNCTION,..`; a call in any other function is refused. `Plans/Files.lean` proves this (`answer_checked`) and goes on to
 the function: `answer_emit_correct`, `answer_total_correct`, `answer_joined_correct`. After a call of a filter or map the array of the function is
 in memory if the input has fewer than 2^57 elements; otherwise the status is 0 and there is no array. After a call of the others the value is in
 the low bits of x0. What the theorems still assume: the function equals the terms of

@@ -178,8 +178,8 @@ agree with `m`. If RIP is at a branch that the checker reports and the caller ha
 of the rule), then every run, on a
 CPU with or without AVX-512, gets to the return. If the guard holds and the CPU has what the base version needs, the status is
 1 and the result is as the rule says; if not, the status is 0 and nothing but the pushed return address was written (`Done`). -/
-theorem call_correct {r : Rule} {f g : Found} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : check r.toPlan f g (bits code) = true) (hk : Image.check file name code callers = .ok rep)
+theorem call_correct {r : Rule} {f g : Found} {file name code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (hc : check r.toPlan f g (bits code) = true) (hk : Image.check file name code allowed callers = .ok rep)
     (hv : rep.view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P file rep.view b m) (hs : site ∈ rep.sites)
     (hm : Agree (Used (b + rep.addr) code.size (b + site)) m fp v mem) (rip : a.int.rip = Bits.ofNat 64 (b + site))
     (ready : Ready r.toPlan xs cfg fp v (isCall m (b + site)) back (r.moved a) mem) :
@@ -205,8 +205,8 @@ theorem call_correct {r : Rule} {f g : Found} {file name code : ByteArray} {call
 
 /-- **The same for whole machines**: if the caller's code ends well from every state after the return, then every fair run of the
 machine from the branch ends well. Store buffers, page faults, interrupts and the other processors are part of the model. -/
-theorem call_total {r : Rule} {f g : Found} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : check r.toPlan f g (bits code) = true) (hk : Image.check file name code callers = .ok rep)
+theorem call_total {r : Rule} {f g : Found} {file name code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (hc : check r.toPlan f g (bits code) = true) (hk : Image.check file name code allowed callers = .ok rep)
     (hv : rep.view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P file rep.view b m) (hs : site ∈ rep.sites)
     {X : Demo.Setting} {u : UserRegs}
     (hm : Agree (Used (b + rep.addr) code.size (b + site)) m X.footprint v v.mem)

@@ -7,9 +7,10 @@ import Entry.Accept
 `x86-entry offer DIR` reads `DIR/request.json`, the functions of the program that may get an entry. It looks for proofs (`Gate.lean`)
 and writes them in `DIR`, and `DIR/offer.json`.
 `x86-entry accept DIR` decides about each proof (`Accept.lean`) and writes `DIR/image.o` and `DIR/accepted.json`.
-`x86-entry check FILE PLAN,PLAN... OBJECT...` looks at the linked program `FILE`; the `OBJECT`s are those with the callers:
-the wrappers with the function that asks for the feature word, and stock's object, which has none. It prints the fields for the receipt, or the reason of the
-refusal, and then ends with exit code 1.
+`x86-entry check FILE PLAN,PLAN... FUNCTION,... OBJECT...` looks at the linked program `FILE`; the `OBJECT`s are those with the callers:
+the wrappers with the function that asks for the feature word, and stock's object, which has none. Only the `FUNCTION`s may call the codes and
+the function that makes the feature word; the object that defines these must not be an `OBJECT`. It prints the fields for the receipt, or the
+reason of the refusal, and then ends with exit code 1.
 -/
 
 open Lean Entry
@@ -77,22 +78,22 @@ def accept (dir : System.FilePath) : IO Unit := do
   IO.FS.writeFile (dir / "accepted.json") (Json.mkObj [("plans", toJson (plans.map (·.name))), ("cpuWord", Files.cpuWordName),
     ("functions", toJson functions), ("refused", toJson refused)]).compress
 
-def check (file : String) (names objects : List String) : IO (Except String Json) := do
+def check (file : String) (names allowed objects : List String) : IO (Except String Json) := do
   let bytes ← IO.FS.readBinFile file
   let called ← objects.mapM (IO.FS.readBinFile ⟨·⟩)
   return do
     let ps ← names.mapM fun n => match Files.plans.find? (·.name == n) with
       | some p => pure p
       | none => throw s!"no plan {n}"
-    let images ← Files.checked bytes called ps
+    let images ← Files.checked bytes (allowed.map (·.toUTF8)) called ps
     return Json.mkObj [("checked", "accepted"), ("images", toJson images), ("executable_sha256", Sha256.hex bytes)]
 
 unsafe def main (args : List String) : IO UInt32 := do
   match args with
   | ["offer", dir] => offer dir; return 0
   | ["accept", dir] => accept dir; return 0
-  | "check" :: file :: names :: objects =>
-    match ← check file (names.splitOn ",") objects with
+  | "check" :: file :: names :: allowed :: objects =>
+    match ← check file (names.splitOn ",") (allowed.splitOn ",") objects with
     | .ok j => IO.println j.compress; return 0
     | .error e => IO.println e; return 1
-  | _ => IO.eprintln "x86-entry offer DIR | accept DIR | check FILE PLAN,PLAN... OBJECT..."; return 2
+  | _ => IO.eprintln "x86-entry offer DIR | accept DIR | check FILE PLAN,PLAN... FUNCTION,... OBJECT..."; return 2
