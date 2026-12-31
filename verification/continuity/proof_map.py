@@ -991,10 +991,11 @@ where go (seen : IO.Ref (Std.HashSet Expr)) (type : Expr) : MetaM Bool := do
       let b ← whnf b
       let .const s us := b.getAppFn | return false
       let some (.inductInfo i) := (← getEnv).find? s | return false
-      -- The indices do not say what a constructor takes. With them a type that holds itself at another index would never be seen again.
+      -- What the constructors take depends on the parameters alone. A type that holds itself at another index, or as what a function
+      -- gives, is a new type at each step (the index or the domain is a new variable), but the family is the same.
       let params := b.getAppArgs.extract 0 i.numParams
       let family := mkAppN b.getAppFn params
-      if i.numIndices > 0 then
+      unless family == type do
         if (← seen.get).contains family then return false
         seen.modify (·.insert family)
       i.ctors.anyM fun c => do
