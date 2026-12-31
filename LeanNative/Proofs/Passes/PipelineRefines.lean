@@ -564,7 +564,7 @@ theorem model'_spec : NatShimSpec model' := by constructor <;> intros <;> rfl
 
 theorem model'_range : RangeShimSpec model' where
   test _ _ _ _ hq := hq
-  unbox v _ := ⟨_, fun _ hv _ => by rw [hv]; rfl, fun _ hq => hq⟩
+  unbox _ _ _ hq := hq _ fun _ hv _ => by rw [hv]; rfl
   box n hn h Q hq := by
     show Q (.imm (BitVec.ofNat 64 n).toNat) h
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; exact hq

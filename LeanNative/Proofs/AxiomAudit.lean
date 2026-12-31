@@ -245,6 +245,7 @@ import LeanNative.Proofs.Lowering.LowerNoAlloca
 import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Replace.ArrayWrapperProof
 import LeanNative.Proofs.Continuity.RtWitness
+import LeanNative.Proofs.Continuity.RtUnbox
 import LeanNative.Proofs.Continuity.RtCountWitness
 import LeanNative.Proofs.Passes.PassContract
 import LeanNative.Proofs.Passes.Tnum64Proofs
@@ -3240,6 +3241,11 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.RtWitness.say_emitted_counts
   , ``LeanNative.Proofs.Continuity.RtWitness.counts_refuse_say
   , ``LeanNative.Proofs.Continuity.RtWitness.counts_refuse_small
+  , ``LeanNative.Proofs.Continuity.RtUnbox.anyWord_range
+  , ``LeanNative.Proofs.Continuity.RtUnbox.unbox_obeys
+  , ``LeanNative.Proofs.Continuity.RtUnbox.unbox_laws
+  , ``LeanNative.Proofs.Continuity.RtUnbox.two_maps
+  , ``LeanNative.Proofs.Continuity.RtUnbox.fixed_refused
   -- Wave 5: Relation-Parametric PassContract (`ModRefines` & `ModRefinesUp`)
   , ``LeanNative.Proofs.Passes.PassContract.modRefines_mono_adm
   , ``LeanNative.Proofs.Passes.PassContract.modRefinesUp_refl

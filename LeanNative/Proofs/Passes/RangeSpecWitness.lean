@@ -61,7 +61,7 @@ def model : ExtOracle := fun f args h q =>
 theorem model_spec : RangeShimSpec model where
   test v hv _ _ hq := by
     show _; rw [← lowBit_small.1 v hv] at hq; exact hq
-  unbox v _ := ⟨_, fun _ hv _ => by rw [hv]; rfl, fun _ hq => hq⟩
+  unbox _ _ _ hq := hq _ fun _ hv _ => by rw [hv]; rfl
   box n hn h Q hq := by
     show Q (.imm (BitVec.ofNat 64 n).toNat) h
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; exact hq
