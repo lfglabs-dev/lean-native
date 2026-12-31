@@ -227,7 +227,7 @@
   "LeanNative.Proofs.Ingest.ArgConf": "6d75f60686496bb0",
   "LeanNative.Proofs.Ingest.ExtArgsConf": "1e07f2c96d53ce15",
   "LeanNative.Proofs.Ingest.HeapConf": "cb88888ebec72fcb",
-  "LeanNative.Proofs.Ingest.ShimAgree": "0529042256570ced",
+  "LeanNative.Proofs.Ingest.ShimAgreeOn": "b9ffa73e708415fb",
   "LeanNative.Proofs.Ingest.ValConf": "352697a9b22c77a5",
   "LeanNative.Proofs.Ingest.ValsConf": "47d1b6406aad3cff",
   "LeanNative.Proofs.Ingest.argsFit": "b889f4e9c0f524bd",
@@ -367,6 +367,7 @@
   "LeanNative.Semantics.Heap.writeCell": "ca35a95de0a87d2e",
   "LeanNative.Semantics.HeapObj": "a5eadd7c48f8921b",
   "LeanNative.Semantics.HeapObj.minRc": "b26a4344ace7eb55",
+  "LeanNative.Semantics.LCNFImpure.StoreOk": "c142a6fc2231d085",
   "LeanNative.Semantics.LCNFImpure.TCls": "4b40560aa9a4bde0",
   "LeanNative.Semantics.LCNFImpure.fieldSlot?": "567d07666fc84b0a",
   "LeanNative.Semantics.LCNFImpure.heapDelShallow": "7b6a07a1f69298ff",
@@ -447,7 +448,7 @@
  },
  "rows": [
   {
-   "law": "LeanNative.Proofs.Ingest.ShimAgree.ext",
+   "law": "LeanNative.Proofs.Ingest.ShimAgreeOn.ext",
    "says": "No declaration of the module has the name of one of the runtime functions that write fields, set a tag or delete an object. So a call of such a name reaches the runtime and not the module.",
    "c": ["lean_native_rt_ctor_set", "lean_native_rt_ctor_set_usize", "lean_native_rt_ctor_set_tag", "lean_native_rt_del_object", "lean_native_rt_ctor_set_uint8", "lean_native_rt_ctor_set_uint16", "lean_native_rt_ctor_set_uint32", "lean_native_rt_ctor_set_uint64"],
    "kind": "namespace check",
@@ -459,14 +460,14 @@
     526
    ],
    "close": "A decided check on the module: compare the names of its declarations with this list. The law is then no premise.",
-   "statement": "3941c527280ef762c1b55d99f9bc41db620529e07461ddbcfae0fff689959b8d",
+   "statement": "35d46fe5ff3cb74109a5c69f15ccab0975fb069e1685771688d911ce4f46c581",
    "source": "5eabdf4a81cb2becb53f39d3f61263171191604c2b91d71af0038c113c0abcde",
    "users": {
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
     "LeanNative.Proofs.Ingest.IngestScalarWitness": ["LeanNative.Proofs.Ingest.ScalarWitness.shimAgree_strict"],
-    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.simH_oset", "LeanNative.Proofs.Ingest.simH_setTag", "LeanNative.Proofs.Ingest.simH_sset", "LeanNative.Proofs.Ingest.simH_uset"],
+    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp", "LeanNative.Proofs.Ingest.simH_oset", "LeanNative.Proofs.Ingest.simH_setTag", "LeanNative.Proofs.Ingest.simH_sset", "LeanNative.Proofs.Ingest.simH_uset"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
     "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_oset", "LeanNative.Proofs.Ingest.simHP_setTag", "LeanNative.Proofs.Ingest.simHP_sset", "LeanNative.Proofs.Ingest.simHP_uset"]
    },
@@ -474,11 +475,11 @@
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
   },
   {
-   "law": "LeanNative.Proofs.Ingest.ShimAgree.oset",
+   "law": "LeanNative.Proofs.Ingest.ShimAgreeOn.oset",
    "says": "Storing an object in a field of an exclusive object does in C what the source semantics says: that field changes and nothing else. The call returns.",
    "c": ["lean_native_rt_ctor_set"],
    "kind": "behaviour of C",
-   "domain": "The index is below 2^32, the value is an object, and the store succeeds in the source semantics: the object is live with reference count 1, the index is in range, and the value, if it is a pointer, is live in the heap without this object. So storing an object into itself, or storing a pointer to a dead object, is not in the domain. The mark `pers` is not asked about.",
+   "domain": "The index is below 2^32, the value is an object, and the store succeeds in the source semantics: the object is live with reference count 1, the index is in range, and the value, if it is a pointer, is live in the heap without this object. So storing an object into itself, or storing a pointer to a dead object, is not in the domain. The mark `pers` is not asked about. The object satisfies the condition `ok`, a parameter of the law. The final theorems have `CtorObj`, a tag below 244. Their forms `_any` have no condition (`ShimAgree`).",
    "outside": [
     {
      "theorem": "extN_not_freeOset",
@@ -486,7 +487,9 @@
      "says": "the law without the condition that the value is an object is false: the witness stores the word 0 at index 0"
     },
     {
-     "says": "The C function writes through the word at the place where a constructor has its fields. For an array that is the header: `lean_native_rt_ctor_set` on an array of one element left the element as it was. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag."
+     "theorem": "arrayC_not_shimAgree",
+     "file": "LeanNative/Proofs/Ingest/StoreWitness.lean",
+     "says": "the law without a condition on the object (`ShimAgree`) is false for an oracle that stores into an array as C does: `lean_ctor_set` writes the word where a constructor has its fields, and in an array the size stands there. `arrayC_shimAgree`: the same oracle keeps the laws for constructors"
     }
    ],
    "tests": [
@@ -500,28 +503,29 @@
     268,
     441
    ],
-   "close": "Ask for a tag below 244. This needs a condition in `LCNFEval`, a premise on the source run, or a decided check of the program; each of them changes a final statement.",
-   "statement": "95361b8814b2ffff729fc8fdbe31cbe842bc30cf3da562a44f3d6269a16f0b07",
-   "source": "ecc01988753f38fcd9d0ceaef1d369373ead6fb8b47a0db2eb03873ab96afb1c",
+   "close": "It is not proved that Lean's compiler emits this store for constructors only. A run of the source that stores into another object is outside the final theorems (`LCNFEvalOn CtorObj`). To close it: a check of the program, or a proof about the compiler. The rules of `LCNFEvalOn` for `oproj`, `uproj`, `sproj`, `reset` and `reuse` have no condition on the tag either. No law of `ShimAgreeOn` demands an effect for them, and `simFrag` refuses code with `reset` or `reuse`.",
+   "statement": "1097fb1add5e149410f4a9e36b383dd3ed48870db4fc6ff9deda2ec86d4ba350",
+   "source": "98b803e9bf866d7d674c0c6a1355d9df8276db9d4ec8f751b06f360fefcd1fef",
    "users": {
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds", "LeanNative.Proofs.Continuity.SetterContract.setter_of_oset"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.tgt_shim"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt_shim"],
-    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.simH_oset"],
+    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp", "LeanNative.Proofs.Ingest.simH_oset"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
-    "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_oset"]
+    "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_oset"],
+    "LeanNative.Proofs.Ingest.StoreWitness": ["LeanNative.Proofs.Ingest.StoreWitness.arrayC_not_shimAgree"]
    },
    "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
   },
   {
-   "law": "LeanNative.Proofs.Ingest.ShimAgree.uset",
+   "law": "LeanNative.Proofs.Ingest.ShimAgreeOn.uset",
    "says": "Storing a `USize` in a field of an exclusive object changes exactly that field. The call returns.",
    "c": ["lean_native_rt_ctor_set_usize"],
    "kind": "behaviour of C",
-   "domain": "The slot number is below 2^32, the object is live with reference count 1 and has a `USize` field at this slot. The mark `pers` is not asked about.",
+   "domain": "The slot number is below 2^32, the object is live with reference count 1 and has a `USize` field at this slot. The mark `pers` is not asked about. The object satisfies the condition `ok`, a parameter of the law. The final theorems have `CtorObj`, a tag below 244. Their forms `_any` have no condition (`ShimAgree`).",
    "outside": [
     {
      "theorem": "extN_not_freeUset",
@@ -529,7 +533,7 @@
      "says": "the law without the bound on the slot is false: 2^32 reaches C as slot 0"
     },
     {
-     "says": "A cell with the tag of an array and scalar fields is in the domain, but no C object is like that. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag."
+     "says": "Without the condition on the object, a cell with the tag of an array and scalar fields would be in the domain. No C object is like that."
     }
    ],
    "tests": [
@@ -543,16 +547,16 @@
     268,
     441
    ],
-   "close": "As for `oset`. A test of the bytes, as `setter` has for the other widths, is missing.",
-   "statement": "dfbc5327e777bca298a7cff4a7436ffbbaac84711278ef7c0c4d569e96615fe6",
-   "source": "b39b2bf4da480f9ee88c7b2a1e5dc042e70b88d96d66b78af0799f5636b0a93c",
+   "close": "It is not proved that Lean's compiler emits this store for constructors only. A run of the source that stores into another object is outside the final theorems (`LCNFEvalOn CtorObj`). A test of the bytes, as `setter` has for the other widths, is missing.",
+   "statement": "7f80226a389baeff5851ce86a53f523fe2d626ceae56bee62d15c8e65565d15b",
+   "source": "169d1425b09946038ca20655cbcbb6955d3e5b9160fa8157741f03b1d1de242c",
    "users": {
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.tgt_shim"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt_shim"],
-    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.simH_uset"],
+    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp", "LeanNative.Proofs.Ingest.simH_uset"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
     "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_uset"]
    },
@@ -560,11 +564,11 @@
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
   },
   {
-   "law": "LeanNative.Proofs.Ingest.ShimAgree.sset",
+   "law": "LeanNative.Proofs.Ingest.ShimAgreeOn.sset",
    "says": "Storing a scalar of 1, 2, 4 or 8 bytes in an exclusive object changes exactly these bytes. The call returns.",
    "c": ["lean_native_rt_ctor_set_uint8", "lean_native_rt_ctor_set_uint16", "lean_native_rt_ctor_set_uint32", "lean_native_rt_ctor_set_uint64"],
    "kind": "behaviour of C",
-   "domain": "The byte offset, counted from the first field, is below 2^32 and a multiple of the width; the object is live with reference count 1 and has the field there. The mark `pers` is not asked about.",
+   "domain": "The byte offset, counted from the first field, is below 2^32 and a multiple of the width; the object is live with reference count 1 and has the field there. The mark `pers` is not asked about. The object satisfies the condition `ok`, a parameter of the law. The final theorems have `CtorObj`, a tag below 244. Their forms `_any` have no condition (`ShimAgree`).",
    "outside": [
     {
      "theorem": "extN_not_freeSset",
@@ -572,7 +576,7 @@
      "says": "the law without the condition that the offset is a multiple of the width is false: the witness stores 16 bits at byte 1"
     },
     {
-     "says": "A cell with the tag of an array and scalar fields is in the domain, but no C object is like that. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag."
+     "says": "Without the condition on the object, a cell with the tag of an array and scalar fields would be in the domain. No C object is like that."
     }
    ],
    "tests": [
@@ -586,16 +590,16 @@
     268,
     441
    ],
-   "close": "As for `oset`.",
-   "statement": "80164fcbf7de979b18d49e8f2807d3c9b22f54785e1d4eaf7df60a8e3fd5d4a7",
-   "source": "8d33d8f55f50b17321e364d1970843f77ace15c898c04e25cbd0cb7c3fcba53b",
+   "close": "It is not proved that Lean's compiler emits this store for constructors only. A run of the source that stores into another object is outside the final theorems (`LCNFEvalOn CtorObj`).",
+   "statement": "da3e61ee0e17c99427c0749a7a0dfca9833bf85d7276035434aab5c3c0f1a64f",
+   "source": "d0966417e39ff8c299fe4148e8cde3629844a6fdcd7294e4bc98fb233637cab3",
    "users": {
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.tgt_shim"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt_shim"],
-    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.simH_sset"],
+    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp", "LeanNative.Proofs.Ingest.simH_sset"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
     "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_sset"]
    },
@@ -603,11 +607,11 @@
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
   },
   {
-   "law": "LeanNative.Proofs.Ingest.ShimAgree.setTag",
+   "law": "LeanNative.Proofs.Ingest.ShimAgreeOn.setTag",
    "says": "Setting the tag of an exclusive object changes the tag and nothing else. The call returns.",
    "c": ["lean_native_rt_ctor_set_tag"],
    "kind": "behaviour of C",
-   "domain": "The new tag is below 244, and the object is live with reference count 1. The old tag and the mark `pers` are not asked about.",
+   "domain": "The new tag is below 244, and the object is live with reference count 1. The mark `pers` is not asked about. The object satisfies the condition `ok`, a parameter of the law. The final theorems have `CtorObj`, a tag below 244. Their forms `_any` have no condition (`ShimAgree`).",
    "outside": [
     {
      "theorem": "extN_not_freeSetTag",
@@ -615,7 +619,7 @@
      "says": "the law without the bound on the new tag is false: 244 is the tag of closures"
     },
     {
-     "says": "With an array as the object, C writes the tag but the header keeps 0 as the number of fields: an array of one element became a constructor without fields. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag."
+     "says": "Without the condition on the object, an array would be in the domain. C writes its tag but the header keeps 0 as the number of fields: an array of one element became a constructor without fields."
     }
    ],
    "tests": [
@@ -629,16 +633,16 @@
     268,
     441
    ],
-   "close": "As for `oset`: ask that the old tag is below 244 too.",
-   "statement": "bd3cdf21dd7946890d7b6dbb24411983e538710f37e31291fa165f8f0e88b581",
-   "source": "96f6cc2082fa34b249ac8fe3ae887ef3287f48e225f7bf4cb5822750a78e7ab4",
+   "close": "It is not proved that Lean's compiler emits this store for constructors only. A run of the source that stores into another object is outside the final theorems (`LCNFEvalOn CtorObj`).",
+   "statement": "cd8745dd815a349204a787796fbe8c2d817e144d1c14c192f327e18aad10c95e",
+   "source": "0d3ece48fd5146137a6b597b28a28857e8d4cafb7d9cef3f3f357a08014351fb",
    "users": {
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.tgt_shim"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt_shim"],
-    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.simH_setTag"],
+    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp", "LeanNative.Proofs.Ingest.simH_setTag"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
     "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_setTag"]
    },
@@ -646,14 +650,14 @@
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
   },
   {
-   "law": "LeanNative.Proofs.Ingest.ShimAgree.del",
+   "law": "LeanNative.Proofs.Ingest.ShimAgreeOn.del",
    "says": "Freeing the cell of an object takes away this cell alone: what its fields point to stays, with its counts. An immediate stays as it is. The call returns.",
    "c": ["lean_native_rt_del_object"],
    "kind": "behaviour of C",
    "domain": "An immediate, or a live object without the mark `pers`. The law asks nothing about the count.",
    "outside": [
     {
-     "says": "A persistent object that has no mark in the model is in the domain. C could not free it, because it lies in one block with others."
+     "says": "A persistent object that has no mark in the model is in the domain: `delPtr` and the law ask only that the mark is absent, not for the count 1. `CountsAgree` allows such a cell while its count is at least 2. C could not free it alone, because it lies in one block with others. The law speaks of the heap of the model only, and no relation between that heap and the memory of C was found in the repository that has such a cell and a law for `del_object`: the relation of `RtWitness` marks its persistent objects. So there is no proof here that the law is false for one."
     }
    ],
    "tests": [
@@ -667,8 +671,8 @@
     526,
     531
    ],
-   "close": "Ask for the count 1. The compiler calls it after a check that the object is exclusive, but the rule of `LCNFEval` does not ask for it.",
-   "statement": "6d8ddde171b9239671dbcb7eecb98e806825cc5ad7f2f355e0a8b8363279cfe6",
+   "close": "Ask for the count 1. The compiler calls it after a check that the object is exclusive, but the rule `delPtr` of `LCNFEvalOn` does not ask for it.",
+   "statement": "9b9b704c35d56137f75691e22b0420dafa2eaa0f5326a869080a50fdab9e4b77",
    "source": "cbb3581eb3afcc0156c9153baf92d7c0dcca888ef47c0ee83a6461359db8710d",
    "users": {
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
@@ -676,6 +680,7 @@
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt_shim"],
+    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"]
    },
    "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest"],
@@ -2387,13 +2392,13 @@
     519,
     531
    ],
-   "close": "For words of the right type it is what `ShimAgree.sset` says, if the outside semantics has one result for each call. The type of the word would then be a premise.",
+   "close": "For words of the right type it is what `ShimAgreeOn.sset` says of a constructor, if the outside semantics has one result for each call. The type of the word would then be a premise.",
    "statement": "d1eff0ad15dcfb0117fc573a56443fe8a6b4f6f2cf583eb229ee2c0d393f699e",
    "source": "15a50f2f8c029fc7112d66bc38c193a6be98bbd18882e19fd92295a700d5857f",
    "users": {
     "LeanNative.Proofs.Continuity.EmitContinuity": ["LeanNative.Proofs.Continuity.jpHybridWit_emitted_end_to_end", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn"],
-    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn"],
-    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world"],
+    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
+    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
     "LeanNative.Proofs.Continuity.ObjInterproc": ["LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct"],
     "LeanNative.Proofs.Continuity.PrintContinuity": ["LeanNative.Proofs.Continuity.PrintContinuity.mixed_laws"],
     "LeanNative.Proofs.Continuity.RV32EmitSailBridge": ["LeanNative.Proofs.Continuity.core_emit_fn"],
@@ -2437,12 +2442,12 @@
    "since": [
     527
    ],
-   "close": "For a stored pointer to a live object that is not the object itself, and for an immediate, it follows from `ShimAgree.oset` together with `ExternDet` and `ExternSerial` (`setter_of_oset` in `SetterContract.lean`). For a dead pointer and for the object itself it does not (`setter_adds`): there the law says more. Verify `lean_ctor_set`: one store.",
+   "close": "For a stored pointer to a live object that is not the object itself, and for an immediate, it follows from `ShimAgreeOn.oset` (for `CtorObj`, or any condition that the object satisfies) together with `ExternDet` and `ExternSerial` (`setter_of_oset` in `SetterContract.lean`). For a dead pointer and for the object itself it does not (`setter_adds`): there the law says more. Verify `lean_ctor_set`: one store.",
    "statement": "8e80fa4ecea865b191933eaa48b1778b59cff0a563f589df4bcf62380b16db65",
    "source": "90be7ff299020e2b171bddabb1f42cc7fc4acfe803d70b78c1e593afa3f5394c",
    "users": {
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
-    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.unpackLoops_of_laws"],
+    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_on", "LeanNative.Proofs.Continuity.unpackLoops_of_laws"],
     "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.setter_extOn", "LeanNative.Proofs.Passes.UnpackExt.wide_step"],
     "LeanNative.Proofs.Passes.UnpackLoopsPass": ["LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines_at"],
     "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own"],
@@ -2472,7 +2477,7 @@
    "statement": "01a3ebaf7f51403c6eb583d98671a9444f1122c766f0eb5a386d49e21e44e2a0",
    "source": "506ffcf67b9e93e3793a656f5b7e1a7c8c300fee51fbc33cf3f26276cdad194f",
    "users": {
-    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.unpackLoops_of_laws"],
+    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_on", "LeanNative.Proofs.Continuity.unpackLoops_of_laws"],
     "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_refinesUpFrom"]
    },
@@ -2637,8 +2642,8 @@
    "source": "0b759f5a751fc07d5303bcf2660c6e45e39b4adc2115ca1f05597dec71370d11",
    "users": {
     "LeanNative.Proofs.Continuity.EmitContinuity": ["LeanNative.Proofs.Continuity.jpHybridWit_emitted_end_to_end", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn"],
-    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn"],
-    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world"],
+    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
+    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
     "LeanNative.Proofs.Continuity.ObjInterproc": ["LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct"],
     "LeanNative.Proofs.Continuity.PrintContinuity": ["LeanNative.Proofs.Continuity.PrintContinuity.mixed_laws", "LeanNative.Proofs.Continuity.PrintContinuity.mixed_old_premises"],
     "LeanNative.Proofs.Continuity.RV32EmitSailBridge": ["LeanNative.Proofs.Continuity.core_emit_fn"],
@@ -2841,8 +2846,8 @@
    "source": "1c6c8fca85e4f0730e46fe4b179ecd7174b09a826ef352023a6d733e414bd074",
    "users": {
     "LeanNative.Proofs.Continuity.EmitContinuity": ["LeanNative.Proofs.Continuity.jpHybridWit_emitted_end_to_end", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn"],
-    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn"],
-    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world"],
+    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
+    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
     "LeanNative.Proofs.Continuity.ObjInterproc": ["LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct"],
     "LeanNative.Proofs.Continuity.PrintContinuity": ["LeanNative.Proofs.Continuity.PrintContinuity.mixed_laws"],
     "LeanNative.Proofs.Continuity.RV32EmitSailBridge": ["LeanNative.Proofs.Continuity.core_emit_fn"],
@@ -2947,8 +2952,8 @@
    "source": "eec7543045958ba497b4964eff93724dc497c7dc121de8c62bc848050c25c165",
    "users": {
     "LeanNative.Proofs.Continuity.EmitContinuity": ["LeanNative.Proofs.Continuity.jpHybridWit_emitted_end_to_end", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn"],
-    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn"],
-    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world"],
+    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
+    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
     "LeanNative.Proofs.Continuity.ObjInterproc": ["LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct"],
     "LeanNative.Proofs.Continuity.RV32EmitSailBridge": ["LeanNative.Proofs.Continuity.core_emit_fn"],
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds", "LeanNative.Proofs.Continuity.SetterContract.setter_of_oset"],
@@ -3039,8 +3044,8 @@
    "source": "f49b9b1ccce49be56e13fb32f865005133658c31e012d7cfa8e81fcde78b94fc",
    "users": {
     "LeanNative.Proofs.Continuity.EmitContinuity": ["LeanNative.Proofs.Continuity.jpHybridWit_emitted_end_to_end", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn"],
-    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn"],
-    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world"],
+    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
+    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
     "LeanNative.Proofs.Continuity.ObjInterproc": ["LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct"],
     "LeanNative.Proofs.Continuity.RV32EmitSailBridge": ["LeanNative.Proofs.Continuity.core_emit_fn"],
     "LeanNative.Proofs.Continuity.SipRoundSlice": ["LeanNative.Proofs.Continuity.rotl64Sip_emitted_llvm_correct", "LeanNative.Proofs.Continuity.sipRoundV0_emitted_llvm_correct", "LeanNative.Proofs.Continuity.sipRoundV1_emitted_llvm_correct"],
@@ -3109,22 +3114,22 @@
    "since": [
     268
    ],
-   "close": "Define both semantics from one. The functions of `ShimAgree` are not covered here.",
+   "close": "Define both semantics from one. The functions of `ShimAgreeOn` are not covered here.",
    "statement": "b132dc8eddfea0edaf4f3d50b7119dfc0d2b47f1c1eb8dce0717a55b20a6267d",
    "source": "57c011ffdc21f8e9ae9cd8cfd37f06c56988a29a0e168a7b0d6d5fa5f68c88d2",
    "users": {
-    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.inc64_openExt_oracleAgree", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from"],
-    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world"],
-    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from"],
-    "LeanNative.Proofs.Ingest.ConstFoldSound": ["LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded"],
+    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.inc64_openExt_oracleAgree", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_on", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
+    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
+    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_on"],
+    "LeanNative.Proofs.Ingest.ConstFoldSound": ["LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded_any", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded_on"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.call_sound"],
-    "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"],
+    "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_any", "LeanNative.Proofs.Ingest.ingest_sound_closed_on", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_closed_world_any", "LeanNative.Proofs.Ingest.ingest_sound_closed_world_on", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_any", "LeanNative.Proofs.Ingest.ingest_sound_part_on", "LeanNative.Proofs.Ingest.ingest_sound_part_world", "LeanNative.Proofs.Ingest.ingest_sound_part_world_any", "LeanNative.Proofs.Ingest.ingest_sound_part_world_on"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.part_sound_callInc"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_entry", "LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_outer", "LeanNative.Proofs.Ingest.IngestPartWorldWitness.src_oracle"],
     "LeanNative.Proofs.Ingest.IngestScalarWitness": ["LeanNative.Proofs.Ingest.ScalarWitness.sound_one"],
     "LeanNative.Proofs.Ingest.IngestSimCall": ["LeanNative.Proofs.Ingest.sim_fapExt"],
     "LeanNative.Proofs.Ingest.IngestSimCallFinal": ["LeanNative.Proofs.Ingest.fapExtSim_holds"],
-    "LeanNative.Proofs.Ingest.IngestSoundFinal": ["LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_final_world"],
+    "LeanNative.Proofs.Ingest.IngestSoundFinal": ["LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_final_any", "LeanNative.Proofs.Ingest.ingest_sound_final_world", "LeanNative.Proofs.Ingest.ingest_sound_final_world_any"],
     "LeanNative.Proofs.Ingest.IngestSoundWitness": ["LeanNative.Proofs.Ingest.IngestSoundWitness.wit_oracle", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_callExt", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_callInc", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_inc64"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.FapExtSim", "LeanNative.Proofs.Ingest.ingest_sound", "LeanNative.Proofs.Ingest.ingest_sound_world", "LeanNative.Proofs.Ingest.sim_main"],
     "LeanNative.Proofs.Ingest.IngestUnfoldCexCall": ["LeanNative.Proofs.Ingest.CexCall.cexB_oracle", "LeanNative.Proofs.Ingest.CexCall.cexB_refutes", "LeanNative.Proofs.Ingest.CexCall.cexCall_oracle", "LeanNative.Proofs.Ingest.CexCall.cexCall_refutes"],
@@ -3160,17 +3165,17 @@
    "statement": "be5607ea05efad06ca62c43566bc9a415345d1f12525e1762e0b8b9cd337067d",
    "source": "746fce149cf546f38d084197d7a5a6cf55d3d346ec8b42002c7dd553b420d69e",
    "users": {
-    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from"],
-    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world"],
-    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from"],
-    "LeanNative.Proofs.Ingest.ConstFoldSound": ["LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded"],
+    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_on", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
+    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
+    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_on"],
+    "LeanNative.Proofs.Ingest.ConstFoldSound": ["LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded_any", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded_on"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.applyToFirst_agree", "LeanNative.Proofs.Ingest.IngestApplyWitness.call_sound", "LeanNative.Proofs.Ingest.IngestApplyWitness.silent_oracle_not_agree"],
-    "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"],
+    "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_any", "LeanNative.Proofs.Ingest.ingest_sound_closed_on", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_closed_world_any", "LeanNative.Proofs.Ingest.ingest_sound_closed_world_on", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_any", "LeanNative.Proofs.Ingest.ingest_sound_part_on", "LeanNative.Proofs.Ingest.ingest_sound_part_world", "LeanNative.Proofs.Ingest.ingest_sound_part_world_any", "LeanNative.Proofs.Ingest.ingest_sound_part_world_on"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.part_sound_callInc"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_entry", "LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_outer"],
     "LeanNative.Proofs.Ingest.IngestRel": ["LeanNative.Proofs.Ingest.applyAgree_none"],
     "LeanNative.Proofs.Ingest.IngestScalarWitness": ["LeanNative.Proofs.Ingest.ScalarWitness.sound_one"],
-    "LeanNative.Proofs.Ingest.IngestSoundFinal": ["LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_final_world"],
+    "LeanNative.Proofs.Ingest.IngestSoundFinal": ["LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_final_any", "LeanNative.Proofs.Ingest.ingest_sound_final_world", "LeanNative.Proofs.Ingest.ingest_sound_final_world_any"],
     "LeanNative.Proofs.Ingest.IngestSoundWitness": ["LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_callExt", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_callInc", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_inc64"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.ingest_sound", "LeanNative.Proofs.Ingest.ingest_sound_world", "LeanNative.Proofs.Ingest.sim_main"]
    },
@@ -3199,16 +3204,16 @@
    "statement": "9ae6a56319084c8b54157b24287dfa8579ead320d319438774c9dc5b56d4a0d2",
    "source": "2c000a12edaf311f79ab9e663a4e977ccfe48825198c7cd6b7eafbb215cdc8c3",
    "users": {
-    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from"],
-    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world"],
-    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from"],
-    "LeanNative.Proofs.Ingest.ConstFoldSound": ["LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded"],
+    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_on", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
+    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
+    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_on"],
+    "LeanNative.Proofs.Ingest.ConstFoldSound": ["LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded_any", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded_on"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.call_sound"],
-    "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"],
+    "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_any", "LeanNative.Proofs.Ingest.ingest_sound_closed_on", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_closed_world_any", "LeanNative.Proofs.Ingest.ingest_sound_closed_world_on", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_any", "LeanNative.Proofs.Ingest.ingest_sound_part_on", "LeanNative.Proofs.Ingest.ingest_sound_part_world", "LeanNative.Proofs.Ingest.ingest_sound_part_world_any", "LeanNative.Proofs.Ingest.ingest_sound_part_world_on"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.part_sound_callInc"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_entry", "LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_outer", "LeanNative.Proofs.Ingest.IngestPartWorldWitness.src_extConf"],
     "LeanNative.Proofs.Ingest.IngestScalarWitness": ["LeanNative.Proofs.Ingest.ScalarWitness.sound_one"],
-    "LeanNative.Proofs.Ingest.IngestSoundFinal": ["LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_final_world"],
+    "LeanNative.Proofs.Ingest.IngestSoundFinal": ["LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_final_any", "LeanNative.Proofs.Ingest.ingest_sound_final_world", "LeanNative.Proofs.Ingest.ingest_sound_final_world_any"],
     "LeanNative.Proofs.Ingest.IngestSoundWitness": ["LeanNative.Proofs.Ingest.IngestSoundWitness.idL_extConf", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_extConf", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_callExt", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_callInc", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_inc64"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.ingest_sound", "LeanNative.Proofs.Ingest.ingest_sound_world", "LeanNative.Proofs.Ingest.sim_main"],
     "LeanNative.Proofs.Ingest.IngestUnfoldCexShim": ["LeanNative.Proofs.Ingest.CexShim.refutes"],
@@ -3239,16 +3244,16 @@
    "statement": "acd5104383441a6967bcabd9788280127489f5548e153a39ff85412a7b34fbcc",
    "source": "902e225884aab8b2c36e17086afef555a9ee5d18faa1cc6159b130c0e4c12d1b",
    "users": {
-    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from"],
-    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world"],
-    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from"],
-    "LeanNative.Proofs.Ingest.ConstFoldSound": ["LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded"],
+    "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_on", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
+    "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
+    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_on"],
+    "LeanNative.Proofs.Ingest.ConstFoldSound": ["LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded_any", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded_on"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.applyToFirst_conform", "LeanNative.Proofs.Ingest.IngestApplyWitness.call_sound", "LeanNative.Proofs.Ingest.IngestApplyWitness.word_oracle_not_conform"],
-    "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"],
+    "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_any", "LeanNative.Proofs.Ingest.ingest_sound_closed_on", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_closed_world_any", "LeanNative.Proofs.Ingest.ingest_sound_closed_world_on", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_any", "LeanNative.Proofs.Ingest.ingest_sound_part_on", "LeanNative.Proofs.Ingest.ingest_sound_part_world", "LeanNative.Proofs.Ingest.ingest_sound_part_world_any", "LeanNative.Proofs.Ingest.ingest_sound_part_world_on"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.part_sound_callInc"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_entry", "LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_outer"],
     "LeanNative.Proofs.Ingest.IngestScalarWitness": ["LeanNative.Proofs.Ingest.ScalarWitness.sound_one"],
-    "LeanNative.Proofs.Ingest.IngestSoundFinal": ["LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_final_world"],
+    "LeanNative.Proofs.Ingest.IngestSoundFinal": ["LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_final_any", "LeanNative.Proofs.Ingest.ingest_sound_final_world", "LeanNative.Proofs.Ingest.ingest_sound_final_world_any"],
     "LeanNative.Proofs.Ingest.IngestSoundWitness": ["LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_callExt", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_callInc", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_inc64"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.ingest_sound", "LeanNative.Proofs.Ingest.ingest_sound_world", "LeanNative.Proofs.Ingest.sim_main"],
     "LeanNative.Proofs.Ingest.LCNFConform": ["LeanNative.Proofs.Ingest.applyResultsConform_none", "LeanNative.Proofs.Ingest.conform_main", "LeanNative.Proofs.Ingest.decl_conform"]

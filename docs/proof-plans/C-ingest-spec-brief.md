@@ -106,7 +106,9 @@ correspondence is on variables, world tokens and pending resets:
 - `OracleAgree callees prog.extCall progN.extCall`: (a) each LCNF callee `f` with `CalleeInfo` agrees with
   `progN.extCall info.sym (keepArgs info.keep args)`, or with the `lean_native_rt_*` shim symbol. (b) The six
   `lean_native_rt_ctor_set*` shims implement `heapObjSet`/`heapScalarSet`/`heapTagSet` (`exclusive*Contract`).
-  (As built, (b) is the separate hypothesis `ShimAgree`, for the arguments the C setters are defined for.)
+  (As built, (b) is the separate hypothesis `ShimAgreeOn CtorObj`, for the arguments the C setters are defined for: the
+  object is a constructor. The source run is one of `LCNFEvalOn CtorObj`, which stores into constructors only. The forms
+  `_any` of the theorems have `ShimAgree` and `LCNFEval`, without this condition.)
   (c) The `__lnir_const_*` wrappers return the constant's value.
 
 ```lean

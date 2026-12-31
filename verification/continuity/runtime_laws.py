@@ -26,7 +26,7 @@ ANSWER = 'runtime laws'  # the name of the line that `LEAN` prints
 # The structures, each field of which is a law, and the definitions that are one law. The list is here and not in the JSON file:
 # otherwise a structure could leave the register by a change of the data alone.
 STRUCTURES = {
-    'LeanNative.Proofs.Ingest.ShimAgree': 'LeanNative/Proofs/Ingest/IngestSimHeap.lean',
+    'LeanNative.Proofs.Ingest.ShimAgreeOn': 'LeanNative/Proofs/Ingest/IngestSimHeap.lean',
     'LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec': 'LeanNative/Proofs/Passes/ArrayShim.lean',
     'LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec': 'LeanNative/Proofs/Passes/RangeSpecRules.lean',
     'LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec': 'LeanNative/Proofs/Passes/NatCountdownSpecProofs.lean',
@@ -81,12 +81,13 @@ FIELD = 'the field of a program that holds the outside functions'
 CONDITION = 'a condition on the run of the program, which the theorem asks of the caller'
 NO_ROW = {
     'LeanNative.Semantics.OmniEval': RUN,
+    'LeanNative.Semantics.LCNFImpure.LCNFEvalOn': RUN,
     'LeanNative.Semantics.LCNFImpure.LCNFEval': RUN,
     'ThreadRules.LL.Calls': RUN,
     'ThreadRules.LL.Gives': RUN,
-    'LeanNative.Proofs.Ingest.srcRuns': RUN,
+    'LeanNative.Proofs.Ingest.srcRunsOn': RUN,
     'LeanNative.Proofs.Ingest.tgtRuns': RUN,
-    'LeanNative.Proofs.Ingest.srcOut': 'the outside functions of the source, together with the functions of the program that were not chosen',
+    'LeanNative.Proofs.Ingest.srcOutOn': 'the outside functions of the source, together with the functions of the program that were not chosen',
     'LeanNative.Semantics.ProgEnv.extCall': FIELD,
     'LeanNative.Semantics.LCNFImpure.LProg.extCall': FIELD,
     'LeanNative.Semantics.LCNFImpure.LProg.applyCall': 'the field of a source program that holds the calls of closures',

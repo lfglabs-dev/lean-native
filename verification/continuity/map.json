@@ -708,6 +708,21 @@
     {
      "name": "LeanNative.Proofs.Ingest.IngestApplyWitness.silent_oracle_not_agree",
      "role": "refutation"
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.StoreWitness.arrayC_not_shimAgree",
+     "role": "refutation",
+     "note": "The laws of the setters without a condition on the object do not hold for an outside semantics that stores into an array as C does: into the header. The same outside semantics keeps the laws for constructors, which the theorems above ask for (`arrayC_shimAgree`)."
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.StoreWitness.array_store_stuck",
+     "role": "refutation",
+     "note": "A store into an array has no run under the condition, so the theorems say nothing about it."
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.StoreWitness.ctor_store_runs",
+     "role": "instance",
+     "note": "A store into a constructor has one."
     }
    ],
    "not_covered": [
@@ -717,7 +732,8 @@
     "The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.",
     "A scalar field that is read before it is written. C does not promise that the scalar bytes of a new constructor cell are 0, but both models start them at 0: ingestion writes zeros when it allocates, and the source model assumes them. No theorem says that a program never does this.",
     "A function that reaches one that the driver gave to stock C. `ingest_sound_closed_world` allows such functions elsewhere in the file, but not in what the function reaches. `ingest_sound_part_world` allows them there, with the premise that the C code of the callee does what its LCNF body says.",
-    "A module that the stage `unpackLoops` changes: only `lcnf_build_emit_llvm_sim_fn_from` goes through that stage. The other theorems from LCNF to the text put `optimizeModule` directly behind ingestion, which a build does only where the stage changes nothing."
+    "A module that the stage `unpackLoops` changes: only `lcnf_build_emit_llvm_sim_fn_from` goes through that stage. The other theorems from LCNF to the text put `optimizeModule` directly behind ingestion, which a build does only where the stage changes nothing.",
+    "A run that stores a field, a scalar or a tag into an object that is not a constructor (tag 244 or above). C does not define the setters there. It is not proved that Lean's compiler emits these stores for constructors only. The forms of the theorems with `_any` are without this condition, but their premise `ShimAgree` does not hold for C."
    ],
    "tests": [
     {
@@ -3220,7 +3236,7 @@
   },
   "shim-agree": {
    "by": "runtime law",
-   "states": "[`ShimAgree`](runtime-laws.md#ShimAgree): the runtime shims do what the LCNF semantics says for the primitive they stand for. Each law has a row in the register of runtime laws."
+   "states": "[`ShimAgreeOn CtorObj`](runtime-laws.md#ShimAgreeOn): the runtime shims do what the LCNF semantics says for the primitive they stand for, and a store is asked of them for constructors only. Each law has a row in the register of runtime laws."
   },
   "oracle-agree": {
    "by": "runtime law",
@@ -3834,11 +3850,11 @@
      "law": "constant-body",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext, applyCall := ap } ρ jps h c Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn st { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext, applyCall := ap } ρ jps h c Q"
     }
    ],
-   "gives": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := LeanNative.IR.ConstFold.foldDecls ok decls, extCall := ext, applyCall := ap } ρ (LeanNative.Proofs.Ingest.ConstFoldSound.foldJps (LeanNative.IR.ConstFold.table ok decls) jps) h (LeanNative.IR.ConstFold.foldCode (LeanNative.IR.ConstFold.table ok decls) c) Q",
-   "statement": "c347085de13e8fa6866033e5952d3b1d125fceaf0ef2fb95836824f3ab8c7140"
+   "gives": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn st { decls := LeanNative.IR.ConstFold.foldDecls ok decls, extCall := ext, applyCall := ap } ρ (LeanNative.Proofs.Ingest.ConstFoldSound.foldJps (LeanNative.IR.ConstFold.table ok decls) jps) h (LeanNative.IR.ConstFold.foldCode (LeanNative.IR.ConstFold.table ok decls) c) Q",
+   "statement": "a19fc80fffb2b1d47230f81cb97e27a5303ad5299984249e03015daf9cf834fb"
   },
   "LeanNative.Proofs.Ingest.ingest_sound_closed": {
    "file": "LeanNative/Proofs/Ingest/IngestPart.lean",
@@ -3878,7 +3894,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree p"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj p"
     },
     {
      "law": "run",
@@ -3908,11 +3924,11 @@
      "law": "run",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     }
    ],
    "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "1900998ece9b96f7cca6104c8ce4b24027896bd426119acfe2b8c87e212bb458"
+   "statement": "1892b056e9d95233578fcf8d785d386e8160c2b24f15f8185b85104f8d7ef6ef"
   },
   "LeanNative.Proofs.Ingest.ingest_sound_part": {
    "file": "LeanNative/Proofs/Ingest/IngestPart.lean",
@@ -3928,7 +3944,7 @@
      "law": "part-outside",
      "name": "hX",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees (LeanNative.Proofs.Ingest.srcOut out lp)"
+     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees (LeanNative.Proofs.Ingest.srcOutOn LeanNative.Semantics.LCNFImpure.CtorObj out lp)"
     },
     {
      "law": "apply-results",
@@ -3940,7 +3956,7 @@
      "law": "part-outside",
      "name": "hO",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.OracleAgree callees (LeanNative.Proofs.Ingest.srcOut out lp) (LeanNative.Proofs.Ingest.tgtRuns p)"
+     "type": "LeanNative.Proofs.Ingest.OracleAgree callees (LeanNative.Proofs.Ingest.srcOutOn LeanNative.Semantics.LCNFImpure.CtorObj out lp) (LeanNative.Proofs.Ingest.tgtRuns p)"
     },
     {
      "law": "apply-agree",
@@ -3952,7 +3968,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree p"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj p"
     },
     {
      "law": "run",
@@ -3982,11 +3998,11 @@
      "law": "run",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     }
    ],
    "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "5252dbced0a5ac2ce7ad1c76f70f4586d3eafce0ec753ab08a5b64780373e08d"
+   "statement": "b20421d537b904dab9d3e81b6495db92d9975765b1eca578b08e3cafdd4ed287"
   },
   "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn": {
    "file": "LeanNative/Proofs/Continuity/IngestPartEmit.lean",
@@ -4032,7 +4048,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
     },
     {
      "law": "ext-rename",
@@ -4122,7 +4138,7 @@
      "law": "run",
      "name": "a",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     },
     {
      "law": "fuel",
@@ -4131,8 +4147,8 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k"
     }
    ],
-   "gives": "∃ llText llEmit d, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) raw.decls = some d ∧ ∀ (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) = some d' ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
-   "statement": "fa5c6b2cf2708c0d406024c86224dbc953f1093ceb622882e6085a4002109d8b"
+   "gives": "∃ llText llEmit d, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) raw.decls = some d ∧ ∀ (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) = some d' ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "2d84a41e3b539a4135b90f9d422d4a481238b65d7eb6c129632f16759e80afac"
   },
   "LeanNative.Proofs.Ingest.ingest_sound_final": {
    "file": "LeanNative/Proofs/Ingest/IngestSoundFinal.lean",
@@ -4178,7 +4194,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree progN"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj progN"
     },
     {
      "law": "driver-list",
@@ -4226,11 +4242,11 @@
      "law": "run",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     }
    ],
    "gives": "∃ envN, LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "691066f9f03c0fd0e40f31d729e9e64480adc646dad3e16e7ceaf50cdcb5e524"
+   "statement": "839b9055633c2f0ca464e28eb37bee070352f85bbe76970e02220e99786d3c6a"
   },
   "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded": {
    "file": "LeanNative/Proofs/Ingest/ConstFoldSound.lean",
@@ -4276,7 +4292,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree progN"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj progN"
     },
     {
      "law": "driver-list",
@@ -4324,11 +4340,11 @@
      "law": "constant-body",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext, applyCall := ap } ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext, applyCall := ap } ρ [] h code Q"
     }
    ],
    "gives": "∃ envN, LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "a3d57d10978b3a729c02cc28334fdd44f7df0d62cb4ab5dfe91c544816c8692a"
+   "statement": "b515ea5f53ba4605b50cc3be85247acdaafc4fb46434b7eff77f45831092a3b6"
   },
   "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn": {
    "file": "LeanNative/Proofs/Continuity/IngestEmitContinuity.lean",
@@ -4374,7 +4390,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
     },
     {
      "law": "driver-list",
@@ -4494,7 +4510,7 @@
      "law": "run",
      "name": "a",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     },
     {
      "law": "fuel",
@@ -4503,8 +4519,8 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k"
     }
    ],
-   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
-   "statement": "4641e303feedde60184bb18eef2c31807df4775e6ecea241fd42bf8e5587eada"
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "1d0ecbda4a3b84aca22ddd4b374c08feaf6ea42be67231f0bd94064c03dd288f"
   },
   "LeanNative.Proofs.Ingest.IngestPartWitness.part_sound_callInc": {
    "file": "LeanNative/Proofs/Ingest/IngestPartWitness.lean",
@@ -10104,7 +10120,7 @@
     },
     {
      "name": "hShim",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)",
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)",
      "in": "",
      "law": "shim-agree"
     },
@@ -10236,7 +10252,7 @@
     },
     {
      "name": "a",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q",
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q",
      "in": "",
      "law": "run"
     },
@@ -10247,8 +10263,8 @@
      "law": "fuel"
     }
    ],
-   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h) → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
-   "statement": "bf78e866d9d35b2911372d41f8ce58aaafea18d0c54d7ead19400c576fbf8f97"
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h) → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "170e86882dba201281cf59884cf6fc7b181c58a7d9536b3ff9874d62e0fb2f10"
   },
   "LeanNative.Proofs.Continuity.PrintContinuity.mixed_emitted": {
    "file": "LeanNative/Proofs/Continuity/PrintContinuity.lean",
@@ -10829,7 +10845,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree p"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj p"
     },
     {
      "law": "run",
@@ -10859,11 +10875,11 @@
      "law": "run",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     }
    ],
    "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params (LeanNative.Proofs.Ingest.eraseWorld d.params.toList args) [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "a33cf0d460b6b9220e51af2745f6e63afda265ebc4152707449d705cb68438d2"
+   "statement": "30c5ededd5eb4678c030f9e2636628710e0b6f61bc224fb3a03a9aedb71e6995"
   },
   "LeanNative.Proofs.Ingest.ingest_sound_part_world": {
    "file": "LeanNative/Proofs/Ingest/IngestPart.lean",
@@ -10879,7 +10895,7 @@
      "law": "part-outside",
      "name": "hX",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees (LeanNative.Proofs.Ingest.srcOut out lp)"
+     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees (LeanNative.Proofs.Ingest.srcOutOn LeanNative.Semantics.LCNFImpure.CtorObj out lp)"
     },
     {
      "law": "apply-results",
@@ -10891,7 +10907,7 @@
      "law": "part-outside",
      "name": "hO",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.OracleAgree callees (LeanNative.Proofs.Ingest.srcOut out lp) (LeanNative.Proofs.Ingest.tgtRuns p)"
+     "type": "LeanNative.Proofs.Ingest.OracleAgree callees (LeanNative.Proofs.Ingest.srcOutOn LeanNative.Semantics.LCNFImpure.CtorObj out lp) (LeanNative.Proofs.Ingest.tgtRuns p)"
     },
     {
      "law": "apply-agree",
@@ -10903,7 +10919,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree p"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj p"
     },
     {
      "law": "run",
@@ -10933,11 +10949,11 @@
      "law": "run",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     }
    ],
    "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params (LeanNative.Proofs.Ingest.eraseWorld d.params.toList args) [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "99e4945871cbe4fb3c3ebba102e96d6a2b70db928b96f297f0f42061e290a0e9"
+   "statement": "b21cde91fe9594e1fee5b69724e5e2763fbae2caad5a75f9eecc1592b42a21fc"
   },
   "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world": {
    "file": "LeanNative/Proofs/Continuity/IngestPartEmit.lean",
@@ -10983,7 +10999,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
     },
     {
      "law": "ext-rename",
@@ -11073,7 +11089,7 @@
      "law": "run",
      "name": "a",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     },
     {
      "law": "fuel",
@@ -11082,8 +11098,8 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k"
     }
    ],
-   "gives": "∃ llText llEmit d, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) raw.decls = some d ∧ ∀ (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) = some d' ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
-   "statement": "f0430d36e3db841bcabbf83e2e9ca84b6cc6ce5cbae065fa84568e95118f48a2"
+   "gives": "∃ llText llEmit d, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) raw.decls = some d ∧ ∀ (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) → LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) = some d' ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "85bcc738344b1e3ef63b2c48c5bd603cd31172b808764bba0f285ed3dcd4dcc2"
   },
   "LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_outer": {
    "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
@@ -11898,7 +11914,7 @@
     },
     {
      "name": "hShim",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)",
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)",
      "in": "",
      "law": "shim-agree"
     },
@@ -12036,7 +12052,7 @@
     },
     {
      "name": "a",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q",
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q",
      "in": "",
      "law": "run"
     },
@@ -12047,8 +12063,8 @@
      "law": "fuel"
     }
    ],
-   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h) → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeAll raw).findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeAll raw) (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeAll raw)))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
-   "statement": "45fb4fcf0d1075c466c3c11821d340d9b1f725f03101060ac7baa91aafc51170"
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h) → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeAll raw).findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeAll raw) (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeAll raw)))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "dd328e6b2bde836acf6f697573f31f649fafa01d65ba5791ae59498ae1bcbed0"
   },
   "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own": {
    "file": "LeanNative/Proofs/Passes/UnpackOwn.lean",
@@ -12284,6 +12300,27 @@
    "premises": [],
    "gives": "LeanNative.Transform.unpackLoops LeanNative.Proofs.Continuity.sipRoundRawModule = LeanNative.Proofs.Continuity.sipRoundRawModule",
    "statement": "b87f1c98540bd83c949844c22b2ec6fc7d2fe028a3ad712257d6bc25db081c3f"
+  },
+  "LeanNative.Proofs.Ingest.StoreWitness.arrayC_not_shimAgree": {
+   "file": "LeanNative/Proofs/Ingest/StoreWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "¬LeanNative.Proofs.Ingest.ShimAgree LeanNative.Proofs.Ingest.StoreWitness.progC",
+   "statement": "2db41e183b54d64a85d6332a7b9c16a6aa0dc3414ba75a480f4df6ed721194fb"
+  },
+  "LeanNative.Proofs.Ingest.StoreWitness.array_store_stuck": {
+   "file": "LeanNative/Proofs/Ingest/StoreWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "¬LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj prog [(LeanNative.Proofs.Ingest.StoreWitness.fx, LeanNative.Semantics.Val.ptr 0)] [] (LeanNative.Proofs.Ingest.StoreWitness.oneObj LeanNative.Proofs.Ingest.StoreWitness.arrayTag) LeanNative.Proofs.Ingest.StoreWitness.storeCode Q",
+   "statement": "681baf97676e69254472fc11d08cd4bd4aa70ac9fd7efbe7305def297916cdcb"
+  },
+  "LeanNative.Proofs.Ingest.StoreWitness.ctor_store_runs": {
+   "file": "LeanNative/Proofs/Ingest/StoreWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj prog [(LeanNative.Proofs.Ingest.StoreWitness.fx, LeanNative.Semantics.Val.ptr 0)] [] (LeanNative.Proofs.Ingest.StoreWitness.oneObj 0) LeanNative.Proofs.Ingest.StoreWitness.storeCode fun v x => v = LeanNative.Semantics.Val.imm 5",
+   "statement": "9469df1de1afb6ca222149df4cb17b3909fbd794f430ffd5600f5e3d1aac2ad5"
   }
  },
  "result_shapes": {
@@ -12707,7 +12744,7 @@
    "statement": "The rows of the shared tables are right: type to machine type, primitive to operation, padding, names, signatures of callees and shims.",
    "where": "`ingest`. The validator reads the same tables, so it cannot find an error there.",
    "if_false": "Wrong result, without a message or crash (wrong layout).",
-   "today": "`ingest_sound_closed_world` covers the rows that its fragment reaches, against `LCNFEval` and `ShimAgree`. The others: tests.",
+   "today": "`ingest_sound_closed_world` covers the rows that its fragment reaches, against `LCNFEvalOn CtorObj` and `ShimAgreeOn CtorObj`. The others: tests.",
    "close": "Derive the signature rows from the `@[extern]` declarations of the toolchain in a test, as `check_runtime_abi_sync.py` does for the C side.",
    "effort": "S",
    "edges": [
@@ -12865,7 +12902,7 @@
   },
   {
    "id": "runtime-nat",
-   "statement": "The shims on small `Nat`s and on sizes compute the numbers, below 2^63 ([`RangeShimSpec`](runtime-laws.md#RangeShimSpec), [`ShimAgree`](runtime-laws.md#ShimAgree)).",
+   "statement": "The shims on small `Nat`s and on sizes compute the numbers, below 2^63 ([`RangeShimSpec`](runtime-laws.md#RangeShimSpec), [`ShimAgreeOn`](runtime-laws.md#ShimAgreeOn)).",
    "where": "`opt`: `range-spec`.",
    "if_false": "Wrong result, without a message in counted loops.",
    "today": "The code in `lean.h` is short. `RuntimeLawTests.lean` tests the law on the compiled functions.",
