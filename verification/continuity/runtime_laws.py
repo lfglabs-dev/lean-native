@@ -1,15 +1,17 @@
 """The register of runtime laws: `runtime-laws.json` is the source, `docs/runtime-laws.md` is made from it.
 
-One row for each statement about the C runtime that a theorem of the main package takes as a premise. A row is an ASSUMPTION. The
-commands are those of `proof_map.py`:
+One row for each statement about code outside the module that a theorem of the main package takes as a premise. A row is an ASSUMPTION.
+The commands are those of `proof_map.py`:
 
-  --check            no compiler: each field of a structure has its row, the Lean text is the one that was read, the page
-  --check-premises   with Lean: the same for the elaborated statements, and who uses each law
+  --check            no compiler: each law has its row, the Lean text is the one that was read, the page
+  --check-premises   with Lean: the elaborated statements, the definitions behind them, who uses each law, and that no premise about
+                     outside functions is without a row
   --write            writes the page again
   --write-uses       with Lean: writes again who uses each law, then the page
 
-`statement` and `source` are the SHA-256 of the statement as Lean prints it with all types, and of its text without comments. No
-command writes them: read the new statement, correct the row, then copy the value from the message."""
+`statement` and `source` are the SHA-256 of the statement as Lean prints it with all types, and of its text without comments.
+`definitions` has a hash of each project definition behind a statement. No command writes these three: read what changed, correct the
+rows, then copy the value from the message."""
 import hashlib
 import json
 import re
@@ -27,12 +29,78 @@ STRUCTURES = {
     'LeanNative.Proofs.Ingest.ShimAgree': 'LeanNative/Proofs/Ingest/IngestSimHeap.lean',
     'LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec': 'LeanNative/Proofs/Passes/ArrayShim.lean',
     'LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec': 'LeanNative/Proofs/Passes/RangeSpecRules.lean',
+    'LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec': 'LeanNative/Proofs/Passes/NatCountdownSpecProofs.lean',
     'LeanNative.Proofs.Lowering.RtSim.RtLawsOn': 'LeanNative/Proofs/Lowering/RtLaws.lean',
+    'ThreadRules.LL.Runtime': 'LeanNative/Proofs/Par/LL/Model.lean',
+    'ThreadRules.LL.Threads': 'LeanNative/Proofs/Par/LL/Threads.lean',
+    'LeanNative.Replace.Contracts': 'LeanNative/Proofs/Replace/ArrayWrapperProof.lean',
 }
+# The fields that are no assumption, but what the others speak about.
+DATA = {'ThreadRules.LL.Runtime.Room', 'ThreadRules.LL.Runtime.Own', 'ThreadRules.LL.Threads.Live', 'ThreadRules.LL.Threads.cost'}
 DEFINITIONS = {
     'LeanNative.Proofs.Passes.ScalarSetter.SetterSpec': 'LeanNative/Proofs/Passes/ScalarSetter.lean',
     'LeanNative.Proofs.Passes.UnpackExt.ObjSetterSpec': 'LeanNative/Proofs/Passes/UnpackExt.lean',
     'LeanNative.Proofs.Passes.UnpackLoopsPass.UnpackLawful': 'LeanNative/Proofs/Passes/UnpackWitness.lean',
+    'LeanNative.Proofs.Passes.PipelineUp.callsLawful': 'LeanNative/Proofs/Passes/PipelineUp.lean',
+    'LeanNative.Proofs.Passes.HeapRename.ExtRename': 'LeanNative/Proofs/Passes/OmniEvalRename.lean',
+    'LeanNative.Proofs.Passes.ExtOn.ExtRenameOn': 'LeanNative/Proofs/Passes/ExtOn.lean',
+    'LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom': 'LeanNative/Proofs/Passes/DeadPass.lean',
+    'LeanNative.Proofs.Passes.DeadRel.ExtDeadOn': 'LeanNative/Proofs/Passes/DeadPass.lean',
+    'LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom': 'LeanNative/Proofs/Passes/DeadPass.lean',
+    'LeanNative.Proofs.Passes.ValNorm.ExtNorm': 'LeanNative/Proofs/Passes/ValNormPost.lean',
+    'LeanNative.Proofs.Passes.ObjTypes.ObjExt': 'LeanNative/Proofs/Passes/ObjTypesProofs.lean',
+    'LeanNative.Semantics.ExternDet': 'LeanNative/Semantics/Equiv.lean',
+    'LeanNative.Semantics.ExternSerial': 'LeanNative/Semantics/Equiv.lean',
+    'LeanNative.Proofs.Passes.Own.ExtOwnSig': 'LeanNative/Proofs/Passes/OwnPass.lean',
+    'LeanNative.Proofs.Passes.Own.RowLaw': 'LeanNative/Proofs/Passes/OwnTable.lean',
+    'LeanNative.Proofs.Ingest.OracleAgree': 'LeanNative/Proofs/Ingest/IngestRel.lean',
+    'LeanNative.Proofs.Ingest.ApplyAgree': 'LeanNative/Proofs/Ingest/IngestRel.lean',
+    'LeanNative.Proofs.Ingest.ExtResultsConform': 'LeanNative/Proofs/Ingest/LCNFConform.lean',
+    'LeanNative.Proofs.Ingest.ApplyResultsConform': 'LeanNative/Proofs/Ingest/LCNFConform.lean',
+    'LeanNative.Proofs.Lowering.RtSim.ExtRaises': 'LeanNative/Proofs/Lowering/RtCounts.lean',
+    'LeanNative.Proofs.Lowering.RtSim.ExtTags': 'LeanNative/Proofs/Lowering/RtReads.lean',
+    'LeanNative.Proofs.Lowering.ObjRel.ShimOwn': 'LeanNative/Proofs/Lowering/ObjMono.lean',
+    'LeanNative.Proofs.Lowering.ObjRel.ShimBox64': 'LeanNative/Proofs/Lowering/ObjRel.lean',
+    'LeanNative.Proofs.Lowering.ObjRel.ShimProj': 'LeanNative/Proofs/Lowering/ObjShim.lean',
+    'LeanNative.Proofs.Lowering.ObjRel.ShimSGet': 'LeanNative/Proofs/Lowering/ObjScalar.lean',
+    'LeanNative.Proofs.Lowering.ObjRel.ShimBox32': 'LeanNative/Proofs/Lowering/ObjMono.lean',
+    'LeanNative.Proofs.Lowering.ObjRel.ShimAllocS': 'LeanNative/Proofs/Lowering/ObjAllocS.lean',
+    'LeanNative.Proofs.Lowering.ObjRel.ShimCSet': 'LeanNative/Proofs/Lowering/ObjInit.lean',
+    'LeanNative.Proofs.Lowering.ObjRel.ShimSSet': 'LeanNative/Proofs/Lowering/ObjScalarSet.lean',
+    'ThreadRules.Ordinary': 'LeanNative/Proofs/Par/Refine.lean',
+    'LeanNative.Replace.OutsideOK': 'LeanNative/Proofs/Replace/CallersProof.lean',
+}
+# Passes that a law applies to a module. A change inside a pass does not change what the law says about C, so the hashes stop here:
+# with the code of the passes, 91 of 645 commits (2026-11-27 to 2026-12-31) would have changed a hash, without it 35.
+PASSES = ['LeanNative.Transform.unpackLoops', 'LeanNative.Transform.InlineGuard.runModule', 'LeanNative.Transform.CopyForward.runModule']
+LIBRARY = {'pthread_create', 'pthread_join'}  # C functions that a law names and that are not in lean_native_rt.c
+# What a premise says with outside functions without being a law about them. `--check-premises` finds each predicate that takes outside
+# functions, or a program that has them, in the premises of the map; it must have a row or stand here.
+RUN = 'a run of the program, with the outside functions as a parameter; it says what is evaluated, not what C does'
+FIELD = 'the field of a program that holds the outside functions'
+CONDITION = 'a condition on the run of the program, which the theorem asks of the caller'
+NO_ROW = {
+    'LeanNative.Semantics.OmniEval': RUN,
+    'LeanNative.Semantics.LCNFImpure.LCNFEval': RUN,
+    'ThreadRules.LL.Calls': RUN,
+    'ThreadRules.LL.Gives': RUN,
+    'LeanNative.Proofs.Ingest.srcRuns': RUN,
+    'LeanNative.Proofs.Ingest.tgtRuns': RUN,
+    'LeanNative.Proofs.Ingest.srcOut': 'the outside functions of the source, together with the functions of the program that were not chosen',
+    'LeanNative.Semantics.ProgEnv.extCall': FIELD,
+    'LeanNative.Semantics.LCNFImpure.LProg.extCall': FIELD,
+    'LeanNative.Semantics.LCNFImpure.LProg.applyCall': 'the field of a source program that holds the calls of closures',
+    'LeanNative.Proofs.Lowering.RtSim.Inv': CONDITION,
+    'LeanNative.Proofs.Lowering.RtSim.Keeps': CONDITION,
+    'LeanNative.Proofs.Lowering.RtSim.ReadsIn': CONDITION,
+    'LeanNative.Proofs.Lowering.RtSim.ReadsCtors': CONDITION,
+    'LeanNative.Proofs.Lowering.ObjRel.ObjShims': 'the conjunction of the eight laws `Shim…`, each of which has a row',
+    'LeanNative.Proofs.Passes.PipelineRefines.InitOK': '`SetterSpec`, which has a row, or two stages leave the module as it is',
+    'LeanNative.Proofs.Passes.ModRefines.ModRefines': 'what a stage of the compiler does to a module, for the same outside functions',
+    'LeanNative.Semantics.RefinesOn': 'the same, for one function',
+    'LeanNative.Replace.Computes': 'what a function of the program computes',
+    'LeanNative.Proofs.Passes.Own.ExtOwnSig.a': 'the call that the law `ExtOwnSig` speaks about',
+    'LeanNative.Proofs.Passes.Own.RowLaw.a': 'the call that the law `RowLaw` speaks about',
 }
 KINDS = {
     'behaviour of C': 'what the C function does with arguments of the domain',
@@ -47,17 +115,20 @@ LEAN = r'''
 
 def lawStructures : List Name := [LAW_STRUCTURES]
 def lawDefs : List Name := [LAW_DEFS]
+/-- The passes that a law compares with their input. Their code is not followed. -/
+def passes : List Name := [LAW_PASSES]
 
-/-- Everything that holds one of the laws, or a structure of them. -/
-def holdsLaws (e : Expr) : Bool :=
-  e.getUsedConstants.any fun n => lawStructures.contains n || lawDefs.contains n || bundles.contains n
-
-/-- The names of the laws: each field of each structure, then the definitions. -/
+/-- The names of the laws: each field of each structure that is an assumption, then the definitions. -/
 def lawNames : MetaM (Array Name) := do
   let env ← getEnv
-  return (lawStructures.flatMap fun s => (getStructureFields env s).toList.map (s ++ ·)).toArray ++ lawDefs
+  let mut out := #[]
+  for s in lawStructures do
+    for f in getStructureFields env s do
+      if ← isProof (← getConstInfo (s ++ f)) then out := out.push (s ++ f)
+  return out ++ lawDefs.toArray
+where isProof (c : ConstantInfo) : MetaM Bool := forallTelescope c.type fun _ b => isProp b
 
-/-- The theorem that a helper made by the elaborator belongs to. -/
+/-- The declaration that a helper made by the elaborator belongs to. -/
 def written (n : Name) : Name :=
   let rec strip (fuel : Nat) (m : Name) : Name := match fuel with
     | 0 => m
@@ -67,113 +138,139 @@ def written (n : Name) : Name :=
   | some p => base.replacePrefix .anonymous p
   | none => base
 
-/-- The laws that this proof itself applies. A field counts where it is taken out of the structure, by its projection or by
-a case split that uses it, and a definition where a hypothesis of that form gets an argument. What only hands the laws on is no
-use, and neither is a theorem that gives laws: its conclusion holds some. -/
-def applied (names : Array Name) (c : ConstantInfo) : MetaM (Array Name) := do
-  let env ← getEnv
-  let some value := c.value? (allowOpaque := true) | return #[]
-  let given (e : Expr) : MetaM Bool := forallTelescope e fun _ b => return holdsLaws b
-  if ← given c.type then return #[]
-  let parent := written c.name
-  if parent != c.name then
-    if let some p := env.find? parent then if ← given p.type then return #[]
-  let used := value.getUsedConstants
-  let direct := used.any fun n => names.contains n || lawStructures.contains n.getPrefix || bundles.contains n.getPrefix
-  -- a structure that is taken apart by a primitive projection is a hypothesis, so the type names it
-  unless direct || holdsLaws c.type do return #[]
-  forallTelescope c.type fun xs _ => do
-    let mut hyps : Array (Expr × Name) := #[]
-    for x in xs do
-      if let some n := (← inferType x).getAppFn.constName? then if lawDefs.contains n then hyps := hyps.push (x, n)
-    let out ← IO.mkRef (#[] : Array Name)
-    let add (n : Name) : MetaM Unit := out.modify fun a => if a.contains n then a else a.push n
-    (value.beta xs).forEach fun e => do
-      match e with
-      | .const n _ => if names.contains n && !lawDefs.contains n then add n
-      | .proj s i _ => if lawStructures.contains s then add (s ++ (getStructureFields env s)[i]!)
-      | .app .. =>
-        let f := e.getAppFn
-        for (x, n) in hyps do if f == x then add n
-        let some n := f.constName? | return
-        if e.getAppArgs.any fun a => hyps.any (·.1 == a) then
-          -- a case split on the hypothesis: the function takes it under another form
-          let mut t := (← getConstInfo n).type
-          for a in e.getAppArgs do
-            let .forallE _ d b _ := t | break
-            for (x, l) in hyps do
-              if x == a then if let some h := d.getAppFn.constName? then if h != l then add l
-            t := b
-        if bundles.contains n.getPrefix then
-          -- a field of a bundle that is one of the definitions, with an argument after the bundle itself
-          if let some i := env.getProjectionFnInfo? n then
-            if e.getAppNumArgs > i.numParams + 1 then
-              let head ← forallBoundedTelescope (← getConstInfo n).type (some (i.numParams + 1)) fun _ b => return b.getAppFn.constName?
-              if let some d := head then if lawDefs.contains d then add d
-        let s := n.getPrefix
-        if lawStructures.contains s && (n == s ++ `casesOn || n == s ++ `rec) then
-          let fields := getStructureFields env s
-          let .inductInfo i ← getConstInfo s | return
-          -- parameters, motive, and in either order the structure and the one case
-          if e.getAppNumArgs == i.numParams + 3 then
-            let mut minor := e.getAppArgs[i.numParams + if n == s ++ `rec then 1 else 2]!
-            for f in fields do
-              match minor with
-              | .lam _ _ b _ =>
-                if b.hasLooseBVar 0 then add (s ++ f)
-                minor := b
-              | _ => add (s ++ f)
-      | _ => return
-    out.get
+/-- What Lean makes for a type: constructors, projections, case splits. -/
+def made (env : Environment) (c : ConstantInfo) : Bool :=
+  c.isCtor || (env.getProjectionFnInfo? c.name).isSome || isRecCore env c.name || isAuxRecursor env c.name || isNoConfusion env c.name
 
-/-- The laws that the proof of a theorem reaches through the theorems and definitions of the project. -/
-partial def reach (own : Std.HashMap Name (Array Name)) (n : Name) : StateT (Std.HashMap Name (Array Name)) MetaM (Array Name) := do
-  if let some r := (← get)[n]? then return r
-  unless ← ofProject n do return #[]
-  modify (·.insert n #[])
-  let some c := (← getEnv).find? n | return #[]
-  let mut r := own.getD n #[]
-  let used := c.type.getUsedConstants ++ ((c.value? (allowOpaque := true)).map (·.getUsedConstants)).getD #[]
-  for d in used do for l in ← reach own d do unless r.contains l do r := r.push l
-  modify (·.insert n r)
-  return r
+/-- The declaration that a text wrote: for what Lean makes for a type, the type. -/
+partial def writtenFor (env : Environment) (n : Name) : Name :=
+  let last := n.componentsRev.headD .anonymous
+  if (env.find? n).any (made env) || isAuxRecursor env n.getPrefix || [`ctorIdx, `ctorElim, `ctorElimType, `noConfusionType].contains last ||
+      (env.find? n.getPrefix).any (·.isCtor) then writtenFor env n.getPrefix else written n
 
-/-- One line: each law with its statement, and the theorems that apply it; each theorem of the map with the laws it reaches. -/
-def register (theorems : List String) : MetaM Unit := do
+/-- What can be reached from `start` through `next`. A name for which `stop` holds is in the answer, but is not entered. -/
+partial def closure (next : Name → Array Name) (stop : Name → Bool) (start : Array Name) : NameSet :=
+  start.foldl (go · ·) {}
+where go (seen : NameSet) (n : Name) : NameSet :=
+  if seen.contains n then seen
+  else if stop n then seen.insert n
+  else (next n).foldl go (seen.insert n)
+
+/-- A predicate, or a type, about outside functions: it takes them as an argument, alone or as a field of a program. -/
+def takesOracle (n : Name) : MetaM Bool := do
+  forallTelescope (← getConstInfo n).type fun xs b => return b.isSort && (← xs.anyM fun x => do
+    let t ← inferType x
+    if ← isOracle t then return true
+    let .const s us := (← whnf t).getAppFn | return false
+    unless isStructure (← getEnv) s do return false
+    let c := getStructureCtor (← getEnv) s
+    forallTelescope (c.type.instantiateLevelParams c.levelParams us) fun ys _ => ys.anyM fun y => do isOracle (← inferType y))
+
+/-- One line: each law with its statement, its users and the modules that name its C functions; each theorem of the map with the
+laws in its premises and with what else in them speaks about outside functions; and a hash of each definition behind a statement. -/
+def register (theorems : List String) (symbols : List String) : MetaM Unit := do
   let env ← getEnv
   let names ← lawNames
   let moduleOf (n : Name) : String := (env.getModuleIdxFor? n).elim "" fun i => toString env.header.moduleNames[i.toNat]!
-  let mut own : Std.HashMap Name (Array Name) := {}
-  for (n, c) in env.constants.fold (fun a n c => if c.hasValue (allowOpaque := true) && !names.contains n then a.push (n, c) else a) (#[] : Array (Name × ConstantInfo)) do
-    if lawStructures.contains n.getPrefix && n.isInternalDetail || lawStructures.any (fun s => n == s ++ `casesOn || n == s ++ `recOn) then continue
-    unless ← ofProject n do continue
-    let a ← applied names c
-    unless a.isEmpty do own := own.insert n a
+  let mut all : Array ConstantInfo := #[]
+  for c in env.constants.fold (fun a _ c => a.push c) (#[] : Array ConstantInfo) do if ← ofProject c.name then all := all.push c
+  let own : NameSet := all.foldl (·.insert ·.name) {}
+  let mut types' : Std.HashMap Name (Array Name) := {}
+  let mut values' : Std.HashMap Name (Array Name) := {}
+  for c in all do
+    types' := types'.insert c.name ((← named c.type).filter own.contains)
+    if let some v := c.value? (allowOpaque := true) then values' := values'.insert c.name ((← named v).filter own.contains)
+  -- what a statement about `n` stands on: its type, and what it is, if it is no proof
+  let (types, values) := (types', values')
+  let next (n : Name) : Array Name := types.getD n #[] ++ match env.find? n with
+    | some (.defnInfo _) => values.getD n #[]
+    | some (.inductInfo i) => i.ctors.toArray
+    | _ => #[]
+  -- the definitions that are one of `lawDefs` after some unfolding. A structure is not unfolded: what it holds comes out only by a
+  -- projection or a case split, and the type of that function names it.
+  let mut above : Std.HashMap Name (Array Name) := {}
+  for c in all do if c matches .defnInfo _ then for n in values.getD c.name #[] do above := above.insert n ((above.getD n #[]).push c.name)
+  let above' := above
+  let mut speaks : Std.HashMap Name (Array Name) := {}
+  for l in lawDefs do for n in closure (above'.getD · #[]) (fun _ => false) #[l] do speaks := speaks.insert n ((speaks.getD n #[]).push l)
+  let mut users : Std.HashMap Name (Array Name) := {}
+  for c in all do
+    let u := writtenFor env c.name
+    if names.contains c.name || lawStructures.contains u then continue
+    let mut laws : NameSet := {}
+    for n in types.getD c.name #[] ++ values.getD c.name #[] do
+      if names.contains n then laws := laws.insert n
+      for m in (types.getD n #[]).push n do for l in speaks.getD m #[] do laws := laws.insert l
+      let s := n.getPrefix
+      if lawStructures.contains s && (n == s ++ `casesOn || n == s ++ `rec || n == s ++ `recOn) then
+        for l in names do if l.getPrefix == s then laws := laws.insert l
+    for l in laws do
+      let us := users.getD l #[]
+      unless us.contains u do users := users.insert l (us.push u)
+  -- the modules of the compiler that write the name of a C function, also through a constant that is a text or a table of texts
+  let mut texts : Std.HashMap Name (Array String) := {}
+  for c in all do
+    if ["Proofs", "Tests", "Semantics", "Roadmap"].any fun d => (moduleOf c.name).startsWith s!"LeanNative.{d}" then continue
+    if let some v := c.value? (allowOpaque := true) then
+      let found := parts (e := v) fun
+        | .lit (.strVal s) => if symbols.contains s then some s else none
+        | _ => none
+      unless found.isEmpty do texts := texts.insert c.name found
+  let mut naming : Array (String × String) := #[]
+  for c in all do
+    if ["Proofs", "Tests", "Semantics", "Roadmap"].any fun d => (moduleOf c.name).startsWith s!"LeanNative.{d}" then continue
+    if c.hasValue (allowOpaque := true) then
+      for n in (values.getD c.name #[]).push c.name do
+        if n == c.name || !((env.find? n).any (·.type.isForall)) then
+          for s in texts.getD n #[] do
+            unless naming.contains (s, moduleOf c.name) do naming := naming.push (s, moduleOf c.name)
+  let sorted (xs : Array String) := toJson (xs.qsort (· < ·))
+  let group (n : Name) : String := toString (writtenFor env n)
   let mut laws : Array Json := #[]
+  let mut behind : NameSet := {}
+  let mut inside : Std.HashMap Name (Array Name) := {}  -- the laws that a law holds. The type of a field names its structure, so only of a definition
   for l in names do
     let some c := env.find? l | throwError "{l} is missing"
     let is ← if lawDefs.contains l then pure s!"{← whole c.type} := {← whole c.value!}" else whole c.type
-    let users := own.toList.filter (·.2.contains l) |>.map (written ·.1) |>.eraseDups
-    let mut code : Array String := #[]
-    for (n, a) in own.toList do
-      if a.contains l then
-        let c ← getConstInfo n
-        for d in c.type.getUsedConstants ++ (c.value! (allowOpaque := true)).getUsedConstants do
-          let m := moduleOf d
-          if m.startsWith "LeanNative.Transform." || m == "LeanNative.Backend.LLVMLower" || m == "LeanNative.IR.LCNFIngest" then
-            unless code.contains m do code := code.push m
+    let defs := closure next passes.contains (next l)
+    behind := defs.foldl (·.insert ·) behind
+    if lawDefs.contains l then inside := inside.insert l (names.filter fun n => defs.contains n || defs.contains n.getPrefix && !lawDefs.contains n)
     laws := laws.push (Json.mkObj [("name", toString l), ("whole", s!"{c.levelParams} {is}"),
-      ("users", toJson ((users.map fun u => [toString (privateToUserName u), moduleOf u]).toArray.qsort (·.toString < ·.toString))), ("code", toJson (code.qsort (· < ·)))])
-  let (reached, _) ← (theorems.mapM fun (t : String) => return (t, toJson ((← reach own t.toName).map toString |>.qsort (· < ·)))).run {}
-  IO.println (Json.mkObj [("name", "runtime laws"), ("kind", "register"), ("laws", .arr laws), ("reached", Json.mkObj reached)]).compress
+      ("users", toJson (((users.getD l #[]).map fun u => [toString (privateToUserName u), moduleOf u]).qsort (·.toString < ·.toString))),
+      ("definitions", sorted (defs.toArray.foldl (fun a n => if a.contains (group n) then a else a.push (group n)) #[]))])
+  let mut hashes : Std.HashMap String (Array String) := {}
+  for n in behind.toArray do
+    let some c := env.find? n | continue
+    if names.contains n then continue
+    let value := if c matches .defnInfo _ then toString c.value!.hash else ""
+    hashes := hashes.insert (group n) ((hashes.getD (group n) #[]).push s!"{n} {c.type.hash} {value}")
+  let mut premises : Array Json := #[]
+  for t in theorems do
+    let out ← IO.mkRef #[]
+    walk "" [] (← getConstInfo t.toName).type out (← IO.mkRef #[]) (← IO.mkRef #[])
+    for p in ← out.get do
+      let r := closure next names.contains (if names.contains p.place then p.names.push p.place else p.names)
+      let met := names.filter r.contains
+      let held := names.filter fun l => met.contains l || r.contains l.getPrefix && !lawDefs.contains l || met.any fun m => (inside.getD m #[]).contains l
+      let mut calls : Array String := #[]
+      -- what a law says with outside functions is described in its row
+      for n in if names.contains p.place then {} else r do
+        if names.contains n || lawStructures.contains n || lawStructures.contains n.getPrefix then continue
+        if ← takesOracle n then calls := calls.push (toString n)
+      premises := premises.push (Json.mkObj [("theorem", t), ("premise", p.row), ("laws", toJson (held.map toString)), ("calls", sorted calls), ("direct", p.direct)])
+  IO.println (Json.mkObj [("name", "runtime laws"), ("kind", "register"), ("laws", .arr laws), ("premises", .arr premises),
+    ("naming", toJson (naming.map fun (a, b) => #[a, b])),
+    ("definitions", Json.mkObj (hashes.toList.map fun (k, v) => (k, sorted v)))]).compress
 
-run_meta register [THEOREMS]
+run_meta register [THEOREMS] [LAW_SYMBOLS]
 '''
 
 
 def lean() -> str:
+    symbols = sorted({c for r in load()['rows'] for c in r['c']})
     names = lambda xs: ', '.join('`' + x for x in xs)
-    return LEAN.replace('LAW_STRUCTURES', names(STRUCTURES)).replace('LAW_DEFS', names(DEFINITIONS))
+    return (LEAN.replace('LAW_STRUCTURES', names(STRUCTURES)).replace('LAW_DEFS', names(DEFINITIONS)).replace('LAW_PASSES', names(PASSES))
+            .replace('LAW_SYMBOLS', ', '.join(json.dumps(x) for x in symbols)))
 
 
 def digest(text: str) -> str:
@@ -185,7 +282,10 @@ def load() -> dict:
 
 
 def dump(register: dict) -> str:
-    return json.dumps(register, indent=1, ensure_ascii=False) + '\n'
+    """A list of texts on one line."""
+    text = r'"(?:[^"\\]|\\.)*"'
+    return re.sub(rf'\[\s+({text}(?:,\s+{text})*)\s+\]', lambda m: f"[{re.sub(r'\n\s+', ' ', m[1])}]",
+                  json.dumps(register, indent=1, ensure_ascii=False)) + '\n'
 
 
 def short(law: str) -> str:
@@ -207,16 +307,22 @@ def sources(root: Path, source) -> dict[str, str]:
         parts = re.split(r"^  (?=[A-Za-z_][\w'?!]*\b[^\n]*:)", text, flags=re.M)
         for part in parts[1:]:
             out[f"{name}.{re.match(r'[^\s:({\[]+', part)[0]}"] = ' '.join(part.split())
-    return out
+    return {n: text for n, text in out.items() if n not in DATA}
+
+
+def functions(text: str) -> set[str]:
+    """The functions that a C file defines. A declaration without a body is none."""
+    text = re.sub(r'/\*.*?\*/|//[^\n]*', ' ', text, flags=re.S)
+    return set(re.findall(r'^[A-Za-z_][\w *]*\b(\w+)\([^;{}()]*\)\s*\{', text, re.M))
 
 
 def laws_of(premise: dict, names: list[str]) -> list[str]:
-    """The laws that a premise of the map stands for: one field of `RtLawsOn`, or a whole structure or definition."""
+    """The laws that a premise of the map names: one field of `RtLawsOn`, or each structure and definition in its type."""
     one = f"{premise['in']}.{premise['name']}"
     if one in names:
         return [one]
-    head = premise['type'].split(' ', 1)[0]
-    return [n for n in names if n == head or n.rsplit('.', 1)[0] == head]
+    named = set(re.findall(r"[^\s()\[\]{},]+", premise['type']))
+    return [n for n in names if n in named or n.rsplit('.', 1)[0] in named & STRUCTURES.keys()]
 
 
 def check(register: dict, root: Path, data: dict, source) -> list[str]:
@@ -233,7 +339,7 @@ def check(register: dict, root: Path, data: dict, source) -> list[str]:
     errors += [f'{n}: more than one row' for n in sorted(set(listed)) if listed.count(n) > 1]
     if sorted(listed) == sorted(texts) and listed != list(texts):
         errors.append('the rows stand in another order than the laws')
-    shims = (root / 'runtime/lean_native_rt.c').read_text(encoding='utf-8')
+    defined = functions((root / 'runtime/lean_native_rt.c').read_text(encoding='utf-8')) | LIBRARY
 
     def stands(name: str, ref: dict, symbol: str, kinds: tuple):
         path = root / ref['file']
@@ -254,7 +360,7 @@ def check(register: dict, root: Path, data: dict, source) -> list[str]:
             errors.append(f"{name}: unknown kind {row['kind']}")
         if not row['c'] and not row.get('no_c'):
             errors.append(f'{name}: names no C function and does not say why')
-        errors += [f'{name}: runtime/lean_native_rt.c has no function {c}' for c in row['c'] if not re.search(rf'\b{re.escape(c)}\(', shims)]
+        errors += [f'{name}: runtime/lean_native_rt.c does not define {c}' for c in row['c'] if c not in defined]
         errors += [f'{name}: the statement names {c}, the row does not' for c in sorted(set(re.findall(rf'"({PREFIX}\w+)"', texts.get(name, ''))))
                    if c not in row['c']]
         for o in row['outside']:
@@ -264,10 +370,10 @@ def check(register: dict, root: Path, data: dict, source) -> list[str]:
                 stands(name, o, o['theorem'], ('theorem', 'lemma'))
         for t in row['tests']:
             stands(name, t, t['symbol'], ('def', 'abbrev', 'theorem'))
-        for theorem, module in row['users']:
+        for module, users in row['users'].items():
             path = root / (module.replace('.', '/') + '.lean')
-            if not path.is_file() or theorem not in source.of(path).decls:
-                errors.append(f'{name}: no {theorem} in {module}; run proof_map.py --write-uses')
+            decls = source.of(path).decls if path.is_file() else {}
+            errors += [f'{name}: no {u} in {module}; run proof_map.py --write-uses' for u in users if u not in decls]
         errors += [f'{name}: {t} is not in map.json; run proof_map.py --write-uses' for t in row['theorems'] if t not in data['theorems']]
     # The map points to the rows, so that a law is described in one place.
     wanted = {(p['law'], short(n) if p['in'] else short(n).split('.')[0]) for t in data['theorems'].values() if t['package'] == 'main'
@@ -283,20 +389,36 @@ def check(register: dict, root: Path, data: dict, source) -> list[str]:
     return list(dict.fromkeys(errors))
 
 
-def uses(answer: dict, data: dict) -> dict[str, dict]:
+def uses(answer: dict) -> dict[str, dict]:
     """The computed part of each row, from the line that Lean printed."""
-    names = [law['name'] for law in answer['laws']]
-    has = {t: {n for p in entry['premises'] for n in laws_of(p, names)} for t, entry in data['theorems'].items() if entry['package'] == 'main'}
-    return {law['name']: {'users': law['users'], 'code': law['code'],
-                          'theorems': sorted(t for t, ls in has.items() if law['name'] in ls and law['name'] in answer['reached'].get(t, ()))}
-            for law in answer['laws']}
+    rows, out = {r['law']: r for r in load()['rows']}, {}
+    for law in answer['laws']:
+        users = {}
+        for user, module in law['users']:
+            users.setdefault(module, []).append(user)
+        symbols = rows.get(law['name'], {'c': []})['c']
+        out[law['name']] = {'users': dict(sorted(users.items())),
+                            'code': sorted({module for symbol, module in answer['naming'] if symbol in symbols}),
+                            'theorems': sorted({p['theorem'] for p in answer['premises'] if law['name'] in p['laws']})}
+    return out
 
 
-def compare(register: dict, answer: dict | None, data: dict) -> list[str]:
+def unlisted(answer: dict) -> list[str]:
+    """Premises about outside functions that have no row and no reason."""
+    laws, met = {law['name'] for law in answer['laws']}, {}
+    for p in answer['premises']:
+        place = f"{p['premise']['in'] or p['theorem']}.{p['premise']['name']}"
+        for name in p['calls'] + [place] * (p['direct'] and place not in laws):
+            met.setdefault(name, p['theorem'])
+    return ([f'{n}: speaks about outside functions in a premise of {t}, and has no row; add it, or a reason to NO_ROW' for n, t in met.items() if n not in NO_ROW]
+            + [f'{n}: stands in NO_ROW, but in no premise of the map' for n in NO_ROW if n not in met])
+
+
+def compare(register: dict, answer: dict | None) -> list[str]:
     """Against the compiled laws."""
     if answer is None:
         return ['Lean gave no answer about the laws']
-    rows, errors, computed = {r['law']: r for r in register['rows']}, [], uses(answer, data)
+    rows, errors, computed = {r['law']: r for r in register['rows']}, unlisted(answer), uses(answer)
     for law in answer['laws']:
         name = law['name']
         if name not in rows:
@@ -306,7 +428,27 @@ def compare(register: dict, answer: dict | None, data: dict) -> list[str]:
             errors.append(f"{name}: the statement is not the one that this row was written for; read it again, then set `statement` to {digest(law['whole'])}")
         errors += [f'{name}: `{key}` is not what Lean gives; run proof_map.py --write-uses' for key, now in computed[name].items() if rows[name][key] != now]
     errors += [f'{n}: a row, but Lean finds no such law' for n in rows if n not in computed]
+    old, new = register['definitions'], {n: digest('\n'.join(parts))[:16] for n, parts in answer['definitions'].items()}
+    for n in sorted(old.keys() | new.keys()):
+        if n not in new:
+            errors.append(f'{n}: in `definitions`, but no law uses it')
+        elif old.get(n) != new[n]:
+            users = [short(law['name']) for law in answer['laws'] if n in law['definitions']]
+            errors.append(f"{n}: a definition behind {', '.join(users[:6])}{f' and {len(users) - 6} more' if len(users) > 6 else ''} "
+                          f"{'changed' if n in old else 'is new'}; read these rows again, then set `definitions` to {json.dumps(n)}: \"{new[n]}\"")
     return errors
+
+
+def short_name(name: str) -> str:
+    return '.'.join(name.split('.')[-2:])
+
+
+def people(users: dict[str, list[str]]) -> str:
+    """The names, or only how many there are."""
+    count = sum(map(len, users.values()))
+    if count <= 12:
+        return ', '.join(f"`{n}`" for n in sorted({u.split('.')[-1] for us in users.values() for u in us})) or 'nothing'
+    return f'{count} declarations in {len(users)} modules, named in `verification/continuity/runtime-laws.json`'
 
 
 def page(register: dict) -> str:
@@ -315,21 +457,25 @@ def page(register: dict) -> str:
     out = ['# Register of runtime laws', '',
            '<!-- Made by verification/continuity/proof_map.py --write from verification/continuity/runtime-laws.json. -->', '',
            '**Each row is an assumption. No row is proved of the linked C code.** The theorems of the [map](proof-continuity-map.md) take these '
-           'statements about the C runtime as premises. Here each field of each structure has one row, and the map points to it.', '',
+           'statements about the C runtime, and about other code outside the module, as premises. Each field of each structure has one row, and the map '
+           'points to it.', '',
            f'{len(rows)} laws, by kind:', '']
     out += [f"- **{k}** ({sum(r['kind'] == k for r in rows)}): {v}." for k, v in KINDS.items()]
     out += ['', '- *Outside the domain* gives examples for which the statement would be false, or that C leaves undefined. The Lean theorem is named where '
             'there is one; the other examples come from reading the C code or from single runs.',
-            '- *Used by* and *final theorems* are computed from the compiled proofs. *Used by* names each theorem whose own proof takes the law out of '
-            'its structure; a theorem that only passes the structure on is not there. A *final theorem* is one of the map that has the '
-            'law among its premises and reaches such a use.',
-            '- *Compiler code* names the modules of the passes and of the code generator that those proofs speak about.',
+            '- *Used by*, *final theorems* and *compiler code* are computed from the compiled project, by rules that find too much rather than too little. '
+            '*Used by*: each declaration whose statement or proof names the law, or a definition that unfolds to it, or takes its structure apart; not one that only builds the structure or passes the whole of it on. A '
+            '*final theorem* is one of the map with the law in its premises, unfolded through structures and definitions; its proof may not need the law.',
+            '- *Compiler code*: the modules that name the C function, to emit a call or to recognise one.',
             '- A test shows single runs. It proves nothing.',
-            '- The check finds each change of a statement. It does not follow the definitions that a statement uses.', '',
+            f"- The check finds each change of a statement and of the {len(register['definitions'])} definitions behind the statements. It does not look into "
+            f"{', '.join(f'`{short_name(p)}`' for p in PASSES)}: these are passes of the compiler, not statements about C.", '',
             '| Law | Kind | C functions | Used by | Final theorems | PR |', '|---|---|---|---|---|---|']
     for r in rows:
         out.append(f"| [`{short(r['law'])}`](#{short(r['law'])}) | {r['kind']} | {code(c.removeprefix(PREFIX) for c in r['c']) or r['no_c']} | "
-                   f"{len(r['users'])} | {len(r['theorems'])} | {', '.join(f'#{n}' for n in r['since'])} |")
+                   f"{sum(map(len, r['users'].values()))} | {len(r['theorems'])} | {', '.join(f'#{n}' for n in r['since'])} |")
+    out += ['', '## Premises without a row', '', 'The check finds each premise of the map that speaks about outside functions. These have no row:', '']
+    out += [f'- `{n}`: {why}.' for n, why in NO_ROW.items()]
     for name, file in [*STRUCTURES.items(), *DEFINITIONS.items()]:
         last = name.split('.')[-1]
         out += ['', f'## <a id="{last}"></a>`{last}`', '', f'`{name}` in `{file}`.']
@@ -341,10 +487,10 @@ def page(register: dict) -> str:
             out += ['', r['says'], '', f"- **Kind:** {r['kind']}.", f"- **C functions:** {code(r['c']) or r['no_c']}."]
             out.append(f"- **Domain:** {r['domain']}")
             for o in r['outside']:
-                out.append('- **Outside the domain:** ' + (f"`{o['theorem']}` in `{o['file']}`: " if 'theorem' in o else '') + o['says'])
-            out.append('- **Used by:** ' + ('; '.join(f"`{t}`" for t in sorted({u.split('.')[-1] for u, _ in r['users']})) or 'no theorem') + '.')
+                out.append('- **Outside the domain:** ' + (f"`{o['theorem']}` in `{o['file']}`: " if 'theorem' in o else '') + o['says'].rstrip('.') + '.')
+            out.append(f"- **Used by:** {people(r['users'])}.")
             out.append('- **Final theorems:** ' + (code(sorted({t.split('.')[-1] for t in r['theorems']})) or 'none in the map') + '.')
-            out.append('- **Compiler code:** ' + (code(r['code']) or 'none') + '.')
+            out.append('- **Compiler code:** ' + (code(r['code']) or ('none' if r['c'] else 'the law names no C function')) + '.')
             out += [f"- **Test:** `{t['symbol']}` in `{t['file']}`: {t['what']}." for t in r['tests']] or ['- **Test:** none.']
             out.append(f"- **Since:** {', '.join(f'#{n}' for n in r['since'])}.")
             out.append(f"- **How to remove or narrow it:** {r['close']}")

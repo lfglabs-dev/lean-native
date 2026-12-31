@@ -922,11 +922,52 @@ def whole (e : Expr) : MetaM String :=
     let s ← text e
     if s.contains '⋯' then throwError "a statement is cut in print" else return s
 
-def assumption (site : String) (name : Name) (type : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
-  out.modify (·.push (Json.mkObj [("name", toString name.eraseMacroScopes), ("type", ← text type), ("in", site)]))
+/-- What `f` finds in the parts of `e`, each once. -/
+partial def parts [BEq α] (f : Expr → Option α) (e : Expr) (seen : Array α := #[]) : Array α :=
+  match (e.find? fun x => (f x).any (!seen.contains ·)).bind f with
+  | some a => parts f e (seen.push a)
+  | none => seen
+
+/-- The constants in `e`. A primitive projection counts as the function of that field. -/
+def named (e : Expr) : MetaM (Array Name) := do
+  let env ← getEnv
+  let fields := parts (e := e) fun
+    | .proj s i _ => if isStructure env s then some (s, i) else none
+    | _ => none
+  return e.getUsedConstants ++ fields.filterMap fun (s, i) => (getStructureFields env s)[i]?.map (s ++ ·)
+
+/-- The type of outside functions: a name, or the pointer of a closure, then values, a state, and what is asked of the results. -/
+def isOracle (type : Expr) : MetaM Bool := do
+  unless (← whnf type).isForall do return false
+  forallTelescopeReducing type fun xs _ => do
+    let some x := xs[1]? | return false
+    return xs.size > 2 && (← whnf (← inferType x)).isAppOf ``List
+
+/-- An assumption: as the map has it, its place, the constants in it, and whether it applies an outside function itself:
+a variable, or the field of a program. -/
+structure Found where
+  row : Json
+  place : Name
+  names : Array Name
+  direct : Bool
+
+def assumption (site : String) (name : Name) (type : Expr) (out : IO.Ref (Array Found)) : MetaM Unit := do
+  let name := name.eraseMacroScopes
+  let direct ← IO.mkRef false
+  let env ← getEnv
+  Meta.forEachExpr type fun e => do
+    let .app f _ := e | return
+    let head := f.getAppFn
+    let field ← match head.constName? with
+      | some n => pure ((env.getProjectionFnInfo? n).any (·.numParams < f.getAppNumArgs)) <&&> ofProject n
+      | none => pure (head.isFVar || head.isProj)
+    if field then if ← isOracle (← inferType f) then direct.set true
+  let row := Json.mkObj [("name", toString name), ("type", ← text type), ("in", site)]
+  let found : Found := ⟨row, site.toName ++ name, ← named type, ← direct.get⟩
+  out.modify (·.push found)
 
 /-- The fields of a structure in `bundles`, each as an assumption. -/
-def fields (type : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
+def fields (type : Expr) (out : IO.Ref (Array Found)) : MetaM Unit := do
   let n := type.getAppFn.constName!
   let ctor := getStructureCtor (← getEnv) n
   let t ← instantiateForall (ctor.type.instantiateLevelParams ctor.levelParams type.getAppFn.constLevels!)
@@ -941,7 +982,7 @@ def fields (type : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
 definition of the project that it uses for what it gives. A name in `shapes` is not entered. `out` gets the assumptions,
 `data` the types of all other arguments, `outside` what the walk does
 not enter: no module of `roots` declares it, or it is neither a definition nor a structure. -/
-partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Array Json))
+partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Array Found))
     (data outside : IO.Ref (Array String)) : MetaM Unit := do
   let skipped (n : String) : MetaM Unit := outside.modify fun d => if d.contains n then d else d.push n
   let e := e.consumeMData
@@ -1005,7 +1046,7 @@ def row (kind : String) (s : String) : MetaM Unit := do
     IO.println (Json.mkObj [("name", s), ("kind", if c.isTheorem then "theorem" else "other"),
       ("axioms", toJson ((← collectAxioms s.toName).map toString)),
       ("module", toString (← getEnv).header.moduleNames[i.toNat]!),
-      ("premises", .arr (← out.get)), ("data", toJson (← data.get)),
+      ("premises", .arr ((← out.get).map (·.row))), ("data", toJson (← data.get)),
       ("outside", toJson (← outside.get)), ("gives", ← forallTelescope c.type fun _ b => text b),
       ("whole", s!"{c.levelParams} {← whole c.type}")]).compress
 
@@ -1106,7 +1147,7 @@ def main(argv: list[str] | None = None) -> int:
             laws = runtime_laws_module()
             register = laws.load()
             if args.write_uses:
-                found = laws.uses(read_premises(ROOT, PACKAGES['main'], *of_package(data, 'main'))[laws.ANSWER], data)
+                found = laws.uses(read_premises(ROOT, PACKAGES['main'], *of_package(data, 'main'))[laws.ANSWER])
                 for r in register['rows']:
                     r.update(found.get(r['law'], {}))
                 laws.TABLE.write_text(laws.dump(register), encoding='utf-8')
@@ -1127,7 +1168,7 @@ def main(argv: list[str] | None = None) -> int:
                 errors += compare(data, package, rows)
                 if package == 'main':
                     laws = runtime_laws_module()
-                    errors += [f'runtime laws: {e}' for e in laws.compare(laws.load(), rows.get(laws.ANSWER), data)]
+                    errors += [f'runtime laws: {e}' for e in laws.compare(laws.load(), rows.get(laws.ANSWER))]
                 count += sum(len(t['premises']) for n, t in data['theorems'].items() if package_of(n) == package)
             done = f"{count} premises, packages {', '.join(args.package or ['main'])}"
     except MapError as e:

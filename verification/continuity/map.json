@@ -3152,23 +3152,23 @@
  "laws": {
   "ext-rename": {
    "by": "runtime law",
-   "states": "An outside function does the same when the addresses of the heap are renamed, for every start address `n₀`. Assumed only for the functions of the set `A` in `calls-in`. **False for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`**: they return the address of an object that the Lean runtime holds, and some `n₀` lets the renaming move it. Also false for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer. For `lean_native_rt_apply_*` it is only assumed."
+   "states": "[`ExtRename`](runtime-laws.md#ExtRename), [`ExtRenameOn`](runtime-laws.md#ExtRenameOn): an outside function does the same when the addresses of the heap are renamed, for every start address `n₀`. Assumed for the functions of the set `A` in `calls-in`, or for all functions of the program. **False for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`**, and for functions that look at addresses."
   },
   "ext-dead": {
    "by": "runtime law",
-   "states": "An outside function does not depend on cells that nobody can reach, under any renaming of the live ones. Assumed only for the functions of the set `A` in `calls-in`. **False for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`**, for the same reason as `ext-rename`, and for functions that look at addresses. For `lean_native_rt_apply_*` it is only assumed."
+   "states": "[`ExtDeadOn`](runtime-laws.md#ExtDeadOn): an outside function does not depend on cells that nobody can reach, under any renaming of the live ones. Assumed only for the functions of the set `A` in `calls-in`. **False for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`**, and for functions that look at addresses."
   },
   "ext-rename-from": {
    "by": "runtime law",
-   "states": "`ExtRenameFrom A ext N`: the law `ext-rename`, but only for renamings that keep every address below `N`. `N` is above the address of each object that the runtime holds before the start. In a model, functions that return such an object meet it (`withHeld_laws`); that the C code of `get_stdout` and `get_stderr` meets it is assumed. False for every `N` for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer, and for `lean_native_rt_ptr_addr`. False for every `N` also for a function that builds an object after the start and keeps it in the runtime, as `lean_obj_once` does for some constants. **For `lean_native_rt_apply_*` and for compiled functions outside the module it is only assumed**: they run other code, for example the function in a closure, so the law must hold for that code too, and nothing checks it. A closure of `ptrAddrUnsafe` breaks it."
+   "states": "[`ExtRenameFrom`](runtime-laws.md#ExtRenameFrom): the law `ext-rename`, but only for renamings that keep every address below `N`. `N` is above the address of each object that the runtime holds before the start. **For `lean_native_rt_apply_*` and for compiled functions outside the module it is only assumed**: they run other code, and nothing checks it."
   },
   "ext-dead-from": {
    "by": "runtime law",
-   "states": "`ExtDeadOnFrom A ext N`: the law `ext-dead`, but only for renamings that keep every address below `N`. What `ext-rename-from` says about `get_stdout`, `get_stderr` and `apply_*` holds here too. False for every `N` for functions that compare addresses, when one pointer dangles (`lean_native_rt_ptr_eq` and `lean_native_rt_st_ref_ptr_eq`), for `lean_native_rt_ptr_addr`, which returns the address, and for `lean_native_rt_get_set_stdout`, `_get_set_stderr` and `_get_set_stdin`, which keep their argument in the runtime and return the object kept before. `lean_native_rt_string_dec_eq` and `lean_native_rt_sarray_dec_eq` compare pointers before inspecting their contents. They are conservatively excluded: establishing the law requires an oracle that accounts for the definedness of calls with freed arguments. The pointer-equality counterexample alone does not establish that these two functions violate the law."
+   "states": "[`ExtDeadOnFrom`](runtime-laws.md#ExtDeadOnFrom): the law `ext-dead`, but only for renamings that keep every address below `N`. False for functions that compare addresses, when one pointer dangles. **For `lean_native_rt_apply_*` and for compiled functions outside the module it is only assumed.**"
   },
   "ext-norm": {
    "by": "runtime law",
-   "states": "If each word among the arguments and in the object fields of the heap is within the width of its type, so is each word that the outside function returns or leaves in an object field. It says nothing about scalar fields."
+   "states": "[`ExtNorm`](runtime-laws.md#ExtNorm): if the words among the arguments and in the object fields of the heap are within the width of their types, so are the words that an outside function returns or leaves in an object field."
   },
   "setter": {
    "by": "runtime law",
@@ -3184,7 +3184,7 @@
   },
   "init-ok": {
    "by": "runtime law",
-   "states": "The setter law holds, or the two stages that move scalar initializers leave this module unchanged. Nobody evaluates the second half for a program."
+   "states": "[`SetterSpec`](runtime-laws.md#SetterSpec) holds, or the two stages that move scalar initializers leave this module unchanged. Nobody evaluates the second half for a program."
   },
   "range-shim": {
    "by": "runtime law",
@@ -3192,15 +3192,15 @@
   },
   "obj-ext": {
    "by": "runtime law",
-   "states": "An outside function returns an object, and stores objects, where its signature says object."
+   "states": "[`ObjExt`](runtime-laws.md#ObjExt): an outside function returns an object where its signature says object, and leaves objects in the object fields of the heap."
   },
   "ext-own-sig": {
    "by": "runtime law",
-   "states": "An outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. `ownership.json` has 101 rows for it, each an assumption (`row-law`)."
+   "states": "[`ExtOwnSig`](runtime-laws.md#ExtOwnSig): an outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. `ownership.json` has 101 rows for it, each an assumption (`row-law`)."
   },
   "row-law": {
    "by": "runtime law",
-   "states": "What one row of the table says about its function: it takes the owned arguments, leaves the borrowed ones, returns a new reference or no pointer, and changes no cell that the caller can still reach. `RowLaw` speaks about all values and heaps of the model, also about ones that no run has, such as a word outside its width or a count that no longer moves. A true `ext` must say nothing there."
+   "states": "[`RowLaw`](runtime-laws.md#RowLaw): what one row of the table says about its function: it takes the owned arguments, leaves the borrowed ones, returns an owned object or no pointer, and changes no cell that the caller can still reach."
   },
   "table-unique": {
    "by": "nobody",
@@ -3208,15 +3208,15 @@
   },
   "extern-det": {
    "by": "runtime law",
-   "states": "An outside function has one result for the same arguments and heap."
+   "states": "[`ExternDet`](runtime-laws.md#ExternDet): an outside function has one result for the same arguments and heap."
   },
   "extern-serial": {
    "by": "runtime law",
-   "states": "Outside functions called one after the other act one after the other."
+   "states": "[`ExternSerial`](runtime-laws.md#ExternSerial): a call for which the outside semantics admits a postcondition has at least one outcome."
   },
   "ordinary": {
    "by": "runtime law",
-   "states": "No outside function has one of the names that the threaded loop reserves."
+   "states": "[`Ordinary`](runtime-laws.md#Ordinary): no outside function has one of the names that the threaded loop reserves."
   },
   "shim-agree": {
    "by": "runtime law",
@@ -3224,11 +3224,11 @@
   },
   "oracle-agree": {
    "by": "runtime law",
-   "states": "Outside functions behave the same in the LCNF semantics and in the LNIR0 semantics."
+   "states": "[`OracleAgree`](runtime-laws.md#OracleAgree): outside functions behave the same in the LCNF semantics and in the LNIR0 semantics."
   },
   "apply-agree": {
    "by": "runtime law",
-   "states": "`ApplyAgree`: what the source semantics says about the call of a closure with 1 to 16 arguments (`LProg.applyCall`), `lean_native_rt_apply_<n>` does in LNIR0. Assumed for every closure, also when its code is a function of the same program: it covers `lean_apply_<n>` of the runtime, the counts of the captured values and that code. With the default `LProg.applyCall`, which allows no call, the theorem says nothing about runs that call a closure. The law does not say that the call returns: a closure that does not return has no evaluation only if `applyCall` rejects every postcondition for that call, and no law asks this."
+   "states": "[`ApplyAgree`](runtime-laws.md#ApplyAgree): what the source semantics says about the call of a closure with 1 to 16 arguments (`LProg.applyCall`), `lean_native_rt_apply_<n>` does in LNIR0. Assumed for every closure, also when its code is a function of the same program. With the default `LProg.applyCall`, which allows no call, the theorem says nothing about runs that call a closure."
   },
   "constant-body": {
    "by": "runtime law",
@@ -3236,27 +3236,27 @@
   },
   "ext-results": {
    "by": "runtime law",
-   "states": "An outside function returns values, and leaves a heap, of the declared types. LCNFConform.lean says that this is not proved and not in TRUSTED.md."
+   "states": "[`ExtResultsConform`](runtime-laws.md#ExtResultsConform): an outside function returns values, and leaves a heap, of the declared types. LCNFConform.lean says that this is not proved and not in TRUSTED.md."
   },
   "apply-results": {
    "by": "runtime law",
-   "states": "`ApplyResultsConform`: when the source semantics allows the call of a closure with 1 to 16 objects, in a heap whose object fields are objects, the result is an object and the heap it leaves is such a heap. It does not say that the call returns. Assumed for every closure, also when its code is a function of the same program."
+   "states": "[`ApplyResultsConform`](runtime-laws.md#ApplyResultsConform): when the source semantics allows the call of a closure with 1 to 16 objects, the result is an object, and the object fields of the heap it leaves are objects. It does not say that the call returns."
   },
   "obj-shims": {
    "by": "runtime law",
-   "states": "The runtime shims, as calls on bytes, do to memory what the heap model does to objects; the memory has room for the allocations."
+   "states": "[`ShimOwn`](runtime-laws.md#ShimOwn), [`ShimBox64`](runtime-laws.md#ShimBox64), [`ShimProj`](runtime-laws.md#ShimProj), [`ShimSGet`](runtime-laws.md#ShimSGet), [`ShimBox32`](runtime-laws.md#ShimBox32), [`ShimAllocS`](runtime-laws.md#ShimAllocS), [`ShimCSet`](runtime-laws.md#ShimCSet), [`ShimSSet`](runtime-laws.md#ShimSSet): the runtime shims, as calls on bytes, do to memory what the heap model does to objects; the memory has room for the allocations."
   },
   "outside-ok": {
    "by": "runtime law",
-   "states": "A function outside the module, called with words of the types of its signature, returns a word of the type there. CallersProof.lean says: not checked."
+   "states": "[`OutsideOK`](runtime-laws.md#OutsideOK): a function outside the module, called with words of the types of its signature, returns a word of the type there. CallersProof.lean says: not checked."
   },
   "par-runtime": {
    "by": "runtime law",
-   "states": "The runtime functions that the threaded loop calls (allocate, write and read a word field, free, size of an array) act on memory as the model says."
+   "states": "[`Runtime`](runtime-laws.md#Runtime): the runtime functions that the threaded loop calls (allocate an object without pointer fields, write and read a word in it, free it) act on memory as the model says."
   },
   "par-threads": {
    "by": "runtime law",
-   "states": "`pthread_create` and `pthread_join` run the worker once, in the model where each worker is evaluated on its own."
+   "states": "[`Threads`](runtime-laws.md#Threads): `pthread_create` starts the worker or refuses, and `pthread_join` gives what the worker returned, in the model where each worker is evaluated on its own."
   },
   "par-room": {
    "by": "runtime law",
@@ -3334,7 +3334,7 @@
   },
   "part-outside": {
    "by": "nobody",
-   "states": "What the chosen functions call outside themselves behaves the same in the source and in the module, and as its type says. This can be the runtime, or another function of the program."
+   "states": "[`OracleAgree`](runtime-laws.md#OracleAgree), [`ExtResultsConform`](runtime-laws.md#ExtResultsConform): what the chosen functions call outside themselves behaves the same in the source and in the module, and as its type says. This can be the runtime, or another function of the program."
   },
   "kernel-there": {
    "by": "nobody",
@@ -3366,7 +3366,7 @@
   },
   "calls-in": {
    "by": "nobody",
-   "states": "The program calls outside only functions of a set `A`, for which the laws on addresses are assumed. `optimizeModule_refinesUp` and the theorems with `_from` accept this for the module at entry or after the first two stages, the other theorems at entry only. This is a real condition: with all functions in `A` the laws are false. With `ext-rename` and `ext-dead`, `A` must leave out `get_stdout`, so a module that calls an excluded stream getter both at entry and after the first two stages does not pass. With the two `_from` laws `A` can contain it. It looks at names of calls, not at what a closure holds."
+   "states": "[`callsLawful`](runtime-laws.md#callsLawful): the program calls outside only functions of a set `A`, for which the laws on addresses are assumed. `optimizeModule_refinesUp` and the theorems with `_from` accept this for the module at entry or after the first two stages, the other theorems at entry only. This is a real condition: with all functions in `A` the laws are false."
   },
   "unpack-lawful": {
    "by": "runtime law",
@@ -3494,7 +3494,7 @@
   },
   "array-contracts": {
    "by": "runtime law",
-   "states": "The runtime functions that a wrapper on arrays calls (size, conversion, empty array) act as the model says. The function for the feature word returns a word that satisfies the predicate `Cpu`; `x86:Entry.wrapper_on_machine` takes for it that the word is true of the processor. The module itself defines none of these names, nor that of the entry. `LeanNative.Replace.arrayWrapper_ok` also assumes that the entry answers 0 and changes nothing in the heap, or answers something else and has made the second object the array of the function. `x86:Entry.wrapper_on_machine` derives this part from its premise on the machine call."
+   "states": "[`Contracts`](runtime-laws.md#Contracts): the runtime functions that a wrapper on arrays calls (size, conversion, empty array), the function for the feature word and the entry act as the model says, and the module itself defines none of these names."
   },
   "array-fits": {
    "by": "nobody",
@@ -3706,11 +3706,11 @@
   },
   "rt-raises": {
    "by": "runtime law",
-   "states": "`ExtRaises`: a declared function with the bound `w` in `grow`, called with arguments outside `P` in a heap where nothing outside `P` points into `P`: for each postcondition that `ext` admits, it also admits a stronger one under which the next free address does not go down; the cells in `P` are the same before and after (none is deleted, changed or added); each other cell has the mark `pers`, or a count of at most `w + 1`, or it had no mark before either and has at most `w` more than then; and neither the result nor another cell points into `P`. It says nothing about the other cells that are gone. Assumed. `ext` may admit other results as well. False for each `w` for a function that can return an object in `P`. So the objects that `get_stdout`, `get_stderr` and the constants return must not be in `P`: if they are persistent, their cells must have the mark. No bound holds for all arguments of a function that copies a shared array, or fills one with an object."
+   "states": "[`ExtRaises`](runtime-laws.md#ExtRaises): a declared function with the bound `w` in `grow` raises no count by more than `w`, and leaves alone the cells in `P`, which no argument reaches. Assumed. False for each `w` for a function that can return an object in `P`."
   },
   "rt-tags": {
    "by": "runtime law",
-   "states": "`ExtTags`: for a call of a declared function in a heap whose live objects are all below the next free address, and for each postcondition that `ext` admits, `ext` also admits a stronger one under which the next free address does not go down, each live object is below it, and each live object at an address that was given out before is a constructor object or has the tag that it had before. `ext` may admit other results as well. A new object has a new address in LNIR0, so memory that C uses again does not break this. Assumed."
+   "states": "[`ExtTags`](runtime-laws.md#ExtTags): a declared function makes no constructor object into something else, and gives new objects new addresses. Assumed."
   }
  },
  "theorems": {

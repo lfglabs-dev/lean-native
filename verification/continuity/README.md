@@ -84,11 +84,15 @@ python3 -I verification/continuity/ownership.py --test           # runs the func
 python3 -I verification/continuity/ownership.py --write          # after a change of the toolchain or of the shims
 ```
 
-[`runtime-laws.json`](runtime-laws.json) has one row for each statement about the C runtime that the theorems take as a premise: each
-field of `ShimAgree`, `ArrayShimSpec`, `RangeShimSpec` and `RtLawsOn`, and `SetterSpec`, `ObjSetterSpec` and `UnpackLawful`. The page is
-[`docs/runtime-laws.md`](../../docs/runtime-laws.md). **Each row is an assumption.** Change a law and its row together. `source` and
-`statement` are hashes of the Lean text and of the statement as Lean prints it with all types: no command writes them, so read the
-new statement, correct the row, then copy the values from the messages. Who uses a law is computed from the compiled proofs.
+[`runtime-laws.json`](runtime-laws.json) has one row for each statement about code outside the module that a theorem of the map takes as a
+premise. `STRUCTURES` and `DEFINITIONS` in [`runtime_laws.py`](runtime_laws.py) list the laws; the page is
+[`docs/runtime-laws.md`](../../docs/runtime-laws.md). **Each row is an assumption.** Change a law and its row together.
+
+- `source` and `statement` are hashes of the Lean text and of the statement as Lean prints it with all types. `definitions` has a hash of each
+  project definition behind a statement, except the code of the passes in `PASSES`. No command writes these three: read what changed, correct
+  the rows, then copy the values from the messages. A hash says that something changed, not that the prose is right.
+- `users`, `theorems` and `code` are computed from the compiled project. The rules find too much rather than too little; the page states them.
+- A premise that speaks about outside functions, but is no law, needs a reason in `NO_ROW`, or the check fails.
 
 ```sh
 python3 -I verification/continuity/proof_map.py --check            # no compiler: rows, Lean text, page, and the links in map.json
