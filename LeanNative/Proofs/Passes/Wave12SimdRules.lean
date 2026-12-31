@@ -1191,10 +1191,11 @@ private theorem bv_ushr_ushr (w : BitVec 64) (a b : Nat) :
   apply BitVec.eq_of_getLsbD_eq; intro i _
   simp only [BitVec.getLsbD_ushiftRight, Nat.add_assoc]
 
-/-- **4-Bit Parallel `𝔽₂`-Basis Step Identity** (`0 bv_decide`):
+/-- **4-Bit `𝔽₂`-Basis Step Identity** (`0 bv_decide`):
 for `sTy ∈ {.i32, .i64}` and every `poly s : BitVec 64` with `sc := sTy.clamp s`,
-`f2ShiftXorStep4 sTy poly sc` equals the branchless 4-basis XOR combination emitted by
-`buildF2ShiftXor4Loop`. -/
+`f2ShiftXorStep4 sTy poly sc` equals the 4-basis XOR decomposition (from which
+`f2ShiftXorStep4_select_chain` derives the sequential `PrimOp.select` spine emitted by
+`buildF2ShiftXor4Loop`). -/
 theorem f2ShiftXorStep4_basis (sTy : ScalarTy) (poly s : BitVec 64)
     (hs : sTy = .i32 ∨ sTy = .i64) :
     let sc := sTy.clamp s
@@ -1322,6 +1323,65 @@ theorem f2ShiftXorStep4_basis (sTy : ScalarTy) (poly s : BitVec 64)
   rw [he0Step, he1Step, he2Step, he3Step, ← hHiStep4,
     ← f2ShiftXorStep4_xor, ← f2ShiftXorStep4_xor, ← f2ShiftXorStep4_xor, ← f2ShiftXorStep4_xor,
     ← hDecomp, hclStep4 sc]
+
+/-- Chained `PrimOp.select` corollary of `f2ShiftXorStep4_basis` (`0 bv_decide`):
+sequential conditional XOR accumulation (`cmov`/`csel` spine, avoiding 4-lane AVX-512 SLP
+domain crossings) computes the exact same `f2ShiftXorStep4 sTy poly sc` value. -/
+theorem f2ShiftXorStep4_select_chain (sTy : ScalarTy) (poly s : BitVec 64)
+    (hs : sTy = .i32 ∨ sTy = .i64) :
+    let sc := sTy.clamp s
+    let c0 := sTy.clamp (f2ShiftXorStep4 sTy poly 1#64)
+    let c1 := sTy.clamp (f2ShiftXorStep4 sTy poly 2#64)
+    let c2 := sTy.clamp (f2ShiftXorStep4 sTy poly 4#64)
+    let c3 := sTy.clamp (f2ShiftXorStep4 sTy poly 8#64)
+    let hi := sTy.clamp (sc >>> 4)
+    let b0 := sTy.clamp (sc &&& 1#64)
+    let b1 := sTy.clamp ((sTy.clamp (sc >>> 1)) &&& 1#64)
+    let b2 := sTy.clamp ((sTy.clamp (sc >>> 2)) &&& 1#64)
+    let b3 := sTy.clamp ((sTy.clamp (sc >>> 3)) &&& 1#64)
+    let a1 := if sTy.clamp b0 != 0#64 then sTy.clamp (hi ^^^ c0) else sTy.clamp hi
+    let a2 := if sTy.clamp b1 != 0#64 then sTy.clamp (a1 ^^^ c1) else sTy.clamp a1
+    let a3 := if sTy.clamp b2 != 0#64 then sTy.clamp (a2 ^^^ c2) else sTy.clamp a2
+    let a4 := if sTy.clamp b3 != 0#64 then sTy.clamp (a3 ^^^ c3) else sTy.clamp a3
+    a4 = f2ShiftXorStep4 sTy poly sc := by
+  dsimp only
+  rw [← f2ShiftXorStep4_basis sTy poly s hs]
+  have hb0 : (sTy.clamp s &&& 1#64) = 0#64 ∨ (sTy.clamp s &&& 1#64) = 1#64 := and1_dichotomy _
+  have hb1 : (sTy.clamp (sTy.clamp s >>> 1) &&& 1#64) = 0#64 ∨ (sTy.clamp (sTy.clamp s >>> 1) &&& 1#64) = 1#64 :=
+    and1_dichotomy _
+  have hb2 : (sTy.clamp (sTy.clamp s >>> 2) &&& 1#64) = 0#64 ∨ (sTy.clamp (sTy.clamp s >>> 2) &&& 1#64) = 1#64 :=
+    and1_dichotomy _
+  have hb3 : (sTy.clamp (sTy.clamp s >>> 3) &&& 1#64) = 0#64 ∨ (sTy.clamp (sTy.clamp s >>> 3) &&& 1#64) = 1#64 :=
+    and1_dichotomy _
+  generalize (sTy.clamp s >>> 4) = hi0
+  generalize (f2ShiftXorStep4 sTy poly 1#64) = k0
+  generalize (f2ShiftXorStep4 sTy poly 2#64) = k1
+  generalize (f2ShiftXorStep4 sTy poly 4#64) = k2
+  generalize (f2ShiftXorStep4 sTy poly 8#64) = k3
+  rcases hb0 with h0 | h0 <;> rcases hb1 with h1 | h1 <;>
+    rcases hb2 with h2 | h2 <;> rcases hb3 with h3 | h3 <;>
+    rcases hs with rfl | rfl
+  all_goals
+    rw [h0, h1, h2, h3]
+    apply BitVec.eq_of_getLsbD_eq; intro i hi
+    unfold ScalarTy.clamp
+    simp only [show (0#64 &&& ScalarTy.i32.mask64) = 0#64 by decide,
+      show (0#64 &&& ScalarTy.i64.mask64) = 0#64 by decide,
+      show (1#64 &&& ScalarTy.i32.mask64) = 1#64 by decide,
+      show (1#64 &&& ScalarTy.i64.mask64) = 1#64 by decide,
+      show (-0#64 &&& ScalarTy.i32.mask64) = 0#64 by decide,
+      show (-0#64 &&& ScalarTy.i64.mask64) = 0#64 by decide,
+      show (-1#64 &&& ScalarTy.i32.mask64) = ScalarTy.i32.mask64 by decide,
+      show (-1#64 &&& ScalarTy.i64.mask64) = ScalarTy.i64.mask64 by decide,
+      show ((0#64 : BitVec 64) != 0#64) = false by decide,
+      show ((1#64 : BitVec 64) != 0#64) = true by decide,
+      Bool.false_eq_true, ↓reduceIte,
+      BitVec.getLsbD_and, BitVec.getLsbD_xor, BitVec.getLsbD_zero]
+    cases hi0.getLsbD i <;> cases k0.getLsbD i <;> cases k1.getLsbD i <;>
+      cases k2.getLsbD i <;> cases k3.getLsbD i <;>
+      first
+      | (cases ScalarTy.i32.mask64.getLsbD i <;> rfl)
+      | (cases ScalarTy.i64.mask64.getLsbD i <;> rfl)
 
 /-- **Two-Sided `FALSE_GOAL` Regression**: adding an unconditional constant `^^^ poly` on
 both branches (`g(s) = (s >>> 1) ^^^ poly`) breaks `g(a ^^^ b) = g(a) ^^^ g(b)` at `a = 0, b = 0`. -/
