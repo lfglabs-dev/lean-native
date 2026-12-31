@@ -2,7 +2,9 @@
 
 <!-- Made by verification/continuity/proof_map.py --write from verification/continuity/runtime-laws.json. -->
 
-**Each row is an assumption. No row is proved of the linked C code.** The theorems of the package `main` in the [map](proof-continuity-map.md) take these statements about the C runtime, and about other code outside the module, as premises. Each field of each structure has one row, and the map points to it.
+**Each row is an assumption. No row is proved of the linked C code.** The theorems of the package `main` in the [map](proof-continuity-map.md) take statements about the C runtime, and about other code outside the module, as premises. This page has one row for each of these that is known. Of a structure of laws each field that is an assumption has its own row, and the map points to it. 4 fields are no assumption, but what the others speak about, and have no row: `Runtime.Own`, `Runtime.Room`, `Threads.Live`, `Threads.cost`. The 5 rows of `NatShimSpec` are laws that no theorem of the map takes: they belong to a pass that the pipeline does not run.
+
+**Whether a statement is missing here is checked only by a search by the form of types, which can miss a premise.** What counts are the hypotheses of the theorem itself: `map.json` lists them, also those inside the definitions that the statement unfolds, and `--check-premises` compares each, and a hash of the whole statement, with the compiled theorem. That comparison does not use this search.
 
 92 laws, by kind:
 
@@ -115,12 +117,15 @@
 
 ## Premises without a row
 
-The check looks for outside functions in the premises of the package `main`, and what it finds must have a row or stand in the list below. It does not find everything:
+The check searches the premises of the package `main` for outside functions by the form of their types. What it finds must have a row or stand in the list below. It can miss a premise; the limits that are known:
 
-- Outside functions are recognised by the form of their type: a function of more than two arguments, the second a list. A relation of another form, such as a call trace of the interpreter, is not recognised.
-- A constant that gives such a relation counts only if its last argument is a condition on the results, or if it gives a result itself.
-- A definition is reported if it takes outside functions as an argument, alone or as a field of a structure, one level deep, or if it gives them. One that only speaks about all of them inside its body is not.
+- The form: a function of three arguments or more, of which some argument is followed by a list, with at least one more behind it. The type is read whole: with the arguments that a definition hides, and with those that are written out. An argument, a variable or a field counts if the form begins at its first argument, whatever the function gives, or if the end has the form too: a `Prop` whose last argument is a function (a condition on the results), or an `Option` of results with a field of the type of the last argument (the state), which stands directly behind the list. Data counts if a constructor of its type holds such a function, at any depth, with the parameters of the type put in.
+- A constant is reported if it takes such a function or such data, or gives one. To give one, its whole type must have the end above, or the type that is written behind its arguments must be a name for such a function. So a function that gives a number, and has all its arguments written out, is not reported.
+- A relation of another form is not recognised, such as a call trace of the interpreter, a law without the list of arguments, or a relation whose state or condition stands before the list.
+- A polymorphic constant is judged by its own type, without what a premise puts in for the parameter; the premise that uses it is judged with it.
+- A definition that only speaks about all outside functions inside its body is not reported. What Lean makes for a declaration, such as a case split, is reported under no name; the declaration itself is judged.
 - What a law says with outside functions stands in its row and is not reported apart.
+- A reason for a name holds in every premise in which the name stands.
 
 These finds have no row:
 
@@ -149,16 +154,55 @@ These finds have no row:
 - `LeanNative.Proofs.Ingest.ConstFoldSound.constExt`: the same, and a constant without arguments runs its body, at most `n` of them one inside another.
 - `LeanNative.Proofs.Ingest.ConstFoldSound.srcExt`: `constExt` for a constant of the table without arguments, and `ext` for every other call; `fold_sound` takes a run with it.
 - `LeanNative.Proofs.Passes.Own.extConst`: a model made in Lean, in which each call gives the immediate 0 and leaves the heap; it says nothing about C.
-- `LeanNative.Proofs.Passes.PipelineRefines.model'`: a model made in Lean for the example `loop_build`; it says nothing about C.
-- `LeanNative.Proofs.Passes.UnpackLoopsPass.model2`: a model made in Lean for the example `loop_firing`: the store of an object field, and otherwise `model'`.
+- `LeanNative.Proofs.Passes.PipelineRefines.model'`: a model made in Lean for the examples `joint_firing`, `range_firing`, `projModule_run` and `typeModule_run`; it says nothing about C.
+- `LeanNative.Proofs.Passes.UnpackLoopsPass.model2`: a model made in Lean for the examples `loop_firing`, `loop_build` and `loop_own`: the store of an object field, and otherwise `model'`; it says nothing about C.
 - `LeanNative.Semantics.LCNFImpure.LProg.mk`: puts a program together from its functions and the outside functions.
 - `LeanNative.Semantics.ProgEnv.mk`: puts a program together from its functions and the outside functions.
 - `LeanNative.Proofs.Passes.ModRefines.progOf`: puts a program together from its functions and the outside functions.
 - `LeanNative.Replace.sourceProg`: the program without `f`, with a call of `f` as an outside function that computes `g`; its other outside functions are those of the program.
 - `LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm`: a condition on the start of a function; it only has the form of outside functions.
 - `LeanNative.Proofs.Passes.ModRefines.startsFrom`: a condition on the start of a function; it only has the form of outside functions.
-- `LeanNative.Transform.UnpackLoops.Plan.mk`: makes a plan of the compiler, one field of which only has the form of outside functions.
-- `LeanNative.Analysis.UnpackPlan.prune`: makes a plan of the compiler, one field of which only has the form of outside functions.
+- `LeanNative.Transform.UnpackLoops.Plan.mk`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.prune`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Proofs.Ingest.ingest_sound_final.hP`: the premise that `ProgInFragment` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Ingest.ingest_sound_final.hPF`: the premise that `progSimFrag` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded.hP`: the premise that `ProgInFragment` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded.hPF`: the premise that `progSimFrag` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn.hP`: the premise that `ProgInFragment` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn.hPF`: the premise that `progSimFrag` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from.hP`: the premise that `ProgInFragment` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from.hPF`: the premise that `progSimFrag` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from.hP`: the premise that `ProgInFragment` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from.hPF`: the premise that `progSimFrag` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Ingest.ProgInFragment`: a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Ingest.progSimFrag`: a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Proofs.Ingest.progSimFragW`: a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
+- `LeanNative.Semantics.LCNFImpure.findLocal`: looks up a function of the source program by its name; it does not look at the outside functions that the program holds.
+- `LeanNative.Backend.LLVMAst.runCallWith`: a run of the program, with the outside functions as a parameter; it says what is evaluated, not what C does. Here it is a call in LLVM IR.
+- `LeanNative.Backend.LLVMAst.extOracle`: outside functions of LLVM IR of which none has a result; `runCallWith` takes them if no others are given.
+- `ThreadRules.ext`: outside functions written in Lean: rules for the start of a worker, for join, and for the size, the address and one byte of an array. The conclusion of `installPar_ok` is about a program with exactly these. That C follows them is no premise of that theorem, and it does not say so.
+- `ThreadRules.startRule`: one of the rules, written in Lean, of `ThreadRules.ext`: a start is refused with any error code, or accepted.
+- `ThreadRules.sizeRule`: one of the rules, written in Lean, of `ThreadRules.ext`: the size of a live array.
+- `ThreadRules.viewRule`: one of the rules, written in Lean, of `ThreadRules.ext`: the address of the first byte of a live array.
+- `ThreadRules.byteRule`: one of the rules, written in Lean, of `ThreadRules.ext`: one byte of an array.
+- `ThreadRules.progOf`: the program with the functions of a module and with `ThreadRules.ext` as outside functions.
+- `ThreadRules.readEnv`: a program without functions, in which only the read of one byte (`ThreadRules.byteRule`) has a result.
+- `LeanNative.Transform.UnpackLoops.splitAll`: a function of the compiler: patterns, cells and values to the values in the parts and the cells that are left; it only has the form of outside functions.
+- `LeanNative.Transform.UnpackLoops.build`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Transform.UnpackLoops.emit`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Transform.UnpackLoops.newDecl`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Transform.UnpackLoops.runModule`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Transform.UnpackLoops.stackKept`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Transform.UnpackLoops.workerDecl`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.calls`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.gain`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.instInhabitedPlan`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.plan`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.planOf`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.search`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.settle`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Transform.UnpackLoops.Plan.keep`: a field of a plan of the compiler: whether an object stays virtual. It gives a `Bool` and only has the form of outside functions.
+- `LeanNative.Transform.UnpackLoops.Plan.share`: a field of a plan of the compiler: whether a join point stays one. It gives a `Bool` and only has the form of outside functions.
 
 ## <a id="ShimAgree"></a>`ShimAgree`
 
@@ -953,11 +997,11 @@ In every memory, the state in which no job runs is possible.
 
 ### <a id="Threads.call"></a>`Threads.call`
 
-A call that the parent makes while threads run does not disturb them, if it leaves alone the blocks and bytes that the jobs were given.
+A call that the parent makes while threads run does not disturb them, if each job still has the ranges that it was given, with the same bytes.
 
 - **Kind:** invariant of the representation.
 - **C functions:** each function in `H`, all of `Runtime`.
-- **Domain:** The functions in the list `H` of the theorem, which the parent calls while jobs run. The memory after the call has sound blocks (`Heap`), still has the blocks that each running job was given (`Stays`), and the same bytes there.
+- **Domain:** The functions in the list `H` of the theorem, which the parent calls while jobs run. The memory after the call has sound blocks (`Heap`), still has what each running job was given (`Stays`), and the same bytes there. `Stays`: each range inside a block that the job only reads, or that it owns, lies after the call in one block inside the old one, which can still be written if the job owns the range and the old block could be. So the blocks may be others, and smaller.
 - **Outside the domain:** A function that has an effect on a running thread without writing to the bytes of its job, such as one that cancels it.
 - **Used by:** `live_call`.
 - **Final theorems:** `fold_module_source`, `sum_module_source`, `threads_ok`, `threads_ok_checked`, `threads_ok_fold`.
@@ -972,7 +1016,7 @@ When the parent does a job itself, by a call of the function that a thread would
 
 - **Kind:** invariant of the representation.
 - **C functions:** none, the parent calls a function of the module.
-- **Domain:** A memory with sound blocks (`Heap`), and a job that runs to its end from it, by a call that gives the same under every outside semantics and that takes only the steps which `Job.Step` allows; its bytes lie inside allocated blocks and are apart from those of the running jobs.
+- **Domain:** A memory with sound blocks (`Heap`), and a job that runs to its end from it, by a call that gives the same under every outside semantics and that takes only the steps which `Job.Step` allows; its bytes lie inside allocated blocks and are apart from those of the running jobs: no byte that one job owns is touched by another, but bytes that both only read may be shared (`Apart`).
 - **Used by:** nothing.
 - **Final theorems:** `fold_module_source`, `sum_module_source`, `threads_ok`, `threads_ok_checked`, `threads_ok_fold`.
 - **Compiler code:** the law names no C function.
@@ -986,8 +1030,8 @@ When the parent does a job itself, by a call of the function that a thread would
 
 - **Kind:** behaviour of C.
 - **C functions:** `pthread_create`.
-- **Domain:** A memory with sound blocks (`Heap`), and a cell for the thread id: a multiple of 8, with its 8 bytes inside one allocated block that may be written (`Cell`), and touched neither by the new nor by a running job. The start function is that of the module, with its argument and no attributes; it calls no function of the thread library but create and join, has no `alloca`, no recursion and at most three levels of calls (`Plain`). The job, evaluated on its own, reaches its end; its bytes are inside allocated blocks and apart from those of the running jobs.
-- **Outside the domain:** Two jobs that write to the same bytes: excluded by `Apart`.
+- **Domain:** A memory with sound blocks (`Heap`), and a cell for the thread id: a multiple of 8, with its 8 bytes inside one allocated block that may be written (`Cell`), and touched neither by the new nor by a running job. The start function is that of the module, with its argument and no attributes; it, the functions that it calls, and those that these call are all functions of the module, the last ones call nothing, and none of them has an `alloca` (`shallow`, at most two calls deep). So there is no recursion, and no call of an outside function, not even of create or join. Apart from that, the whole module declares no outside function whose name begins with `pthread_` but these two (`onlyJoins`). The job, evaluated on its own, reaches its end; its bytes are inside allocated blocks and apart from those of the running jobs: no byte that one job owns is touched by another, but bytes that both only read may be shared (`Apart`).
+- **Outside the domain:** Two jobs of which one owns a byte that the other reads or owns: excluded by `Apart`.
 - **Used by:** `spawn_ok`.
 - **Final theorems:** `fold_module_source`, `sum_module_source`, `threads_ok`, `threads_ok_checked`, `threads_ok_fold`.
 - **Compiler code:** `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.ParLower`.
@@ -1165,7 +1209,7 @@ The module calls outside only functions of the set `A`, on entry or after the st
 - **Compiler code:** the law names no C function.
 - **Test:** none.
 - **Since:** #405.
-- **How to remove or narrow it:** A set `A` that contains no function for which the laws on addresses are false. With all functions in `A` they are false.
+- **How to remove or narrow it:** A set `A` that contains no function for which the laws on addresses are false. They are false of a C function that returns or hashes an address.
 
 ## <a id="ExtRename"></a>`ExtRename`
 
@@ -1314,7 +1358,7 @@ What `ext` admits for one call is closed under conjunction: if it admits each of
 - **Compiler code:** the law names no C function.
 - **Test:** none.
 - **Since:** #7.
-- **How to remove or narrow it:** It holds of every `ext` that admits `Q` exactly if one fixed result satisfies `Q`, and of every `ext` that admits `Q` exactly if each possible outcome does. For a function with input, time or random numbers it says that `ext` has the second form, not that the function gives the same each time.
+- **How to remove or narrow it:** It holds of every `ext` that admits `Q` exactly if one fixed result satisfies `Q`, and of every `ext` that admits `Q` exactly if each possible outcome does. These are not the only ones: an `ext` that admits what holds for all but finitely many outcomes has the law too.
 
 ## <a id="ExternSerial"></a>`ExternSerial`
 
@@ -1331,7 +1375,7 @@ A call for which `ext` admits a postcondition has at least one outcome: some val
 - **Compiler code:** the law names no C function.
 - **Test:** none.
 - **Since:** #7.
-- **How to remove or narrow it:** Holds of every `ext` that admits nothing for a call which does not return.
+- **How to remove or narrow it:** It holds exactly if `ext` admits for no call a postcondition that no value and heap satisfy. So for a call that does not return, `ext` may admit nothing, or only postconditions that can be satisfied.
 
 ## <a id="ExtOwnSig"></a>`ExtOwnSig`
 
@@ -1358,7 +1402,7 @@ What one row of the table says about its function: it takes the owned arguments,
 
 - **Kind:** behaviour of C.
 - **C functions:** the function of the row, one of 101 in `ownership.json`.
-- **Domain:** All values and heaps of the model that fit the row, also ones that no run has, such as a word outside its width or a count that no longer moves. A true `ext` must admit nothing there.
+- **Domain:** All values and heaps of the model that fit the row, also ones that no run has, such as a word outside its width or a count that no longer moves. There too, what `ext` admits must have the law.
 - **Outside the domain:** `giveBorrowed_not_rowLaw` in `LeanNative/Proofs/Passes/OwnTable.lean`: a function that returns its borrowed argument without a new reference: in the table a result is always owned.
 - **Used by:** `extOwnSig_empty`, `extOwnSig_tableSig`, `giveBorrowed_not_rowLaw`, `rowLaw_const`, `rowLaw_of_tableSig`.
 - **Final theorems:** `extOwnSig_tableSig`.

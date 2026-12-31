@@ -5,7 +5,7 @@ The commands are those of `proof_map.py`:
 
   --check            no compiler: each law has its row, the Lean text is the one that was read, the page
   --check-premises   with Lean: the elaborated statements, the definitions behind them, who uses each law, and that each find of the
-                     extractor in the premises of the package `main` has a row or a reason (`LIMITS` says what it does not find)
+                     extractor in the premises of the package `main` has a row or a reason (a search by the form of types, which can miss some: `LIMITS`)
   --write            writes the page again
   --write-uses       with Lean: writes again who uses each law, then the page
 
@@ -81,14 +81,22 @@ UNSCANNED = {
     'x86': 'verification/machine-code/x86-64/entry',
     'arm64-plans': 'verification/machine-code/arm64/plans',
 }
-# What the extractor does not find. On the page.
+# The form that the extractor searches for, and the known limits of the search. On the page.
 LIMITS = [
-    'Outside functions are recognised by the form of their type: a function of more than two arguments, the second a list. A relation of '
-    'another form, such as a call trace of the interpreter, is not recognised.',
-    'A constant that gives such a relation counts only if its last argument is a condition on the results, or if it gives a result itself.',
-    'A definition is reported if it takes outside functions as an argument, alone or as a field of a structure, one level deep, or if it gives them. '
-    'One that only speaks about all of them inside its body is not.',
+    'The form: a function of three arguments or more, of which some argument is followed by a list, with at least one more behind it. The type is read whole: '
+    'with the arguments that a definition hides, and with those that are written out. An argument, a variable or a field counts if the form begins at its first '
+    'argument, whatever the function gives, or if the end has the form too: a `Prop` whose last argument is a function (a condition on the results), or an '
+    '`Option` of results with a field of the type of the last argument (the state), which stands directly behind the list. Data counts if a constructor of its type holds such a function, at any depth, '
+    'with the parameters of the type put in.',
+    'A constant is reported if it takes such a function or such data, or gives one. To give one, its whole type must have the end above, or the type that is '
+    'written behind its arguments must be a name for such a function. So a function that gives a number, and has all its arguments written out, is not reported.',
+    'A relation of another form is not recognised, such as a call trace of the interpreter, a law without the list of arguments, or a relation whose state or condition stands '
+    'before the list.',
+    'A polymorphic constant is judged by its own type, without what a premise puts in for the parameter; the premise that uses it is judged with it.',
+    'A definition that only speaks about all outside functions inside its body is not reported. What Lean makes for a declaration, such as a case split, is reported '
+    'under no name; the declaration itself is judged.',
     'What a law says with outside functions stands in its row and is not reported apart.',
+    'A reason for a name holds in every premise in which the name stands.',
 ]
 # What a premise says with outside functions without being a law about them. What `--check-premises` finds in the premises of the map must
 # have a row or stand here.
@@ -97,7 +105,10 @@ FIELD = 'the field of a program that holds the outside functions'
 CONDITION = 'a condition on the run of the program, which the theorem asks of the caller'
 PROGRAM = 'puts a program together from its functions and the outside functions'
 START = 'a condition on the start of a function; it only has the form of outside functions'
-PLAN = 'makes a plan of the compiler, one field of which only has the form of outside functions'
+PLAN = ('makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions '
+        'of the compiler that give a `Bool`')
+FRAGMENT = 'a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds'
+RULES = 'one of the rules, written in Lean, of `ThreadRules.ext`'
 NO_ROW = {
     'LeanNative.Semantics.OmniEval': RUN,
     'LeanNative.Semantics.LCNFImpure.LCNFEval': RUN,
@@ -124,8 +135,8 @@ NO_ROW = {
     'LeanNative.Proofs.Ingest.ConstFoldSound.constExt': 'the same, and a constant without arguments runs its body, at most `n` of them one inside another',
     'LeanNative.Proofs.Ingest.ConstFoldSound.srcExt': '`constExt` for a constant of the table without arguments, and `ext` for every other call; `fold_sound` takes a run with it',
     'LeanNative.Proofs.Passes.Own.extConst': 'a model made in Lean, in which each call gives the immediate 0 and leaves the heap; it says nothing about C',
-    'LeanNative.Proofs.Passes.PipelineRefines.model\'': 'a model made in Lean for the example `loop_build`; it says nothing about C',
-    'LeanNative.Proofs.Passes.UnpackLoopsPass.model2': 'a model made in Lean for the example `loop_firing`: the store of an object field, and otherwise `model\'`',
+    'LeanNative.Proofs.Passes.PipelineRefines.model\'': 'a model made in Lean for the examples `joint_firing`, `range_firing`, `projModule_run` and `typeModule_run`; it says nothing about C',
+    'LeanNative.Proofs.Passes.UnpackLoopsPass.model2': 'a model made in Lean for the examples `loop_firing`, `loop_build` and `loop_own`: the store of an object field, and otherwise `model\'`; it says nothing about C',
     'LeanNative.Semantics.LCNFImpure.LProg.mk': PROGRAM,
     'LeanNative.Semantics.ProgEnv.mk': PROGRAM,
     'LeanNative.Proofs.Passes.ModRefines.progOf': PROGRAM,
@@ -134,6 +145,46 @@ NO_ROW = {
     'LeanNative.Proofs.Passes.ModRefines.startsFrom': START,
     'LeanNative.Transform.UnpackLoops.Plan.mk': PLAN,
     'LeanNative.Analysis.UnpackPlan.prune': PLAN,
+    'LeanNative.Proofs.Ingest.ingest_sound_final.hP': 'the premise that `ProgInFragment` answers `true`; ' + FRAGMENT,
+    'LeanNative.Proofs.Ingest.ingest_sound_final.hPF': 'the premise that `progSimFrag` answers `true`; ' + FRAGMENT,
+    'LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded.hP': 'the premise that `ProgInFragment` answers `true`; ' + FRAGMENT,
+    'LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded.hPF': 'the premise that `progSimFrag` answers `true`; ' + FRAGMENT,
+    'LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn.hP': 'the premise that `ProgInFragment` answers `true`; ' + FRAGMENT,
+    'LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn.hPF': 'the premise that `progSimFrag` answers `true`; ' + FRAGMENT,
+    'LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from.hP': 'the premise that `ProgInFragment` answers `true`; ' + FRAGMENT,
+    'LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from.hPF': 'the premise that `progSimFrag` answers `true`; ' + FRAGMENT,
+    'LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from.hP': 'the premise that `ProgInFragment` answers `true`; ' + FRAGMENT,
+    'LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from.hPF': 'the premise that `progSimFrag` answers `true`; ' + FRAGMENT,
+    'LeanNative.Proofs.Ingest.ProgInFragment': FRAGMENT,
+    'LeanNative.Proofs.Ingest.progSimFrag': FRAGMENT,
+    'LeanNative.Proofs.Ingest.progSimFragW': FRAGMENT,
+    'LeanNative.Semantics.LCNFImpure.findLocal': 'looks up a function of the source program by its name; it does not look at the outside functions that the program holds',
+    'LeanNative.Backend.LLVMAst.runCallWith': RUN + '. Here it is a call in LLVM IR',
+    'LeanNative.Backend.LLVMAst.extOracle': 'outside functions of LLVM IR of which none has a result; `runCallWith` takes them if no others are given',
+    'ThreadRules.ext': 'outside functions written in Lean: rules for the start of a worker, for join, and for the size, the address and one byte of an array. The conclusion of `installPar_ok` is '
+                       'about a program with exactly these. That C follows them is no premise of that theorem, and it does not say so',
+    'ThreadRules.startRule': RULES + ': a start is refused with any error code, or accepted',
+    'ThreadRules.sizeRule': RULES + ': the size of a live array',
+    'ThreadRules.viewRule': RULES + ': the address of the first byte of a live array',
+    'ThreadRules.byteRule': RULES + ': one byte of an array',
+    'ThreadRules.progOf': 'the program with the functions of a module and with `ThreadRules.ext` as outside functions',
+    'ThreadRules.readEnv': 'a program without functions, in which only the read of one byte (`ThreadRules.byteRule`) has a result',
+    'LeanNative.Transform.UnpackLoops.splitAll': 'a function of the compiler: patterns, cells and values to the values in the parts and the cells that are left; it only has the form of outside functions',
+    'LeanNative.Transform.UnpackLoops.build': PLAN,
+    'LeanNative.Transform.UnpackLoops.emit': PLAN,
+    'LeanNative.Transform.UnpackLoops.newDecl': PLAN,
+    'LeanNative.Transform.UnpackLoops.runModule': PLAN,
+    'LeanNative.Transform.UnpackLoops.stackKept': PLAN,
+    'LeanNative.Transform.UnpackLoops.workerDecl': PLAN,
+    'LeanNative.Analysis.UnpackPlan.calls': PLAN,
+    'LeanNative.Analysis.UnpackPlan.gain': PLAN,
+    'LeanNative.Analysis.UnpackPlan.instInhabitedPlan': PLAN,
+    'LeanNative.Analysis.UnpackPlan.plan': PLAN,
+    'LeanNative.Analysis.UnpackPlan.planOf': PLAN,
+    'LeanNative.Analysis.UnpackPlan.search': PLAN,
+    'LeanNative.Analysis.UnpackPlan.settle': PLAN,
+    'LeanNative.Transform.UnpackLoops.Plan.keep': 'a field of a plan of the compiler: whether an object stays virtual. It gives a `Bool` and only has the form of outside functions',
+    'LeanNative.Transform.UnpackLoops.Plan.share': 'a field of a plan of the compiler: whether a join point stays one. It gives a `Bool` and only has the form of outside functions',
 }
 KINDS = {
     'behaviour of C': 'what the C function does with arguments of the domain',
@@ -276,11 +327,11 @@ def register (theorems : List String) (symbols : List String) : MetaM Unit := do
     let value := match c with | .defnInfo d => toString d.value.hash | .opaqueInfo d => toString d.value.hash | _ => ""
     hashes := hashes.insert (group n) ((hashes.getD (group n) #[]).push s!"{n} {c.type.hash} {value}")
   let mut premises : Array Json := #[]
-  let mut oracles : Std.HashMap Name Bool := {}
+  let settled ← Settled.new
   for t in theorems do
-    let out ← IO.mkRef #[]
+    let out ← Finds.new settled
     walk "" [] (← getConstInfo t.toName).type out (← IO.mkRef #[]) (← IO.mkRef #[])
-    for p in ← out.get do
+    for p in ← out.found.get do
       let r := closure next names.contains (if names.contains p.place then p.names.push p.place else p.names)
       let met := names.filter r.contains
       let held := names.filter fun l => met.contains l || r.contains l.getPrefix && !lawDefs.contains l || met.any fun m => (inside.getD m #[]).contains l
@@ -288,8 +339,7 @@ def register (theorems : List String) (symbols : List String) : MetaM Unit := do
       -- what a law says with outside functions is described in its row
       for n in if names.contains p.place then {} else r do
         if names.contains n || lawStructures.contains n || lawStructures.contains n.getPrefix then continue
-        unless oracles.contains n do oracles := oracles.insert n (← takesOracle n)
-        if oracles.getD n false && !calls.contains (toString (written n)) then calls := calls.push (toString (written n))
+        if (← settled.speaks n) && !calls.contains (toString (written n)) then calls := calls.push (toString (written n))
       premises := premises.push (Json.mkObj [("theorem", t), ("premise", p.row), ("laws", toJson (held.map toString)), ("calls", sorted calls), ("direct", p.direct)])
   IO.println (Json.mkObj [("name", "runtime laws"), ("kind", "register"), ("laws", .arr laws), ("premises", .arr premises),
     ("naming", toJson (naming.map fun (a, b) => #[a, b])),
@@ -488,11 +538,16 @@ def people(users: dict[str, list[str]]) -> str:
 def page(register: dict) -> str:
     rows = register['rows']
     code = lambda xs: ', '.join(f'`{x}`' for x in xs)
+    fields, spare = code(sorted(short(n) for n in DATA)), sum('.NatShimSpec.' in r['law'] for r in rows)
     out = ['# Register of runtime laws', '',
            '<!-- Made by verification/continuity/proof_map.py --write from verification/continuity/runtime-laws.json. -->', '',
-           '**Each row is an assumption. No row is proved of the linked C code.** The theorems of the package `main` in the [map](proof-continuity-map.md) take these '
-           'statements about the C runtime, and about other code outside the module, as premises. Each field of each structure has one row, and the map '
-           'points to it.', '',
+           '**Each row is an assumption. No row is proved of the linked C code.** The theorems of the package `main` in the [map](proof-continuity-map.md) take '
+           'statements about the C runtime, and about other code outside the module, as premises. This page has one row for each of these that is known. Of a structure of laws each field '
+           f'that is an assumption has its own row, and the map points to it. {len(DATA)} fields are no assumption, but what the others speak about, and have no row: {fields}. The {spare} rows of '
+           f'`NatShimSpec` are laws that no theorem of the map takes: they belong to a pass that the pipeline does not run.', '',
+           '**Whether a statement is missing here is checked only by a search by the form of types, which can miss a premise.** What counts are the hypotheses of the theorem itself: '
+           '`map.json` lists them, also those inside the definitions that the statement unfolds, and `--check-premises` compares each, and a hash of the whole statement, with the compiled theorem. '
+           'That comparison does not use this search.', '',
            f'{len(rows)} laws, by kind:', '']
     out += [f"- **{k}** ({sum(r['kind'] == k for r in rows)}): {v}." for k, v in KINDS.items()]
     out += ['', '- *Outside the domain* gives examples for which the statement would be false, or that C leaves undefined. The Lean theorem is named where '
@@ -514,8 +569,8 @@ def page(register: dict) -> str:
     for r in rows:
         out.append(f"| [`{short(r['law'])}`](#{short(r['law'])}) | {r['kind']} | {code(c.removeprefix(PREFIX) for c in r['c']) or r['no_c']} | "
                    f"{sum(map(len, r['users'].values()))} | {len(r['theorems'])} | {', '.join(f'#{n}' for n in r['since'])} |")
-    out += ['', '## Premises without a row', '', 'The check looks for outside functions in the premises of the package `main`, and what it finds must have a row or stand in the list below. '
-            'It does not find everything:', '']
+    out += ['', '## Premises without a row', '', 'The check searches the premises of the package `main` for outside functions by the form of their types. What it finds must have a row or stand in the list below. '
+            'It can miss a premise; the limits that are known:', '']
     out += [f'- {x}' for x in LIMITS]
     out += ['', 'These finds have no row:', '']
     out += [f'- `{n}`: {why}.' for n, why in NO_ROW.items()]

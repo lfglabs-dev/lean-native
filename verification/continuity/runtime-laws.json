@@ -2121,11 +2121,11 @@
   },
   {
    "law": "ThreadRules.LL.Threads.call",
-   "says": "A call that the parent makes while threads run does not disturb them, if it leaves alone the blocks and bytes that the jobs were given.",
+   "says": "A call that the parent makes while threads run does not disturb them, if each job still has the ranges that it was given, with the same bytes.",
    "c": [],
    "no_c": "each function in `H`, all of `Runtime`",
    "kind": "invariant of the representation",
-   "domain": "The functions in the list `H` of the theorem, which the parent calls while jobs run. The memory after the call has sound blocks (`Heap`), still has the blocks that each running job was given (`Stays`), and the same bytes there.",
+   "domain": "The functions in the list `H` of the theorem, which the parent calls while jobs run. The memory after the call has sound blocks (`Heap`), still has what each running job was given (`Stays`), and the same bytes there. `Stays`: each range inside a block that the job only reads, or that it owns, lies after the call in one block inside the old one, which can still be written if the job owns the range and the old block could be. So the blocks may be others, and smaller.",
    "outside": [
     {
      "says": "A function that has an effect on a running thread without writing to the bytes of its job, such as one that cancels it."
@@ -2150,7 +2150,7 @@
    "c": [],
    "no_c": "none, the parent calls a function of the module",
    "kind": "invariant of the representation",
-   "domain": "A memory with sound blocks (`Heap`), and a job that runs to its end from it, by a call that gives the same under every outside semantics and that takes only the steps which `Job.Step` allows; its bytes lie inside allocated blocks and are apart from those of the running jobs.",
+   "domain": "A memory with sound blocks (`Heap`), and a job that runs to its end from it, by a call that gives the same under every outside semantics and that takes only the steps which `Job.Step` allows; its bytes lie inside allocated blocks and are apart from those of the running jobs: no byte that one job owns is touched by another, but bytes that both only read may be shared (`Apart`).",
    "outside": [],
    "tests": [],
    "since": [
@@ -2168,10 +2168,10 @@
    "says": "`pthread_create` always returns. It answers something else than 0 and no thread was started, for whatever reason; or it answers 0, the job runs, and its thread id is in the cell. It takes at most `cost` of the room for new objects (`Room`). The allocated blocks stay the same, and in them it changes only this cell and the bytes that the new or a running job owns. The law says nothing about bytes outside the allocated blocks.",
    "c": ["pthread_create"],
    "kind": "behaviour of C",
-   "domain": "A memory with sound blocks (`Heap`), and a cell for the thread id: a multiple of 8, with its 8 bytes inside one allocated block that may be written (`Cell`), and touched neither by the new nor by a running job. The start function is that of the module, with its argument and no attributes; it calls no function of the thread library but create and join, has no `alloca`, no recursion and at most three levels of calls (`Plain`). The job, evaluated on its own, reaches its end; its bytes are inside allocated blocks and apart from those of the running jobs.",
+   "domain": "A memory with sound blocks (`Heap`), and a cell for the thread id: a multiple of 8, with its 8 bytes inside one allocated block that may be written (`Cell`), and touched neither by the new nor by a running job. The start function is that of the module, with its argument and no attributes; it, the functions that it calls, and those that these call are all functions of the module, the last ones call nothing, and none of them has an `alloca` (`shallow`, at most two calls deep). So there is no recursion, and no call of an outside function, not even of create or join. Apart from that, the whole module declares no outside function whose name begins with `pthread_` but these two (`onlyJoins`). The job, evaluated on its own, reaches its end; its bytes are inside allocated blocks and apart from those of the running jobs: no byte that one job owns is touched by another, but bytes that both only read may be shared (`Apart`).",
    "outside": [
     {
-     "says": "Two jobs that write to the same bytes: excluded by `Apart`."
+     "says": "Two jobs of which one owns a byte that the other reads or owns: excluded by `Apart`."
     }
    ],
    "tests": [
@@ -2507,7 +2507,7 @@
    "since": [
     405
    ],
-   "close": "A set `A` that contains no function for which the laws on addresses are false. With all functions in `A` they are false.",
+   "close": "A set `A` that contains no function for which the laws on addresses are false. They are false of a C function that returns or hashes an address.",
    "statement": "9d96d407566c90fe599298475bac17a23b924aeacd91782718d253794fce5bc0",
    "source": "d5848cff3509edc72143538bcef809f6e6c0be5a36a2f406651a7ea2dc0c1736",
    "users": {
@@ -2954,7 +2954,7 @@
    "since": [
     7
    ],
-   "close": "It holds of every `ext` that admits `Q` exactly if one fixed result satisfies `Q`, and of every `ext` that admits `Q` exactly if each possible outcome does. For a function with input, time or random numbers it says that `ext` has the second form, not that the function gives the same each time.",
+   "close": "It holds of every `ext` that admits `Q` exactly if one fixed result satisfies `Q`, and of every `ext` that admits `Q` exactly if each possible outcome does. These are not the only ones: an `ext` that admits what holds for all but finitely many outcomes has the law too.",
    "statement": "1b0b13cc44a5538636f6788ca7b38a19d3fcb1744dcc3651f30a2a79846d9e06",
    "source": "eec7543045958ba497b4964eff93724dc497c7dc121de8c62bc848050c25c165",
    "users": {
@@ -3005,7 +3005,7 @@
    "since": [
     7
    ],
-   "close": "Holds of every `ext` that admits nothing for a call which does not return.",
+   "close": "It holds exactly if `ext` admits for no call a postcondition that no value and heap satisfy. So for a call that does not return, `ext` may admit nothing, or only postconditions that can be satisfied.",
    "statement": "05de2652b395aded5709e83fb342407a5cfabc1ccc20c68f8f69dea4bbb5299f",
    "source": "bad7a4f7df6c501445020884ef9581d82f022ea04c9256b7f65404dd9cd246a8",
    "users": {
@@ -3082,7 +3082,7 @@
    "c": [],
    "no_c": "the function of the row, one of 101 in `ownership.json`",
    "kind": "behaviour of C",
-   "domain": "All values and heaps of the model that fit the row, also ones that no run has, such as a word outside its width or a count that no longer moves. A true `ext` must admit nothing there.",
+   "domain": "All values and heaps of the model that fit the row, also ones that no run has, such as a word outside its width or a count that no longer moves. There too, what `ext` admits must have the law.",
    "outside": [
     {
      "theorem": "giveBorrowed_not_rowLaw",
