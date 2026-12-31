@@ -20,7 +20,6 @@ for d in "$W"/forged/*; do
   # functions of the C text whose names are not the ones that Lean gives
   [ ! -e "$o/stock.c" ] || grep -oE '^(LEAN_EXPORT|static)[^(=;]* \*?[A-Za-z_0-9]+ *\([^;]*\) *\{' "$o/stock.c" | sed -E 's/ *\(.*//; s/.*[ *]//' |
     grep -vE '^(l_|_init_l_|_lean_main$|initialize_Main$|runtime_initialize_Main$|meta_initialize_Main$|main$|lean_initialize|_G_)' | sort -u | sed "s/^/$p | in C: /" || true
-  grep '^unknown' "$o/log" | tr '\t' ' ' | sed "s/^/$p | /" || true
 done | tee "$W/rows"
 # the outcome alone: `accepted` and what is printed, or the code and the first words of the reason
 sed -E 's/ \| rc=1 \| REFUSED (.{0,60}).*/ | \1/; s/ +$//' "$W/rows" | diff "$D/expected.txt" - || { echo "FAILED: not as expected"; exit 1; }

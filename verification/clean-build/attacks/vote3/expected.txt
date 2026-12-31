@@ -30,5 +30,4 @@ rec_unsafe | CLEAN REC g._unsafe_rec is not what Lean makes for a recursi
 rec_unsafe_true | CLEAN REC g._unsafe_rec is not what Lean makes for a recursi
 specialize_no_argument | CLEAN ATTR first: specialize [9]
 specialize_twice | CLEAN ATTR first: specialize [1, 1]
-unknown_extension | accepted | prints 13 1 11
-unknown_extension | unknown 1 Mine.ext
+unknown_extension | CLEAN ATTR 1 entries of Mine.ext

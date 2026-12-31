@@ -59,9 +59,7 @@ unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
   | .ok (s, _) =>
     time "module"
     for (what, n) in s.notes do IO.println s!"note\t{what}\t{n}"
-    -- an extension that is not one of Lean's was made by code of the user, which is not loaded here
-    let known ← (persistentEnvExtensionsRef.get : IO _)
-    for (n, k) in claims.others do IO.println s!"{if known.any (·.name == n) then "unread" else "unknown"}\t{k}\t{n}"
+    for (n, k) in claims.others do IO.println s!"{if madeAgain.contains n then "made again" else "without effect"}\t{k}\t{n}"
 where
   time' (start : Nat) (what : String) : CoreM Unit := do IO.eprintln s!"{(← IO.monoMsNow) - start} ms {what}"
 

@@ -28,10 +28,61 @@ def sparseInfoExt : MapDeclarationExtension SparseCasesOnInfo :=
 /-- Attributes without a parameter that the compiler asks for. -/
 def tagNames : List Name := [Compiler.nospecializeAttr.ext.name, Compiler.weakSpecializeAttr.ext.name, neverExtractAttr.ext.name]
 
-/-- Extensions through which a module adds to the compiler itself, gives a function another body or calling convention, or runs
-something before `main`. -/
-def refusedNames : List Name := [externAttr.ext.name, regularInitAttr.ext.name, builtinInitAttr.ext.name, Compiler.LCNF.passManagerExt.name,
-  Compiler.LCNF.Simp.ConstantFold.folderExt.name, (hidden% Lean.Compiler.LCNF.ToImpure Lean.Compiler.LCNF.taggedReturnAttr : TagAttribute).ext.name]
+/-- Extensions that Lean fills again here, while it compiles or makes the constructions of a type: the entries of the file are not
+used. For Lean 4.37.1, read off its sources; paths are in `Lean/`. -/
+def madeAgain : List Name := [
+  -- by `compileDecls`: the results of its own passes (`Compiler/LCNF/`)
+  "Lean.Compiler.LCNF.monoExt",                                -- PhaseExt: the code of each function after the first phases
+  "Lean.Compiler.LCNF.impureSigExt",                           -- PhaseExt: its signature in the last phase
+  "Lean.Compiler.LCNF.UnreachableBranches.functionSummariesExt", -- ElimDeadBranches: which constructors a function returns
+  "Lean.Compiler.LCNF.specExtension",                          -- SpecInfo: which parameters are worth a copy
+  "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt", -- Specialize: copies that exist
+  "Lean.Compiler.LCNF.monoTypeExt",                            -- MonoTypes: types in the second phase
+  "_private.Lean.Compiler.LCNF.MonoTypes.0.Lean.Compiler.LCNF.trivialStructureInfoExt", -- MonoTypes: structures of one field
+  "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTypeExt",       -- ToImpureType: how a type is stored
+  "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTrivialStructureInfoExt", -- the same, structures of one field
+  "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt",       -- the same, the fields of a constructor
+  "Lean.IR.declMapExt",                                        -- Compiler/IR/CompilerM: the code of each function in the last form
+  -- by `mkCasesOn` and the like in `addBlock`, and by `place` for `_sparseCasesOn`
+  "Lean.auxRecExt",                                            -- AuxRecursor: `casesOn`, `recOn`, `brecOn`
+  "Lean.noConfusionExt",                                       -- AuxRecursor: `noConfusion`
+  "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt",         -- AuxRecursor: a match with a case for all other constructors
+  "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt" -- the same, its shape
+  ].map String.toName
+
+/-- Extensions that say nothing to the compiler (Lean 4.37.1, paths in `Lean/`). `Main.olean` is never imported, so none of their
+entries is loaded; what can be lost is an error that Lean would report. -/
+def withoutEffect : List Name := [
+  -- names, for the elaborator and the editor
+  "Lean.protectedExt",                     -- Modifiers: whether `open` shortens a name; ResolveName asks
+  "_private.Lean.Namespace.0.Lean.namespacesExt", -- Namespace: ResolveName asks
+  "Lean.Meta.completionBlackListExt",      -- Meta/CompletionName: the editor and the library search ask
+  "Lean.docStringExt",                     -- DocString/Extension: text for people
+  "_private.Lean.DocString.Extension.0.Lean.moduleDocExt", -- the same, of the module
+  "Lean.deprecatedModuleExt",              -- DeprecatedModule: a warning for who imports the module
+  "_private.Lean.ExtraModUses.0.Lean.extraModUses", -- ExtraModUses: imports that `shake` must keep
+  -- syntax, already elaborated
+  "Lean.Parser.parserExtension",           -- Parser/Extension: the parser
+  "Lean.Elab.macroAttribute",              -- Elab/Util: which function expands a syntax
+  "Lean.Elab.Term.elabAsElim",             -- Elab/App: how an application is elaborated
+  "_private.Lean.Structure.0.Lean.structureExt", -- Structure: fields and parents for the elaborator; the compiler looks at the type
+  -- proofs and equation theorems
+  "Lean.Elab.Structural.eqnInfoExt",       -- Elab/PreDefinition/Structural/Eqns: unfolding theorems
+  "Lean.Elab.WF.eqnInfoExt",               -- Elab/PreDefinition/WF/Eqns: the same
+  "Lean.Elab.PartialFixpoint.eqnInfoExt",  -- Elab/PreDefinition/PartialFixpoint/Eqns: the same
+  "Lean.Meta.structuralRecArgPosExt",      -- Meta/WHNF: when `simp` and `whnf` unfold a structural recursion
+  "recExt",                                -- Meta/RecExt: asked for `macro_inline`, where `mayInline` looks at the value itself
+  "Lean.Meta.simpExtension", "Lean.Meta.simpExtension.moduleSummary", -- Meta/Tactic/Simp: `simp`
+  "Lean.Meta.Grind.grindExt",              -- Meta/Tactic/Grind: `grind`
+  "Lean.Meta.congrKindsExt",               -- Meta/CongrTheorems: congruence theorems of `simp`
+  "Lean.defeqAttr", "Lean.backwardDefeqAttr", -- DefEqAttrib: `rfl` theorems of `dsimp`
+  "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr", -- Meta/MethodSpecs: theorems about instances
+  "_private.Lean.Util.CollectAxioms.0.Lean.exportedAxiomsExt", -- Util/CollectAxioms: axioms of imported theorems; here all are collected anew
+  -- kept by a module for those that import it
+  "Lean.Meta.instanceExtension.moduleSummary", -- ScopedEnvExtension: a digest of entries that `Claims.lean` reads one by one
+  "_private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt", -- Compiler/ModPkgExt: package of an imported module, a prefix of C names
+  "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt" -- Compiler/MetaAttr: `meta`, asked in the module system, which `Main.lean` refuses
+  ].map String.toName
 
 structure Ctx where
   base : Environment
@@ -483,7 +534,9 @@ end
 /-- Everything of the file, in the order of the source text as far as the file tells it. -/
 def everything : M Unit := do
   let c ← read
-  for (n, k) in c.claims.others do if refusedNames.contains n then stop "ATTR" m!"{k} entries of {n}"
+  -- also what gives a function another body or calling convention, adds to the compiler or runs before `main`
+  for (n, k) in c.claims.others do
+    unless madeAgain.contains n || withoutEffect.contains n do stop "ATTR" m!"{k} entries of {n}"
   once
   let placed := c.claims.position.filter (c.consts.contains ·.1) |>.qsort fun a b =>
     a.2.1 < b.2.1 || a.2.1 == b.2.1 && (a.2.2 < b.2.2 || a.2.2 == b.2.2 && Name.lt a.1 b.1)

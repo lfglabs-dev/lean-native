@@ -42,3 +42,15 @@ def rule (r : Expr) (n : Nat := 0) : ConstantInfo := .recInfo {
 #guard !same (rule (.lam `x (mkConst `a) (.bvar 0) .default)) (rule (.lam `x (mkConst `a) (.bvar 0) .implicit))
 #guard !same (rule (mkConst `a)) (rule (mkConst `a) 1)
 #guard !same (rule (mkConst `a)) (rule (mkConst `b))
+
+/-! The lists of extensions: every name is one of this Lean, and no name is in both lists or read by `Claims.lean`. -/
+def readNames : List Name := tagNames ++ [Compiler.inlineAttrs.ext.name, reducibilityCoreExt.name, Compiler.specializeAttr.ext.name,
+  Meta.instanceExtension.ext.name, classExtension.name, declRangeExt.name, Meta.Match.Extension.extension.name, Compiler.LCNF.baseExt.name,
+  projectionFnInfoExt.name, Compiler.CSimp.ext.ext.name, Compiler.implementedByAttr.ext.name, exportAttr.ext.name]
+run_cmd do
+  let known := (← (persistentEnvExtensionsRef.get : IO _)).map (·.name)
+  let all := readNames ++ madeAgain ++ withoutEffect
+  for n in all do unless known.contains n do throwError "{n} is no extension of this Lean"
+  unless all.eraseDups.length == all.length do throwError "a name is there twice"
+  let others := known.filter (!all.contains ·)
+  logInfo m!"{known.size} extensions, {readNames.length} read, {madeAgain.length} made again, {withoutEffect.length} without effect, {others.size} refused:\n{others}"

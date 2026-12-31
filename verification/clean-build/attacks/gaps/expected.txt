@@ -1,26 +1,26 @@
 borrowed | accepted | prints 2 2 3 7 2 [0, 1]
 both_borrowed | accepted | prints 2 2 3 7 2 [0, 1]
 casesOn_remark | CLEAN KERNEL Color.casesOn is not what Lean makes
-computed_fields | accepted | prints 2 2 3 7 2 [0, 1]
+computed_fields | CLEAN ATTR 1 entries of Lean.Elab.ComputedFields.computedFie
 constructor_remark | CLEAN KERNEL P.mk.noConfusion is not what Lean makes
 ctor_false | CLEAN KERNEL boom is in the file, and nothing makes it
 ctor_false_used | CLEAN KERNEL boom needs itself
 ctor_of_file | CLEAN KERNEL Color.pink is in the file, and nothing makes it
 ctor_of_toolchain | CLEAN KERNEL Nat.third is in the file, and nothing makes it
 ctor_with_code | CLEAN (kernel) unknown constant 'evil'
+entry_made_again | accepted | prints 2 2 3 7 2 [0, 1]
+entry_without_effect | accepted | prints 2 2 3 7 2 [0, 1]
 honest_simp | accepted | prints 9
 honest_types | accepted | prints 2 2 3 7 2 [0, 1]
-no_such_extension | accepted | prints 2 2 3 7 2 [0, 1]
-no_such_extension | unknown 1 Mine.ext
-noncomputable_with_code | accepted | prints 2 2 3 7 2 [0, 1]
+no_such_extension | CLEAN ATTR 1 entries of Mine.ext
+noncomputable_with_code | CLEAN ATTR 1 entries of Lean.noncomputableExt
 own_boxed | CLEAN NAME Color makes code for Color.ctorIdx._impl._boxed,
 own_boxed_code | CLEAN NAME Color.ctorIdx._impl._boxed: code from Color and f
 own_ctorIdx_first | accepted | prints 2 2 3 7 2 [0, 1]
 own_red | CLEAN NAME Color makes code for Color.ctorElim._redArg, whic
 own_red_code | CLEAN NAME Color.ctorElim._redArg._boxed: code from Color an
 own_unused | CLEAN NAME Color makes code for Color.ctorElim._redArg, whic
-postponed | accepted | prints 2 2 3 7 2 [0, 1]
-postponed | unknown 1 Lean.postponedCompileDeclsExt
+postponed | CLEAN ATTR 1 entries of Lean.Compiler.LCNF.postponedCompileD
 projection_all | CLEAN KERNEL P.a is not what Lean makes
 projection_binder | CLEAN KERNEL P.a is not what Lean makes
 projection_borrowed | CLEAN KERNEL P.a is not what Lean makes

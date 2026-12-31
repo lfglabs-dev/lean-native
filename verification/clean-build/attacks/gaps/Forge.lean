@@ -93,7 +93,9 @@ unsafe def main (args : List String) : IO Unit := do
     ("Types", "remark_beside_kept", edit `keep (withType (remark [(`borrowed, yes), (`other, .ofNat 3)]))),
     -- 4. extensions
     ("Types", "noncomputable_with_code", push noncomputableExt.name `g),
-    ("Types", "postponed", push `Lean.postponedCompileDeclsExt `g),
+    ("Types", "postponed", push `Lean.Compiler.LCNF.postponedCompileDeclsExt `g),
+    ("Types", "entry_made_again", push `Lean.Compiler.LCNF.monoExt `g),
+    ("Types", "entry_without_effect", push `Lean.protectedExt `g),
     ("Types", "no_such_extension", push `Mine.ext `g),
     ("Types", "computed_fields", push `Lean.Elab.ComputedFields.computedFieldAttr `P.b),
     -- 5. csimp
