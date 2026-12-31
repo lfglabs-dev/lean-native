@@ -154,6 +154,18 @@ private def paddedCountdown (n : Nat) : LNIR0.Decl :=
 #guard (RangePlan.plan (paddedCountdown 57)).isSome
 #guard (RangePlan.plan (paddedCountdown 58)).isNone
 
+-- 2a-bis. Two-sided element-load threshold pin (`RangePlan.stores`):
+-- Adding 1 extra `Nat` operation (`dec_lt` on `0` & `4`, 3 removed `Nat` ops total) + 1 opaque call `"g"`
+-- to `countdown` requires `perCall = 8` without an element load/store (`isNone`), whereas adding
+-- `lean_native_rt_byte_array_fget` sets `Round.store = true` (`perCall = 3` <= 3 removed ops -> `isSome`).
+private def loadThresholdCountdown (withLoad : Bool) : LNIR0.Decl :=
+  RangeSpecWitness.countdown fun k =>
+    .call 10 (.scalar .i8) "lean_native_rt_nat_dec_lt" [0, 4] <|
+    (if withLoad then .call 11 (.scalar .i8) "lean_native_rt_byte_array_fget" [4, 4] else id) <|
+    .call 12 (.scalar .i64) "g" [1] k
+#guard (RangePlan.plan (loadThresholdCountdown false)).isNone
+#guard (RangePlan.plan (loadThresholdCountdown true)).isSome
+
 -- 2b. Negative pin: closure-calling rounds (`lean_native_rt_apply_1`) remain refused with `.round`.
 private def applyLoopDecl : LNIR0.Decl :=
   { allocLoopDecl with
