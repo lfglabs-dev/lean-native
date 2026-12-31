@@ -4185,6 +4185,7 @@ def pureKernelTheoremsWave12 : List Name :=
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_xor
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_zero
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_basis
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_select_chain
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.false_goal_f2ShiftXor_affineConst_nonLinear_refuted
   , ``LeanNative.Semantics.omniEval_noFreeJmp_swap
   , ``LeanNative.Semantics.jpEnvRel_push
