@@ -106,9 +106,11 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
     -- does the old code, with a name for the key of each table, compute it in both loops?
     let marks ← IO.mkRef []
     unless t.found.isEmpty do
+      let (core, types) := (← getThe Core.State, ← getThe Meta.State)
       define (keyedName f) (← BucketTable.rewrite rules body marks).new
       let computed ← (← marks.get).allM fun mark => Silent.inBothLoops (keyedName f) mark
-      setEnv before
+      -- also the numbers of new variables, on which the order depends in which Lean releases objects
+      set core; set types
       unless computed do return ← keep "Lean leaves out a test, and a table would compute its key"
     define fused w.new
     -- a caller must not see that the new function gives back an array that the old one used up
