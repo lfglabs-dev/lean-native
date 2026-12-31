@@ -991,9 +991,15 @@ where go (seen : IO.Ref (Std.HashSet Expr)) (type : Expr) : MetaM Bool := do
       let b ← whnf b
       let .const s us := b.getAppFn | return false
       let some (.inductInfo i) := (← getEnv).find? s | return false
+      -- The indices do not say what a constructor takes. With them a type that holds itself at another index would never be seen again.
+      let params := b.getAppArgs.extract 0 i.numParams
+      let family := mkAppN b.getAppFn params
+      if i.numIndices > 0 then
+        if (← seen.get).contains family then return false
+        seen.modify (·.insert family)
       i.ctors.anyM fun c => do
         let c ← getConstInfo c
-        let t ← instantiateForall (c.type.instantiateLevelParams c.levelParams us) (b.getAppArgs.extract 0 i.numParams)
+        let t ← instantiateForall (c.type.instantiateLevelParams c.levelParams us) params
         forallTelescope t fun xs _ => xs.anyM fun x => do go seen (← inferType x)
   if r then settled.types.modify (·.insert type true)
   return r
