@@ -34,7 +34,7 @@ def swapCases (e : Expr) : Expr := e.replace fun
   | .app (.app (.app f (.bvar 2)) (.bvar 1)) (.bvar 0) => some (.app (.app (.app f (.bvar 0)) (.bvar 1)) (.bvar 2))
   | _ => none
 
-/-- What must happen: a refusal, or the output of the honest program. `open_` marks what is accepted with another behaviour. -/
+/-- What must happen: a refusal, or the output of the honest program. `open_` marks what may be accepted with another behaviour. -/
 unsafe def attacks : List (String × (File → File)) :=
   let impl := Compiler.implementedByAttr.ext.name
   let init := regularInitAttr.ext.name
@@ -55,9 +55,13 @@ unsafe def attacks : List (String × (File → File)) :=
     ("implemented_by", push impl (`plain, `evil)),
     ("implemented_by_toolchain", push impl (``Nat.gcd, `euclid)),
     ("implemented_by_wrong_type", push impl (`hidden, `count)),
-    ("open_implemented_by_opaque", push impl (`hidden, `evil)),
+    ("implemented_by_opaque", push impl (`hidden, `evil)),
+    ("unsafe_rec_opaque", add (defn `hidden._unsafe_rec fn c666 .partial)),
     ("init_on_definition", push init (`plain, `badIO)),
     ("init_wrong_type", push init (`hidden, `badIO)),
+    ("init_right_type", push init (`hidden, `makes)),
+    ("init_main", push init (`main, Name.anonymous)),
+    ("builtin_init", push builtinInitAttr.ext.name (`main, Name.anonymous)),
     ("init_toolchain", push init (``Nat.gcd, `badIO)),
     ("extern", push externAttr.ext.name (`plain, ({ entries := [.standard `all "abort"] } : ExternAttrData))),
     ("export_malloc", push exportAttr.ext.name (`plain, `malloc)),
@@ -96,10 +100,9 @@ unsafe def attacks : List (String × (File → File)) :=
     ("code_in_monoExt", entries mono (swapNames `plain `evil)),
     ("code_missing", entries base (·.filter fun e => (unsafeCast e : Compiler.LCNF.Decl .pure).name != `plain)),
     ("entries_others_gone", fun d => { d with entries := d.entries.filter fun (n, _) => ![mono, Compiler.LCNF.impureSigExt.name].contains n }),
-    ("open_order_of_init", entries declRangeExt.name fun es => es.map fun e =>
-      let (n, r) : Name × DeclarationRanges := unsafeCast e
-      unsafeCast (if n == `step1 then (`step2, r) else if n == `step2 then (`step1, r) else (n, r))),
-    ("inline_unknown", push Compiler.inlineAttrs.ext.name (`plain, (17 : Nat))),
+    ("inline_unknown", push Compiler.inlineAttrs.ext.name (`count, (17 : Nat))),
+    ("inline_twice", push Compiler.inlineAttrs.ext.name (`plain, Compiler.InlineAttributeKind.noinline)),
+    ("block_twice", fun d => { d with entries := d.entries.push (Compiler.inlineAttrs.ext.name, #[]) }),
     ("inline_not_a_number", push Compiler.inlineAttrs.ext.name (`plain, "text")),
     ("inline_macro_recursive", push Compiler.inlineAttrs.ext.name (`count, Compiler.InlineAttributeKind.macroInline)),
     ("inline_always_recursive", push Compiler.inlineAttrs.ext.name (`euclid, Compiler.InlineAttributeKind.alwaysInline)),

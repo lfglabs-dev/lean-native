@@ -51,8 +51,7 @@ unsafe def load (imports : Array Import) : G Environment := do
   for (want, rel) in files, got in ← guardIO "BASE" (digests (files.map fun f => lib / f.2)) do
     unless got == want do refuse "BASE" s!"{rel} has changed since this compiler was built"
   enableInitializersExecution
-  let env ← guardIO "BASE" (importModules
-    (imports.map ({ module := ·.module })) {} (loadExts := true) (level := .private) (arts := arts))
+  let env ← guardIO "BASE" (importModules imports {} (loadExts := true) (level := .private) (arts := arts))
   for m in env.header.moduleNames do
     unless arts.contains m do refuse "BASE" s!"{m} was loaded and is no module of `Init` or `Std`"
   return env

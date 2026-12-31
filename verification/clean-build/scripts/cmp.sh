@@ -1,6 +1,6 @@
 # cmp.sh <ord dir> <clean dir> [programs]: runs the clean process on each Main.olean and compares
 export LEAN_ABORT_ON_PANIC=1 LEAN_NUM_THREADS=4
-B=/var/lib/orb-node/work/b174628d-cbf0-47ff-95a5-83f3791cf4ca/lean-native/verification/clean-build/.lake/build/bin/clean-build
+B=$(cd "$(dirname "$0")/.." && pwd)/.lake/build/bin/clean-build
 o=$1; c=$2; shift 2
 for p in ${@:-$(cd $o; ls -d */ | tr -d /)}; do
   [ -f $o/$p/Main.olean ] || { echo "$p: no Main.olean"; continue; }

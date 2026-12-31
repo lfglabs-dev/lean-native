@@ -1,7 +1,7 @@
 # fuzz.py <Main.olean> <honest stock.c> <work dir> <count> <seed>: random changes of the file; the clean process must end with 0 or 1
 import sys,random,subprocess,os,struct,collections,shutil
 src,honest,work,count,seed=sys.argv[1:]; count=int(count)
-B='/var/lib/orb-node/work/b174628d-cbf0-47ff-95a5-83f3791cf4ca/lean-native/verification/clean-build/.lake/build/bin/clean-build'
+B=os.path.join(os.path.dirname(os.path.abspath(__file__)),'../.lake/build/bin/clean-build')
 r=random.Random(int(seed)); d=open(src,'rb').read(); h=open(honest,'rb').read()
 env=dict(os.environ,LEAN_ABORT_ON_PANIC='1',LEAN_NUM_THREADS='2')
 res=collections.Counter(); words=(len(d)-104)//8

@@ -16,8 +16,6 @@ theorem plain_one : plain 1 = 2 := rfl
 theorem euclid_ok : euclid 48 36 = 12 := by simp [euclid]
 opaque hidden (n : Nat) : Nat := n
 def badIO : IO Nat := return 666
-initialize log : IO.Ref (List Nat) ← IO.mkRef []
-initialize step1 : Unit ← log.modify (1 :: ·)
-initialize step2 : Unit ← log.modify (2 :: ·)
+def makes : IO (Nat → Nat) := return evil
 def main : IO Unit := do
-  IO.println s!"{plain 1} {euclid 48 36} {count [1, 2, 3]} {norm ⟨1, 2⟩} {choose .red 7 8} {Color.blue.code} {hidden 5} {evil 0} {← log.get}"
+  IO.println s!"{plain 1} {euclid 48 36} {count [1, 2, 3]} {norm ⟨1, 2⟩} {choose .red 7 8} {Color.blue.code} {hidden 5} {evil 0}"

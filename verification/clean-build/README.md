@@ -13,6 +13,6 @@ python3 same_up_to_jp.py [--rc] <a.json> <b.json>               # modules up to 
 
 - `Decode.lean` reads the bytes, `Claims.lean` the extension entries, `Clean.lean` holds the policy, `Main.lean` the program.
 - `features/`: one small program for each language feature. `attacks/`: programs that try to get other code compiled.
-- `scripts/`: the scripts of the measurements, with the paths of the machine they ran on.
+- `scripts/`: the scripts of the measurements.
 
 The exit code decides: 0 with `OK`, 1 with `REFUSED <code> <reason>`. The output files are written one after another.
