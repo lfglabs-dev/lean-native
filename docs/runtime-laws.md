@@ -120,7 +120,8 @@
 The check searches the premises of the package `main` for outside functions by the form of their types. What it finds must have a row or stand in the list below. It can miss a premise; the limits that are known:
 
 - The form: a function of three arguments or more, of which some argument is followed by a list, with at least one more behind it. The type is read whole: with the arguments that a definition hides, and with those that are written out. An argument, a variable or a field counts if the form begins at its first argument, whatever the function gives, or if the end has the form too: a `Prop` whose last argument is a function (a condition on the results), or an `Option` of results with a field of the type of the last argument (the state), which stands directly behind the list. Data counts if a constructor of its type holds such a function, at any depth, with the parameters of the type put in.
-- A constant is reported if it takes such a function or such data, or gives one. To give one, its whole type must have the end above, or the type that is written behind its arguments must be a name for such a function. So a function that gives a number, and has all its arguments written out, is not reported.
+- A constant is reported if it takes such a function or such data, or gives one. To give one, its whole type must have the end above, or the type that is written behind its arguments must be a name for such a function, or for data that holds one; the name of a function to `Prop` counts only if its last argument is a function. So a function that gives a number, and has all its arguments written out, is not reported.
+- A theorem is not reported. Nor is a field of data with outside functions if the field itself gives none, such as a number stored beside them; an ordinary definition that takes such data is.
 - A relation of another form is not recognised, such as a call trace of the interpreter, a law without the list of arguments, or a relation whose state or condition stands before the list.
 - A polymorphic constant is judged by its own type, without what a premise puts in for the parameter; the premise that uses it is judged with it.
 - A definition that only speaks about all outside functions inside its body is not reported. What Lean makes for a declaration, such as a case split, is reported under no name; the declaration itself is judged.
@@ -1209,7 +1210,7 @@ The module calls outside only functions of the set `A`, on entry or after the st
 - **Compiler code:** the law names no C function.
 - **Test:** none.
 - **Since:** #405.
-- **How to remove or narrow it:** A set `A` that contains no function for which the laws on addresses are false. They are false of a C function that returns or hashes an address.
+- **How to remove or narrow it:** A set `A` that contains no function for which the laws on addresses are false. They are false of a C function that gives an address as a number, or a number that depends on one, such as a hash of it. One that returns a pointer which it was given does not break them.
 
 ## <a id="ExtRename"></a>`ExtRename`
 
@@ -1239,7 +1240,7 @@ An outside function does not look at addresses: when the addresses from `n₀` o
 
 - **Kind:** behaviour of C.
 - **C functions:** each function in the set `A` of the theorem.
-- **Domain:** The functions of `A`. The theorems take it for every `n₀`.
+- **Domain:** The functions of `A`. The theorems about the pipeline take it for every `n₀`, `installPar_observes` only for the next free address of its starting heap.
 - **Outside the domain:** `withHeld_not_laws` in `LeanNative/Proofs/Passes/PipelineHeld.lean`: a function that returns an object held at an address since before the start; it meets the form with `N` (`withHeld_laws`).
 - **Outside the domain:** **`lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`** return the address of an object that the Lean runtime holds, and a renaming may move it.
 - **Outside the domain:** `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer give a number made from the address.
