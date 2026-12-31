@@ -18,6 +18,7 @@ open Lean Meta LeanNative LeanNative.Driver LeanNative.Replace.Gate
 def structuralProof : Name → Expr → MetaM Expr := hidden% Lean.Elab.PreDefinition.Structural.Eqns Lean.Elab.Structural.mkProof
 def deltaLHSUntilFix : Name → Name → MVarId → MetaM MVarId :=
   hidden% Lean.Elab.PreDefinition.PartialFixpoint.Eqns Lean.Elab.PartialFixpoint.deltaLHSUntilFix
+def rwFixEq : MVarId → MetaM MVarId := hidden% Lean.Elab.PreDefinition.PartialFixpoint.Eqns Lean.Elab.PartialFixpoint.rwFixEq
 def rwFixEqWith : Name → Name → Nat → MVarId → MetaM MVarId :=
   hidden% Lean.Elab.PreDefinition.PartialFixpoint.Eqns Lean.Elab.PartialFixpoint.rwFixEqWith
 
@@ -78,11 +79,14 @@ def equationHolds (f : Name) (levels : List Name) (value : Expr) : M Unit := do
   let byRfl : MetaM Expr := lambdaTelescope value fun xs body => do mkLambdaFVars xs (← mkEqRefl body)
   let blocks := (closure env.find? f).1.toList.filterMap fun (n, _) =>
     if env.contains (n.str "_fix_eq") then some n else none
-  let byFix := blocks.flatMap fun n => (List.range (arity + 1)).map fun fixed => ("partial_fixpoint", do
+  let ways : List (MVarId → MetaM MVarId) := rwFixEq ::
+    blocks.flatMap fun n => (List.range (arity + 1)).map fun fixed => rwFixEqWith n (n.str "_fix_eq") fixed
+  let byFix := if (closure env.find? f).1.toList.any (·.1 == ``Lean.Order.fix) || !blocks.isEmpty then ways else []
+  let byFix := byFix.map fun way => ("partial_fixpoint", do
     withOptions (tactic.hygienic.set · false) <| lambdaTelescope value fun xs body => withNewMCtxDepth do
       let goal ← mkFreshExprSyntheticOpaqueMVar (← mkEq (mkAppN (mkConst f us) xs) body)
       let g ← deltaLHSUntilFix f .anonymous goal.mvarId!
-      let g ← rwFixEqWith n (n.str "_fix_eq") fixed g
+      let g ← way g
       withAtLeastTransparency .all <| withOptions (smartUnfolding.set · false) g.refl
       mkLambdaFVars xs (← instantiateMVars goal))
   match ← proves levels type (known ++ [("rfl", byRfl), ("structural recursion", structuralProof f type)] ++ byFix) with
@@ -107,7 +111,9 @@ def matcherInfo? (levels : List Name) (type : Expr) : MetaM (Option MatcherInfo)
   let u? ← forallTelescope (← inferType motive) fun _ r => return match r with
     | .sort (.param u) => levels.idxOf? u
     | _ => none
-  return some { numParams := p, numDiscrs := n, altInfos := alts, uElimPos? := u?, discrInfos := .replicate n {}, overlaps := {} }
+  -- each case may overlap all before it: only proofs look at this
+  let overlaps := (List.range alts.size).foldl (fun o j => (List.range j).foldl (fun (o : Meta.Match.Overlaps) i => o.insert i j) o) {}
+  return some { numParams := p, numDiscrs := n, altInfos := alts, uElimPos? := u?, discrInfos := .replicate n {}, overlaps }
 
 /-- The inductive type and the constructors of what may be a match with a case for all other constructors. -/
 def sparseShape? (type : Expr) : MetaM (Option (Name × Array Name)) := forallTelescope type fun xs result => do
@@ -195,13 +201,16 @@ def agree (n : Name) : M Unit := do
     | .thmInfo _ => some (1, .safe)
     | .opaqueInfo o => some (2, if o.isUnsafe then .unsafe else .safe)
     | _ => none
-  unless (kind c).isSome && kind c == kind mine && c.levelParams == mine.levelParams && c.type == mine.type &&
-      c.value? (allowOpaque := true) == mine.value? (allowOpaque := true) do
+  -- and of level parameters, which are bound by the constant
+  let rename (e : Expr) := e.instantiateLevelParams mine.levelParams (c.levelParams.map mkLevelParam)
+  unless (kind c).isSome && kind c == kind mine && c.levelParams.length == mine.levelParams.length && c.type == rename mine.type &&
+      c.value? (allowOpaque := true) == (mine.value? (allowOpaque := true)).map rename do
     stop "KERNEL" m!"{n} is not what Lean makes"
-  note "same up to names of bound variables" n
+  note "same up to names of bound variables and level parameters" n
 
 def addBlock (v : InductiveVal) : M Unit := do
   let c ← read
+  let has (n : Name) (last : String) := c.consts.contains (n.str last)
   let get (n : Name) : M ConstantInfo := match c.consts[n]? with | some i => pure i | none => stop "KERNEL" m!"no {n}"
   let types ← v.all.mapM fun n => do
     let .inductInfo t ← get n | stop "KERNEL" m!"{n} is no type"
@@ -235,12 +244,15 @@ def addBlock (v : InductiveVal) : M Unit := do
     mkProjections n decls (isClass (← getEnv) n)
   Lean.compileDecls v.all.toArray (logErrors := false)
   for n in v.all do
-    mkCasesOn n; mkRecOn n; mkCtorIdx n; mkCtorElim n; mkNoConfusion n; mkBelow n
-  for n in v.all do mkBRecOn n
+    for (last, make) in constructions do if has n last then make n
+  for n in v.all do if has n "brecOn" then mkBRecOn n
   -- these constants are compared with the file at the end, like all others
   let env ← getEnv
   record v.name env.contains
 where
+  -- a type that Lean makes itself, such as `T.below` of a predicate, has only some of them; what is absent is missing for its users
+  constructions : List (String × (Name → MetaM Unit)) := [("casesOn", (mkCasesOn ·)), ("recOn", (mkRecOn ·)), ("ctorIdx", (mkCtorIdx ·)),
+    ("ctorElim", (mkCtorElim ·)), ("noConfusionType", (mkNoConfusion ·)), ("below", (mkBelow ·))]
   binders : Expr → Nat → List BinderInfo
     | .forallE _ _ b i, k + 1 => i :: binders b k
     | _, _ => []
