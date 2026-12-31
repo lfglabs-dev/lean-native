@@ -2,7 +2,7 @@
 Main | today kernel | 3127 15 rc=0 | accepted, runs the same # has a native kernel today, and has to keep it
 apart | today kernel | noisy 15197081823821160987 16 rc=0 | REFUSED CLEAN REC spin is opaque, and its code is spin._unsafe_rec # EXPECTED REFUSAL (choice 1): spin is partial, and the kernel knows no body for it
 divisor_sum | today kernel | 2 inputs 90 3 rc=3 | accepted, runs the same # has a native kernel today, and has to keep it
-main | today kernel | 7833946216099558615 148 rc=0 | accepted, runs the same # has a native kernel today, and has to keep it
+inner_main | today kernel | 7833946216099558615 148 rc=0 | accepted, runs the same # has a native kernel today, and has to keep it
 memcpy | today kernel | 11740624517556308494 51 rc=0 | accepted, runs the same # has a native kernel today, and has to keep it
 miss_none | today kernel | 90 3 rc=0 | accepted, runs the same # has a native kernel today, and has to keep it
 mix | today kernel | 14541262273108843491 590682968441874749 rc=0 | accepted, runs the same # has a native kernel today, and has to keep it
