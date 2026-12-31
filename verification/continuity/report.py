@@ -915,11 +915,11 @@ def report(artifact_receipt: dict | None = None):
         ('copy-forward', 'CopyForward.runModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
         ('perceus-reuse', 'PerceusReuse.runModule'),
+        ('range-spec', 'RangeSpec.runModule'),
         ('kway-loop-reassoc', 'KWayLoopReassoc.runModule'),
         ('simd-loop-specialize', 'SimdLoopSpecialize.runModule'),
         ('select-convert', 'SelectConvert.runModule'),
         ('word-peephole', 'WordPeephole.runModule'),
-        ('range-spec', 'RangeSpec.runModule'),
         ('signed-div-branch', 'SignedDivBranch.runModule'),
     ]:
         raise ValueError('review default pass inventory')

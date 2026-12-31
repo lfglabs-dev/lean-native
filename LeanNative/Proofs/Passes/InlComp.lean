@@ -124,12 +124,8 @@ theorem beforeCountdown_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : M
     (SinkBoxDropProofs.sinkBoxDrop_passSound (extOn A ext) _ (twoRounds (InlineGuard.runModule m)) trivial).2
   have h4 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (perceus_modRefinesOn_of_ownClosed (ext := extOn A ext) _ S (hX 0 _) (extOwn_of_sig hE _) hS2)
-  have h5 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ :=
-    ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.2)
-      (ModRefines.toOn ((PipelineRefines.postPerceus_contract hN (fun _ => True)
-        (PerceusReuse.runModule (twoRounds (InlineGuard.runModule m))) trivial).2))
   exact ModRefinesOn.trans h2
-    (ModRefinesOn.trans h3 (ModRefinesOn.trans hs (ModRefinesOn.trans h4 h5)))
+    (ModRefinesOn.trans h3 (ModRefinesOn.trans hs h4))
 
 /-- **End-to-end per-declaration refinement of the default pipeline on the ownership fragment.** -/
 theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
@@ -142,8 +138,15 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
   simp only [pipeOwnOK, Bool.and_eq_true] at hC
   obtain ⟨front, idle⟩ := hC
   rw [optimizeModule_fst, RangeSpecRules.runModule_idle idle]
-  exact ModRefinesOn.trans (beforeCountdown_modRefinesOn_own S hX hCalls hN hSet hE hD front)
-    (ModRefines.toOn (SignedDivBranchProofs.signedDivBranch_passSound ext _ (PipelineRefines.beforeCountdown m) trivial).2)
+  have hPost : ModRefinesOn (· ∈ S) ext pipeOwnAdm
+      (PipelineRefines.beforeCountdown m)
+      (PipelineRefines.postPerceus (PipelineRefines.beforeCountdown m)) :=
+    ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.2)
+      (ModRefines.toOn ((PipelineRefines.postPerceus_contract hN (fun _ => True)
+        (PipelineRefines.beforeCountdown m) trivial).2))
+  exact ModRefinesOn.trans
+    (ModRefinesOn.trans (beforeCountdown_modRefinesOn_own S hX hCalls hN hSet hE hD front) hPost)
+    (ModRefines.toOn (SignedDivBranchProofs.signedDivBranch_passSound ext _ _ trivial).2)
 
 /-- **The same when `RangeSpec` changes the module.** Instead of the idle check this assumes the
     laws of the runtime functions that `RangeSpec` puts in, and that a run starts as `RangeSpec` needs it. -/
@@ -163,8 +166,8 @@ theorem optimizeModule_modRefinesOn_own_ranges {ext : ExtOracle} {extSig : Sig} 
   exact ModRefinesOn.trans
     (ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.1)
       (beforeCountdown_modRefinesOn_own S hX hCalls hN hSet hE hD hC))
-    (ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.2)
-      (ModRefines.toOn (PipelineRefines.afterCountdown_contract range _ hObj).2))
+    (ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => ⟨hA.2, hA.1.2⟩)
+      (ModRefines.toOn (PipelineRefines.afterCountdown_contract hN range _ hObj).2))
 
 /-! ## Non-vacuity -/
 

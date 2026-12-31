@@ -415,4 +415,34 @@ def runNibbleClassify (n loTbl hiTbl : Nat) (xs : List (BitVec 64)) :
   let st' ← runSeq (unaryInitial .i8 xs) (nibbleClassifyInstrs n loTbl hiTbl)
   readVec .i8 st'
 
+/-- Parallel `<n x i64>` SWAR 64-bit population-count (`popcount64`) vector kernel lowered entirely
+to strictly distinct-SSA `LLVMInstr`s (`splatInstrsAt 60..67` + 12 `<n x i64>` `.vbin` operations),
+writing per-lane popcounts `[0..64]` into `outReg`. -/
+def swarPopcount64VecInstrs (n : Nat) : List LLVMInstr :=
+  splatInstrsAt 60 (tmpName 310) .i64 n 1#64 ++
+  splatInstrsAt 61 (tmpName 311) .i64 n 2#64 ++
+  splatInstrsAt 62 (tmpName 312) .i64 n 4#64 ++
+  splatInstrsAt 63 (tmpName 313) .i64 n 56#64 ++
+  splatInstrsAt 64 (tmpName 314) .i64 n 0x5555555555555555#64 ++
+  splatInstrsAt 65 (tmpName 315) .i64 n 0x3333333333333333#64 ++
+  splatInstrsAt 66 (tmpName 316) .i64 n 0x0F0F0F0F0F0F0F0F#64 ++
+  splatInstrsAt 67 (tmpName 317) .i64 n 0x0101010101010101#64 ++
+  [ .vbin (tmpName 320) .lshr n .i64 (.reg aReg) (.reg (tmpName 310))
+  , .vbin (tmpName 321) .and_ n .i64 (.reg (tmpName 320)) (.reg (tmpName 314))
+  , .vbin (tmpName 322) .sub  n .i64 (.reg aReg) (.reg (tmpName 321))
+  , .vbin (tmpName 323) .and_ n .i64 (.reg (tmpName 322)) (.reg (tmpName 315))
+  , .vbin (tmpName 324) .lshr n .i64 (.reg (tmpName 322)) (.reg (tmpName 311))
+  , .vbin (tmpName 325) .and_ n .i64 (.reg (tmpName 324)) (.reg (tmpName 315))
+  , .vbin (tmpName 326) .add  n .i64 (.reg (tmpName 323)) (.reg (tmpName 325))
+  , .vbin (tmpName 327) .lshr n .i64 (.reg (tmpName 326)) (.reg (tmpName 312))
+  , .vbin (tmpName 328) .add  n .i64 (.reg (tmpName 326)) (.reg (tmpName 327))
+  , .vbin (tmpName 329) .and_ n .i64 (.reg (tmpName 328)) (.reg (tmpName 316))
+  , .vbin (tmpName 330) .mul  n .i64 (.reg (tmpName 329)) (.reg (tmpName 317))
+  , .vbin outReg        .lshr n .i64 (.reg (tmpName 330)) (.reg (tmpName 313)) ]
+
+/-- Execute `<n x i64>` vector SWAR popcount through `LLVMAst.Eval.execInstrsBy`. -/
+def runSwarPopcount64Vec (n : Nat) (xs : List (BitVec 64)) : Option (List (BitVec 64)) := do
+  let st' ← runSeq (unaryInitial .i64 xs) (swarPopcount64VecInstrs n)
+  readVec .i64 st'
+
 end LeanNative.Backend.SimdLower

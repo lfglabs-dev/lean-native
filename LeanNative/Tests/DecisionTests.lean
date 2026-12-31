@@ -451,15 +451,101 @@ def signedDivPrograms : List Program := [
 
 /-! ## kway-loop-reassoc -/
 
+def kWayCountdownGood : List Decl := [decl "f" [word 0] <|
+  .letLit 1 u64 (.word .i64 0) <|
+  .jp 2 [word 3, word 4]
+    (.letLit 5 u64 (.word .i64 1) <|
+     .guard (.nonZero .i64 3)
+       (.letOp 6 u64 (.mul .i64) [3, 3] <|
+        .letOp 7 u64 (.sub .i64) [3, 5] <|
+        .letOp 8 u64 (.add .i64) [4, 6] <|
+        .jmp 2 [7, 8])
+       (.ret 4))
+    (.jmp 2 [0, 1])]
+
+def kWayCountdownBad : List Decl := [decl "f" [word 0] <|
+  .letLit 1 u64 (.word .i64 0) <|
+  .jp 2 [word 3, word 4]
+    (.letLit 5 u64 (.word .i64 1) <|
+     .guard (.nonZero .i64 3)
+       (.letOp 6 u64 (.mul .i64) [3, 3] <|
+        .letOp 7 u64 (.sub .i64) [3, 5] <|
+        .letOp 8 u64 (.sub .i64) [4, 6] <|
+        .jmp 2 [7, 8])
+       (.ret 4))
+    (.jmp 2 [0, 1])]
+
+def kWayArrayFoldGood : List Decl := [{ decl "f" [object 0, word 1, word 2, word 3, word 4] <|
+  .letLit 5 u64 (.word .i64 1) <|
+  .letOp 6 (.scalar .i1) (.eq .i64) [1, 2] <|
+  .letOp 7 (.scalar .i8) (.zext .i1 .i8) [6] <|
+  .cases 7
+    [ .litAlt (.word .i8 0)
+        (.call 8 .obj "lean_native_rt_array_uget_borrowed" [0, 1] <|
+         .letOp 9 u64 (.unbox .i64) [8] <|
+         .letOp 10 u64 (.mul .i64) [3, 4] <|
+         .letOp 11 u64 (.add .i64) [10, 9] <|
+         .letOp 12 u64 (.add .i64) [1, 5] <|
+         .call 13 u64 "f" [0, 12, 2, 11, 4] (.ret 13))
+    , .litAlt (.word .i8 1) (.ret 3) ] none with recursive := true }]
+
+def kWayArrayFoldBad : List Decl := [{ decl "f" [object 0, word 1, word 2, word 3, word 4] <|
+  .call 8 u64 "f" [0, 1, 2, 3, 4] (.ret 8) with recursive := true }]
+
 def kWayPrograms : List Program := [
   rewrites kWayLoopReassoc [decl "f" [] (LeanNative.Dataflow.squareBody 0 8 0)] ["join 0 applied"],
   leaves kWayLoopReassoc [decl "f" [] (LeanNative.Dataflow.squareBody 0 2 0)] ["join 0 other-shape"],
+  rewrites kWayLoopReassoc kWayCountdownGood ["join 2 applied"],
+  leaves kWayLoopReassoc kWayCountdownBad ["join 2 other-shape"],
+  rewrites kWayLoopReassoc kWayArrayFoldGood ["declaration 0 applied"],
+  leaves kWayLoopReassoc kWayArrayFoldBad ["declaration 0 other-shape"],
   leaves kWayLoopReassoc [decl "f" [word 0] (.ret 0)] []]
 
 /-! ## simd-loop-specialize -/
 
+def simdKernighanGood : List Decl := [{ decl "f" [word 0, word 1] <|
+  .letLit 2 u64 (.word .i64 1) <|
+  .guard (.nonZero .i64 0)
+    (.letOp 3 u64 (.sub .i64) [0, 2] <|
+     .letOp 4 u64 (.band .i64) [0, 3] <|
+     .letOp 5 u64 (.add .i64) [1, 2] <|
+     .call 6 u64 "f" [4, 5] (.ret 6))
+    (.ret 1) with recursive := true }]
+
+def simdCtzGood : List Decl := [{ decl "f" [word 0, word 1] <|
+  .letLit 2 u64 (.word .i64 1) <|
+  .letOp 3 u64 (.band .i64) [0, 2] <|
+  .guard (.nonZero .i64 3)
+    (.ret 1)
+    (.letOp 4 u64 (.lshr .i64) [0, 2] <|
+     .letOp 5 u64 (.add .i64) [1, 2] <|
+     .call 6 u64 "f" [4, 5] (.ret 6)) with recursive := true }]
+
+def simdSelfRecBad : List Decl := [{ decl "f" [word 0, word 1] <|
+  .call 2 u64 "f" [0, 1] (.ret 2) with recursive := true }]
+
+def simdF2Good : List Decl := [decl "f" [word 0, word 1] <|
+  .jp 2 [word 3, word 4]
+    (.letLit 5 u64 (.word .i64 1) <|
+     .letLit 6 u64 (.word .i64 0xD800000000000000) <|
+     .guard (.nonZero .i64 4)
+       (.letOp 7 u64 (.sub .i64) [4, 5] <|
+        .letOp 8 u64 (.band .i64) [3, 5] <|
+        .letOp 9 (.scalar .i1) (.eq .i64) [8, 5] <|
+        .letOp 10 (.scalar .i8) (.zext .i1 .i8) [9] <|
+        .letOp 11 u64 (.lshr .i64) [3, 5] <|
+        .cases 10
+          [ .litAlt (.word .i8 0) (.jmp 2 [11, 7])
+          , .litAlt (.word .i8 1) (.letOp 12 u64 (.bxor .i64) [11, 6] (.jmp 2 [12, 7])) ] none)
+       (.ret 3))
+    (.jmp 2 [0, 1])]
+
 def simdSpecializePrograms : List Program := [
   rewrites simdLoopSpecialize [decl "f" [] (LeanNative.Dataflow.swarZeroRefBody 8 0)] ["join 0 applied"],
+  rewrites simdLoopSpecialize simdKernighanGood ["declaration 0 applied"],
+  rewrites simdLoopSpecialize simdCtzGood ["declaration 0 applied"],
+  leaves simdLoopSpecialize simdSelfRecBad ["declaration 0 other-shape"],
+  rewrites simdLoopSpecialize simdF2Good ["join 2 applied"],
   leaves simdLoopSpecialize [decl "f" [] (.jp 0 [] (.ret 0) (.jmp 0 []))] ["join 0 other-shape"],
   leaves simdLoopSpecialize [decl "f" [word 0] (.ret 0)] []]
 

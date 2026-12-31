@@ -10,10 +10,12 @@ import LeanNative.Backend.ExtAttrs
 /-!
 # End-to-End Certified `VectorLoop` → Multi-Block `LLVMFn` Lowering (`LeanNative.Backend.SimdFnLower`)
 
-Bridges Wave-3 certified `Dataflow.VectorLoop` plans from `SimdLoopSpecialize` / `Dataflow.LowerSimd`
-directly into complete, multi-block SSA `LLVMAst.LLVMFn` functions (`entry` → `vec.hdr` → `vec.body` →
-`rem.hdr` → `rem.body` → `exit`) containing real vector `.vbin`, `.insertelement`, `.shufflevector`,
-and `.extractelement` basic blocks plus exact `n % lanes` scalar epilogues.
+Bridges Wave-3 and Wave-12 certified `Dataflow.VectorLoop` plans from `SimdLoopSpecialize` /
+`Dataflow.LowerSimd` directly into complete, multi-block SSA `LLVMAst.LLVMFn` functions
+(`entry` → `vec.hdr` → `vec.body` → `rem.hdr` → `rem.body` → `exit`) containing real vector `.vbin`,
+`.insertelement`, `.shufflevector`, and `.extractelement` basic blocks plus exact `n % lanes`
+scalar epilogues — across both closed `[0, hi)` and runtime-parameterized `[0, %n)` (`lanes ∈ {4, 8, 16, 32}`)
+loops (`swarZero64Param`, `nibbleClassify8Param`, `swarPopcount64Param`, `squareAdd64Param`).
 
 Following the post-`assembleModule` installation discipline of `LeanNative.Backend.ParLower`
 (`lowerParFrom`), `SimdFnLower` leaves `LLVMLower.lean` and `TRUSTED.md` untouched and re-verifies
@@ -38,6 +40,9 @@ inductive SimdKernelKind where
   | triAdd64 (hi init : UInt64)
   | nibbleClassify8 (hi init : UInt64) (lanes loTbl hiTbl : Nat)
   | squareAdd64Param (paramId : VarId) (init : UInt64)
+  | swarZero64Param (paramId : VarId) (init : UInt64)
+  | nibbleClassify8Param (paramId : VarId) (init : UInt64) (lanes loTbl hiTbl : Nat)
+  | swarPopcount64Param (paramId : VarId) (init : UInt64)
   deriving Repr, DecidableEq, Inhabited
 
 /-- Recognized declaration plan pairing a `SimdKernelKind` with its `Dataflow.VectorLoop`. -/
@@ -46,6 +51,79 @@ structure SimdFnPlan where
   kind     : SimdKernelKind
   loop     : VectorLoop
   deriving Repr, Inhabited
+
+/-- Runtime-parameterized `[0, %bound)` `<lanes x i8>` AND-nibble byte-classifier loop in `LNIR0`. -/
+def nibbleClassifyBodyParam (bound : VarId) (init : UInt64) (loTbl hiTbl : Nat) : Code :=
+  let i := bound + 1
+  let acc := bound + 2
+  let c0F := bound + 3
+  let c4 := bound + 4
+  let c7 := bound + 5
+  let c8 := bound + 6
+  let c3 := bound + 7
+  let cFF := bound + 8
+  let c0 := bound + 9
+  let cLoLo := bound + 10
+  let cLoHi := bound + 11
+  let cHiLo := bound + 12
+  let cHiHi := bound + 13
+  let lo := bound + 14
+  let lo7 := bound + 15
+  let loSh := bound + 16
+  let lo8 := bound + 17
+  let loIsHi := bound + 18
+  let loW := bound + 19
+  let loB := bound + 20
+  let iSh4 := bound + 21
+  let hi := bound + 22
+  let hi7 := bound + 23
+  let hiSh := bound + 24
+  let hi8 := bound + 25
+  let hiIsHi := bound + 26
+  let hiW := bound + 27
+  let hiB := bound + 28
+  let both := bound + 29
+  let mask := bound + 30
+  let nz := bound + 31
+  let hit := bound + 32
+  let nextAcc := bound + 33
+  let c1 := bound + 34
+  let nextI := bound + 35
+  let iInit := bound + 36
+  let accInit := bound + 37
+  let loLo := UInt64.ofNat (loTbl &&& ((1 <<< 64) - 1))
+  let loHi := UInt64.ofNat ((loTbl >>> 64) &&& ((1 <<< 64) - 1))
+  let hiLo := UInt64.ofNat (hiTbl &&& ((1 <<< 64) - 1))
+  let hiHi := UInt64.ofNat ((hiTbl >>> 64) &&& ((1 <<< 64) - 1))
+  .jp 0 [⟨i, "i", .scalar .i64, false⟩, ⟨acc, "acc", .scalar .i64, false⟩]
+    (.guard (.wordUlt .i64 i bound)
+      (litWord c0F 0x0F <| litWord c4 4 <| litWord c7 7 <| litWord c8 8 <|
+       litWord c3 3 <| litWord cFF 0xFF <| litWord c0 0 <|
+       litWord cLoLo loLo <| litWord cLoHi loHi <| litWord cHiLo hiLo <| litWord cHiHi hiHi <|
+       .letOp lo (.scalar .i64) (.band .i64) [i, c0F] <|
+       .letOp lo7 (.scalar .i64) (.band .i64) [lo, c7] <|
+       .letOp loSh (.scalar .i64) (.shl .i64) [lo7, c3] <|
+       .letOp lo8 (.scalar .i64) (.band .i64) [lo, c8] <|
+       .letOp loIsHi (.scalar .i1) (.ne .i64) [lo8, c0] <|
+       .letOp loW (.scalar .i64) (.select .i64) [loIsHi, cLoHi, cLoLo] <|
+       .letOp loB (.scalar .i64) (.lshr .i64) [loW, loSh] <|
+       .letOp iSh4 (.scalar .i64) (.lshr .i64) [i, c4] <|
+       .letOp hi (.scalar .i64) (.band .i64) [iSh4, c0F] <|
+       .letOp hi7 (.scalar .i64) (.band .i64) [hi, c7] <|
+       .letOp hiSh (.scalar .i64) (.shl .i64) [hi7, c3] <|
+       .letOp hi8 (.scalar .i64) (.band .i64) [hi, c8] <|
+       .letOp hiIsHi (.scalar .i1) (.ne .i64) [hi8, c0] <|
+       .letOp hiW (.scalar .i64) (.select .i64) [hiIsHi, cHiHi, cHiLo] <|
+       .letOp hiB (.scalar .i64) (.lshr .i64) [hiW, hiSh] <|
+       .letOp both (.scalar .i64) (.band .i64) [loB, hiB] <|
+       .letOp mask (.scalar .i64) (.band .i64) [both, cFF] <|
+       .letOp nz (.scalar .i1) (.ne .i64) [mask, c0] <|
+       .letOp hit (.scalar .i64) (.zext .i1 .i64) [nz] <|
+       .letOp nextAcc (.scalar .i64) (.add .i64) [acc, hit] <|
+       litWord c1 1 <|
+       .letOp nextI (.scalar .i64) (.add .i64) [i, c1] (.jmp 0 [nextI, nextAcc]))
+      (.ret acc))
+    (litWord iInit 0 (litWord accInit init (.jmp 0 [iInit, accInit])))
 
 /-- Also recognize post-`SimdLoopSpecialize` `swarZeroOptBody hi init` so `lowerModuleSimdChecked`
 fires identically whether invoked on pre-pipeline or post-`optimizeModule` `LNIR0.Module`s. -/
@@ -87,17 +165,14 @@ def matchNibbleClassifyOpt? (df : Code) : Option (UInt64 × UInt64 × Nat × Nat
     else none
   | none => none
 
-/-- Extract the initial accumulator word from the entry jump into `jp 0` of a `squareBodyParam` /
-`kWaySquareBodyParam{2,4}` loop prior to fail-closed `Code.exactEq` template verification. -/
+/-- Extract the initial accumulator word from the entry jump into `jp 0`. -/
 def extractJp0Init? : Code → Option UInt64
   | .jp 0 _ _ (.letLit _ _ _ (.letLit _ _ (.word .i64 initBV) (.jmp 0 _))) =>
     some (UInt64.ofBitVec initBV)
   | .jp _ _ _ k | .letLit _ _ _ k | .letOp _ _ _ _ k => extractJp0Init? k
   | _ => none
 
-/-- Fail-closed recognizer for runtime-parameterized `UInt64 → UInt64` square-sum range folds
-produced by `BuildExe --enable-dataflow` (`squareBodyParam`), both before and after
-`KWayLoopReassoc` (`kWaySquareBodyParam2`/`kWaySquareBodyParam4`) and `WordPeephole`. -/
+/-- Fail-closed recognizer for runtime-parameterized `UInt64 → UInt64` square-sum range folds. -/
 def matchSquareBodyParamAny? (p : Param) (df : Code) : Option UInt64 :=
   match extractJp0Init? df with
   | none => none
@@ -114,6 +189,52 @@ def matchSquareBodyParamAny? (p : Param) (df : Code) : Option UInt64 :=
       , wpOf (kWaySquareBodyParam4 p.id init) ]
     if cands.any (Code.exactEq df) then some init else none
 
+/-- Fail-closed recognizer for runtime-parameterized `swarZeroBodyParam p.id init`. -/
+def matchSwarZeroParamAny? (p : Param) (df : Code) : Option UInt64 :=
+  match extractJp0Init? df with
+  | none => none
+  | some init =>
+    let raw := swarZeroBodyParam p.id init
+    let wp := (LeanNative.Transform.WordPeephole.runDecl
+      { name := "", params := [p], retTy := .scalar .i64, body := raw }).body
+    if Code.exactEq df raw || Code.exactEq df wp then some init else none
+
+/-- Fail-closed recognizer for runtime-parameterized `swarPopcountBodyParam p.id init`. -/
+def matchSwarPopcountParamAny? (p : Param) (df : Code) : Option UInt64 :=
+  match extractJp0Init? df with
+  | none => none
+  | some init =>
+    let raw := swarPopcountBodyParam p.id init
+    let wp := (LeanNative.Transform.WordPeephole.runDecl
+      { name := "", params := [p], retTy := .scalar .i64, body := raw }).body
+    if Code.exactEq df raw || Code.exactEq df wp then some init else none
+
+/-- Constructor-only table extractor for `nibbleClassifyBodyParam p.id init loTbl hiTbl`. -/
+def extractNibbleParamTables? : Code → Option (UInt64 × Nat × Nat)
+  | .jp 0 _
+      (.guard _
+        (.letLit _ _ _ (.letLit _ _ _ (.letLit _ _ _ (.letLit _ _ _
+          (.letLit _ _ _ (.letLit _ _ _ (.letLit _ _ _
+            (.letLit _ _ (.word _ loLoBv)
+              (.letLit _ _ (.word _ loHiBv)
+                (.letLit _ _ (.word _ hiLoBv)
+                  (.letLit _ _ (.word _ hiHiBv) _))))))))))) _)
+      (.letLit _ _ (.word _ _)
+        (.letLit _ _ (.word _ initBv) _)) =>
+    let loTbl := loLoBv.toNat ||| (loHiBv.toNat <<< 64)
+    let hiTbl := hiLoBv.toNat ||| (hiHiBv.toNat <<< 64)
+    some (UInt64.ofBitVec initBv, loTbl, hiTbl)
+  | _ => none
+
+def matchNibbleParamAny? (p : Param) (df : Code) : Option (UInt64 × Nat × Nat) :=
+  match extractNibbleParamTables? df with
+  | none => none
+  | some (init, loTbl, hiTbl) =>
+    let raw := nibbleClassifyBodyParam p.id init loTbl hiTbl
+    let wp := (LeanNative.Transform.WordPeephole.runDecl
+      { name := "", params := [p], retTy := .scalar .i64, body := raw }).body
+    if Code.exactEq df raw || Code.exactEq df wp then some (init, loTbl, hiTbl) else none
+
 /-- Extract a certified `SimdFnPlan` from a closed or 1-parameter `UInt64` declaration `d`
 under hardware profile `h`. -/
 def extractSimdPlan? (h : HardwareProfile := defaultSimdProfile) (d : Decl) : Option SimdFnPlan :=
@@ -129,7 +250,31 @@ def extractSimdPlan? (h : HardwareProfile := defaultSimdProfile) (d : Decl) : Op
                    kind := .squareAdd64Param p.id init
                    loop := ⟨8, init, 4, identityRoute, lanewiseInstrs .mul .i64 4⟩ }
           else none
-        | none => none
+        | none =>
+          match matchSwarZeroParamAny? p d.body with
+          | some init =>
+            if lanesAgree h 4 8 && f2LaneCert identityRoute then
+              some { declName := d.name
+                     kind := .swarZero64Param p.id init
+                     loop := ⟨8, init, 4, identityRoute, swarZeroByteInstrs 4⟩ }
+            else none
+          | none =>
+            match matchSwarPopcountParamAny? p d.body with
+            | some init =>
+              if lanesAgree h 4 8 && f2LaneCert identityRoute then
+                some { declName := d.name
+                       kind := .swarPopcount64Param p.id init
+                       loop := ⟨8, init, 4, identityRoute, swarPopcount64VecInstrs 4⟩ }
+              else none
+            | none =>
+              match matchNibbleParamAny? p d.body with
+              | some (init, loTbl, hiTbl) =>
+                if f2LaneCert identityRoute then
+                  some { declName := d.name
+                         kind := .nibbleClassify8Param p.id init 16 loTbl hiTbl
+                         loop := ⟨32, init, 16, identityRoute, nibbleClassifyInstrs 16 loTbl hiTbl⟩ }
+                else none
+              | none => none
     | [] =>
       match lowerSwarZeroSimd d.body h 4 with
       | .simd _ v => some { declName := d.name, kind := .swarZero64 v.n v.init, loop := v }
@@ -342,21 +487,50 @@ def squareAddRemInstrs : List LLVMInstr :=
   , .add "racc.next" .none .i64 (.reg "racc") (.reg "rsq")
   , .add "ri.next" .none .i64 (.reg "ri") (c64 1) ]
 
-/-- Fail-closed SSA register-namespace check for a 1-parameter `LLVMFn` lowered to a `<4 x i64>`
-runtime-bounded vector loop. -/
-private def paramRegDisjoint4i64 (reg : RegName) : Bool :=
-  !reg.startsWith "ln.simd." &&
-  !["vi", "vacc", "vcmp", "vi.1", "vi.2", "vi.3", "va.0", "va.1", "va.2",
-    "ve.0", "ve.1", "ve.2", "ve.3", "vs.0", "vs.1", "vs.2", "vacc.next", "vi.next",
-    "ri", "racc", "rcmp", "rsq", "racc.next", "ri.next"].contains reg
+/-- Scalar epilogue body for one iteration `%ri` of `swarPopcount64Param`. -/
+def swarPopcount64RemInstrs : List LLVMInstr :=
+  let m55 : Operand := .constInt .i64 0x5555555555555555#64
+  let m33 : Operand := .constInt .i64 0x3333333333333333#64
+  let m0F : Operand := .constInt .i64 0x0F0F0F0F0F0F0F0F#64
+  let m01 : Operand := .constInt .i64 0x0101010101010101#64
+  [ .lshr "rpc.t1" false .i64 (.reg "ri") (c64 1)
+  , .and_ "rpc.t2" .i64 (.reg "rpc.t1") m55
+  , .sub  "rpc.x1" .none .i64 (.reg "ri") (.reg "rpc.t2")
+  , .and_ "rpc.t3" .i64 (.reg "rpc.x1") m33
+  , .lshr "rpc.t4" false .i64 (.reg "rpc.x1") (c64 2)
+  , .and_ "rpc.t5" .i64 (.reg "rpc.t4") m33
+  , .add  "rpc.x2" .none .i64 (.reg "rpc.t3") (.reg "rpc.t5")
+  , .lshr "rpc.t6" false .i64 (.reg "rpc.x2") (c64 4)
+  , .add  "rpc.t7" .none .i64 (.reg "rpc.x2") (.reg "rpc.t6")
+  , .and_ "rpc.x3" .i64 (.reg "rpc.t7") m0F
+  , .mul  "rpc.t8" .none .i64 (.reg "rpc.x3") m01
+  , .lshr "rpc.pc" false .i64 (.reg "rpc.t8") (c64 56)
+  , .add  "racc.next" .none .i64 (.reg "racc") (.reg "rpc.pc")
+  , .add  "ri.next" .none .i64 (.reg "ri") (c64 1) ]
 
-/-- 6-block SSA `<4 x i64>` vector + `< 4`-trip scalar-epilogue `LLVMFn` for runtime-bounded
-1-parameter `[0, %n)` loops (`%ln.simd.vhi = %n & -4` in `entry`, zero unsigned wraparound for all
-`%n ∈ [0, 2^64)`). -/
-def buildParamVectorLoop4i64Fn (fnName : String) (llParam : LLVMParam) (init : UInt64)
+/-- Automatic fail-closed SSA register-disjointness gate checking all skeleton phis/temporaries and
+all instructions in `vecBodyInstrs` and `remBodyInstrs` against `llParams`. -/
+def paramRegsDisjoint (llParams : List LLVMParam)
+    (vecBodyInstrs remBodyInstrs : List LLVMInstr) : Bool :=
+  let reserved : List RegName :=
+    ["ln.simd.vhi", "vi", "vacc", "vcmp", "vi.next", "vacc.next",
+     "ri", "racc", "rcmp", "ri.next", "racc.next"] ++
+    instrDefs vecBodyInstrs ++ instrDefs remBodyInstrs
+  llParams.all fun p => !p.name.startsWith "ln.simd." && !reserved.contains p.name
+
+/-- Power-of-two lane-width predicate supported by `buildParamVectorLoopFn`. -/
+def validPow2Lanes (lanes : Nat) : Bool :=
+  lanes == 4 || lanes == 8 || lanes == 16 || lanes == 32
+
+/-- 6-block SSA `<lanes x iW>` vector + `< lanes`-trip scalar-epilogue `LLVMFn` for runtime-bounded
+1-parameter `[0, %n)` loops across `lanes ∈ {4, 8, 16, 32}` (`%ln.simd.vhi = %n & ~(lanes - 1)` in
+`entry`, zero unsigned `2^64` wraparound for all `%n ∈ [0, 2^64)`). -/
+def buildParamVectorLoopFn (fnName : String) (llParam : LLVMParam) (init : UInt64) (lanes : Nat)
     (vecBodyInstrs remBodyInstrs : List LLVMInstr) : Option LLVMFn :=
-  if llParam.ty != .int .i64 || !paramRegDisjoint4i64 llParam.name then none
+  if llParam.ty != .int .i64 || !validPow2Lanes lanes ||
+     !paramRegsDisjoint [llParam] vecBodyInstrs remBodyInstrs then none
   else
+    let mask : BitVec 64 := ~~~(BitVec.ofNat 64 (lanes - 1))
     some
       { name := fnName
         retTy := .int .i64
@@ -364,7 +538,7 @@ def buildParamVectorLoop4i64Fn (fnName : String) (llParam : LLVMParam) (init : U
         cc := .ccc
         blocks :=
           [ { label := "entry"
-              body := [ .and_ "ln.simd.vhi" .i64 (.reg llParam.name) (.constInt .i64 0xFFFFFFFFFFFFFFFC#64) ]
+              body := [ .and_ "ln.simd.vhi" .i64 (.reg llParam.name) (.constInt .i64 mask) ]
               term := .br "vec.hdr" }
           , { label := "vec.hdr"
               phis :=
@@ -391,6 +565,11 @@ def buildParamVectorLoop4i64Fn (fnName : String) (llParam : LLVMParam) (init : U
           , { label := "exit"
               body := []
               term := .ret (some (.int .i64, .reg "racc")) } ] }
+
+/-- Backward-compatible `<4 x i64>` specialization of `buildParamVectorLoopFn`. -/
+def buildParamVectorLoop4i64Fn (fnName : String) (llParam : LLVMParam) (init : UInt64)
+    (vecBodyInstrs remBodyInstrs : List LLVMInstr) : Option LLVMFn :=
+  buildParamVectorLoopFn fnName llParam init 4 vecBodyInstrs remBodyInstrs
 
 /-- Emit a complete multi-block `LLVMFn` directly embedding `plan.loop.instrs` (`.vbin` / `.shufflevector` /
 `.insertelement` / `.extractelement`) in `vec.body` plus the exact `n % lanes` scalar epilogue in `rem.body`. -/
@@ -423,7 +602,31 @@ def buildSimdFn (plan : SimdFnPlan) (llParams : List LLVMParam := []) : Option L
         let dupB : List LLVMInstr :=
           [ .shufflevector bReg 4 4 (.int .i64) (.reg aReg) (.reg aReg) [0, 1, 2, 3] ]
         let vecBody := packIndexVec4i64Instrs ++ dupB ++ plan.loop.instrs ++ accumVec4i64Instrs
-        buildParamVectorLoop4i64Fn plan.declName llParam init vecBody squareAddRemInstrs
+        buildParamVectorLoopFn plan.declName llParam init 4 vecBody squareAddRemInstrs
+      else none
+    | _ => none
+  | .swarZero64Param _ init =>
+    match llParams with
+    | [llParam] =>
+      if plan.loop.lanes == 4 then
+        let vecBody := packIndexVec4i64Instrs ++ plan.loop.instrs ++ accumVec4i64Instrs
+        buildParamVectorLoopFn plan.declName llParam init 4 vecBody swarZeroRemInstrs
+      else none
+    | _ => none
+  | .nibbleClassify8Param _ init lanes loTbl hiTbl =>
+    match llParams with
+    | [llParam] =>
+      if (lanes == 16 || lanes == 32) && plan.loop.lanes == lanes then
+        let vecBody := packIndexVecI8Instrs lanes ++ plan.loop.instrs ++ accumVecI8Instrs lanes
+        buildParamVectorLoopFn plan.declName llParam init lanes vecBody (nibbleClassifyRemInstrs loTbl hiTbl)
+      else none
+    | _ => none
+  | .swarPopcount64Param _ init =>
+    match llParams with
+    | [llParam] =>
+      if plan.loop.lanes == 4 then
+        let vecBody := packIndexVec4i64Instrs ++ plan.loop.instrs ++ accumVec4i64Instrs
+        buildParamVectorLoopFn plan.declName llParam init 4 vecBody swarPopcount64RemInstrs
       else none
     | _ => none
 

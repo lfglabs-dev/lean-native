@@ -2,6 +2,7 @@ import LeanNative.Transform.SimdLoopSpecialize
 import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.WordPeepholeFacts
 import LeanNative.Proofs.Passes.Wave3SimdSwarRules
+import LeanNative.Proofs.Passes.Wave12SimdOmni
 import LeanNative.Proofs.Par.ParCheck
 import LeanNative.Proofs.Dataflow.LowerProofs
 
@@ -1109,13 +1110,15 @@ private theorem matchTriAddRef_eq {df : Code} {hi init : UInt64}
     · rename_i heq; cases h; exact Code.exactEq_sound _ _ heq
     · cases h
 
-theorem runDecl_code_refine {prog : ProgEnv} {env : VarEnv} {jps : JPEnv} {h : Heap}
+theorem runDecl_code_refine {progR progO : ProgEnv} {env : VarEnv} {jps : JPEnv} {h : Heap}
     {Q : Val → Heap → Prop} (d : Decl)
-    (hE : OmniEval prog env jps h d.body Q) :
-    OmniEval prog env jps h (runDecl d).body Q := by
+    (hfindD : progR.decls.find? (·.name == d.name) = some d)
+    (hER : OmniEval progR env jps h d.body Q)
+    (hEO : OmniEval progO env jps h d.body Q) :
+    OmniEval progO env jps h (runDecl d).body Q := by
   have hNib : ∀ (u : Bool) {body' : Code} {v : VectorLoop},
       lowerNibbleClassifySimd d.body u = .simd body' v →
-      OmniEval prog env jps h body' Q := by
+      OmniEval progO env jps h body' Q := by
     intro u body' v hn
     rw [lowerNibbleClassifySimd.eq_def] at hn
     cases hm : matchNibbleClassifyRef? d.body with
@@ -1132,17 +1135,17 @@ theorem runDecl_code_refine {prog : ProgEnv} {env : VarEnv} {jps : JPEnv} {h : H
           · cases hp : preferNibbleLut bs.length (hi.toNat / 16) <;>
               simp [hs, hcert, hp] at hn
             rcases hn with ⟨rfl, _⟩
-            rw [matchNibbleClassifyRef_eq hm] at hE
-            exact (nibbleClassify_omniEval_refine hi init bs loTbl hiTbl hcert hE).2
+            rw [matchNibbleClassifyRef_eq hm] at hEO
+            exact (nibbleClassify_omniEval_refine hi init bs loTbl hiTbl hcert hEO).2
           · simp [hs, hcert] at hn
         · by_cases hcert : f2NibblePredCert loTbl hiTbl (allowedBytesPred bs) = true
           · cases hp : preferNibbleLut bs.length (hi.toNat / 32) <;>
               simp [hs, hcert, hp] at hn
             rcases hn with ⟨rfl, _⟩
-            rw [matchNibbleClassifyRef_eq hm] at hE
-            exact (nibbleClassify_omniEval_refine hi init bs loTbl hiTbl hcert hE).2
+            rw [matchNibbleClassifyRef_eq hm] at hEO
+            exact (nibbleClassify_omniEval_refine hi init bs loTbl hiTbl hcert hEO).2
           · simp [hs, hcert] at hn
-  rw [runDecl.eq_def, specializeDeclWithPlan.eq_def]
+  rw [runDecl.eq_def, specializeDeclFull.eq_def]
   generalize h1 : lowerSwarZeroSimd d.body defaultSimdProfile 4 = r1
   generalize h2 : lowerNibbleClassifySimd d.body true = r2
   generalize h3 : lowerNibbleClassifySimd d.body false = r3
@@ -1158,22 +1161,22 @@ theorem runDecl_code_refine {prog : ProgEnv} {env : VarEnv} {jps : JPEnv} {h : H
         rw [hm] at h1; dsimp only at h1
         split at h1
         · cases h1
-          rw [matchSwarZeroRef_eq hm] at hE
-          exact (swarZero_omniEval_refine hi init hE).2
+          rw [matchSwarZeroRef_eq hm] at hEO
+          exact (swarZero_omniEval_refine hi init hEO).2
         · cases h1
     | sequential _ | multicore _ _ _ =>
       cases r2 with
       | simd body' v =>
         dsimp only
         cases scalarNibbleProfitable d.body
-        · exact hE
+        · exact hEO
         · exact hNib true h2
       | sequential _ | multicore _ _ _ =>
         cases r3 with
         | simd body' v =>
           dsimp only
           cases scalarNibbleProfitable d.body
-          · exact hE
+          · exact hEO
           · exact hNib false h3
         | sequential _ | multicore _ _ _ =>
           cases r4 with
@@ -1185,10 +1188,31 @@ theorem runDecl_code_refine {prog : ProgEnv} {env : VarEnv} {jps : JPEnv} {h : H
               rcases p with ⟨hi, init⟩
               rw [hm] at h4; dsimp only at h4
               split at h4
-              · cases h4; rw [← matchTriAddRef_eq hm]; exact hE
+              · cases h4; rw [← matchTriAddRef_eq hm]; exact hEO
               · cases h4
-          | sequential _ | multicore _ _ _ => exact hE
-  · exact hE
+          | sequential _ | multicore _ _ _ =>
+            dsimp only
+            split
+            · exact Wave12SimdOmni.walkF2Code_refine hEO _ _
+            · exact hEO
+  · split
+    · cases hmk : matchKernighanDecl? d with
+      | some cert =>
+        dsimp only
+        exact Wave12SimdOmni.kernighanDecl_refine hfindD hmk hER
+      | none =>
+        cases hmc : matchCtzDecl? d with
+        | some cert =>
+          dsimp only
+          exact Wave12SimdOmni.ctzDecl_refine hfindD hmc hER
+        | none =>
+          dsimp only
+          split
+          · exact Wave12SimdOmni.walkF2Code_refine hEO _ _
+          · exact hEO
+    · split
+      · exact Wave12SimdOmni.walkF2Code_refine hEO _ _
+      · exact hEO
 
 /-! ## 5. Full-Loop Plan-to-`df` `Runs` & `VectorLoop.eval*` Soundness (`lower*Simd_sound`) -/
 
@@ -1764,15 +1788,20 @@ theorem lowerTriAddSimd_sound (df body' : Code) (h : HardwareProfile) (v : Vecto
 
 private theorem runDecl_name_and_params (x : Decl) :
     (runDecl x).name = x.name ∧ (runDecl x).params = x.params := by
-  rw [runDecl.eq_def, specializeDeclWithPlan.eq_def]
+  rw [runDecl.eq_def, specializeDeclFull.eq_def]
   generalize lowerSwarZeroSimd x.body defaultSimdProfile 4 = r1
   generalize lowerNibbleClassifySimd x.body true = r2
   generalize lowerNibbleClassifySimd x.body false = r3
   generalize lowerTriAddSimd x.body defaultSimdProfile 4 = r4
   generalize scalarNibbleProfitable x.body = sp
+  generalize matchKernighanDecl? x = mk1
+  generalize matchCtzDecl? x = mc1
+  generalize hasTwoParamCyclicJp x.body = hjp
   split
-  · cases r1 <;> cases r2 <;> cases r3 <;> cases r4 <;> cases sp <;> exact ⟨rfl, rfl⟩
-  · exact ⟨rfl, rfl⟩
+  · cases r1 <;> cases r2 <;> cases r3 <;> cases r4 <;> cases sp <;> cases hjp <;> exact ⟨rfl, rfl⟩
+  · split
+    · cases mk1 <;> cases mc1 <;> cases hjp <;> exact ⟨rfl, rfl⟩
+    · cases hjp <;> exact ⟨rfl, rfl⟩
 
 private theorem runDecl_name (x : Decl) : (runDecl x).name = x.name :=
   (runDecl_name_and_params x).1
@@ -1810,9 +1839,11 @@ private theorem prog_swap_omniEval {progR progO : ProgEnv}
   | reuse hsl ho hs hr _ ih => exact .reuse hsl ho hs hr ih
   | rcInc hs hi _ ih => exact .rcInc hs hi ih
   | rcDec hs hd _ ih => exact .rcDec hs hd ih
-  | @callInternal env jps h dst ty fn args argVals d calleeEnv k Q Qmid hargs hfind hbind _ _ ihb ihk =>
+  | @callInternal env jps h dst ty fn args argVals d calleeEnv k Q Qmid hargs hfind hbind hCalleeR _ ihb ihk =>
+    have hfnEq : d.name = fn := beq_iff_eq.mp (List.find?_some (p := fun x : Decl => x.name == fn) hfind)
+    have hfindD : progR.decls.find? (·.name == d.name) = some d := by rw [hfnEq]; exact hfind
     exact .callInternal hargs (by rw [hDecls]; exact find_runDecl hfind)
-      (by rw [runDecl_params]; exact hbind) (runDecl_code_refine d ihb) ihk
+      (by rw [runDecl_params]; exact hbind) (runDecl_code_refine d hfindD hCalleeR ihb) ihk
   | callExtern hargs hnone hext _ ihk =>
     exact .callExtern hargs (by rw [hDecls]; exact find_runDecl_none hnone)
       (by rw [hExt]; exact hext) ihk
@@ -1829,7 +1860,10 @@ theorem simdLoopSpecialize_passSound (ext : ExtOracle) (Adm : DeclAdmitted := fu
   intro m _
   refine ⟨trivial, fun fn d hd => ⟨runDecl d, find_runDecl hd, runDecl_params d, ?_⟩⟩
   rintro roots env h Q - - hE
-  exact runDecl_code_refine d
+  have hfnEq : d.name = fn := beq_iff_eq.mp (List.find?_some (p := fun x : Decl => x.name == fn) hd)
+  have hfindD : (progOf ext m).decls.find? (·.name == d.name) = some d := by
+    dsimp [progOf]; rw [hfnEq]; exact hd
+  exact runDecl_code_refine d hfindD hE
     (prog_swap_omniEval (progR := progOf ext m) (progO := progOf ext (runModule m)) rfl rfl hE)
 
 end LeanNative.Proofs.Passes.SimdLoopSpecializeProofs

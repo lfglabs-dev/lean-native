@@ -10,6 +10,7 @@ import LeanNative.Proofs.Dataflow.SegmentScanSoundness
 import LeanNative.Proofs.Dataflow.DomainPruneSoundness
 import LeanNative.Proofs.Dataflow.F2AffineSoundness
 import LeanNative.Proofs.Dataflow.TreeCatamorphismSoundness
+import LeanNative.Proofs.Dataflow.AffineNestSoundness
 import LeanNative.Proofs.AxiomCone
 import LeanNative.Proofs.Persistent.AgreeSource
 import LeanNative.Proofs.Persistent.Witness
@@ -4069,8 +4070,128 @@ def pureKernelTheoremsPersistent : List Name :=
   , ``LeanNative.Proofs.Persistent.Witness.alloc_over_marked
   ]
 
+/-- Wave 12 pure-kernel theorems: certified 2D/3D affine bounds hoisting, strip-mining, interchange & tiling
+(`AffineNest`), live 4-way general countdown & Horner->Estrin array-fold reassociation (`KWayLoopReassoc`),
+live SWAR popcount/ctz & 4-bit `𝔽₂`-basis loop specialization (`SimdLoopSpecialize`), runtime-parameterized
+`[0, %n)` `SimdFnLower` vectorization, and 16-stage default pipeline refinement. -/
+def pureKernelTheoremsWave12 : List Name :=
+  [ ``LeanNative.Dataflow.checkBounds_iff
+  , ``LeanNative.Dataflow.check2D_iff
+  , ``LeanNative.Dataflow.checkBoundsU64_eq
+  , ``LeanNative.Dataflow.checkBoundsU64_noWrap
+  , ``LeanNative.Dataflow.check2DU64_noWrap
+  , ``LeanNative.Dataflow.stripCoverage
+  , ``LeanNative.Dataflow.stripMine_sound
+  , ``LeanNative.Dataflow.commMonoid_rightComm
+  , ``LeanNative.Dataflow.tiledCart_perm
+  , ``LeanNative.Dataflow.planFold_sound
+  , ``LeanNative.Dataflow.evalGatedTilePlan_eq_boxOrder
+  , ``LeanNative.Dataflow.canonicalTilePlan_ok
+  , ``LeanNative.Dataflow.interchange2D_sound
+  , ``LeanNative.Dataflow.tile2D_sound
+  , ``LeanNative.Dataflow.evalTiledBuffer2D_eq_ref
+  , ``LeanNative.Dataflow.evalGatedBuffer2D_eq_ref
+  , ``LeanNative.Dataflow.gemmMatrixGated_eq_ref
+  , ``LeanNative.Dataflow.evalFlatGemmU64_eq_ref
+  , ``LeanNative.Dataflow.false_goal_wrappingU64Guard_unsound
+  , ``LeanNative.Dataflow.false_goal_stripRemainderDrop_unsound
+  , ``LeanNative.Dataflow.false_goal_nonCommInterchange_refuted
+  , ``LeanNative.Dataflow.false_goal_nonCommTile2D_refuted
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.simdFnExecArgs_of_check
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.simdFnExec_of_check
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.bitmask_vecHi_eq_div_mul
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.false_goal_param_reg_collision_rejected
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.evalClosedCode_omni
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave12_simdFnLower_swarZeroParam11_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave12_simdFnLower_swarPopcountParam11_end_to_end
+  , ``LeanNative.Proofs.Lowering.SimdFnLowerProofs.wave12_simdFnLower_nibbleParam35_end_to_end
+  , ``LeanNative.Proofs.Passes.InlOwn.ModRefinesOn.refl
+  , ``LeanNative.Proofs.Passes.InlOwn.ModRefinesOn.trans
+  , ``LeanNative.Proofs.Passes.InlOwn.ModRefinesOn.mono_adm
+  , ``LeanNative.Proofs.Passes.InlOwn.ModRefines.toOn
+  , ``LeanNative.Proofs.Passes.InlOwn.beforeCountdown_modRefinesOn_own
+  , ``LeanNative.Proofs.Passes.InlOwn.pipeOwnOK_wit
+  , ``LeanNative.Proofs.Passes.InlOwn.optimizeModule_wit_body
+  , ``LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_wit
+  , ``LeanNative.Proofs.Passes.InlOwn.callOne_pipeOwnOK
+  , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.matchSquareBodyParam_eq
+  , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.matchSquareBodyClosed_eq
+  , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.matchAffineLoopClosed_eq
+  , ``LeanNative.Proofs.Passes.PipelineRefines.ModRefines.mono_adm
+  , ``LeanNative.Proofs.Passes.PipelineRefines.unboxAdm_perceusAdm
+  , ``LeanNative.Proofs.Passes.PipelineRefines.unboxAdm_wpAdm
+  , ``LeanNative.Proofs.Passes.PipelineRefines.eqAltWith_sound
+  , ``LeanNative.Proofs.Passes.PipelineRefines.eqAltListWith_sound
+  , ``LeanNative.Proofs.Passes.PipelineRefines.eqOptWith_sound
+  , ``LeanNative.Proofs.Passes.PipelineRefines.initOK_extOn
+  , ``LeanNative.Proofs.Passes.PipelineRefines.arrayOK_extOn
+  , ``LeanNative.Proofs.Passes.PipelineRefines.copyUnbox_contractFrom
+  , ``LeanNative.Proofs.Passes.PipelineRefines.initializers_contractFrom
+  , ``LeanNative.Proofs.Passes.PipelineRefines.arrayRep_contractFrom
+  , ``LeanNative.Proofs.Passes.PipelineRefines.forwarded_contractFrom
+  , ``LeanNative.Proofs.Passes.PipelineRefines.twoRounds_refinesOn
+  , ``LeanNative.Proofs.Passes.PipelineRefines.wordPeephole_refinesOn
+  , ``LeanNative.Proofs.Passes.PipelineRefines.afterCountdown_refines
+  , ``LeanNative.Proofs.Passes.PipelineRefines.pipeModule_inlineId
+  , ``LeanNative.Proofs.Passes.PipelineRefines.pipeModule_unbox_localUnique
+  , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_pipe_fuses
+  , ``LeanNative.Proofs.Passes.PipelineRefines.model'_spec
+  , ``LeanNative.Proofs.Passes.PipelineRefines.model'_rel
+  , ``LeanNative.Proofs.Passes.PipelineRefines.model'_rename
+  , ``LeanNative.Proofs.Passes.PipelineRefines.model'_norm
+  , ``LeanNative.Proofs.Passes.PipelineRefines.model'_array
+  , ``LeanNative.Proofs.Passes.PipelineRefines.setter_array
+  , ``LeanNative.Proofs.Passes.PipelineRefines.oneBody
+  , ``LeanNative.Proofs.Passes.PipelineUp.startAdm_admitted
+  , ``LeanNative.Proofs.Passes.PipelineUp.startsFrom_zero
+  , ``LeanNative.Proofs.Passes.PipelineUp.projModule_ref
+  , ``LeanNative.Proofs.Passes.PipelineUp.projHeap_adm
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.closedLoop_inv
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.closedLoop_fwd
+  , ``LeanNative.Proofs.Passes.SimdLoopSpecializeProofs.runDecl_code_refine
+  , ``LeanNative.Proofs.Passes.Wave12KWayArrayFold.estrin4_identity
+  , ``LeanNative.Proofs.Passes.Wave12KWayArrayFold.false_goal_nonDistributive_estrin_refuted
+  , ``LeanNative.Proofs.Passes.Wave12KWayArrayFold.OmniEvalDual.mono
+  , ``LeanNative.Proofs.Passes.Wave12KWayArrayFold.omniEvalDual_to_progO
+  , ``LeanNative.Proofs.Passes.Wave12KWayArrayFold.arrayFold_refine
+  , ``LeanNative.Proofs.Passes.Wave12KWayArrayFold.omniEval_to_dual
+  , ``LeanNative.Proofs.Passes.Wave12KWayCountdown.RedOp64.eval_assoc
+  , ``LeanNative.Proofs.Passes.Wave12KWayCountdown.RedOp64.eval_comm
+  , ``LeanNative.Proofs.Passes.Wave12KWayCountdown.RedOp64.eval_id_right
+  , ``LeanNative.Proofs.Passes.Wave12KWayCountdown.RedOp64.eval_id_left
+  , ``LeanNative.Proofs.Passes.Wave12KWayCountdown.RedOp64.reassoc4_lanes
+  , ``LeanNative.Proofs.Passes.Wave12KWayCountdown.false_goal_sub_nonAssoc_refuted
+  , ``LeanNative.Proofs.Passes.Wave12KWayCountdown.countdownRed_refine
+  , ``LeanNative.Proofs.Passes.Wave12KWayCountdown.false_goal_shadowed_ivNext_refuted
+  , ``LeanNative.Proofs.Passes.Wave12KWayCountdown.walkCode_refine
+  , ``LeanNative.Proofs.Passes.Wave12SimdOmni.kernighanDecl_refine
+  , ``LeanNative.Proofs.Passes.Wave12SimdOmni.ctzDecl_refine
+  , ``LeanNative.Proofs.Passes.Wave12SimdOmni.false_goal_ctz_zero_diverges
+  , ``LeanNative.Proofs.Passes.Wave12SimdOmni.f2ShiftXor4_refine
+  , ``LeanNative.Proofs.Passes.Wave12SimdOmni.walkF2Code_refine
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.popcountSwar64_eq_popSum64
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.popcountSwar64_zero
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.popcountSwar64_kernighan_step
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.popSum64_pos_of_ne_zero
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.popSum64_kernighan_dec
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.ctzSwar64_odd_zero
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.ctzSwar64_even_step
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep_zero
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep_clamp
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep_xor
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_xor
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_zero
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_basis
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.false_goal_f2ShiftXor_affineConst_nonLinear_refuted
+  , ``LeanNative.Transform.Decision.listed_record
+  , ``LeanNative.Transform.Decision.listed_overDecls
+  , ``LeanNative.Transform.Decision.recordedPasses_eq
+  , ``LeanNative.Transform.Eligible.runGated_eq
+  , ``LeanNative.Transform.runPipeline_fst
+  ]
+
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent
+def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/
