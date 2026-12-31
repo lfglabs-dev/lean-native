@@ -60,7 +60,11 @@ def plain (decls : String) : String := s!"import Lean\nopen Lean\ndef whileName 
 
 /-- Elaborates each of the given files and reports on it after a line with the name of the file. They all import only `Lean`, and that is
 loaded once: it takes far longer than a case. The environment is the one that `withElaboratedFile` gives, which `WhileLoopNameTests` uses. -/
-def reporter := imports ++ report ++ "def main (files : List String) : IO Unit := do
+def reporter := imports ++ report ++ "def check (messages : MessageLog) : IO Unit := do
+  if messages.hasErrors then
+    for m in messages.toList do IO.println (← m.toString)
+    throw <| IO.userError \"errors\"
+def main (files : List String) : IO Unit := do
   initSearchPath (← resolveLeanSysroot) (← oleanSearchDirs)
   unsafe enableInitializersExecution
   let modules := Elab.headerToImports (← Parser.parseHeader (Parser.mkInputContext \"import Lean\" \"\")).1
@@ -71,12 +75,14 @@ def reporter := imports ++ report ++ "def main (files : List String) : IO Unit :
     let text ← IO.FS.readFile file
     let input := Parser.mkInputContext text file
     let (header, state, messages) ← Parser.parseHeader input
+    check messages
     unless (Elab.headerToImports header).map (·.module) == modules.map (·.module) do throw <| IO.userError \"other imports\"
     let final := (← Elab.IO.processCommands input state (Elab.Command.mkState base messages)).commandState
-    if final.messages.hasErrors then
-      for m in final.messages.toList do IO.println (← m.toString)
-      throw <| IO.userError \"errors\"
-    discard <| report.toIO { fileName := file, fileMap := text.toFileMap } { env := final.env }
+    check final.messages
+    let context := { fileName := file, fileMap := text.toFileMap, snap? := none, cancelTk? := none }
+    let (_, reported) ← ((Elab.Command.withLoggingExceptions (Elab.Command.liftCoreM report)) context |>.run final).toIO fun _ => IO.userError \"the report failed\"
+    let later : Language.SnapshotTree := { element := { diagnostics := .empty }, children := reported.snapshotTasks }
+    check <| later.getAll.foldl (· ++ ·.diagnostics.msgLog) reported.messages
 "
 
 /-- What the build makes of `Stale.olean`, and then of its source: the reasons, and whether the loop is native. -/
