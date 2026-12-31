@@ -1115,7 +1115,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "3c0bca2d18368fe71d29d632dcc1cabb740f9847fbca11ee3347a16b3c25e739",
+  "continuity_tree_sha256": "e84120d388faf9753eb230fe0cbfd7d52ce11653c1bbae636bb0cb519f21f6bc",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -2140,7 +2140,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "55614a0a060925a29b31480122d3d7811dd1f91121043644af458c0475955d05",
+  "evidence_tree_sha256": "9de9e137c9b00b53fef38a64a7a5e32932c2bc50cb722ade874d4055250fb546",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2349,7 +2349,7 @@
       }
     ]
   },
-  "git_revision": "c8f2ec62da21fb515eecc58dcaf7265db5b0ef5f",
+  "git_revision": "c3fb01534451f1a4d65c58f22cd950d046a3a318",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3352,7 +3352,7 @@
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
-        "lines": 547,
+        "lines": 565,
         "path": "LeanNative/Driver/Silent.lean"
       },
       {
