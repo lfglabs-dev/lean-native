@@ -19,7 +19,8 @@ INPUTS = ['LeanNative', 'LeanNative.lean', 'LeanNativeAMDGPU.lean', 'LeanNativeC
           'LeanNativeMetal.lean', 'LeanNativeProofs.lean', 'LeanNativeTPU.lean', 'LeanNativeTests.lean',
           'runtime', 'TRUSTED.md', 'lean-toolchain',
           'lake-manifest.json', 'lakefile.lean', SIP,
-          *(f'verification/continuity/{f}' for f in ('proof_map.py', 'map.json', 'ownership.py', 'ownership.json'))]
+          *(f'verification/continuity/{f}' for f in ('proof_map.py', 'map.json', 'ownership.py', 'ownership.json', 'runtime_laws.py',
+                                                        'runtime-laws.json'))]
 
 # The packages beside the main one, whose theorems the map also names. `MACHINE_TREE` pins every file there, also those that a
 # Lean file reads during the build and the lists of the models that `fetch.sh` loads.
@@ -102,7 +103,7 @@ def program():
     return data
 
 
-TREE = '6b396cc9a56ed4b45f0e6be98a3ce98a2da9539b2ae9ba471111301f56abd2a6'
+TREE = '6890b110cc51abf0acbed043ecb39097af504ffad2bfd597e5830833cd5f8853'
 MACHINE_TREE = '933e82b869b98bd5833993ba0b423d0a41d320e4eb6315e3b572c45dfdc24bc9'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
