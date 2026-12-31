@@ -183,7 +183,8 @@ def sameToCallers (f new : Name) : CoreM Bool :=
 
 /-- Functions that take little work with any argument. -/
 def small (env : Environment) (n : Name) : Bool :=
-  (env.find? n).any (·.isCtor) || [``Array.mkEmpty, ``Array.emptyWithCapacity, ``Array.push, ``Array.size, ``Array.usize, ``ByteArray.size].contains n ||
+  (env.find? n).any (·.isCtor) || [``Array.mkEmpty, ``Array.emptyWithCapacity, ``Array.push, ``Array.size, ``Array.usize, ``ByteArray.size,
+    ``Array.uget, ``Array.ugetBorrowed, ``Array.getInternal, ``Array.getInternalBorrowed].contains n ||
     (toolchain env n && isExtern env n && isPureC n && ![`Array, `String, `Substring, `ByteArray, `FloatArray].contains n.getRoot)
 
 /-- What is counted. The names are the program's and the toolchain's, so they can not meet the other two. -/
@@ -414,10 +415,19 @@ partial def twice? (f new : Name) : CoreM (Option Key) := do
       before := one :: before
   return none
 
+/-- Can a call of `n` call it again, by the code that Lean's compiler made of `f`? -/
+partial def isLoop (env : Environment) (f n : Name) : Bool := Id.run do
+  let next (g : Name) := (valuesIn env g).filterMap fun | .fap h as => if !as.isEmpty && (h == n || isMade env f h) then some h else none | _ => none
+  let rec go (seen : NameSet) : List Name → Bool
+    | [] => false
+    | g :: todo => g == n || if seen.contains g then go seen todo else go (seen.insert g) (next g ++ todo)
+  go {} (next n)
+
 open Compiler.LCNF in
-/-- The functions that are `isSized` and that the code which Lean's compiler made of `f` calls in a loop with nothing that changes from one round of
-this loop to the next. `varies` says which arguments of `n` do, and `round` if a call of `n` is in a loop. What is not known to change counts as the same. -/
-partial def constant (f n : Name) (varies : List Bool) (round : Bool) : StateT (List (Name × List Bool × Bool) × NameSet) CoreM Unit := do
+/-- What the loops that Lean's compiler made of `f` call with nothing that changes from one round of the innermost loop to the next, but for steps of
+a fixed size. `varies` says which arguments of `n` change, and `round` if a call of `n` is in a loop. A variable changes if it comes from an argument
+that the next round gets another one for; anything else counts as the same. -/
+partial def repeated (f n : Name) (varies : List Bool) (round : Bool) : StateT (List (Name × List Bool × Bool) × Std.HashSet Key) CoreM Unit := do
   if (← get).1.contains (n, varies, round) then return
   modify fun (seen, found) => ((n, varies, round) :: seen, found)
   let env ← getEnv
@@ -429,9 +439,11 @@ partial def constant (f n : Name) (varies : List Bool) (round : Bool) : StateT (
     | .jmp x as => modify fun (ls, js, ks) => (ls, js, (x, as) :: ks)
     | _ => pure () : StateM (List (LetDecl .impure) × List (FunDecl .impure) × List (FVarId × Array (Arg .impure))) Unit).run ([], [], [])).2
   let nexts := lets.filterMap fun l => match l.value with | .fap h as _ => if h == n then some as else none | _ => none
+  let loop := isLoop env f n
   let mut all : FVarIdSet := {}
   for (p, i) in d.params.zipIdx do
-    let changes := if nexts.isEmpty then varies[i]?.getD false else nexts.any fun (as : Array (Arg .impure)) => match as[i]? with | some (.fvar y) => y != p.fvarId | _ => true
+    let changes := if loop then nexts.any fun (as : Array (Arg .impure)) => match as[i]? with | some (.fvar y) => y != p.fvarId | _ => true
+      else varies[i]?.getD false
     if changes then all := all.insert p.fvarId
   let isOne (all : FVarIdSet) (a : Arg .impure) := match a with | .fvar x => all.contains x | _ => false
   let mut size := all.size + 1
@@ -442,32 +454,39 @@ partial def constant (f n : Name) (varies : List Bool) (round : Bool) : StateT (
     for d in joins do
       for (p, i) in d.params.zipIdx do
         if jumps.any fun (x, as) => x == d.fvarId && as[i]?.any (isOne all) then all := all.insert p.fvarId
-  let round := round || !nexts.isEmpty
+  -- a comparison with a number that fits into a word takes one step
+  let short (g : Name) (as : Array (Arg .impure)) := [``Nat.decEq, ``Nat.decLt, ``Nat.decLe].contains g && as.any fun
+    | .fvar x => lets.any fun l => l.fvarId == x && match l.value with | .lit (.nat k) => k < 2 ^ 63 | .fap ``Array.size _ _ => true | _ => false
+    | _ => false
+  let round := round || loop
   for l in lets do
     match l.value with
     | .fap g as _ =>
-      if g != n && isMade env f g then constant f g (as.toList.map (isOne all)) round
-      else if round && isSized env g && !as.any (isOne all) then modify fun (seen, found) => (seen, found.insert g)
+      if as.isEmpty || g == n then continue
+      if round && !as.any (isOne all) && (!small env g || isSized env g) && !short g as then
+        modify fun (seen, found) => (seen, found.insert (if isSized env g then .sized g else .function (origin env g)))
+      if isMade env f g then repeated f g (as.toList.map (isOne all)) round
     -- a function for a loop of the library, which gives it the other arguments
     | .pap g as _ => if isMade env f g then
       let count := ((impureExt.getState env |>.find? g).map (·.params.size)).getD 0
-      constant f g ((List.range count).map (· ≥ as.size)) true
+      repeated f g ((List.range count).map (· ≥ as.size)) true
+    | .fvar x as => if round && !all.contains x && !as.any (isOne all) then modify fun (seen, found) => (seen, found.insert .unknown)
     | _ => pure ()
 
-/-- Can a call that `f` makes in fewer loops be one that `new` makes in more? Lean's compiler can move one into a loop, and the counts hide this if `new`
-drops another call of the same function. With 1000 for a loop, the last three digits of a count are the calls outside of loops, the next three those
-in one loop, and so on: up to the deepest call in `new`, `new` must not have fewer than `f` at any place. -/
+/-- Can a call that `f` makes in fewer loops be one that `new` repeats in more? Lean's compiler can move one into a loop, or leave it and have it in the
+loop too, and the counts hide this if `new` drops others. With 1000 for a loop, the last three digits of a count are the calls outside of loops,
+the next three those in one loop, and so on, as long as no function has 1000 calls of another one on one way. -/
 def sunk (old new : Nat) : Bool := Id.run do
   let mut (old, new) := (old, new)
   while new ≥ 1000 do
-    if new % 1000 < old % 1000 then return true
+    if old % 1000 > 0 then return true
     (old, new) := (old / 1000, new / 1000)
   return false
 
 /-- Why a call of `new` can take more work than one of `f`. Either `f` reads something that takes work and that Lean computes once for the
 program: this can be a part of what a rule moves. A constant of the source that can hold no function is no part of it, but `new` has to read
 it too. Or `new` calls something more often, on the longest or the shortest way through the code, or in all branches together. Or it calls
-something twice that `f` may call once, or in a loop what `f` may call before it. -/
+something twice that `f` may call once, or the same in each round of a loop what `f` may call before it. -/
 def moreWork? (f new : Name) : CoreM (Option String) := do
   let after := (← (once new).run ({}, [])).2.2
   for n in (← (once f).run ({}, [])).2.2 do
@@ -475,14 +494,14 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
       if ← (takesWork f n).run' {} then return some s!"{n} is computed once for the whole program"
   let tangled ← tangled [f, new]
   let named (k : Key) := match k with | .function n | .sized n => toString n | .small => "a small step" | .unknown => "a stored function"
-  let same := (← (constant new new [] false).run ([], {})).2.2
+  let same := (← (repeated new new [] false).run ([], {})).2.2.toList
   for choose in [max, min, (· + ·)] do
     let old ← (callsOf f).run' { root := f, choose, tangled }
     let calls ← (callsOf new).run' { root := f, choose, tangled }
     for (n, k) in calls.toList do
       if !(n matches .sized _) && k > old.getD n 0 then return some (toString n)
-      let whole := match n with | .function _ | .unknown => true | .sized g => same.contains g | .small => false
-      if whole && sunk (old.getD n 0) k then return some s!"{named n} could be called in each round of a loop instead of before it"
+    for n in same do
+      if sunk (old.getD n 0) (max 1000 (calls.getD n 0)) then return some s!"{named n} could be called in each round of a loop instead of before it"
   if let some k ← twice? f new then return some s!"two places of the new code could share a call of {named k}"
   return none
 

@@ -383,8 +383,8 @@ the runtime.
     Lean copies into its callers or their loops: by an attribute, or because an instance goes in or out.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
-    and keeps work that is done once before the loop. If Lean's compiler moves it into the loop, `Silent.sunk` refuses `f._fused`: if this
-    calls something in a loop, it has at least as many calls of it as `f` outside of that loop, by the count.
+    and keeps work that is done once before the loop. If Lean's compiler moves it into the loop, `Silent.repeated` and `Silent.sunk` refuse
+    `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` may not call in fewer loops.
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. The count of the calls is no proof of
   the cost: it does not know how often a loop runs or how much work an argument makes.
 
