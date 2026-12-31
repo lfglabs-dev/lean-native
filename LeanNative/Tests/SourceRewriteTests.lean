@@ -203,6 +203,8 @@ run_cmd Elab.Command.liftCoreM do
   let heavy := "@[noinline] def heavy (a : Array Nat) : Nat := dbgTrace \"heavy\" fun _ => a.size\n"
   let sum := "sum (use : Bool) (k : Nat) (a : Array Nat) := if use then (a.map Nat.succ).foldl Nat.add k else 0\n"
   let costly := "@[noinline] def costly (x : Nat) := (List.range x).foldl Nat.add 0\n"
+  let moved := "class Offset where\n  offset : Nat\n@[noinline] def heavy (n : Nat) : Offset := ⟨costly n⟩\n" ++
+    "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n"
   let mutually := "mutual\n@[noinline] def first : Nat → Nat\n  | 0 => (List.range 1000).foldl Nat.add 0\n  | k + 1 => second k + 1\n" ++
     "@[noinline] def second : Nat → Nat\n  | 0 => 0\n  | k + 1 => first k + 2\nend\ndef tab := first 3\n"
   let caller := "@[noinline] def run (a : Array Nat) : Nat := g (heavy a) a\n#eval run #[1, 2, 3]\n"
@@ -305,6 +307,19 @@ run_cmd Elab.Command.liftCoreM do
       "@[noinline] def f (l1 l2 a : List Nat) : Nat := (move ((inferInstance : Decidable (l1 = l2)), 1) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList a.toList a.toList\n", ""),
     (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n" ++
       "@[noinline] def f (b c : Nat) (a : Array Nat) : Nat := (pick (b = c) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size 3 a\n", ""),
+    -- `n` in two ways, a loop in a loop, and another loop of `f` that does the same
+    (.keeps "in each round", costly ++ moved ++ "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (move (heavy (if n == 0 then 1 else n), 0) ((a.map fun x => (x, (heavy x).offset)).map (·.1))).foldl Nat.add 0\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    (.keeps "in each round", costly ++ moved ++ "@[noinline] def f (ns : Array (Nat × Array Nat)) : Array Nat :=\n" ++
+      "  ns.map fun p => (move (heavy p.1, 0) ((p.2.map fun x => (x, (heavy x).offset)).map (·.1))).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := (f #[(a.size, a)]).size\n", ""),
+    (.keeps "in each round", costly ++ moved ++ "@[noinline] def f (n : Nat) (a b : Array Nat) : Nat :=\n" ++
+      "  (move (heavy n, 0) a).foldl Nat.add 0 + ((b.map fun x => (x, (heavy n).offset)).map (·.1)).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a #[]\n", ""),
+    -- a small step that takes long: an array that is shared is copied
+    (.keeps "in each round", "class Offset where\n  offset : Nat\n@[instance_reducible] def mkOffset (b : Array Nat) : Offset := ⟨(b.push 1).size⟩\n" ++
+      "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n" ++
+      "@[noinline] def f (b a : Array Nat) : Nat := (move (mkOffset b, 0) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a a\n", ""),
+    (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n@[noinline] def f (b c : Nat) (tiny a : Array Nat) : Nat :=\n" ++
+      "  tiny.foldl (fun s y => if b = c then s + y else s) 0 + (pick (b = c) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size 3 #[1] a\n", ""),
     -- `f` does the same in each round too
     (.installs, costly ++ "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (a.map fun x => x + costly n + n * 2).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
     -- a loop in a loop that depends on the outer one is no such call

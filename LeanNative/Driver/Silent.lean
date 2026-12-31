@@ -193,10 +193,21 @@ inductive Key where
   | small
   /-- a function that came in as a value -/
   | unknown
+  /-- a small one that `isSized`: counted again, only for `sunk` -/
+  | sized (n : Name)
 deriving BEq, Hashable
 
 instance : ToString Key where
-  toString | .function n => s!"there would be more calls of {n}" | .small => "a call would take more steps" | .unknown => "there would be more calls of an argument"
+  toString
+    | .function n => s!"there would be more calls of {n}"
+    | .small => "a call would take more steps"
+    | .unknown => "there would be more calls of an argument"
+    | .sized n => s!"there would be more calls of {n}"
+
+/-- Is `n` a small one that takes long with some arguments: very big numbers, a capacity, an array that is shared and has to be copied? -/
+def isSized (env : Environment) (n : Name) : Bool := small env n && !(env.find? n).any (·.isCtor) &&
+  ([`Nat, `Int, ``Array.mkEmpty, ``Array.emptyWithCapacity, ``Array.push, ``Array.set].any (·.isPrefixOf n) ||
+    [`Float, `Float32].contains n.getRoot && n.components.any fun | .str _ s => s.startsWith "of" | _ => false)
 
 /-- The declaration of which Lean's compiler made `n`: a version for certain arguments, a function in its body and so on. -/
 def origin (env : Environment) : Name → Name
@@ -302,7 +313,7 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
   if isOfTable env n then return {}
   if s.tangled.contains n then return {(.function (origin env n), 1)}
   -- a function of the toolchain has no code here
-  let itself : Calls := {(if small env n then .small else .function (origin env n), 1)}
+  let itself : Calls := if isSized env n then {(.small, 1), (.sized n, 1)} else {(if small env n then .small else .function (origin env n), 1)}
   let some d := impureExt.getState env |>.find? n | return itself
   let .code c := d.value | return itself
   set { s with around := n :: s.around }
@@ -414,85 +425,79 @@ partial def twice? (f new : Name) : CoreM (Option Key) := do
   return none
 
 open Compiler.LCNF in
-/-- The calls in the loops that Lean's compiler made of `f` that are the same in each round, for none of their arguments comes from what
-changes. Each is given as a term of the parameters of `f`. `args` are the arguments of `n`, or `none` for one that changes, and `around`
-says if a call of `n` is in a loop already. Without steps of a fixed size. -/
-partial def steady (f n : Name) (args : List (Option Expr)) (around : Bool) (fuel : Nat := 50) : StateT (List (Name × List (Option Expr) × Bool) × Std.HashSet Expr) CoreM Unit := do
-  if (← get).1.contains (n, args, around) then return
-  modify fun (seen, found) => ((n, args, around) :: seen, found)
-  let fuel + 1 := fuel | throwError "the function is too large"
+/-- The functions that are `isSized` and that the code which Lean's compiler made of `f` calls in a loop with nothing that changes from one round of
+this loop to the next. `varies` says which arguments of `n` do, and `round` if a call of `n` is in a loop. What is not known to change counts as the same. -/
+partial def constant (f n : Name) (varies : List Bool) (round : Bool) : StateT (List (Name × List Bool × Bool) × NameSet) CoreM Unit := do
+  if (← get).1.contains (n, varies, round) then return
+  modify fun (seen, found) => ((n, varies, round) :: seen, found)
   let env ← getEnv
   let some d := impureExt.getState env |>.find? n | return
   let .code c := d.value | return
-  let loops g := (valuesIn env g).any fun | .fap h .. => h == g | _ => false
-  let round := around || loops n
   let (lets, joins, jumps) := ((c.forM fun
     | .let l _ => modify fun (ls, js, ks) => (l :: ls, js, ks)
     | .jp d _ => modify fun (ls, js, ks) => (ls, d :: js, ks)
     | .jmp x as => modify fun (ls, js, ks) => (ls, js, (x, as) :: ks)
     | _ => pure () : StateM (List (LetDecl .impure) × List (FunDecl .impure) × List (FVarId × Array (Arg .impure))) Unit).run ([], [], [])).2
-  let next (i : Nat) (x : FVarId) := lets.any fun l => match l.value with
-    | .fap h as _ => h == n && (match as[i]? with | some (.fvar y) => y != x | _ => true)
-    | _ => false
-  -- what each variable is, if that does not change
-  let mut terms : Std.HashMap FVarId Expr := {}
+  let nexts := lets.filterMap fun l => match l.value with | .fap h as _ => if h == n then some as else none | _ => none
+  let mut all : FVarIdSet := {}
   for (p, i) in d.params.zipIdx do
-    if let some (some e) := args[i]? then unless next i p.fvarId do terms := terms.insert p.fvarId e
-  let term (terms : Std.HashMap FVarId Expr) (a : Arg .impure) : Option Expr := match a with | .fvar x => terms[x]? | _ => some (.const `erased [])
-  let mut size := terms.size + 1
-  while size != terms.size do
-    size := terms.size
+    let changes := if nexts.isEmpty then varies[i]?.getD false else nexts.any fun (as : Array (Arg .impure)) => match as[i]? with | some (.fvar y) => y != p.fvarId | _ => true
+    if changes then all := all.insert p.fvarId
+  let isOne (all : FVarIdSet) (a : Arg .impure) := match a with | .fvar x => all.contains x | _ => false
+  let mut size := all.size + 1
+  while size != all.size do
+    size := all.size
     for l in lets.reverse do
-      if !terms.contains l.fvarId && !anyFVar (!terms.contains ·) l.value then
-        let e := match l.value with
-          -- the identity `takes`
-          | .fap (.num (.str _ "_takes") _) as _ => (as.back?.bind (term terms ·)).getD (.const `erased [])
-          | v => v.toExpr.replace fun | .fvar x => terms[x]? | _ => none
-        terms := terms.insert l.fvarId e
-    -- what a join point gets is known if there is one jump
+      if anyFVar (all.contains ·) l.value then all := all.insert l.fvarId
     for d in joins do
-      if let [(_, as)] := jumps.filter (·.1 == d.fvarId) then
-        for (p, i) in d.params.zipIdx do
-          if let some e := as[i]?.bind (term terms ·) then terms := terms.insert p.fvarId e
+      for (p, i) in d.params.zipIdx do
+        if jumps.any fun (x, as) => x == d.fvarId && as[i]?.any (isOne all) then all := all.insert p.fvarId
+  let round := round || !nexts.isEmpty
   for l in lets do
-    let same := if round then terms[l.fvarId]? else none
-    let found := modify fun (seen, found) => (seen, same.elim found found.insert)
     match l.value with
     | .fap g as _ =>
-      if as.isEmpty || g == n || (env.find? g).any (·.isCtor) || small env g && ![`Nat, `Int].contains g.getRoot then continue
-      if isMade env f g && !(same.isSome && loops g) then steady f g (as.toList.map (term terms ·)) round fuel else found
+      if g != n && isMade env f g then constant f g (as.toList.map (isOne all)) round
+      else if round && isSized env g && !as.any (isOne all) then modify fun (seen, found) => (seen, found.insert g)
     -- a function for a loop of the library, which gives it the other arguments
-    | .pap g as _ => if isMade env f g then steady f g (as.toList.map (term terms ·)) true fuel
-    | .fvar .. => found
+    | .pap g as _ => if isMade env f g then
+      let count := ((impureExt.getState env |>.find? g).map (·.params.size)).getD 0
+      constant f g ((List.range count).map (· ≥ as.size)) true
     | _ => pure ()
+
+/-- Can a call that `f` makes in fewer loops be one that `new` makes in more? Lean's compiler can move one into a loop, and the counts hide this if `new`
+drops another call of the same function. With 1000 for a loop, the last three digits of a count are the calls outside of loops, the next three those
+in one loop, and so on: up to the deepest call in `new`, `new` must not have fewer than `f` at any place. -/
+def sunk (old new : Nat) : Bool := Id.run do
+  let mut (old, new) := (old, new)
+  while new ≥ 1000 do
+    if new % 1000 < old % 1000 then return true
+    (old, new) := (old / 1000, new / 1000)
+  return false
 
 /-- Why a call of `new` can take more work than one of `f`. Either `f` reads something that takes work and that Lean computes once for the
 program: this can be a part of what a rule moves. A constant of the source that can hold no function is no part of it, but `new` has to read
 it too. Or `new` calls something more often, on the longest or the shortest way through the code, or in all branches together. On the
 shortest way a loop has no round. But that over the buckets has some, so if it became a table, the functions of the library are not compared
-there. Or it calls something twice that `f` may call once, or in each round of a loop what `f` does not call in one. -/
+there. Or it calls something twice that `f` may call once, or in a loop what `f` may call before it. -/
 def moreWork? (f new : Name) : CoreM (Option String) := do
-  let env ← getEnv
   let after := (← (once new).run ({}, [])).2.2
   for n in (← (once f).run ({}, [])).2.2 do
     unless after.contains n && (← isValue n) do
       if ← (takesWork f n).run' {} then return some s!"{n} is computed once for the whole program"
+  let env ← getEnv
   let table := ((← getConstInfoDefn new).value.getUsedConstants).any ofTable.contains
   let tangled ← tangled [f, new]
+  let named (k : Key) := match k with | .function n | .sized n => toString n | .small => "a small step" | .unknown => "a stored function"
+  let same := (← (constant new new [] false).run ([], {})).2.2
   for (choose, shortest) in [(max, false), (min, true), ((· + ·), false)] do
     let old ← (callsOf f).run' { root := f, choose, tangled }
     let calls ← (callsOf new).run' { root := f, choose, tangled }
     for (n, k) in calls.toList do
-      if shortest && table && (match n with | .small => true | .function g => toolchain env g | .unknown => false) then continue
-      if k > old.getD n 0 then return some (toString n)
-  let named (k : Key) := match k with | .function n => toString n | _ => "a stored function"
+      if shortest && table && (match n with | .small => true | .function g | .sized g => toolchain env g | .unknown => false) then continue
+      if !(n matches .sized _) && k > old.getD n 0 then return some (toString n)
+      let whole := match n with | .function _ | .unknown => true | .sized g => same.contains g | .small => false
+      if whole && sunk (old.getD n 0) k then return some s!"{named n} could be called in each round of a loop instead of before it"
   if let some k ← twice? f new then return some s!"two places of the new code could share a call of {named k}"
-  let steady (n : Name) := do
-    let count := ((Compiler.LCNF.impureExt.getState env |>.find? n).map (·.params.size)).getD 0
-    let args := (List.range count).map fun i => some (.const (.num `argument i) [])
-    return (← (steady f n args false).run ([], {})).2.2
-  let old ← steady f
-  return (← steady new).toList.find? (!old.contains ·) |>.map fun e =>
-    s!"{(e.getAppFn.constName?.map (toString <| origin env ·)).getD "a stored function"} would be called in each round with the same arguments"
+  return none
 
 end LeanNative.Driver.Silent
