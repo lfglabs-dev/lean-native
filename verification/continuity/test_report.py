@@ -782,6 +782,29 @@ theorem helped (ext : Oracle) (H : True ∧ Alone ext) : ext "rt_alone" [1] 0 (f
 theorem final (ext : Oracle) (_ : Either ext) : True := trivial
 theorem other (ext : Oracle) (_ : Again ext) : True := trivial
 theorem raw (ext : Oracle) (_ : ∀ h Q, ext "rt_one" [] h Q → Q 1 h) : True := trivial
+-- a law behind a local definition: the premise itself, a function that gives it, the rest of the statement
+theorem letProp (ext : Oracle) : let P := Alone ext; P → True := fun _ => trivial
+theorem letFun (ext : Oracle) : let P := fun e => Alone e; P ext → True := fun _ => trivial
+theorem letRest (ext : Oracle) : let P := Alone ext → True; P := fun _ => trivial
+-- outside functions under a binder of the premise itself
+theorem inner (_ : ∀ e : Oracle, ∀ h Q, e "rt_one" [] h Q → Q 1 h) : True := trivial
+theorem innerLet (ext : Oracle) (_ : let e := ext; ∀ h Q, e "rt_one" [] h Q → Q 1 h) : True := trivial
+-- outside functions that are named and not applied, that a constant gives, or that the type of a predicate hides
+theorem equal (ext e : Oracle) (_ : ext = e) : True := trivial
+theorem isNever (ext : Oracle) (_ : ext = never) : True := trivial
+def wrap (ext : Oracle) : Oracle := fun f vs h Q => f ≠ "" ∧ ext f vs h Q
+theorem wrapped (ext : Oracle) (_ : ∀ h Q, (wrap ext) "rt_one" [] h Q → Q 1 h) : True := trivial
+abbrev Judgement := Oracle → Prop
+def Hidden : Judgement := fun ext => ∀ f vs h Q, ext f vs h Q → ext f vs h Q
+theorem hidden (ext : Oracle) (_ : Hidden ext) : True := trivial
+structure Program where
+  size : Nat
+  call : Oracle
+def load (ext : Oracle) : Program := ⟨0, ext⟩
+theorem loaded (ext : Oracle) (P : Program) (_ : P = load ext) : True := trivial
+-- a law that names an opaque constant
+opaque limit : Nat := 255
+def Limited (ext : Oracle) : Prop := ∀ h Q, ext "rt_limit" [limit] h Q → Q 1 h
 end Small
 '''
     SMALL_CODE = '''
@@ -790,14 +813,20 @@ def table : List (String × Nat) := [("rt_two", 1)]
 def emit (n : Nat) : String := s!"call {(table.map (·.1)).getD n "rt_alone"}"
 end SmallCode
 '''
+    # The name of a C function in parts: its beginning, and a text around it. Of the last module nothing is found: the page says so.
+    SMALL_NAMES = {'SmallStart': 'def SmallStart.emit (n : Nat) : String := s!"rt_al{n}"\n',
+                   'SmallText': 'def SmallText.emit (n : Nat) : String := s!"%{n} = call ptr @rt_one(i64 {n})"\n',
+                   'SmallBare': 'def SmallBare.emit (s : String) : String := "rt_" ++ s\ndef SmallBare.other : String := "rt_ones, start_one"\n'}
 
     @unittest.skipUnless(shutil.which('lake'), 'needs Lean')
     def test_register_misses_no_use_in_a_small_project(self):
         """The faults of the first version, planted in a small project and read by the real extractor."""
         laws = proof_map.runtime_laws_module()
-        rows = [{'law': n, 'c': [c]} for n, c in (('Small.Shim.one', 'rt_one'), ('Small.Shim.two', 'rt_two'), ('Small.Alone', 'rt_alone'))]
-        package = {'dir': '.', 'imports': ['Small', 'SmallCode'], 'roots': ['Small', 'SmallCode']}
-        theorems = ['Small.final', 'Small.other', 'Small.raw']
+        rows = [{'law': n, 'c': [c]} for n, c in (('Small.Shim.one', 'rt_one'), ('Small.Shim.two', 'rt_two'), ('Small.Alone', 'rt_alone'),
+                                               ('Small.Limited', 'rt_limit'))]
+        modules = ['Small', 'SmallCode', *self.SMALL_NAMES]
+        package = {'dir': '.', 'imports': modules, 'roots': modules}
+        theorems = ['Small.' + n for n in ('final', 'other', 'raw', 'letProp', 'letFun', 'letRest', 'inner', 'innerLet', 'equal', 'isNever', 'wrapped', 'hidden', 'loaded')]
 
         def answer(text):
             (root / 'Small.lean').write_text(text, encoding='utf-8')
@@ -807,29 +836,42 @@ end SmallCode
 
         with (tempfile.TemporaryDirectory() as tmp, patch.dict(proof_map.PACKAGES, main=package), patch.object(laws, 'load', lambda: {'rows': rows}),
               patch.object(proof_map, 'runtime_laws_module', lambda: laws), patch.object(laws, 'STRUCTURES', {'Small.Shim': 'Small.lean'}),
-              patch.object(laws, 'DEFINITIONS', {'Small.Alone': 'Small.lean'}), patch.object(laws, 'PASSES', []), patch.object(laws, 'NO_ROW', {})):
+              patch.object(laws, 'DEFINITIONS', {'Small.Alone': 'Small.lean', 'Small.Limited': 'Small.lean'}),
+              patch.object(laws, 'PREFIX', 'rt_'), patch.object(laws, 'PASSES', []), patch.object(laws, 'NO_ROW', {})):
             root = Path(tmp)
             (root / 'lean-toolchain').write_text((report.ROOT / 'lean-toolchain').read_text(encoding='utf-8'), encoding='utf-8')
-            (root / 'lakefile.toml').write_text('name = "small"\ndefaultTargets = ["Small", "SmallCode"]\n[[lean_lib]]\nname = "Small"\n'
-                                                '[[lean_lib]]\nname = "SmallCode"\n', encoding='utf-8')
-            (root / 'SmallCode.lean').write_text(self.SMALL_CODE, encoding='utf-8')
+            (root / 'lakefile.toml').write_text(f'name = "small"\ndefaultTargets = {json.dumps(modules)}\n' + ''.join(f'[[lean_lib]]\nname = "{m}"\n' for m in modules),
+                                                encoding='utf-8')
+            for module, text in {'SmallCode': self.SMALL_CODE, **self.SMALL_NAMES}.items():
+                (root / f'{module}.lean').write_text(text, encoding='utf-8')
             first = answer(self.SMALL)
             found = laws.uses(first)
             by = lambda law: {u.removeprefix('Small.') for u in found[law]['users'].get('Small', [])}
             self.assertLessEqual({'gives', 'opens', 'splits'}, by('Small.Shim.one') & by('Small.Shim.two'))
             self.assertNotIn('never_ok', by('Small.Shim.one'))  # it only builds the structure
             self.assertLessEqual({'names', 'half', 'helper', 'helped', 'Either', 'final'}, by('Small.Alone'))
-            self.assertEqual(found['Small.Alone']['theorems'], ['Small.final'])
+            self.assertEqual(found['Small.Alone']['theorems'], ['Small.final', 'Small.letFun', 'Small.letProp', 'Small.letRest'])
             self.assertEqual(found['Small.Shim.one']['theorems'], [])
             # `Small` holds the laws, and so the names; in the repository, modules of proofs are not looked at
             self.assertEqual({law: r['code'] for law, r in found.items()},
-                             {'Small.Shim.one': ['Small'], 'Small.Shim.two': ['Small', 'SmallCode'], 'Small.Alone': ['Small', 'SmallCode']})
-            self.assertEqual([e.split(':')[0] for e in laws.unlisted(first)], ['Small.Either', 'Small.Again', 'Small.raw.x'])
+                             {'Small.Shim.one': ['Small', 'SmallText'], 'Small.Shim.two': ['Small', 'SmallCode'],
+                              'Small.Alone': ['Small', 'SmallCode', 'SmallStart'], 'Small.Limited': ['Small']})
+            self.assertEqual([e.split(':')[0] for e in laws.unlisted(first)],
+                             ['Small.Either', 'Small.Again', 'Small.raw.x', 'Small.inner.x', 'Small.innerLet.x', 'Small.equal.x', 'Small.never',
+                              'Small.isNever.x', 'Small.wrap', 'Small.wrapped.x', 'Small.Hidden', 'Small.Program.mk', 'Small.load'])
             register = {'rows': [{'law': law['name'], 'statement': laws.digest(law['whole']), **found[law['name']]} for law in first['laws']],
                         'definitions': {n: laws.digest('\n'.join(p))[:16] for n, p in first['definitions'].items()}}
-            changed = laws.compare(register, answer(self.SMALL.replace('n < 256', 'n < 257')))
-            self.assertEqual([e for e in changed if 'has no row' not in e and not e.startswith('Small.small: a definition behind Shim.one, Shim.two, Alone changed')], [])
-            self.assertEqual(len(changed), 4)
+            changed = laws.compare(register, answer(self.SMALL.replace('n < 256', 'n < 257').replace('limit : Nat := 255', 'limit : Nat := 254')))
+            self.assertEqual([e for e in changed if 'has no row' not in e and not e.startswith('Small.small: a definition behind Shim.one, Shim.two, Alone changed')
+                              and not e.startswith('Small.limit: a definition behind Limited changed')], [])
+            self.assertEqual(len(changed), 15)
+
+    def test_the_register_names_each_package_that_it_does_not_read(self):
+        laws = proof_map.runtime_laws_module()
+        self.assertEqual(laws.UNSCANNED, {n: p['dir'] for n, p in proof_map.PACKAGES.items() if n != 'main'})
+        readme = (laws.HERE / 'README.md').read_text(encoding='utf-8')
+        for name in laws.UNSCANNED:
+            self.assertIn(f'`{name}`', readme)
 
     def test_only_a_defined_c_function_counts(self):
         laws = proof_map.runtime_laws_module()

@@ -478,7 +478,7 @@
    "says": "Storing an object in a field of an exclusive object does in C what the source semantics says: that field changes and nothing else. The call returns.",
    "c": ["lean_native_rt_ctor_set"],
    "kind": "behaviour of C",
-   "domain": "The index is below 2^32, the value is an object, and the store succeeds in the source semantics: the object is live with reference count 1, the index is in range, and the value, if it is a pointer, is live in the heap without this object. So storing an object into itself, or storing a pointer to a dead object, is not in the domain. The mark `pers` is not asked about.",
+   "domain": "The index is below 2^32, the value is an object, and the store succeeds in the source semantics: the object is live with reference count 1, the index is in range, and the value, if it is a pointer, is live in the heap without this object. So storing an object into itself, or storing a pointer to a dead object, is not in the domain. The mark `pers` is excluded by the count: a marked cell is live only from count 2 on (`Heap.lookup?`).",
    "outside": [
     {
      "theorem": "extN_not_freeOset",
@@ -487,6 +487,9 @@
     },
     {
      "says": "The C function writes through the word at the place where a constructor has its fields. For an array that is the header: `lean_native_rt_ctor_set` on an array of one element left the element as it was. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag."
+    },
+    {
+     "says": "A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can."
     }
    ],
    "tests": [
@@ -521,7 +524,7 @@
    "says": "Storing a `USize` in a field of an exclusive object changes exactly that field. The call returns.",
    "c": ["lean_native_rt_ctor_set_usize"],
    "kind": "behaviour of C",
-   "domain": "The slot number is below 2^32, the object is live with reference count 1 and has a `USize` field at this slot. The mark `pers` is not asked about.",
+   "domain": "The slot number is below 2^32, the object is live with reference count 1 and has a `USize` field at this slot. The mark `pers` is excluded by the count: a marked cell is live only from count 2 on (`Heap.lookup?`).",
    "outside": [
     {
      "theorem": "extN_not_freeUset",
@@ -530,6 +533,9 @@
     },
     {
      "says": "A cell with the tag of an array and scalar fields is in the domain, but no C object is like that. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag."
+    },
+    {
+     "says": "A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can."
     }
    ],
    "tests": [
@@ -556,7 +562,7 @@
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
     "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_uset"]
    },
-   "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest"],
+   "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
   },
   {
@@ -564,7 +570,7 @@
    "says": "Storing a scalar of 1, 2, 4 or 8 bytes in an exclusive object changes exactly these bytes. The call returns.",
    "c": ["lean_native_rt_ctor_set_uint8", "lean_native_rt_ctor_set_uint16", "lean_native_rt_ctor_set_uint32", "lean_native_rt_ctor_set_uint64"],
    "kind": "behaviour of C",
-   "domain": "The byte offset, counted from the first field, is below 2^32 and a multiple of the width; the object is live with reference count 1 and has the field there. The mark `pers` is not asked about.",
+   "domain": "The byte offset, counted from the first field, is below 2^32 and a multiple of the width; the object is live with reference count 1 and has the field there. The mark `pers` is excluded by the count: a marked cell is live only from count 2 on (`Heap.lookup?`).",
    "outside": [
     {
      "theorem": "extN_not_freeSset",
@@ -573,6 +579,9 @@
     },
     {
      "says": "A cell with the tag of an array and scalar fields is in the domain, but no C object is like that. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag."
+    },
+    {
+     "says": "A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can."
     }
    ],
    "tests": [
@@ -599,7 +608,7 @@
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
     "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_sset"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.ParLLVMCheck", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.FoldScalarInit"],
+   "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.ParLLVMCheck", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.FoldScalarInit", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
   },
   {
@@ -607,15 +616,18 @@
    "says": "Setting the tag of an exclusive object changes the tag and nothing else. The call returns.",
    "c": ["lean_native_rt_ctor_set_tag"],
    "kind": "behaviour of C",
-   "domain": "The new tag is below 244, and the object is live with reference count 1. The old tag and the mark `pers` are not asked about.",
+   "domain": "The new tag is below 244, and the object is live with reference count 1. The old tag is not asked about. The mark `pers` is excluded by the count: a marked cell is live only from count 2 on (`Heap.lookup?`).",
    "outside": [
     {
      "theorem": "extN_not_freeSetTag",
      "file": "LeanNative/Proofs/Ingest/IngestSoundWitness.lean",
-     "says": "the law without the bound on the new tag is false: 244 is the tag of closures"
+     "says": "the law without the bound on the new tag is false: 244 is the tag of promises, and 245 that of closures"
     },
     {
      "says": "With an array as the object, C writes the tag but the header keeps 0 as the number of fields: an array of one element became a constructor without fields. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag."
+    },
+    {
+     "says": "A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can."
     }
    ],
    "tests": [
@@ -642,7 +654,7 @@
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
     "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_setTag"]
    },
-   "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest"],
+   "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
   },
   {
@@ -1075,7 +1087,7 @@
     {
      "theorem": "fixed_refused",
      "file": "LeanNative/Proofs/Continuity/RtUnbox.lean",
-     "says": "no oracle that gives half the address meets the laws together with the older form of `RangeShimSpec.unbox`, in which the word depends only on the value and the heap. Proved for an oracle that changes the addresses (`shifts`), the relation `Holds 2`, a table that declares `unbox` (`rtTable table'`) and each `Safe` that admits the heap of the witness; not for every relation. `two_maps` and `unbox_laws` show that the present form can hold"
+     "says": "one oracle, `shifts`, does not meet the laws together with the older form of `RangeShimSpec.unbox`, in which the word depends only on the value and the heap. For a pointer `shifts` answers `unbox` with the pointer shifted right by one bit; memory and addresses stay. Proved for the relation `Holds 2`, a table that declares `unbox` (`rtTable table'`), each `Stops` and each `Safe` that admits the heap of the witness; neither for every oracle that gives half the address nor for every relation. `two_maps` and `unbox_laws` show that the present form can hold"
     }
    ],
    "tests": [
@@ -1163,7 +1175,7 @@
     "LeanNative.Proofs.Passes.RangeSpecRules": ["LeanNative.Proofs.Passes.RangeSpecRules.callRule_ok"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
-   "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.RangeSpec"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.RangeSpec"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
   },
   {
@@ -1193,7 +1205,7 @@
     "LeanNative.Proofs.Passes.RangeSpecRules": ["LeanNative.Proofs.Passes.RangeSpecRules.callRule_ok"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
-   "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.RangeSpec"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.RangeSpec"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
   },
   {
@@ -1373,7 +1385,7 @@
    "users": {
     "LeanNative.Proofs.Passes.NatCountdownSpecProofs": ["LeanNative.Proofs.Passes.NatCountdownSpecProofs.fast"]
    },
-   "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.RangeSpec"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.RangeSpec"],
    "theorems": []
   },
   {
@@ -1399,7 +1411,7 @@
    "users": {
     "LeanNative.Proofs.Passes.NatCountdownSpecProofs": ["LeanNative.Proofs.Passes.NatCountdownSpecProofs.fast"]
    },
-   "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.RangeSpec"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.RangeSpec"],
    "theorems": []
   },
   {
@@ -1498,7 +1510,7 @@
     {
      "theorem": "fixed_refused",
      "file": "LeanNative/Proofs/Continuity/RtUnbox.lean",
-     "says": "no oracle that gives half the address meets the laws together with the older form of `RangeShimSpec.unbox`, in which the word depends only on the value and the heap. Proved for an oracle that changes the addresses (`shifts`), the relation `Holds 2`, a table that declares `unbox` (`rtTable table'`) and each `Safe` that admits the heap of the witness; not for every relation. "
+     "says": "one oracle, `shifts`, does not meet the laws together with the older form of `RangeShimSpec.unbox`, in which the word depends only on the value and the heap. For a pointer `shifts` answers `unbox` with the pointer shifted right by one bit; memory and addresses stay. Proved for the relation `Holds 2`, a table that declares `unbox` (`rtTable table'`), each `Stops` and each `Safe` that admits the heap of the witness; neither for every oracle that gives half the address nor for every relation"
     },
     {
      "says": "A function that makes an object shared between threads, if `Rel` has no such object."
@@ -1714,10 +1726,10 @@
   },
   {
    "law": "LeanNative.Proofs.Lowering.RtSim.RtLawsOn.exclusive",
-   "says": "The test for exclusive answers 1 exactly if the count in LNIR0 is 1 and the object has no mark `pers`. The heap is as before. The answer may change memory, for example the stack: afterwards `Rel` holds again between the heap and the new memory, and each address that was given out before keeps its pointer. The call may also not return, if `Stops` allows it.",
+   "says": "The test for exclusive answers 1 exactly if the value points to an object with count 1 in LNIR0, which then has no mark `pers`. For an immediate it answers 0. The heap is as before. The answer may change memory, for example the stack: afterwards `Rel` holds again between the heap and the new memory, and each address that was given out before keeps its pointer. The call may also not return, if `Stops` allows it.",
    "c": ["lean_native_rt_is_exclusive_obj"],
    "kind": "behaviour of C",
-   "domain": "Values for which LNIR0 answers `isShared`: live objects with a count of at least 1. The law does not ask for `Safe`. A live cell with the mark `pers` never has the count 1.",
+   "domain": "`Pre`, and the value is related. Values for which LNIR0 answers `isShared`: immediates, and live objects with a count of at least 1. The law does not ask for `Safe`. A live cell with the mark `pers` never has the count 1.",
    "outside": [
     {
      "says": "A cell with count 0 has no answer in LNIR0. In C, `m_rc = 0` marks a persistent object, and the answer is 0."
@@ -1857,7 +1869,7 @@
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.laws_congr"],
     "LeanNative.Proofs.Lowering.RtStep": ["LeanNative.Proofs.Lowering.RtSim.obj_op_step"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi"],
+   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.RangeSpec"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from"]
   },
   {
@@ -1885,7 +1897,7 @@
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.laws_congr"],
     "LeanNative.Proofs.Lowering.RtStep": ["LeanNative.Proofs.Lowering.RtSim.obj_op_step"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from"]
   },
   {
@@ -1964,7 +1976,7 @@
    "says": "The allocation returns a new object: a writable block at a multiple of 8, large enough for header and data, that overlaps no old block. The old blocks and their bytes stay, the caller owns the new block, and there is room for one object less.",
    "c": ["lean_native_rt_alloc_ctor"],
    "kind": "behaviour of C",
-   "domain": "Tag 0, no object fields, 16, 24 or 32 bytes of scalars, in a memory with room for one more such object.",
+   "domain": "Tag 0, no object fields, 16, 24 or 32 bytes of scalars, in a memory with sound blocks (`Heap`: the allocated blocks are not empty, do not overlap, and lie between address 1 and 2^64) and with room for one more such object (`Room`).",
    "outside": [
     {
      "says": "The C code ends the process when memory runs out. The premise `Room` excludes this; `par-room` in the map assumes it at the start."
@@ -1992,10 +2004,10 @@
   },
   {
    "law": "ThreadRules.LL.Runtime.set",
-   "says": "The store writes the word at its place in the block, changes no other byte, and returns.",
+   "says": "The store writes the word at its place in the block and returns. The allocated blocks stay the same, every other byte in them too, and so does the room for new objects (`Room`). The law says nothing about bytes outside the allocated blocks.",
    "c": ["lean_native_rt_ctor_set_uint64"],
    "kind": "behaviour of C",
-   "domain": "A block that the caller owns, an offset that is a multiple of 8, and the word inside the block.",
+   "domain": "An allocated block that the caller owns, an offset that is a multiple of 8, and the word inside the block, in a memory with sound blocks (`Heap`: the allocated blocks are not empty, do not overlap, and lie between address 1 and 2^64) and with room for some number of objects (`Room`), which may be 0.",
    "outside": [],
    "tests": [
     {
@@ -2019,7 +2031,7 @@
    "users": {
     "LeanNative.Proofs.Par.LL.ParentStart": ["ThreadRules.LL.run_set"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.ParLLVMCheck", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.FoldScalarInit"],
+   "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.ParLLVMCheck", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.FoldScalarInit", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["ThreadRules.LL.threads_ok", "ThreadRules.LL.threads_ok_checked", "ThreadRules.LL.threads_ok_fold", "ThreadRules.fold_module_source", "ThreadRules.sum_module_source"]
   },
   {
@@ -2027,7 +2039,7 @@
    "says": "The read returns the word that stands there, and memory is exactly as before.",
    "c": ["lean_native_rt_ctor_get_uint64"],
    "kind": "behaviour of C",
-   "domain": "A block that the caller owns, an offset that is a multiple of 8, and the word inside the block.",
+   "domain": "An allocated block that the caller owns, an offset that is a multiple of 8, and the word inside the block, in a memory with sound blocks (`Heap`: the allocated blocks are not empty, do not overlap, and lie between address 1 and 2^64). The law does not ask for `Room`.",
    "outside": [],
    "tests": [
     {
@@ -2056,10 +2068,10 @@
   },
   {
    "law": "ThreadRules.LL.Runtime.dec",
-   "says": "The release of an owned object frees its block and no other. The bytes of the other blocks stay.",
+   "says": "The release of an owned object returns; it frees its block and no other. The bytes of the other blocks stay, and there is still room for as many new objects as before (`Room`).",
    "c": ["lean_native_rt_dec"],
    "kind": "behaviour of C",
-   "domain": "A block for which `Own` holds. `Own` is a parameter; what is meant is an object without object fields and with one reference.",
+   "domain": "An allocated block for which `Own` holds, in a memory with sound blocks (`Heap`: the allocated blocks are not empty, do not overlap, and lie between address 1 and 2^64) and with room for some number of objects (`Room`), which may be 0. `Own` is a parameter; what is meant is an object without object fields and with one reference.",
    "outside": [
     {
      "says": "The freed block leaves the list of blocks at once. An allocator that keeps it in a list of its own still counts it as free here."
@@ -2113,7 +2125,7 @@
    "c": [],
    "no_c": "each function in `H`, all of `Runtime`",
    "kind": "invariant of the representation",
-   "domain": "The functions in the list `H` of the theorem, which the parent calls while jobs run.",
+   "domain": "The functions in the list `H` of the theorem, which the parent calls while jobs run. The memory after the call has sound blocks (`Heap`), still has the blocks that each running job was given (`Stays`), and the same bytes there.",
    "outside": [
     {
      "says": "A function that has an effect on a running thread without writing to the bytes of its job, such as one that cancels it."
@@ -2138,7 +2150,7 @@
    "c": [],
    "no_c": "none, the parent calls a function of the module",
    "kind": "invariant of the representation",
-   "domain": "A job that runs to its end from this memory, whose bytes lie inside allocated blocks and are apart from those of the running jobs.",
+   "domain": "A memory with sound blocks (`Heap`), and a job that runs to its end from it, by a call that gives the same under every outside semantics and that takes only the steps which `Job.Step` allows; its bytes lie inside allocated blocks and are apart from those of the running jobs.",
    "outside": [],
    "tests": [],
    "since": [
@@ -2153,10 +2165,10 @@
   },
   {
    "law": "ThreadRules.LL.Threads.create",
-   "says": "`pthread_create` always returns. It answers something else than 0 and no thread was started, for whatever reason; or it answers 0, the job runs, and its thread id is in the cell. It takes at most `cost` of the room, and it changes only this cell and the bytes that belong to the new or a running job.",
+   "says": "`pthread_create` always returns. It answers something else than 0 and no thread was started, for whatever reason; or it answers 0, the job runs, and its thread id is in the cell. It takes at most `cost` of the room for new objects (`Room`). The allocated blocks stay the same, and in them it changes only this cell and the bytes that the new or a running job owns. The law says nothing about bytes outside the allocated blocks.",
    "c": ["pthread_create"],
    "kind": "behaviour of C",
-   "domain": "The start function is that of the module, with its argument and no attributes; the job, evaluated on its own, reaches its end; its bytes are inside allocated blocks and apart from those of the running jobs and from the cell.",
+   "domain": "A memory with sound blocks (`Heap`), and a cell for the thread id: a multiple of 8, with its 8 bytes inside one allocated block that may be written (`Cell`), and touched neither by the new nor by a running job. The start function is that of the module, with its argument and no attributes; it calls no function of the thread library but create and join, has no `alloca`, no recursion and at most three levels of calls (`Plain`). The job, evaluated on its own, reaches its end; its bytes are inside allocated blocks and apart from those of the running jobs.",
    "outside": [
     {
      "says": "Two jobs that write to the same bytes: excluded by `Apart`."
@@ -2183,10 +2195,10 @@
   },
   {
    "law": "ThreadRules.LL.Threads.join",
-   "says": "`pthread_join` answers 0. The job is then done: its bytes are the final ones, the word at `q` is what its start function returned, and the other jobs still run. It changes only this word and the bytes that belong to the jobs.",
+   "says": "`pthread_join` answers 0. The job is then done: its bytes are the final ones, the word at `q` is what its start function returned, and the other jobs still run. The room for new objects (`Room`) and the allocated blocks stay the same, and in the blocks only this word and the bytes that this job or a running one owns change. The law says nothing about bytes outside the allocated blocks.",
    "c": ["pthread_join"],
    "kind": "behaviour of C",
-   "domain": "A job that runs, with the id that `pthread_create` gave, and a cell that belongs to no job. Each job is joined once: the law takes it out of the list.",
+   "domain": "A memory with sound blocks (`Heap`), a job that runs, with the id that `pthread_create` gave, and a cell `q`: a multiple of 8, with its 8 bytes inside one allocated block that may be written (`Cell`), and touched by no running job. Each job is joined once: the law takes it out of the list.",
    "outside": [
     {
      "says": "C may answer an error for a thread that is detached or was joined before. Such an id is not in the list of running jobs."
@@ -2387,7 +2399,7 @@
     519,
     531
    ],
-   "close": "For words of the right type it is what `ShimAgree.sset` says, if the outside semantics has one result for each call. The type of the word would then be a premise.",
+   "close": "For words of the right type it is what `ShimAgree.sset` says, if `ext` has `ExternDet` and `ExternSerial`. The type of the word would then be a premise.",
    "statement": "d1eff0ad15dcfb0117fc573a56443fe8a6b4f6f2cf583eb229ee2c0d393f699e",
    "source": "15a50f2f8c029fc7112d66bc38c193a6be98bbd18882e19fd92295a700d5857f",
    "users": {
@@ -2417,7 +2429,7 @@
     "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build", "LeanNative.Proofs.Passes.UnpackLoopsPass.model2_setter", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.ParLLVMCheck", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.FoldScalarInit"],
+   "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.ParLLVMCheck", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.FoldScalarInit", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
   },
   {
@@ -2928,21 +2940,21 @@
   },
   {
    "law": "LeanNative.Semantics.ExternDet",
-   "says": "Two postconditions of one call can be joined: if `ext` admits each, it admits both together. For a function that returns, this says that its result does not vary.",
+   "says": "What `ext` admits for one call is closed under conjunction: if it admits each of two postconditions, it admits both together. This does not say that the call has one result: an `ext` that admits `Q` exactly if both of two outcomes satisfy `Q` has this law and `ExternSerial`.",
    "c": [],
    "no_c": "each outside function",
    "kind": "domain clause",
    "domain": "All outside functions, arguments and heaps.",
    "outside": [
     {
-     "says": "An `ext` that admits a postcondition when some possible result satisfies it, for a function with two possible results."
+     "says": "An `ext` that admits a postcondition when some possible result satisfies it, for a function with two possible results: it admits `= 0` and `= 1`, but not both together."
     }
    ],
    "tests": [],
    "since": [
     7
    ],
-   "close": "Holds of every `ext` that is defined by one result for each call. For a function with input, time or random numbers it is an assumption about the model.",
+   "close": "It holds of every `ext` that admits `Q` exactly if one fixed result satisfies `Q`, and of every `ext` that admits `Q` exactly if each possible outcome does. For a function with input, time or random numbers it says that `ext` has the second form, not that the function gives the same each time.",
    "statement": "1b0b13cc44a5538636f6788ca7b38a19d3fcb1744dcc3651f30a2a79846d9e06",
    "source": "eec7543045958ba497b4964eff93724dc497c7dc121de8c62bc848050c25c165",
    "users": {
@@ -3174,7 +3186,7 @@
     "LeanNative.Proofs.Ingest.IngestSoundWitness": ["LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_callExt", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_callInc", "LeanNative.Proofs.Ingest.IngestSoundWitness.wit_sound_inc64"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.ingest_sound", "LeanNative.Proofs.Ingest.ingest_sound_world", "LeanNative.Proofs.Ingest.sim_main"]
    },
-   "code": ["LeanNative.Backend.RuntimeAbi"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.ClosureUnbox"],
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
   },
   {
@@ -3253,16 +3265,16 @@
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.ingest_sound", "LeanNative.Proofs.Ingest.ingest_sound_world", "LeanNative.Proofs.Ingest.sim_main"],
     "LeanNative.Proofs.Ingest.LCNFConform": ["LeanNative.Proofs.Ingest.applyResultsConform_none", "LeanNative.Proofs.Ingest.conform_main", "LeanNative.Proofs.Ingest.decl_conform"]
    },
-   "code": ["LeanNative.Backend.RuntimeAbi"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.ClosureUnbox"],
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
   },
   {
    "law": "LeanNative.Proofs.Lowering.RtSim.ExtRaises",
-   "says": "A declared function with the bound `w` in `grow` raises no count by more than `w`. For each postcondition that `ext` admits, it also admits a stronger one under which: the next free address does not go down; the cells in `P` are the same before and after; each other cell has the mark `pers`, or a count of at most `w + 1`, or had no mark before and has at most `w` more than then; and neither the result nor another cell points into `P`.",
+   "says": "A declared function with the bound `w` in `grow` raises the count of no cell without the mark `pers` by more than `w`. For each postcondition that `ext` admits, it also admits a stronger one under which: the next free address does not go down; the cells in `P` are the same before and after; each cell outside `P` has the mark `pers`, whatever its count, or a count of at most `w + 1`, or was there without the mark before and has at most `w` more than then; and neither the result nor a cell outside `P` points into `P`.",
    "c": [],
    "no_c": "each function to which `grow` gives a bound",
    "kind": "behaviour of C",
-   "domain": "Arguments outside `P`, in a heap where nothing outside `P` points into `P`. The law says nothing about the other cells that are gone, and `ext` may admit other results as well.",
+   "domain": "Each address of `P` is below the next free address. The arguments do not point into `P`, and no cell outside `P` does; the cells in `P` may point to each other. The law says nothing about the cells outside `P` that are gone, and `ext` may admit other results as well.",
    "outside": [
     {
      "says": "A function that can return an object in `P`. So the objects that `get_stdout`, `get_stderr` and the constants return must not be in `P`; if they are persistent, their cells must have the mark."
@@ -3315,7 +3327,7 @@
    "says": "`inc` and `dec` do in memory what the heap says for one reference; a release that frees an object frees what only it holds. Both return, and the allocator knows the blocks that are left.",
    "c": ["lean_native_rt_inc", "lean_native_rt_dec"],
    "kind": "behaviour of C",
-   "domain": "A memory that holds the heap (`HeapMemS`), in a state of the allocator (`R`) that knows its blocks. For `inc` the counts after, for `dec` those before are below 2^31; for `dec` the heap has at most 2^64 cells.",
+   "domain": "A memory that holds the heap (`HeapMemS`: each live cell has a tag below 244 and fewer than 256 fields, so none is an array), in a state of the allocator (`R`) that knows its blocks. For `inc` the counts after, for `dec` those before are below 2^31; for `dec` the heap has at most 2^64 cells.",
    "outside": [
     {
      "theorem": "strictRt_not_freeInc",
@@ -3396,15 +3408,12 @@
    "says": "Reading an object field gives the pointer or immediate that stands there. Memory is exactly as before.",
    "c": ["lean_native_rt_ctor_get"],
    "kind": "behaviour of C",
-   "domain": "A memory that holds the heap (`HeapMemS`), in a state of the allocator (`R`) that knows its blocks; a live object that has the field, and an index below 2^31.",
+   "domain": "A memory that holds the heap (`HeapMemS`: each live cell has a tag below 244 and fewer than 256 fields, so none is an array), in a state of the allocator (`R`) that knows its blocks; a live object that has the field, and an index below 2^31.",
    "outside": [
     {
      "theorem": "strictRt_not_freeProj",
      "file": "LeanNative/Proofs/Lowering/ObjLawCex.lean",
      "says": "the law without the condition that the allocator knows the blocks: the witness reads at address 8, which was never handed out"
-    },
-    {
-     "says": "The law asks no tag below 244. For an array the first word after the header is its size."
     }
    ],
    "tests": [
@@ -3440,7 +3449,7 @@
    "says": "Reading a scalar field gives the word that stands there. Memory is exactly as before.",
    "c": ["lean_native_rt_ctor_get_uint8", "lean_native_rt_ctor_get_uint16", "lean_native_rt_ctor_get_uint32", "lean_native_rt_ctor_get_uint64"],
    "kind": "behaviour of C",
-   "domain": "A memory that holds the heap (`HeapMemS`), in a state of the allocator (`R`) that knows its blocks; a live object with a field of this type at the offset, which is a multiple of the width and below 2^31.",
+   "domain": "A memory that holds the heap (`HeapMemS`: each live cell has a tag below 244 and fewer than 256 fields, so none is an array), in a state of the allocator (`R`) that knows its blocks; a live object with a field of this type at the offset, which is a multiple of the width and below 2^31.",
    "outside": [
     {
      "theorem": "strictRt_not_freeSGet",
@@ -3517,7 +3526,7 @@
     "LeanNative.Proofs.Lowering.ObjSim": ["LeanNative.Proofs.Lowering.ObjRel.ObjShims", "LeanNative.Proofs.Lowering.ObjRel.oO_step", "LeanNative.Proofs.Lowering.ObjRel.obj_sim", "LeanNative.Proofs.Lowering.ObjRel.opO_step", "LeanNative.Proofs.Lowering.ObjRel.pure_sim"],
     "LeanNative.Proofs.Lowering.ObjWitness": ["LeanNative.Proofs.Lowering.ObjRel.rtOracleC_objShims", "LeanNative.Proofs.Lowering.ObjRel.swz_end_to_end"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec"],
    "theorems": ["LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_emitted_llvm_bytemem_correct", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from"]
   },
   {
@@ -3525,7 +3534,7 @@
    "says": "The allocation returns a new block at a multiple of 8, with the header of an exclusive constructor of this tag and number of fields, apart from every live object. The old objects stay.",
    "c": ["lean_native_rt_alloc_ctor"],
    "kind": "behaviour of C",
-   "domain": "A memory that holds the heap (`HeapMemS`), in a state of the allocator (`R`) that knows its blocks and has room for the object and 16 bytes more. Tag below 244, fewer than 256 object fields, fewer than 1024 bytes of scalars.",
+   "domain": "A memory that holds the heap (`HeapMemS`: each live cell has a tag below 244 and fewer than 256 fields, so none is an array), in a state of the allocator (`R`) that knows its blocks and has room for the object and 8 bytes more, beside the room that is to be left afterwards. Tag below 244, fewer than 256 object fields, fewer than 1024 bytes of scalars.",
    "outside": [
     {
      "theorem": "strictRt_not_freeAlloc",
@@ -3645,7 +3654,7 @@
     "LeanNative.Proofs.Lowering.ObjSim": ["LeanNative.Proofs.Lowering.ObjRel.ObjShims", "LeanNative.Proofs.Lowering.ObjRel.oO_step", "LeanNative.Proofs.Lowering.ObjRel.obj_sim", "LeanNative.Proofs.Lowering.ObjRel.opO_step", "LeanNative.Proofs.Lowering.ObjRel.pure_sim"],
     "LeanNative.Proofs.Lowering.ObjWitness": ["LeanNative.Proofs.Lowering.ObjRel.rtOracleC_objShims", "LeanNative.Proofs.Lowering.ObjRel.swz_end_to_end"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.ParLLVMCheck", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.FoldScalarInit"],
+   "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.ParLLVMCheck", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.FoldScalarInit", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_emitted_llvm_bytemem_correct", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from"]
   },
   {

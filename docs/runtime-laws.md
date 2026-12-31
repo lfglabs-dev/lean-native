@@ -2,7 +2,7 @@
 
 <!-- Made by verification/continuity/proof_map.py --write from verification/continuity/runtime-laws.json. -->
 
-**Each row is an assumption. No row is proved of the linked C code.** The theorems of the [map](proof-continuity-map.md) take these statements about the C runtime, and about other code outside the module, as premises. Each field of each structure has one row, and the map points to it.
+**Each row is an assumption. No row is proved of the linked C code.** The theorems of the package `main` in the [map](proof-continuity-map.md) take these statements about the C runtime, and about other code outside the module, as premises. Each field of each structure has one row, and the map points to it.
 
 92 laws, by kind:
 
@@ -12,10 +12,11 @@
 - **namespace check** (3): a condition on the names in a module; it says nothing about C.
 
 - *Outside the domain* gives examples for which the statement would be false, or that C leaves undefined. The Lean theorem is named where there is one; the other examples come from reading the C code or from single runs.
-- *Used by*, *final theorems* and *compiler code* are computed from the compiled project, by rules that find too much rather than too little. *Used by*: each declaration whose statement or proof names the law, or a definition that unfolds to it, or takes its structure apart; not one that only builds the structure or passes the whole of it on. A *final theorem* is one of the map with the law in its premises, unfolded through structures and definitions; its proof may not need the law.
-- *Compiler code*: the modules that name the C function, to emit a call or to recognise one.
+- *Used by*, *final theorems* and *compiler code* are computed from the compiled project, by the rules that follow. *Used by*: each declaration whose statement or proof names the law, or a definition that unfolds to it, or takes its structure apart; not one that only builds the structure or passes the whole of it on. A *final theorem* is one of the package `main` in the map with the law in its premises, unfolded through structures and definitions; its proof may not need the law.
+- *Compiler code*: the modules of the compiler with a text in which the name of the C function stands as a whole word, or whose last word is the beginning of the name and longer than `lean_native_rt_`; also through a constant that is such a text or a table of them. The module may emit a call or only recognise one. So a function can be listed that the module does not call; a name put together from the bare prefix and another text is not found.
 - A test shows single runs. It proves nothing.
-- The check finds each change of a statement and of the 443 definitions behind the statements. It does not look into `Transform.unpackLoops`, `InlineGuard.runModule`, `CopyForward.runModule`: these are passes of the compiler, not statements about C.
+- The check hashes each statement and the 443 definitions of the project behind the statements: what a statement names, and what the type or the body of such a definition names in turn; of a theorem only its type. It stops at three passes of the compiler, `Transform.unpackLoops`, `InlineGuard.runModule`, `CopyForward.runModule`: their own type and body are hashed, but what only their bodies name is not. A change there can change when `UnpackLawful` or `callsLawful` asks for something, not what it then says about C.
+- **Not read:** the premises of the theorems in the other packages of the map, `image` (`verification/machine-code/image`), `arm64` (`verification/machine-code/arm64/entry`), `x86` (`verification/machine-code/x86-64/entry`), `arm64-plans` (`verification/machine-code/arm64/plans`). They can speak about outside functions without a row here: `Entry.wrapper_on_machine` in `x86` does, with `Entry.Others`.
 
 | Law | Kind | C functions | Used by | Final theorems | PR |
 |---|---|---|---|---|---|
@@ -114,7 +115,14 @@
 
 ## Premises without a row
 
-The check finds each premise of the map that speaks about outside functions. These have no row:
+The check looks for outside functions in the premises of the package `main`, and what it finds must have a row or stand in the list below. It does not find everything:
+
+- Outside functions are recognised by the form of their type: a function of more than two arguments, the second a list. A relation of another form, such as a call trace of the interpreter, is not recognised.
+- A constant that gives such a relation counts only if its last argument is a condition on the results, or if it gives a result itself.
+- A definition is reported if it takes outside functions as an argument, alone or as a field of a structure, one level deep, or if it gives them. One that only speaks about all of them inside its body is not.
+- What a law says with outside functions stands in its row and is not reported apart.
+
+These finds have no row:
 
 - `LeanNative.Semantics.OmniEval`: a run of the program, with the outside functions as a parameter; it says what is evaluated, not what C does.
 - `LeanNative.Semantics.LCNFImpure.LCNFEval`: a run of the program, with the outside functions as a parameter; it says what is evaluated, not what C does.
@@ -137,6 +145,20 @@ The check finds each premise of the map that speaks about outside functions. The
 - `LeanNative.Replace.Computes`: what a function of the program computes.
 - `LeanNative.Proofs.Passes.Own.ExtOwnSig.a`: the call that the law `ExtOwnSig` speaks about.
 - `LeanNative.Proofs.Passes.Own.RowLaw.a`: the call that the law `RowLaw` speaks about.
+- `LeanNative.Proofs.Ingest.ConstFoldSound.ofNatExt`: outside functions of the source, in which `IntN.ofNat` is the function of Lean; every other call is one of `ext`.
+- `LeanNative.Proofs.Ingest.ConstFoldSound.constExt`: the same, and a constant without arguments runs its body, at most `n` of them one inside another.
+- `LeanNative.Proofs.Ingest.ConstFoldSound.srcExt`: `constExt` for a constant of the table without arguments, and `ext` for every other call; `fold_sound` takes a run with it.
+- `LeanNative.Proofs.Passes.Own.extConst`: a model made in Lean, in which each call gives the immediate 0 and leaves the heap; it says nothing about C.
+- `LeanNative.Proofs.Passes.PipelineRefines.model'`: a model made in Lean for the example `loop_build`; it says nothing about C.
+- `LeanNative.Proofs.Passes.UnpackLoopsPass.model2`: a model made in Lean for the example `loop_firing`: the store of an object field, and otherwise `model'`.
+- `LeanNative.Semantics.LCNFImpure.LProg.mk`: puts a program together from its functions and the outside functions.
+- `LeanNative.Semantics.ProgEnv.mk`: puts a program together from its functions and the outside functions.
+- `LeanNative.Proofs.Passes.ModRefines.progOf`: puts a program together from its functions and the outside functions.
+- `LeanNative.Replace.sourceProg`: the program without `f`, with a call of `f` as an outside function that computes `g`; its other outside functions are those of the program.
+- `LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm`: a condition on the start of a function; it only has the form of outside functions.
+- `LeanNative.Proofs.Passes.ModRefines.startsFrom`: a condition on the start of a function; it only has the form of outside functions.
+- `LeanNative.Transform.UnpackLoops.Plan.mk`: makes a plan of the compiler, one field of which only has the form of outside functions.
+- `LeanNative.Analysis.UnpackPlan.prune`: makes a plan of the compiler, one field of which only has the form of outside functions.
 
 ## <a id="ShimAgree"></a>`ShimAgree`
 
@@ -162,9 +184,10 @@ Storing an object in a field of an exclusive object does in C what the source se
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_ctor_set`.
-- **Domain:** The index is below 2^32, the value is an object, and the store succeeds in the source semantics: the object is live with reference count 1, the index is in range, and the value, if it is a pointer, is live in the heap without this object. So storing an object into itself, or storing a pointer to a dead object, is not in the domain. The mark `pers` is not asked about.
+- **Domain:** The index is below 2^32, the value is an object, and the store succeeds in the source semantics: the object is live with reference count 1, the index is in range, and the value, if it is a pointer, is live in the heap without this object. So storing an object into itself, or storing a pointer to a dead object, is not in the domain. The mark `pers` is excluded by the count: a marked cell is live only from count 2 on (`Heap.lookup?`).
 - **Outside the domain:** `extN_not_freeOset` in `LeanNative/Proofs/Ingest/IngestSoundWitness.lean`: the law without the condition that the value is an object is false: the witness stores the word 0 at index 0.
 - **Outside the domain:** The C function writes through the word at the place where a constructor has its fields. For an array that is the header: `lean_native_rt_ctor_set` on an array of one element left the element as it was. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag.
+- **Outside the domain:** A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can.
 - **Used by:** `made_shim`, `setter_adds`, `setter_of_oset`, `shimAgree_part`, `simHP_oset`, `simH_oset`, `sim_main`, `tgt_shim`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
 - **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.UnpackLoops`.
@@ -178,12 +201,13 @@ Storing a `USize` in a field of an exclusive object changes exactly that field. 
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_ctor_set_usize`.
-- **Domain:** The slot number is below 2^32, the object is live with reference count 1 and has a `USize` field at this slot. The mark `pers` is not asked about.
+- **Domain:** The slot number is below 2^32, the object is live with reference count 1 and has a `USize` field at this slot. The mark `pers` is excluded by the count: a marked cell is live only from count 2 on (`Heap.lookup?`).
 - **Outside the domain:** `extN_not_freeUset` in `LeanNative/Proofs/Ingest/IngestSoundWitness.lean`: the law without the bound on the slot is false: 2^32 reaches C as slot 0.
 - **Outside the domain:** A cell with the tag of an array and scalar fields is in the domain, but no C object is like that. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag.
+- **Outside the domain:** A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can.
 - **Used by:** `made_shim`, `setter_adds`, `shimAgree_part`, `simHP_uset`, `simH_uset`, `sim_main`, `tgt_shim`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
-- **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`.
+- **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `byHand` in `LeanNative/Tests/RuntimeLawTests.lean`: cases of `ctor_set_usize`, for the laws on addresses and the frame; no test compares the bytes with this law.
 - **Since:** #268, #441.
 - **How to remove or narrow it:** As for `oset`. A test of the bytes, as `setter` has for the other widths, is missing.
@@ -194,12 +218,13 @@ Storing a scalar of 1, 2, 4 or 8 bytes in an exclusive object changes exactly th
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_ctor_set_uint8`, `lean_native_rt_ctor_set_uint16`, `lean_native_rt_ctor_set_uint32`, `lean_native_rt_ctor_set_uint64`.
-- **Domain:** The byte offset, counted from the first field, is below 2^32 and a multiple of the width; the object is live with reference count 1 and has the field there. The mark `pers` is not asked about.
+- **Domain:** The byte offset, counted from the first field, is below 2^32 and a multiple of the width; the object is live with reference count 1 and has the field there. The mark `pers` is excluded by the count: a marked cell is live only from count 2 on (`Heap.lookup?`).
 - **Outside the domain:** `extN_not_freeSset` in `LeanNative/Proofs/Ingest/IngestSoundWitness.lean`: the law without the condition that the offset is a multiple of the width is false: the witness stores 16 bits at byte 1.
 - **Outside the domain:** A cell with the tag of an array and scalar fields is in the domain, but no C object is like that. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag.
+- **Outside the domain:** A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can.
 - **Used by:** `made_shim`, `setter_adds`, `shimAgree_part`, `simHP_sset`, `simH_sset`, `sim_main`, `tgt_shim`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
-- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.FoldScalarInit`.
+- **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.FoldScalarInit`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `setter` in `LeanNative/Tests/RuntimeLawTests.lean`: the bytes that change, for all four widths.
 - **Since:** #268, #441.
 - **How to remove or narrow it:** As for `oset`.
@@ -210,12 +235,13 @@ Setting the tag of an exclusive object changes the tag and nothing else. The cal
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_ctor_set_tag`.
-- **Domain:** The new tag is below 244, and the object is live with reference count 1. The old tag and the mark `pers` are not asked about.
-- **Outside the domain:** `extN_not_freeSetTag` in `LeanNative/Proofs/Ingest/IngestSoundWitness.lean`: the law without the bound on the new tag is false: 244 is the tag of closures.
+- **Domain:** The new tag is below 244, and the object is live with reference count 1. The old tag is not asked about. The mark `pers` is excluded by the count: a marked cell is live only from count 2 on (`Heap.lookup?`).
+- **Outside the domain:** `extN_not_freeSetTag` in `LeanNative/Proofs/Ingest/IngestSoundWitness.lean`: the law without the bound on the new tag is false: 244 is the tag of promises, and 245 that of closures.
 - **Outside the domain:** With an array as the object, C writes the tag but the header keeps 0 as the number of fields: an array of one element became a constructor without fields. The premise that the object is a constructor (tag below 244) is missing in the law, and nothing in `LCNFEval` gives it: its rule for this store has no condition on the tag.
+- **Outside the domain:** A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can.
 - **Used by:** `made_shim`, `setter_adds`, `shimAgree_part`, `simHP_setTag`, `simH_setTag`, `sim_main`, `tgt_shim`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
-- **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`.
+- **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `byHand` in `LeanNative/Tests/RuntimeLawTests.lean`: cases of `ctor_set_tag` with the tags 0, 9 and 243, for the laws on addresses and the frame; no test compares the header with this law.
 - **Since:** #268, #441.
 - **How to remove or narrow it:** As for `oset`: ask that the old tag is below 244 too.
@@ -425,7 +451,7 @@ For an immediate below 2^63 the result is that number. For any other value the r
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_unbox`.
 - **Domain:** All values; the word is fixed for immediates below 2^63 only. Values that are no objects are in the domain too.
-- **Outside the domain:** `fixed_refused` in `LeanNative/Proofs/Continuity/RtUnbox.lean`: no oracle that gives half the address meets the laws together with the older form of `RangeShimSpec.unbox`, in which the word depends only on the value and the heap. Proved for an oracle that changes the addresses (`shifts`), the relation `Holds 2`, a table that declares `unbox` (`rtTable table'`) and each `Safe` that admits the heap of the witness; not for every relation. `two_maps` and `unbox_laws` show that the present form can hold.
+- **Outside the domain:** `fixed_refused` in `LeanNative/Proofs/Continuity/RtUnbox.lean`: one oracle, `shifts`, does not meet the laws together with the older form of `RangeShimSpec.unbox`, in which the word depends only on the value and the heap. For a pointer `shifts` answers `unbox` with the pointer shifted right by one bit; memory and addresses stay. Proved for the relation `Holds 2`, a table that declares `unbox` (`rtTable table'`), each `Stops` and each `Safe` that admits the heap of the witness; neither for every oracle that gives half the address nor for every relation. `two_maps` and `unbox_laws` show that the present form can hold.
 - **Used by:** `model2_range`, `strExt_range`, `unbox_imm`, `unboxed`, `withHeld_range`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`.
 - **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`.
@@ -457,7 +483,7 @@ If an arithmetic function on two small numbers has a result, and the exact resul
 - **Domain:** Both operands and the result are immediates below 2^63.
 - **Used by:** `anyWord_range`, `callRule_ok`, `model2_range`, `strExt_range`, `withHeld_range`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`.
-- **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: all five functions, compared with `Arith.eval`.
 - **Since:** #433.
 - **How to remove or narrow it:** Verify the fast paths in `lean.h`; the path for big numbers is outside the domain.
@@ -471,7 +497,7 @@ If a comparison of two small numbers has a result, it is 1 or 0 as the numbers s
 - **Domain:** Both operands are immediates below 2^63.
 - **Used by:** `anyWord_range`, `callRule_ok`, `model2_range`, `strExt_range`, `withHeld_range`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`.
-- **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: all three functions, compared with `Cmp.eval`.
 - **Since:** #433.
 - **How to remove or narrow it:** Verify the fast paths in `lean.h`.
@@ -562,7 +588,7 @@ The comparison answers 1 if the two numbers are equal and 0 if not, changes noth
 - **Domain:** Both are immediates below 2^63.
 - **Used by:** `fast`.
 - **Final theorems:** none in the map.
-- **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `natShim` in `LeanNative/Tests/RuntimeLawTests.lean`: pairs of small numbers.
 - **Since:** #317.
 - **How to remove or narrow it:** Verify the fast path in `lean.h`. No final theorem uses `NatShimSpec`: the pipeline does not run the pass that needs it.
@@ -576,7 +602,7 @@ The subtraction gives the difference, or 0 if the second number is larger, chang
 - **Domain:** Both are immediates below 2^63.
 - **Used by:** `fast`.
 - **Final theorems:** none in the map.
-- **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.RangeSpec`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `natShim` in `LeanNative/Tests/RuntimeLawTests.lean`: pairs of small numbers.
 - **Since:** #317.
 - **How to remove or narrow it:** Verify the fast path in `lean.h`. No final theorem uses `NatShimSpec`: the pipeline does not run the pass that needs it.
@@ -636,7 +662,7 @@ For every declared runtime function, and every postcondition `Q` that its LNIR0 
 - **Domain:** `Pre` holds of heap and memory, the arguments are related and of the declared types, and their pointers were given out. `Q` must be such that every value and heap that satisfies it is in `Safe`, the range where C counts. The answer is a function of the name, the arguments and the memory. So a C function that depends on something else, such as a clock, input or another thread, has no such oracle, unless that state is in the memory.
 - **Outside the domain:** `rejects_alias` in `LeanNative/Proofs/Continuity/RtWitness.lean`: `string_append` with one exclusive string as both arguments: C leaves the call undefined, so `ext` must have no result.
 - **Outside the domain:** `no_laws_without_stop` in `LeanNative/Proofs/Continuity/RtModel.lean`: with `Stops := False` and `Safe := True`, no oracle meets the laws for a relation that relates any heap to a memory: memory is finite, and LNIR0 always allocates.
-- **Outside the domain:** `fixed_refused` in `LeanNative/Proofs/Continuity/RtUnbox.lean`: no oracle that gives half the address meets the laws together with the older form of `RangeShimSpec.unbox`, in which the word depends only on the value and the heap. Proved for an oracle that changes the addresses (`shifts`), the relation `Holds 2`, a table that declares `unbox` (`rtTable table'`) and each `Safe` that admits the heap of the witness; not for every relation. .
+- **Outside the domain:** `fixed_refused` in `LeanNative/Proofs/Continuity/RtUnbox.lean`: one oracle, `shifts`, does not meet the laws together with the older form of `RangeShimSpec.unbox`, in which the word depends only on the value and the heap. For a pointer `shifts` answers `unbox` with the pointer shifted right by one bit; memory and addresses stay. Proved for the relation `Holds 2`, a table that declares `unbox` (`rtTable table'`), each `Stops` and each `Safe` that admits the heap of the witness; neither for every oracle that gives half the address nor for every relation.
 - **Outside the domain:** A function that makes an object shared between threads, if `Rel` has no such object.
 - **Outside the domain:** A function that releases an argument can run other code, as for `dec`. The law is then false if `ext` and `Rel` do not describe what that code does.
 - **Used by:** `extern_call`, `fixed_refused`, `laws_congr`, `rejects_silent`, `rejects_swapped`, `unbox_laws`.
@@ -727,11 +753,11 @@ Reading the tag gives the tag of the object, or the low 32 bits of the number fo
 
 ### <a id="RtLawsOn.exclusive"></a>`RtLawsOn.exclusive`
 
-The test for exclusive answers 1 exactly if the count in LNIR0 is 1 and the object has no mark `pers`. The heap is as before. The answer may change memory, for example the stack: afterwards `Rel` holds again between the heap and the new memory, and each address that was given out before keeps its pointer. The call may also not return, if `Stops` allows it.
+The test for exclusive answers 1 exactly if the value points to an object with count 1 in LNIR0, which then has no mark `pers`. For an immediate it answers 0. The heap is as before. The answer may change memory, for example the stack: afterwards `Rel` holds again between the heap and the new memory, and each address that was given out before keeps its pointer. The call may also not return, if `Stops` allows it.
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_is_exclusive_obj`.
-- **Domain:** Values for which LNIR0 answers `isShared`: live objects with a count of at least 1. The law does not ask for `Safe`. A live cell with the mark `pers` never has the count 1.
+- **Domain:** `Pre`, and the value is related. Values for which LNIR0 answers `isShared`: immediates, and live objects with a count of at least 1. The law does not ask for `Safe`. A live cell with the mark `pers` never has the count 1.
 - **Outside the domain:** A cell with count 0 has no answer in LNIR0. In C, `m_rc = 0` marks a persistent object, and the answer is 0.
 - **Outside the domain:** An object that is shared between threads and has the count 1 in the heap: C returns 0. A persistent object to which the heap gives the count 1 and no mark `pers`: the same. So `Rel` must admit neither.
 - **Used by:** `laws_congr`, `no_laws_with_frozen_count`, `obj_op_step`, `unbox_laws`.
@@ -792,7 +818,7 @@ Boxing a 32-bit word gives the immediate that LNIR0 says, and the heap is as bef
 - **Domain:** Words of type `i32`.
 - **Used by:** `laws_congr`, `obj_op_step`, `unbox_laws`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`.
-- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`.
+- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `byHand` in `LeanNative/Tests/RuntimeLawTests.lean`: cases of `box_uint32`, for the laws on addresses and types; no test compares the result with this law.
 - **Since:** #509.
 - **How to remove or narrow it:** Verify `lean_box_uint32` on a 64-bit machine.
@@ -806,7 +832,7 @@ Unboxing to 32 bits gives the word that LNIR0 says, and the heap is as before. T
 - **Domain:** Values for which LNIR0 has an answer: immediates. For a target with 64-bit pointers; on another it is false.
 - **Used by:** `laws_congr`, `obj_op_step`, `unbox_laws`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`.
-- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `byHand` in `LeanNative/Tests/RuntimeLawTests.lean`: cases of `unbox_uint32`, for the laws on addresses and types; no test compares the result with this law.
 - **Since:** #509.
 - **How to remove or narrow it:** Verify `lean_unbox_uint32` on a 64-bit machine.
@@ -853,7 +879,7 @@ The allocation returns a new object: a writable block at a multiple of 8, large 
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_alloc_ctor`.
-- **Domain:** Tag 0, no object fields, 16, 24 or 32 bytes of scalars, in a memory with room for one more such object.
+- **Domain:** Tag 0, no object fields, 16, 24 or 32 bytes of scalars, in a memory with sound blocks (`Heap`: the allocated blocks are not empty, do not overlap, and lie between address 1 and 2^64) and with room for one more such object (`Room`).
 - **Outside the domain:** The C code ends the process when memory runs out. The premise `Room` excludes this; `par-room` in the map assumes it at the start.
 - **Used by:** `run_alloc`.
 - **Final theorems:** `fold_module_source`, `sum_module_source`, `threads_ok`, `threads_ok_checked`, `threads_ok_fold`.
@@ -864,14 +890,14 @@ The allocation returns a new object: a writable block at a multiple of 8, large 
 
 ### <a id="Runtime.set"></a>`Runtime.set`
 
-The store writes the word at its place in the block, changes no other byte, and returns.
+The store writes the word at its place in the block and returns. The allocated blocks stay the same, every other byte in them too, and so does the room for new objects (`Room`). The law says nothing about bytes outside the allocated blocks.
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_ctor_set_uint64`.
-- **Domain:** A block that the caller owns, an offset that is a multiple of 8, and the word inside the block.
+- **Domain:** An allocated block that the caller owns, an offset that is a multiple of 8, and the word inside the block, in a memory with sound blocks (`Heap`: the allocated blocks are not empty, do not overlap, and lie between address 1 and 2^64) and with room for some number of objects (`Room`), which may be 0.
 - **Used by:** `run_set`.
 - **Final theorems:** `fold_module_source`, `sum_module_source`, `threads_ok`, `threads_ok_checked`, `threads_ok_fold`.
-- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.FoldScalarInit`.
+- **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.FoldScalarInit`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `setter` in `LeanNative/Tests/RuntimeLawTests.lean`: the bytes that change, for a constructor object.
 - **Test:** `check_parallel` in `verification/demo_par_sum_squares.py`: a run of the whole program with real threads: the starts, the joins and the value of each chunk. No test looks at this law alone, and no CI job runs this script.
 - **Since:** #312, #365.
@@ -883,7 +909,7 @@ The read returns the word that stands there, and memory is exactly as before.
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_ctor_get_uint64`.
-- **Domain:** A block that the caller owns, an offset that is a multiple of 8, and the word inside the block.
+- **Domain:** An allocated block that the caller owns, an offset that is a multiple of 8, and the word inside the block, in a memory with sound blocks (`Heap`: the allocated blocks are not empty, do not overlap, and lie between address 1 and 2^64). The law does not ask for `Room`.
 - **Used by:** `run_join`.
 - **Final theorems:** `fold_module_source`, `sum_module_source`, `threads_ok`, `threads_ok_checked`, `threads_ok_fold`.
 - **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.ParLower`, `LeanNative.Backend.RuntimeAbi`.
@@ -894,11 +920,11 @@ The read returns the word that stands there, and memory is exactly as before.
 
 ### <a id="Runtime.dec"></a>`Runtime.dec`
 
-The release of an owned object frees its block and no other. The bytes of the other blocks stay.
+The release of an owned object returns; it frees its block and no other. The bytes of the other blocks stay, and there is still room for as many new objects as before (`Room`).
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_dec`.
-- **Domain:** A block for which `Own` holds. `Own` is a parameter; what is meant is an object without object fields and with one reference.
+- **Domain:** An allocated block for which `Own` holds, in a memory with sound blocks (`Heap`: the allocated blocks are not empty, do not overlap, and lie between address 1 and 2^64) and with room for some number of objects (`Room`), which may be 0. `Own` is a parameter; what is meant is an object without object fields and with one reference.
 - **Outside the domain:** The freed block leaves the list of blocks at once. An allocator that keeps it in a list of its own still counts it as free here.
 - **Used by:** `run_dec`.
 - **Final theorems:** `fold_module_source`, `sum_module_source`, `threads_ok`, `threads_ok_checked`, `threads_ok_fold`.
@@ -931,7 +957,7 @@ A call that the parent makes while threads run does not disturb them, if it leav
 
 - **Kind:** invariant of the representation.
 - **C functions:** each function in `H`, all of `Runtime`.
-- **Domain:** The functions in the list `H` of the theorem, which the parent calls while jobs run.
+- **Domain:** The functions in the list `H` of the theorem, which the parent calls while jobs run. The memory after the call has sound blocks (`Heap`), still has the blocks that each running job was given (`Stays`), and the same bytes there.
 - **Outside the domain:** A function that has an effect on a running thread without writing to the bytes of its job, such as one that cancels it.
 - **Used by:** `live_call`.
 - **Final theorems:** `fold_module_source`, `sum_module_source`, `threads_ok`, `threads_ok_checked`, `threads_ok_fold`.
@@ -946,7 +972,7 @@ When the parent does a job itself, by a call of the function that a thread would
 
 - **Kind:** invariant of the representation.
 - **C functions:** none, the parent calls a function of the module.
-- **Domain:** A job that runs to its end from this memory, whose bytes lie inside allocated blocks and are apart from those of the running jobs.
+- **Domain:** A memory with sound blocks (`Heap`), and a job that runs to its end from it, by a call that gives the same under every outside semantics and that takes only the steps which `Job.Step` allows; its bytes lie inside allocated blocks and are apart from those of the running jobs.
 - **Used by:** nothing.
 - **Final theorems:** `fold_module_source`, `sum_module_source`, `threads_ok`, `threads_ok_checked`, `threads_ok_fold`.
 - **Compiler code:** the law names no C function.
@@ -956,11 +982,11 @@ When the parent does a job itself, by a call of the function that a thread would
 
 ### <a id="Threads.create"></a>`Threads.create`
 
-`pthread_create` always returns. It answers something else than 0 and no thread was started, for whatever reason; or it answers 0, the job runs, and its thread id is in the cell. It takes at most `cost` of the room, and it changes only this cell and the bytes that belong to the new or a running job.
+`pthread_create` always returns. It answers something else than 0 and no thread was started, for whatever reason; or it answers 0, the job runs, and its thread id is in the cell. It takes at most `cost` of the room for new objects (`Room`). The allocated blocks stay the same, and in them it changes only this cell and the bytes that the new or a running job owns. The law says nothing about bytes outside the allocated blocks.
 
 - **Kind:** behaviour of C.
 - **C functions:** `pthread_create`.
-- **Domain:** The start function is that of the module, with its argument and no attributes; the job, evaluated on its own, reaches its end; its bytes are inside allocated blocks and apart from those of the running jobs and from the cell.
+- **Domain:** A memory with sound blocks (`Heap`), and a cell for the thread id: a multiple of 8, with its 8 bytes inside one allocated block that may be written (`Cell`), and touched neither by the new nor by a running job. The start function is that of the module, with its argument and no attributes; it calls no function of the thread library but create and join, has no `alloca`, no recursion and at most three levels of calls (`Plain`). The job, evaluated on its own, reaches its end; its bytes are inside allocated blocks and apart from those of the running jobs.
 - **Outside the domain:** Two jobs that write to the same bytes: excluded by `Apart`.
 - **Used by:** `spawn_ok`.
 - **Final theorems:** `fold_module_source`, `sum_module_source`, `threads_ok`, `threads_ok_checked`, `threads_ok_fold`.
@@ -971,11 +997,11 @@ When the parent does a job itself, by a call of the function that a thread would
 
 ### <a id="Threads.join"></a>`Threads.join`
 
-`pthread_join` answers 0. The job is then done: its bytes are the final ones, the word at `q` is what its start function returned, and the other jobs still run. It changes only this word and the bytes that belong to the jobs.
+`pthread_join` answers 0. The job is then done: its bytes are the final ones, the word at `q` is what its start function returned, and the other jobs still run. The room for new objects (`Room`) and the allocated blocks stay the same, and in the blocks only this word and the bytes that this job or a running one owns change. The law says nothing about bytes outside the allocated blocks.
 
 - **Kind:** behaviour of C.
 - **C functions:** `pthread_join`.
-- **Domain:** A job that runs, with the id that `pthread_create` gave, and a cell that belongs to no job. Each job is joined once: the law takes it out of the list.
+- **Domain:** A memory with sound blocks (`Heap`), a job that runs, with the id that `pthread_create` gave, and a cell `q`: a multiple of 8, with its 8 bytes inside one allocated block that may be written (`Cell`), and touched by no running job. Each job is joined once: the law takes it out of the list.
 - **Outside the domain:** C may answer an error for a thread that is detached or was joined before. Such an id is not in the list of running jobs.
 - **Used by:** `join_ok`.
 - **Final theorems:** `fold_module_source`, `sum_module_source`, `threads_ok`, `threads_ok_checked`, `threads_ok_fold`.
@@ -1087,10 +1113,10 @@ If a scalar setter on a new object has a result, its argument was a word of the 
 - **Outside the domain:** C cannot tell a word of type `i64` from one of type `usize`, so the outside semantics has to refuse the other type.
 - **Used by:** 87 declarations in 25 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim`, `pipeline_lower_sim_fn`, `pipeline_lower_sim_fnJ`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`.
-- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.FoldScalarInit`.
+- **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.FoldScalarInit`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `setter` in `LeanNative/Tests/RuntimeLawTests.lean`: the bytes that change, for all four widths.
 - **Since:** #327, #426, #519, #531.
-- **How to remove or narrow it:** For words of the right type it is what `ShimAgree.sset` says, if the outside semantics has one result for each call. The type of the word would then be a premise.
+- **How to remove or narrow it:** For words of the right type it is what `ShimAgree.sset` says, if `ext` has `ExternDet` and `ExternSerial`. The type of the word would then be a premise.
 
 ## <a id="ObjSetterSpec"></a>`ObjSetterSpec`
 
@@ -1277,18 +1303,18 @@ An outside function returns an object where its signature says object, and leave
 
 `LeanNative.Semantics.ExternDet` in `LeanNative/Semantics/Equiv.lean`.
 
-Two postconditions of one call can be joined: if `ext` admits each, it admits both together. For a function that returns, this says that its result does not vary.
+What `ext` admits for one call is closed under conjunction: if it admits each of two postconditions, it admits both together. This does not say that the call has one result: an `ext` that admits `Q` exactly if both of two outcomes satisfy `Q` has this law and `ExternSerial`.
 
 - **Kind:** domain clause.
 - **C functions:** each outside function.
 - **Domain:** All outside functions, arguments and heaps.
-- **Outside the domain:** An `ext` that admits a postcondition when some possible result satisfies it, for a function with two possible results.
+- **Outside the domain:** An `ext` that admits a postcondition when some possible result satisfies it, for a function with two possible results: it admits `= 0` and `= 1`, but not both together.
 - **Used by:** 58 declarations in 27 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `installPar_observes`, `installPar_refines`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeModule_modRefinesOn_own`, `optimizeModule_modRefinesOn_own_ranges`, `pipeline_emit_llvm_sim_fn`, `pipeline_lower_sim`, `pipeline_lower_sim_fn`, `pipeline_lower_sim_fnJ`, `pipeline_lower_sim_fn_obj_calls_mem`, `pipeline_lower_sim_fn_obj_mem`.
 - **Compiler code:** the law names no C function.
 - **Test:** none.
 - **Since:** #7.
-- **How to remove or narrow it:** Holds of every `ext` that is defined by one result for each call. For a function with input, time or random numbers it is an assumption about the model.
+- **How to remove or narrow it:** It holds of every `ext` that admits `Q` exactly if one fixed result satisfies `Q`, and of every `ext` that admits `Q` exactly if each possible outcome does. For a function with input, time or random numbers it says that `ext` has the second form, not that the function gives the same each time.
 
 ## <a id="ExternSerial"></a>`ExternSerial`
 
@@ -1370,7 +1396,7 @@ What the source semantics says about the call of a closure (`LProg.applyCall`), 
 - **Outside the domain:** The law does not say that the call returns. A closure that does not return has no evaluation only if `applyCall` rejects every postcondition for that call, and no law asks this.
 - **Used by:** 27 declarations in 13 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
-- **Compiler code:** `LeanNative.Backend.RuntimeAbi`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.ClosureUnbox`.
 - **Test:** none.
 - **Since:** #517.
 - **How to remove or narrow it:** A semantics of closures that runs the code behind them.
@@ -1404,7 +1430,7 @@ When the source semantics allows the call of a closure, the result is an object,
 - **Outside the domain:** `word_oracle_not_conform` in `LeanNative/Proofs/Ingest/IngestApplyWitness.lean`: a source semantics in which the call of a closure gives a word, not an object.
 - **Used by:** 29 declarations in 13 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
-- **Compiler code:** `LeanNative.Backend.RuntimeAbi`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.ClosureUnbox`.
 - **Test:** none.
 - **Since:** #517.
 - **How to remove or narrow it:** A semantics of closures that runs the code behind them.
@@ -1413,11 +1439,11 @@ When the source semantics allows the call of a closure, the result is an object,
 
 `LeanNative.Proofs.Lowering.RtSim.ExtRaises` in `LeanNative/Proofs/Lowering/RtCounts.lean`.
 
-A declared function with the bound `w` in `grow` raises no count by more than `w`. For each postcondition that `ext` admits, it also admits a stronger one under which: the next free address does not go down; the cells in `P` are the same before and after; each other cell has the mark `pers`, or a count of at most `w + 1`, or had no mark before and has at most `w` more than then; and neither the result nor another cell points into `P`.
+A declared function with the bound `w` in `grow` raises the count of no cell without the mark `pers` by more than `w`. For each postcondition that `ext` admits, it also admits a stronger one under which: the next free address does not go down; the cells in `P` are the same before and after; each cell outside `P` has the mark `pers`, whatever its count, or a count of at most `w + 1`, or was there without the mark before and has at most `w` more than then; and neither the result nor a cell outside `P` points into `P`.
 
 - **Kind:** behaviour of C.
 - **C functions:** each function to which `grow` gives a bound.
-- **Domain:** Arguments outside `P`, in a heap where nothing outside `P` points into `P`. The law says nothing about the other cells that are gone, and `ext` may admit other results as well.
+- **Domain:** Each address of `P` is below the next free address. The arguments do not point into `P`, and no cell outside `P` does; the cells in `P` may point to each other. The law says nothing about the cells outside `P` that are gone, and `ext` may admit other results as well.
 - **Outside the domain:** A function that can return an object in `P`. So the objects that `get_stdout`, `get_stderr` and the constants return must not be in `P`; if they are persistent, their cells must have the mark.
 - **Outside the domain:** A function that copies a shared array, or fills one with an object: no bound holds for all its arguments.
 - **Used by:** `all_raises`, `append_raises`, `keeps_of_countsOK`, `keeps_of_incs`, `pair_emitted`, `pipeline_emit_llvm_rt_counts`, `say_emitted_counts`.
@@ -1451,7 +1477,7 @@ A declared function makes no constructor object into something else. For each po
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_inc`, `lean_native_rt_dec`.
-- **Domain:** A memory that holds the heap (`HeapMemS`), in a state of the allocator (`R`) that knows its blocks. For `inc` the counts after, for `dec` those before are below 2^31; for `dec` the heap has at most 2^64 cells.
+- **Domain:** A memory that holds the heap (`HeapMemS`: each live cell has a tag below 244 and fewer than 256 fields, so none is an array), in a state of the allocator (`R`) that knows its blocks. For `inc` the counts after, for `dec` those before are below 2^31; for `dec` the heap has at most 2^64 cells.
 - **Outside the domain:** `strictRt_not_freeInc` in `LeanNative/Proofs/Lowering/ObjLawCex.lean`: the law for `inc` without the bound on the counts after: from 2^31 - 1 the count cannot rise.
 - **Outside the domain:** `strictRt_not_freeDecFrame` in `LeanNative/Proofs/Lowering/ObjLawCex.lean`: a law that also keeps every byte outside the live objects: the allocator writes its own records there.
 - **Used by:** 39 declarations in 10 modules, named in `verification/continuity/runtime-laws.json`.
@@ -1485,9 +1511,8 @@ Reading an object field gives the pointer or immediate that stands there. Memory
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_ctor_get`.
-- **Domain:** A memory that holds the heap (`HeapMemS`), in a state of the allocator (`R`) that knows its blocks; a live object that has the field, and an index below 2^31.
+- **Domain:** A memory that holds the heap (`HeapMemS`: each live cell has a tag below 244 and fewer than 256 fields, so none is an array), in a state of the allocator (`R`) that knows its blocks; a live object that has the field, and an index below 2^31.
 - **Outside the domain:** `strictRt_not_freeProj` in `LeanNative/Proofs/Lowering/ObjLawCex.lean`: the law without the condition that the allocator knows the blocks: the witness reads at address 8, which was never handed out.
-- **Outside the domain:** The law asks no tag below 244. For an array the first word after the header is its size.
 - **Used by:** 31 declarations in 10 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `pipeline_lower_sim_fn_obj_calls_mem`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem`, `pipeline_lower_sim_fn_obj_mem_from`, `sipRoundV1Boxed_emitted_llvm_bytemem_correct`, `sipRoundV1Boxed_pipeline_bytemem_correct`.
 - **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`.
@@ -1503,7 +1528,7 @@ Reading a scalar field gives the word that stands there. Memory is exactly as be
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_ctor_get_uint8`, `lean_native_rt_ctor_get_uint16`, `lean_native_rt_ctor_get_uint32`, `lean_native_rt_ctor_get_uint64`.
-- **Domain:** A memory that holds the heap (`HeapMemS`), in a state of the allocator (`R`) that knows its blocks; a live object with a field of this type at the offset, which is a multiple of the width and below 2^31.
+- **Domain:** A memory that holds the heap (`HeapMemS`: each live cell has a tag below 244 and fewer than 256 fields, so none is an array), in a state of the allocator (`R`) that knows its blocks; a live object with a field of this type at the offset, which is a multiple of the width and below 2^31.
 - **Outside the domain:** `strictRt_not_freeSGet` in `LeanNative/Proofs/Lowering/ObjLawCex.lean`: the law without the condition that the allocator knows the blocks.
 - **Outside the domain:** `strictRt_not_unalignedSGet` in `LeanNative/Proofs/Lowering/ObjLawCex.lean`: the law without the condition that the offset is a multiple of the width.
 - **Used by:** 39 declarations in 14 modules, named in `verification/continuity/runtime-laws.json`.
@@ -1524,7 +1549,7 @@ Boxing a 32-bit word gives the word of the immediate; unboxing gives the low 32 
 - **Domain:** All 32-bit words, and for `unbox_uint32` the words that stand for an immediate. For a target with 64-bit pointers.
 - **Used by:** 37 declarations in 10 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `pipeline_lower_sim_fn_obj_calls_mem`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem`, `pipeline_lower_sim_fn_obj_mem_from`, `sipRoundV1Boxed_emitted_llvm_bytemem_correct`, `sipRoundV1Boxed_pipeline_bytemem_correct`.
-- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `byHand` in `LeanNative/Tests/RuntimeLawTests.lean`: cases of the two functions, for the laws on addresses and types.
 - **Since:** #202.
 - **How to remove or narrow it:** Verify the two functions of `lean.h`. `strictRt` in `ObjLawCex.lean` is a model of the runtime with the asserts of `lean.h`, and meets it; it is not the C code.
@@ -1537,7 +1562,7 @@ The allocation returns a new block at a multiple of 8, with the header of an exc
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_alloc_ctor`.
-- **Domain:** A memory that holds the heap (`HeapMemS`), in a state of the allocator (`R`) that knows its blocks and has room for the object and 16 bytes more. Tag below 244, fewer than 256 object fields, fewer than 1024 bytes of scalars.
+- **Domain:** A memory that holds the heap (`HeapMemS`: each live cell has a tag below 244 and fewer than 256 fields, so none is an array), in a state of the allocator (`R`) that knows its blocks and has room for the object and 8 bytes more, beside the room that is to be left afterwards. Tag below 244, fewer than 256 object fields, fewer than 1024 bytes of scalars.
 - **Outside the domain:** `strictRt_not_freeAlloc` in `LeanNative/Proofs/Lowering/ObjLawCex.lean`: a law without the bound on the number of fields: the witness asks for 256.
 - **Outside the domain:** `strictRt_not_freeAllocFrame` in `LeanNative/Proofs/Lowering/ObjLawCex.lean`: a law that also keeps every old byte: the allocator writes its own records.
 - **Used by:** 40 declarations in 12 modules, named in `verification/continuity/runtime-laws.json`.
@@ -1576,7 +1601,7 @@ The store writes the bytes of the scalar at the offset and changes no other byte
 - **Outside the domain:** `strictRt_not_freeSSet` in `LeanNative/Proofs/Lowering/ObjLawCex.lean`: the law without the condition that a constructor is there: the witness stores at address 0.
 - **Used by:** 43 declarations in 13 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `pipeline_lower_sim_fn_obj_calls_mem`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem`, `pipeline_lower_sim_fn_obj_mem_from`, `sipRoundV1Boxed_emitted_llvm_bytemem_correct`, `sipRoundV1Boxed_pipeline_bytemem_correct`.
-- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.FoldScalarInit`.
+- **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.FoldScalarInit`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `setter` in `LeanNative/Tests/RuntimeLawTests.lean`: the bytes that change, for all four widths.
 - **Since:** #198.
 - **How to remove or narrow it:** Verify the four functions of `lean.h`: one store each. `strictRt` in `ObjLawCex.lean` is a model of the runtime with the asserts of `lean.h`, and meets it; it is not the C code.
