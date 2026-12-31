@@ -25,6 +25,14 @@ def rwFixEqWith : Name → Name → Nat → MVarId → MetaM MVarId :=
 def sparseInfoExt : MapDeclarationExtension SparseCasesOnInfo :=
   hidden% Lean.Meta.Constructions.SparseCasesOn Lean.Meta.sparseCasesOnInfoExt
 
+/-- Attributes without a parameter that the compiler asks for. -/
+def tagNames : List Name := [Compiler.nospecializeAttr.ext.name, Compiler.weakSpecializeAttr.ext.name, neverExtractAttr.ext.name]
+
+/-- Extensions through which a module adds to the compiler itself, gives a function another body or calling convention, or runs
+something before `main`. -/
+def refusedNames : List Name := [externAttr.ext.name, regularInitAttr.ext.name, builtinInitAttr.ext.name, Compiler.LCNF.passManagerExt.name,
+  Compiler.LCNF.Simp.ConstantFold.folderExt.name, (hidden% Lean.Compiler.LCNF.ToImpure Lean.Compiler.LCNF.taggedReturnAttr : TagAttribute).ext.name]
+
 structure Ctx where
   base : Environment
   consts : Std.HashMap Name ConstantInfo
@@ -104,7 +112,8 @@ def matcherInfo? (levels : List Name) (type : Expr) : MetaM (Option MatcherInfo)
     let some k ← forallTelescope (← inferType x) fun ys r => do
         unless r.getAppFn == motive do return none
         -- a case without fields takes a `Unit` that its result does not speak about
-        return some (ys.size, ys.size == 1 && (← inferType ys[0]!).isConstOf ``Unit && !r.containsFVar ys[0]!.fvarId!)
+        let thunk ← if h : ys.size = 1 then pure <| (← inferType ys[0]).isConstOf ``Unit && !r.containsFVar ys[0].fvarId! else pure false
+        return some (ys.size, thunk)
       | return none
     alts := alts.push { numFields := if k.2 then 0 else k.1, numOverlaps := 0, hasUnitThunk := k.2 }
   let u? ← forallTelescope (← inferType motive) fun _ r => return match r with
@@ -130,15 +139,27 @@ def sparseShape? (type : Expr) : MetaM (Option (Name × Array Name)) := forallTe
 
 def ofEx {α : Type} (x : Except String α) : M α := match x with | .ok a => pure a | .error e => stop "ATTR" e
 
+/-- What Lean asks of a constant before it sets the mark: `setInlineAttribute` alone does not ask. `macro_inline` puts the value that
+the kernel knows in the place of a call, so there must not be another body, and the value must not call the constant again. -/
+def mayInline (n : Name) (kind : Compiler.InlineAttributeKind) : M Bool := do
+  match ← getConstInfo n with
+  | .defnInfo d => return !(kind matches .macroInline) ||
+      d.all.length == 1 && !(← read).consts.contains (Compiler.mkUnsafeRecName n) && !d.value.getUsedConstants.contains n
+  | .opaqueInfo _ => return !(kind matches .macroInline)
+  | _ => return false
+
 /-- The claims about `n` that steer the optimizer. A wrong one gives slower or larger code, or a program that does not
-compile. `macro_inline` replaces a call by the value of the constant. -/
+compile. -/
 def mark (n : Name) : M Unit := do
   let c ← read
   if let some k := c.inline.find? n then
     let some kind := [.inline, .noinline, .macroInline, .inlineIfReduce, .alwaysInline][k]? | stop "ATTR" m!"{n}: unknown inline kind"
     unless Compiler.getInlineAttribute? (← getEnv) n == some kind do
+      unless ← mayInline n kind do stop "ATTR" m!"{n}: Lean does not allow this inline mark on it"
       setEnv (← ofEx (Compiler.setInlineAttribute (← getEnv) n kind))
   if let some ps := c.specialize.find? n then
+    let arity ← forallTelescopeReducing (← getConstInfo n).type fun xs _ => return xs.size
+    unless ps.all (· < arity) && (ps.toList.zip (ps.toList.drop 1)).all fun (a, b) => a < b do stop "ATTR" m!"{n}: specialize {ps}"
     setEnv (← ofEx (Compiler.specializeAttr.setParam (← getEnv) n ps))
   for t in (c.tags.find? n).getD #[] do
     for a in [Compiler.nospecializeAttr, Compiler.weakSpecializeAttr, neverExtractAttr] do
@@ -330,6 +351,8 @@ partial def code (info : ConstantInfo) : M Unit := do
       | some (.defnInfo d) => pure d
       | _ => stop "KERNEL" m!"{n}: its group has {m}"
     let own := group.map (·.name)
+    -- the compiler stores the code of `f._unsafe_rec` under `f`: only the equation below allows that
+    for m in own do if (Compiler.isUnsafeRecName? m).isSome then stop "REC" m!"{m} in the group of {n}"
     unless own.contains n do stop "KERNEL" m!"{n} is not in its own group"
     modify fun s => { s with open_ := own.foldl (·.insert ·) s.open_ }
     for d in group do
@@ -343,9 +366,8 @@ partial def code (info : ConstantInfo) : M Unit := do
   let u := Compiler.mkUnsafeRecName n
   match c.consts[u]? with
   | some (.defnInfo d) =>
-    if (← get).done.contains u then return
-    if !c.compiled.contains n then
-      return
+    -- done with another function of its group, and only then: no `_unsafe_rec` is passed over without its equation
+    if (← get).equations.any (·.1 == n) then return
     let group : List (Name × DefinitionVal) ← d.all.mapM fun (m : Name) => match (c.consts[m]? : Option ConstantInfo), Compiler.isUnsafeRecName? m with
       | some (ConstantInfo.defnInfo d), some f => pure (f, d)
       | _, _ => stop "REC" m!"{u}: its group has {m}"
@@ -364,6 +386,7 @@ partial def code (info : ConstantInfo) : M Unit := do
     for m in own do finish m
     for (f, d) in group do
       let some i := c.consts[f]? | stop "REC" m!"no {f}"
+      unless d.safety == .partial do stop "REC" m!"{d.name} is not what Lean makes for a recursive function: it is not partial"
       -- marks such as `borrow` are in the type, and the compiler reads the type of the second one
       unless i.levelParams == d.levelParams && unsafe sameExpr i.type d.type do stop "REC" m!"{d.name} has another type than {f}"
       if i matches .opaqueInfo _ then stop "REC" m!"{f} is opaque, and its code is {d.name}"
@@ -372,7 +395,7 @@ partial def code (info : ConstantInfo) : M Unit := do
         | _ => none
       -- proved at the end: the proof may use lemmas that come later in the file
       modify fun s => { s with equations := s.equations.push (f, d.levelParams, value) }
-    compile n own.toArray
+    if group.any fun (f, _) => c.compiled.contains f then compile n own.toArray else note "recursive, and has no code" n
   | some _ => stop "REC" m!"{u} is no definition"
   | none =>
     redirect n
@@ -383,7 +406,8 @@ end
 /-- Everything of the file, in the order of the source text as far as the file tells it. -/
 def everything : M Unit := do
   let c ← read
-  for (n, k) in c.claims.refused do stop "ATTR" m!"{k} entries of {n}"
+  for (n, k) in c.claims.others do if refusedNames.contains n then stop "ATTR" m!"{k} entries of {n}"
+  once
   let placed := c.claims.position.filter (c.consts.contains ·.1) |>.qsort fun a b =>
     a.2.1 < b.2.1 || a.2.1 == b.2.1 && (a.2.2 < b.2.2 || a.2.2 == b.2.2 && Name.lt a.1 b.1)
   let positions : NameSet := placed.foldl (fun s (n, _) => s.insert n) {}
@@ -399,7 +423,7 @@ def everything : M Unit := do
   for n in (c.consts.toArray.map (·.1)).qsort Name.lt do
     if let some f := Compiler.isUnsafeRecName? n then
       ensure f
-      unless (← get).done.contains n do note "not used" n
+      unless (← get).equations.any (·.1 == f) do stop "REC" m!"{n} is there, and no equation was asked of it"
     else ensure n
   for (f, levels, value) in (← get).equations do equationHolds f levels value
   let env ← getEnv
@@ -409,5 +433,17 @@ def everything : M Unit := do
     unless Compiler.getImplementedBy? env n == some g do stop "ATTR" m!"{n}: implemented_by {g} is not used"
   for (n, _) in c.claims.exports do note "export name left out" n
   unless (← get).madeBy.contains `main do stop "MAIN" "no code for `main`"
+where
+  /-- Of two entries for one name only one would be used. -/
+  once : M Unit := do
+    let c := (← read).claims
+    for (what, ns) in [("inline", c.inline.map (·.1)), ("reducibility", c.reducibility.map (·.1)), ("specialize", c.specialize.map (·.1)),
+        ("instance", c.instances.map (·.1)), ("class", c.classes), ("code", c.compiled), ("position", c.position.map (·.1)),
+        ("match", c.matchers), ("projection", c.projections.map (·.1)), ("csimp", c.csimp), ("implemented_by", c.implementedBy.map (·.1)),
+        ("export", c.exports.map (·.1))] ++ tagNames.map (fun t => (t.toString, (c.tags.filter (·.2 == t)).map (·.1))) do
+      let mut seen : NameSet := {}
+      for n in ns do
+        if seen.contains n then stop "ATTR" m!"two entries of {what} for {n}"
+        seen := seen.insert n
 
 end CleanBuild

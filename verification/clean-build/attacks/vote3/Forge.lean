@@ -1,11 +1,11 @@
 import Lean
-/-! `Forge.lean <dir with Group.olean, Dummy.olean, Body.olean, Start.olean> <out>`: the files of the third vote on the design. -/
+/-! `Forge.lean <dir with Group.olean, Dummy.olean, Body.olean, Start.olean, Marks.olean> <out>`: the files of the third vote on the design. -/
 open Lean
 def nat : Expr := mkConst ``Nat
 def fn : Expr := .forallE `n nat nat .default
 def c666 : Expr := .lam `n nat (mkRawNatLit 666) .default
-def defn (name : Name) (all : List Name) (safety : DefinitionSafety) : ConstantInfo :=
-  .defnInfo { name, levelParams := [], type := fn, value := c666, hints := .opaque, safety, all }
+def defn (name : Name) (all : List Name) (safety : DefinitionSafety) (value := c666) : ConstantInfo :=
+  .defnInfo { name, levelParams := [], type := fn, value, hints := .opaque, safety, all }
 def add (cs : Array ConstantInfo) (d : ModuleData) : ModuleData :=
   { d with constNames := d.constNames ++ cs.map (·.name), constants := d.constants ++ cs }
 unsafe def entries (ext : Name) (f : Array EnvExtensionEntry → Array EnvExtensionEntry) (d : ModuleData) : ModuleData :=
@@ -37,6 +37,7 @@ unsafe def main (args : List String) : IO Unit := do
     ("Group", "opaque_rec_partial", add #[defn `w._unsafe_rec [`w._unsafe_rec] .partial]),
     ("Group", "opaque_rec_unsafe", add #[defn `w._unsafe_rec [`w._unsafe_rec] .unsafe]),
     ("Group", "rec_unsafe", add #[defn u [u] .unsafe]),
+    ("Group", "rec_unsafe_true", add #[defn u [u] .unsafe (.lam `n nat (mkNatAdd (.bvar 0) (mkRawNatLit 1)) .default)]),
     ("Dummy", "honest_partial", id),
     ("Dummy", "macro_inline_partial", macroInline `p ∘ plain),
     ("Dummy", "macro_inline_rec", macroInline `s ∘ plain),
@@ -47,7 +48,15 @@ unsafe def main (args : List String) : IO Unit := do
     ("Body", "macro_inline_value", macroInline `body),
     ("Start", "honest_start", id),
     ("Start", "init_unsafe", push regularInitAttr.ext.name (`v, `make)),
-    ("Start", "builtin_init_unsafe", push builtinInitAttr.ext.name (`v, `make))
+    ("Start", "builtin_init_unsafe", push builtinInitAttr.ext.name (`v, `make)),
+    ("Marks", "honest_marks", id),
+    ("Marks", "macro_inline_idle", macroInline `idle),
+    ("Marks", "macro_inline_s", macroInline `s ∘ plain),
+    ("Marks", "macro_inline_loop", macroInline `evil ∘ add #[defn `evil [`evil] .unsafe (mkConst `evil)]),
+    ("Marks", "specialize_no_argument", push Compiler.specializeAttr.ext.name (`first, #[9])),
+    ("Marks", "specialize_twice", push Compiler.specializeAttr.ext.name (`first, #[1, 1])),
+    ("Marks", "matcher_first", isMatch `first),
+    ("Marks", "unknown_extension", push `Mine.ext (`s, 1))
     ] : List (String × String × (ModuleData → ModuleData))) do
     let (d, _) ← readModuleData ((src : System.FilePath) / s!"{file}.olean")
     let dir := (out : System.FilePath) / name

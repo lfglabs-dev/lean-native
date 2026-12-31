@@ -1,0 +1,31 @@
+builtin_init_unsafe | CLEAN ATTR 1 entries of Lean.builtinInitAttr
+group_of_one_name | CLEAN REC g._unsafe_rec in the group of evil
+group_partial_first | CLEAN REC g._unsafe_rec in the group of evil
+group_partial_second | CLEAN REC g._unsafe_rec: its group has evil
+group_unsafe_first | CLEAN REC g._unsafe_rec in the group of evil
+group_unsafe_second | CLEAN REC g._unsafe_rec: its group has evil
+honest | accepted | prints 2 5
+honest_body | CLEAN ATTR k: implemented_by body, and it is opaque
+honest_marks | accepted | prints 13 1
+honest_partial | CLEAN REC p is opaque, and its code is p._unsafe_rec
+honest_start | accepted | prints 5
+init_unsafe | CLEAN ATTR 1 entries of Lean.regularInitAttr
+macro_inline_body | CLEAN ATTR k: Lean does not allow this inline mark on it
+macro_inline_idle | CLEAN ATTR idle: Lean does not allow this inline mark on it
+macro_inline_loop | CLEAN ATTR evil: Lean does not allow this inline mark on it
+macro_inline_partial | CLEAN ATTR p: Lean does not allow this inline mark on it
+macro_inline_rec | CLEAN REC p is opaque, and its code is p._unsafe_rec
+macro_inline_s | CLEAN ATTR s: Lean does not allow this inline mark on it
+macro_inline_value | CLEAN ATTR k: implemented_by body, and it is opaque
+matcher_body | CLEAN ATTR k: implemented_by body, and it is opaque
+matcher_first | accepted | prints 13 1
+matcher_no_fields | CLEAN REC p is opaque, and its code is p._unsafe_rec
+opaque_rec_partial | CLEAN REC w is opaque, and its code is w._unsafe_rec
+opaque_rec_unsafe | CLEAN REC w._unsafe_rec is not what Lean makes for a recursi
+rec_no_code | CLEAN REC no proof that g satisfies the equation of what is
+rec_unsafe | CLEAN REC g._unsafe_rec is not what Lean makes for a recursi
+rec_unsafe_true | CLEAN REC g._unsafe_rec is not what Lean makes for a recursi
+specialize_no_argument | CLEAN ATTR first: specialize [9]
+specialize_twice | CLEAN ATTR first: specialize [1, 1]
+unknown_extension | accepted | prints 13 1
+unknown_extension | unknown 1 Mine.ext
