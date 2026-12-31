@@ -3723,6 +3723,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.RangeSpecRules.kept_bind_ok
   , ``LeanNative.Proofs.Passes.RangeSpecRules.jumpLoop_ok
   , ``LeanNative.Proofs.Passes.RangeSpecRules.loopOf_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.TestsOk.ready
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.loopBody_ok
   , ``LeanNative.Transform.NatCountdownSpec.jumpAt_eq
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.noncanon_countdown_fires
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.aliased_params_rejected
