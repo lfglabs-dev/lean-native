@@ -329,6 +329,58 @@ run_cmd Elab.Command.liftCoreM do
       "@[noinline] def f (b c : String) (a : Array String) : Bool × Nat :=\n  let t := b == c\n  (t, (pick t a).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f (toString a.size) \"3\" (a.map toString)).2\n", ""),
     (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n" ++
       "@[noinline] def f (b c : Nat) (a : Array Nat) : Nat := (pick (b ≤ c) a).foldl (· + ·) 0 + (if b ≤ c then 1 else 0)\n@[noinline] def run (a : Array Nat) : Nat := f a.size 3 a\n", ""),
+    -- a function that is handed on and called once before the loop
+    (.keeps "in each round", "def pick (q : Unit → Bool) (a : Array Nat) : Array Nat := let t := q (); a.map fun x => if t then x + 1 else x\n" ++
+      "@[noinline] def f (b c : Nat) (a : Array Nat) : Nat := (pick (fun _ => b == c) a).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size 3 a\n", ""),
+    (.keeps "in each round", "def pick (q : Unit → Bool) (a : Array Nat) : Array Nat := let t := q (); a.map fun x => if t then x + 1 else x\n" ++
+      "@[noinline] def f (b c : String) (a : Array Nat) : Nat := (pick (fun _ => b == c) a).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f (toString a.size) \"3\" a\n", ""),
+    -- a thousand calls before the loop
+    (.keeps "in each round", "@[noinline] def h0 (x : Nat) := (x == 3).toUInt8\n" ++ String.join ((List.range 9).map fun i => s!"@[noinline] def h{i + 1} (x : Nat) := h{i} x + h{i} (x + 1)\n") ++
+      "@[noinline] def mask (x : Nat) := h0 (x + 0) + h1 (x + 1) + h2 (x + 2) + h5 (x + 5) + h6 (x + 6) + h7 (x + 7) + h8 (x + 8) + h9 (x + 9)\n" ++
+      "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n@[noinline] def f (m b c : Nat) (a : Array Nat) : UInt8 × Bool × Nat :=\n" ++
+      "  let t := b == c\n  (mask m, t, (pick t a).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f 1 a.size 3 a).2.2\n", ""),
+    -- functions that call each other in a circle are one loop, wherever `f` enters it, and the comparison is in the last one
+    (.keeps "in each round", "mutual\n@[noinline] def left (n : List Nat) (b c : Nat) : Bool := match n with | [] => false | _ :: k => !(right k b c)\n" ++
+      "@[noinline] def right (n : List Nat) (b c : Nat) : Bool := match n with | [] => false | _ :: k => if b == c then true else !(left k b c)\nend\n" ++
+      "@[noinline] def f (n : List Nat) (b c : Nat) (a : Array (Array Nat)) : Bool × Nat :=\n" ++
+      "  (left n b c, (a.map fun xs => xs.foldl (fun s x => if b == c then s + x else s) 0).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f a.toList a.size 3 #[a, a]).2\n", ""),
+    (.keeps "in each round", "mutual\n@[noinline] def one (n : List Nat) (b c : Nat) : Bool := match n with | [] => false | _ :: k => !(two k b c)\n" ++
+      "@[noinline] def two (n : List Nat) (b c : Nat) : Bool := match n with | [] => true | _ :: k => !(three k b c)\n" ++
+      "@[noinline] def three (n : List Nat) (b c : Nat) : Bool := match n with | [] => false | _ :: k => if b == c then true else !(one k b c)\nend\n" ++
+      "@[noinline] def f (n : List Nat) (b c : Nat) (a : Array (Array Nat)) : Bool × Nat :=\n" ++
+      "  (one n b c, (a.map fun xs => xs.foldl (fun s x => if b == c then s + x else s) 0).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f a.toList a.size 3 #[a, a]).2\n", ""),
+    -- nor does a loop that such a circle calls hide it
+    (.keeps "in each round", "@[noinline] def same (l : List Nat) (b c : Nat) : Nat := l.foldl (fun s x => if b == c then s + x else s) 0\n" ++
+      "mutual\n@[noinline] def left (n : List Nat) (b c : Nat) : Nat := match n with | [] => 0 | _ :: k => right k b c + 1\n" ++
+      "@[noinline] def right (n : List Nat) (b c : Nat) : Nat := match n with | [] => 0 | _ :: k => same n b c + left k b c\nend\n" ++
+      "@[noinline] def f (n : List Nat) (b c : Nat) (a : Array (Array Nat)) : Nat × Nat :=\n" ++
+      "  (left n b c, (a.map fun xs => xs.foldl (fun s x => if b == c then s + x else s) 0).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f a.toList a.size 3 #[a, a]).2\n", ""),
+    -- a function that calls itself runs its last branch once, and Lean leaves only this branch where it knows the argument
+    (.keeps "in each round", costly ++ "class Offset where\n  offset : Nat\n@[inline_if_reduce] def last (n : Nat) : List Unit → Nat\n  | [] => costly n\n  | _ :: ks => last n ks + costly ks.length\n" ++
+      "@[instance_reducible] def mkOffset (ks : List Unit) (n : Nat) : Offset := ⟨last n ks⟩\n" ++
+      "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := (a.map fun x => (costly (x % 2), x + p.1.offset + p.2)).map (·.2)\n" ++
+      "@[noinline] def helper (ks : List Unit) (n : Nat) (a : Array Nat) : Array Nat := move (mkOffset ks n, 0) a\n" ++
+      "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (helper [] n a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    -- the same with one round before it, which does the work
+    (.keeps "in each round", costly ++ "class Offset where\n  offset : Nat\n@[inline_if_reduce] def first (n : Nat) : List Unit → Nat\n  | [] => 0\n  | _ :: ks => costly n + first n ks\n" ++
+      "@[instance_reducible] def mkOffset (ks : List Unit) (n : Nat) : Offset := ⟨first n ks⟩\n" ++
+      "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := (a.map fun x => (costly (x % 2), x + p.1.offset + p.2)).map (·.2)\n" ++
+      "@[noinline] def helper (ks : List Unit) (n : Nat) (a : Array Nat) : Array Nat := move (mkOffset ks n, 0) a\n" ++
+      "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (helper [()] n a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    -- two functions, of which one stays
+    (.keeps "in each round", costly ++ "class Offset where\n  offset : Nat\nmutual\n@[inline_if_reduce] def ping (n : Nat) : List Unit → Nat\n  | [] => pong n []\n  | _ :: ks => pong n ks + costly ks.length\n" ++
+      "@[noinline] def pong (n : Nat) : List Unit → Nat\n  | [] => costly n\n  | _ :: ks => ping n ks + costly ks.length\nend\n" ++
+      "@[instance_reducible] def mkOffset (ks : List Unit) (n : Nat) : Offset := ⟨ping n ks⟩\n" ++
+      "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := (a.map fun x => (pong (x % 2) [], x + p.1.offset + p.2)).map (·.2)\n" ++
+      "@[noinline] def helper (ks : List Unit) (n : Nat) (a : Array Nat) : Array Nat := move (mkOffset ks n, 0) a\n" ++
+      "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (helper [] n a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    -- constructors that are C functions
+    (.keeps "in each round", "class Offset where\n  offset : Nat\n@[instance_reducible] def mkOffset (l : List Nat) : Offset := ⟨(Array.mk l).size⟩\n" ++
+      "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n" ++
+      "@[noinline] def f (l : List Nat) (a : Array Nat) : Nat := (move (mkOffset l, 0) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList a\n", ""),
+    (.keeps "in each round", "class Offset where\n  offset : Nat\n@[instance_reducible] def mkOffset (b : Array UInt8) : Offset := ⟨(ByteArray.mk b).size⟩\n" ++
+      "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n" ++
+      "@[noinline] def f (b : Array UInt8) (a : Array Nat) : Nat := (move (mkOffset b, 0) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f (a.map (·.toUInt8)) a\n", ""),
     -- an array of arrays, with loops of one kind outside and inside
     (.installs, "@[noinline] def f (a : Array (Array Nat)) : Nat := (((a.map fun r => r.map (· + 1)).filter fun r => r.size > 0).map fun r => r.foldl (· + ·) 0).foldl (· + ·) 0\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f #[a, a]\n", ""),
