@@ -2375,7 +2375,7 @@
       }
     ]
   },
-  "git_revision": "62f7867c234c43169a6343c80e765b6856b29980",
+  "git_revision": "fe7b2497215749b3461781d709942f6fac926c80",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
