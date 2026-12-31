@@ -1,5 +1,5 @@
 import Lean
-/-! `Forge.lean <dir with Group.olean, Dummy.olean, Body.olean, Start.olean, Marks.olean> <out>`: the files of the third vote on the design. -/
+/-! `Forge.lean <dir with Group.olean, Dummy.olean, Body.olean, Start.olean, Marks.olean, Names.olean> <out>`: the files of the third vote on the design. -/
 open Lean
 def nat : Expr := mkConst ``Nat
 def fn : Expr := .forallE `n nat nat .default
@@ -19,6 +19,12 @@ unsafe def code (names : List Name) : ModuleData → ModuleData := entries Compi
   unsafeCast (decls.filter (·.name != `g) ++ (names.map fun n => { g with name := n }).toArray)
 unsafe def place (n : Name) (line : Nat) : ModuleData → ModuleData := push declRangeExt.name
   (n, ({ range := { pos := ⟨line, 0⟩, charUtf16 := 0, endPos := ⟨line, 1⟩, endCharUtf16 := 1 }, selectionRange := default } : DeclarationRanges))
+partial def rename : Expr → Expr
+  | .lam _ t b i => .lam (.num `_hyg 1) (rename t) (rename b) i
+  | .forallE _ t b i => .forallE (.num `_hyg 1) (rename t) (rename b) i
+  | .app f a => .app (rename f) (rename a)
+  | .mdata d e => .mdata d (rename e)
+  | e => e
 unsafe def main (args : List String) : IO Unit := do
   let [src, out] := args | throw (.userError "Forge.lean <dir> <out>")
   let u := `g._unsafe_rec
@@ -56,6 +62,14 @@ unsafe def main (args : List String) : IO Unit := do
     ("Marks", "specialize_no_argument", push Compiler.specializeAttr.ext.name (`first, #[9])),
     ("Marks", "specialize_twice", push Compiler.specializeAttr.ext.name (`first, #[1, 1])),
     ("Marks", "matcher_first", isMatch `first),
+    -- Lean's own code panics on such a name of a bound variable, when it proves the equation of `dot`
+    ("Marks", "panic_name", fun d => { d with constants := d.constants.map fun
+      | .defnInfo v => .defnInfo { v with type := rename v.type, value := rename v.value }
+      | c => c }),
+    ("Names", "honest_names", id),
+    ("Names", "export_names", entries exportAttr.ext.name fun es => es ++ (unsafeCast #[(`table, `__lnir_const_l_l_table),
+      (`l_table, `lean_native_rt_string_length), (`lean_nat_add, `lean_nat_add), (`table_once, `main), (`initialize_Main, `initialize_Init)]
+      : Array EnvExtensionEntry)),
     ("Marks", "unknown_extension", push `Mine.ext (`s, 1))
     ] : List (String × String × (ModuleData → ModuleData))) do
     let (d, _) ← readModuleData ((src : System.FilePath) / s!"{file}.olean")

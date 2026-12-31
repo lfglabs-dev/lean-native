@@ -8,6 +8,9 @@ open Lean LeanNative LeanNative.Driver LeanNative.Replace.Gate
 
 def toMap {α : Type} (xs : Array (Name × α)) : NameMap α := xs.foldl (fun m (n, a) => m.insert n a) {}
 
+/-- As `IO.FS.writeFile`, which does not tell when the last bytes could not be written: the error of closing a file is lost. -/
+def write (file : System.FilePath) (text : String) : IO Unit := IO.FS.withFile file .write fun h => do h.putStr text; h.flush
+
 unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
   let start ← IO.monoMsNow
   let time (what : String) : G Unit := do IO.eprintln s!"{(← IO.monoMsNow) - start} ms {what}"
@@ -40,13 +43,13 @@ unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
     let (_, s) ← ((everything.run ctx).run {}).run'
     time' start "compiled"
     IO.FS.createDirAll out
-    IO.FS.writeFile (out / "stock.c") (← Compiler.LCNF.emitC `Main)
+    write (out / "stock.c") (← Compiler.LCNF.emitC `Main)
     time' start "C text"
     let (m, fallbacks) ← BuildExe.ingestValidatedForMode label .hybrid true id "" (← BuildExe.acceptedCopies)
-    IO.FS.writeFile (out / "module.json") (toJson m).compress
-    IO.FS.writeFile (out / "fallbacks.json") (toJson fallbacks).compress
+    write (out / "module.json") (toJson m).compress
+    write (out / "fallbacks.json") (toJson fallbacks).compress
     let order := (Compiler.LCNF.declOrderExt.getState (← getEnv)).1.reverse.map (toString ·)
-    IO.FS.writeFile (out / "order") ("\n".intercalate order)
+    write (out / "order") ("\n".intercalate order)
     return s
   let coreCtx : Core.Context := { fileName := "", fileMap := "".toFileMap }
   match ← (act.toIO coreCtx { env := base.setMainModule `Main }).toBaseIO with
