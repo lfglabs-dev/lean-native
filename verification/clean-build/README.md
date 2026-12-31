@@ -14,6 +14,7 @@ python3 same_up_to_jp.py [--rc] <a.json> <b.json>               # modules up to 
 - `Decode.lean` reads the bytes, `Claims.lean` the extension entries, `Clean.lean` holds the policy, `Main.lean` the program.
 - `Base.lean` holds the list and the digests of the toolchain's modules, taken when this program is built, and compares them before the import.
 - `features/`: one small program for each language feature. `attacks/`: programs that try to get other code compiled.
+- `attacks/vote3` with `scripts/vote3.sh <clean-build> <new directory>`: the files of the third vote on the design.
 - `scripts/`: the scripts of the measurements. `all.sh` runs the attacks, the forged files and the features. `fuzz.py` makes random changes, and `without.py`
   takes the checks out one at a time, in a copy of this directory. They print what happens and compare it with no expected list; CI runs none.
 

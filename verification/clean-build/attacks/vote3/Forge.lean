@@ -1,0 +1,55 @@
+import Lean
+/-! `Forge.lean <dir with Group.olean, Dummy.olean, Body.olean, Start.olean> <out>`: the files of the third vote on the design. -/
+open Lean
+def nat : Expr := mkConst ``Nat
+def fn : Expr := .forallE `n nat nat .default
+def c666 : Expr := .lam `n nat (mkRawNatLit 666) .default
+def defn (name : Name) (all : List Name) (safety : DefinitionSafety) : ConstantInfo :=
+  .defnInfo { name, levelParams := [], type := fn, value := c666, hints := .opaque, safety, all }
+def add (cs : Array ConstantInfo) (d : ModuleData) : ModuleData :=
+  { d with constNames := d.constNames ++ cs.map (·.name), constants := d.constants ++ cs }
+unsafe def entries (ext : Name) (f : Array EnvExtensionEntry → Array EnvExtensionEntry) (d : ModuleData) : ModuleData :=
+  if d.entries.any (·.1 == ext) then { d with entries := d.entries.map fun (n, es) => if n == ext then (n, f es) else (n, es) }
+  else { d with entries := d.entries.push (ext, f #[]) }
+unsafe def push {α : Type} (ext : Name) (e : α) : ModuleData → ModuleData := entries ext (·.push (unsafeCast e))
+/-- `g` has code no more, and these have. -/
+unsafe def code (names : List Name) : ModuleData → ModuleData := entries Compiler.LCNF.baseExt.name fun es =>
+  let decls : Array (Compiler.LCNF.Decl .pure) := unsafeCast es
+  let g := (decls.find? (·.name == `g)).get!
+  unsafeCast (decls.filter (·.name != `g) ++ (names.map fun n => { g with name := n }).toArray)
+unsafe def place (n : Name) (line : Nat) : ModuleData → ModuleData := push declRangeExt.name
+  (n, ({ range := { pos := ⟨line, 0⟩, charUtf16 := 0, endPos := ⟨line, 1⟩, endCharUtf16 := 1 }, selectionRange := default } : DeclarationRanges))
+unsafe def main (args : List String) : IO Unit := do
+  let [src, out] := args | throw (.userError "Forge.lean <dir> <out>")
+  let u := `g._unsafe_rec
+  let group (s : DefinitionSafety) := add #[defn `evil [`evil, u] s, defn u [`evil, u] s]
+  let macroInline (n : Name) := push Compiler.inlineAttrs.ext.name (n, Compiler.InlineAttributeKind.macroInline)
+  let isMatch (n : Name) := push Meta.Match.Extension.extension.name ({ name := n, info := default } : Meta.Match.Extension.Entry)
+  let plain := entries Compiler.inlineAttrs.ext.name fun _ => #[]
+  for (file, name, f) in ([
+    ("Group", "honest", id),
+    ("Group", "group_partial_first", place `evil 0 ∘ code [`evil, u] ∘ group .partial),
+    ("Group", "group_partial_second", place `evil 3 ∘ code [`evil, u] ∘ group .partial),
+    ("Group", "group_unsafe_first", place `evil 0 ∘ code [`evil, u] ∘ group .unsafe),
+    ("Group", "group_unsafe_second", place `evil 3 ∘ code [`evil, u] ∘ group .unsafe),
+    ("Group", "group_of_one_name", place `evil 0 ∘ code [`evil, u] ∘ add #[defn `evil [`evil, u] .partial, defn u [u] .partial]),
+    ("Group", "rec_no_code", code [] ∘ add #[defn u [u] .partial]),
+    ("Group", "opaque_rec_partial", add #[defn `w._unsafe_rec [`w._unsafe_rec] .partial]),
+    ("Group", "opaque_rec_unsafe", add #[defn `w._unsafe_rec [`w._unsafe_rec] .unsafe]),
+    ("Group", "rec_unsafe", add #[defn u [u] .unsafe]),
+    ("Dummy", "honest_partial", id),
+    ("Dummy", "macro_inline_partial", macroInline `p ∘ plain),
+    ("Dummy", "macro_inline_rec", macroInline `s ∘ plain),
+    ("Dummy", "matcher_no_fields", isMatch `bare ∘ plain),
+    ("Body", "honest_body", id),
+    ("Body", "macro_inline_body", macroInline `k),
+    ("Body", "matcher_body", isMatch `pick),
+    ("Body", "macro_inline_value", macroInline `body),
+    ("Start", "honest_start", id),
+    ("Start", "init_unsafe", push regularInitAttr.ext.name (`v, `make)),
+    ("Start", "builtin_init_unsafe", push builtinInitAttr.ext.name (`v, `make))
+    ] : List (String × String × (ModuleData → ModuleData))) do
+    let (d, _) ← readModuleData ((src : System.FilePath) / s!"{file}.olean")
+    let dir := (out : System.FilePath) / name
+    IO.FS.createDirAll dir
+    saveModuleData (dir / "Main.olean") `Main (f d)
