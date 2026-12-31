@@ -379,6 +379,18 @@ run_cmd Elab.Command.liftCoreM do
       "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := (a.map fun x => (pong (x % 2) [], x + p.1.offset + p.2)).map (·.2)\n" ++
       "@[noinline] def helper (ks : List Unit) (n : Nat) (a : Array Nat) : Array Nat := move (mkOffset ks n, 0) a\n" ++
       "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (helper [] n a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    -- the call is in a version of a helper of the program that Lean makes for the instance
+    (.keeps "in each round", "class Same where\n  same : Bool\n@[instance_reducible] def mkSame (b c : Nat) : Same := ⟨b == c⟩\n" ++
+      "def add [o : Same] (s x : Nat) : Nat :=\n  let a1 := s + x\n  let a2 := (a1 ^^^ 1) + (x ^^^ 2)\n  let a3 := (a2 ^^^ 3) + (x ^^^ 4)\n  let a4 := (a3 ^^^ 5) + (x ^^^ 6)\n  let a5 := (a4 ^^^ 7) + (x ^^^ 8)\n  if o.same then a5 + 1 else a5\n" ++
+      "def wrap (o : Same) (a : Array Nat) : Array Nat := a.map fun x => @add o 0 x\n" ++
+      "@[noinline] def f (b c : Nat) (a : Array Nat) : Nat := let o := mkSame b c; (wrap o (a.map (· + 1))).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size 3 a\n", ""),
+    (.keeps "in each round", costly ++ "class Offset where\n  offset : Nat\n@[instance_reducible] def mkOffset (n : Nat) : Offset := ⟨costly n⟩\n" ++
+      "def add [o : Offset] (s x : Nat) : Nat :=\n  let a1 := s + x\n  let a2 := (a1 ^^^ 1) + (x ^^^ 2)\n  let a3 := (a2 ^^^ 3) + (x ^^^ 4)\n  let a4 := (a3 ^^^ 5) + (x ^^^ 6)\n  let a5 := (a4 ^^^ 7) + (x ^^^ 8)\n  a5 + o.offset\n" ++
+      "def wrap (o : Offset) (a : Array Nat) : Array Nat := (a.map fun x => (costly (x % 2), @add o 0 x)).map (·.2)\n" ++
+      "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := let o := mkOffset n; (wrap o (a.map (· + 1))).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    -- such a version without work of its own
+    (.installs, "def sumOf {α : Type} [Add α] [Mul α] (s x : α) : α :=\n  let y := x * x\n  let z := s + y * x\n  let u := z * y + s\n  let v := u * z + y\n  v * u + z * v + u * u + x * v\n" ++
+      "@[noinline] def f (a : Array Nat) : Nat := (a.map (· + 1)).foldl (fun s x => sumOf s x % 1000) 0\n@[noinline] def run (a : Array Nat) : Nat := f a\n", ""),
     -- constructors that are C functions
     (.keeps "in each round", "class Offset where\n  offset : Nat\n@[instance_reducible] def mkOffset (l : List Nat) : Offset := ⟨(Array.mk l).size⟩\n" ++
       "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n" ++

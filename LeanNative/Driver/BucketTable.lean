@@ -69,23 +69,33 @@ def Inner.with (l : Inner) (step start : Expr) : MetaM Expr := do
   else if l.law == ``BucketLaws.list then mkAppM ``List.foldl #[step, start, l.source]
   else mkAppOptM ``Array.foldl #[none, none, step, start, l.source, mkNatLit 0, ← mkAppM ``Array.size #[l.source]]
 
-/-- The sides of an equation behind the condition `p`, and a proof of `p ↔ x = y`. -/
-def sides? (rules : Rules) (p : Expr) (fuel : Nat := 8) : MetaM (Option (Expr × Expr × Expr)) := do
+/-- Does `test` run a comparison of the library on `l` and `r` themselves? An instance of the program can decide `l = r` without the value of `l`,
+but the table needs it for each element. -/
+def compares (test l r : Expr) : MetaM Bool := do
+  let env ← getEnv
+  let .app (.app how l') r' := test.consumeMData | return false
+  return l' == l && r' == r && how.getAppFn.isConst && !how.hasFVar && !how.hasMVar && (how.find? (·.isLambda)).isNone &&
+    how.getUsedConstants.all fun c => (env.getModuleIdxFor? c).isSome
+
+/-- The sides of an equation behind the condition `p`, which `test` decides, and a proof of `p ↔ x = y`. -/
+def sides? (rules : Rules) (p test : Expr) (fuel : Nat := 8) : MetaM (Option (Expr × Expr × Expr)) := do
   let fuel + 1 := fuel | return none
   let some (_, l, r) := p.consumeMData.eq? | return none
+  unless ← compares test l r do return none
   unless r.isConstOf ``Bool.true do return some (l, r, ← mkAppM ``Iff.refl #[p])
   let l := l.consumeMData.headBeta
+  let isTrue (l : Expr) := mkApp2 (mkConst ``instDecidableEqBool) l r
   match l.getAppFnArgs with
   | (``BEq.beq, #[k, same, x, y]) =>
-    -- for a comparison of the program this needs its proof that equal means equal
+    unless ← compares l x y do return none
     return some (x, y, ← mkAppOptM ``beq_iff_eq #[k, same, none, x, y])
-  | (``Decidable.decide, #[q, _]) =>
-    let some (x, y, proof) ← sides? rules q fuel | return none
+  | (``Decidable.decide, #[q, d]) =>
+    let some (x, y, proof) ← sides? rules q d fuel | return none
     return some (x, y, ← mkAppM ``Iff.trans #[← mkAppOptM ``decide_eq_true_iff #[q, none], proof])
   | _ =>
     opened rules (fun l => l.isAppOf ``BEq.beq || l.isAppOf ``Decidable.decide) (lets := #[]) (e := l) fun lets l => do
       unless lets.isEmpty do return none
-      let some (x, y, proof) ← sides? rules (← mkEq l r) fuel | return none
+      let some (x, y, proof) ← sides? rules (← mkEq l r) (isTrue l) fuel | return none
       return some (x, y, ← mkExpectedTypeHint proof (mkIff p (← mkEq x y)))
 
 /-- The key types besides `Nat`: the function from a number, to a number, the law, and the number of values. -/
@@ -127,7 +137,7 @@ def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) :=
     let some v ← x.fvarId!.getValue? | return none
     if perBucket.any (v.containsFVar ·.fvarId!) then perBucket := perBucket.push x else kept := kept.push x
   let of (e : Expr) := perBucket.any (e.containsFVar ·.fvarId!)
-  let some (x, y, equation) ← sides? rules test | return none
+  let some (x, y, equation) ← sides? rules test dec | return none
   unless of x != of y do return none
   let (key, bucket) := if of y then (x, y) else (y, x)
   let refuse (why : String) : MetaM (Option Hit) := do
