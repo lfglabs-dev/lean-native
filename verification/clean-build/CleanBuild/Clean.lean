@@ -1,5 +1,6 @@
 import CleanBuild.Claims
 import LeanNative.Driver.KernelRoute
+import Lean.Elab.PreDefinition.MkInhabitant
 import Lean.Elab.PreDefinition.Structural.Eqns
 import Lean.Elab.PreDefinition.PartialFixpoint.Eqns
 import Lean.Meta.Constructions.SparseCasesOn
@@ -54,6 +55,8 @@ structure St where
   notes : Array (String × Name) := #[]
   /-- function, level parameters, the body that was compiled -/
   equations : Array (Name × List Name × Expr) := #[]
+  /-- opaque constants with a second body for which no equation can be asked, and whether the body is compiled -/
+  loose : NameMap Bool := {}
 
 abbrev M := ReaderT Ctx (StateRefT St MetaM)
 
@@ -178,6 +181,13 @@ def redirect (n : Name) : M Unit := do
   if let some g := c.implementedBy.find? n then
     if Compiler.getImplementedBy? (← getEnv) n != some g then
       stop "ATTR" m!"{n}: implemented_by {g}{if info matches .opaqueInfo _ then ", and it is opaque" else ""}"
+
+/-- Whether this is the value that Lean gives to a `partial` function of this type. -/
+def isPartialValue (type value : Expr) : MetaM Bool := do
+  try
+    let mine ← forallTelescope type fun xs type => Elab.mkInhabitantFor "" xs type
+    return (← instantiateMVars mine) == value
+  catch _ => return false
 
 /-- Notes who made the code that is new. Code under a name that the file also has as a constant, or that has code already,
 could take the place of the other: `own` are the constants whose code this is. -/
@@ -367,7 +377,7 @@ partial def code (info : ConstantInfo) : M Unit := do
   match c.consts[u]? with
   | some (.defnInfo d) =>
     -- done with another function of its group, and only then: no `_unsafe_rec` is passed over without its equation
-    if (← get).equations.any (·.1 == n) then return
+    if (← get).equations.any (·.1 == n) || (← get).loose.contains n then return
     let group : List (Name × DefinitionVal) ← d.all.mapM fun (m : Name) => match (c.consts[m]? : Option ConstantInfo), Compiler.isUnsafeRecName? m with
       | some (ConstantInfo.defnInfo d), some f => pure (f, d)
       | _, _ => stop "REC" m!"{u}: its group has {m}"
@@ -389,7 +399,12 @@ partial def code (info : ConstantInfo) : M Unit := do
       unless d.safety == .partial do stop "REC" m!"{d.name} is not what Lean makes for a recursive function: it is not partial"
       -- marks such as `borrow` are in the type, and the compiler reads the type of the second one
       unless i.levelParams == d.levelParams && unsafe sameExpr i.type d.type do stop "REC" m!"{d.name} has another type than {f}"
-      if i matches .opaqueInfo _ then stop "REC" m!"{f} is opaque, and its code is {d.name}"
+      if let .opaqueInfo o := i then
+        -- no theorem can say more of such a constant than of any value of its type
+        unless ← isPartialValue o.type o.value do stop "REC" m!"{f} is opaque and no `partial` function, and its code is {d.name}"
+        note "partial, its code is not compared with anything" f
+        modify fun s => { s with loose := s.loose.insert f true }
+        continue
       let value := d.value.replace fun e => match e with
         | .const m us => (Compiler.isUnsafeRecName? m).map (mkConst · us)
         | _ => none
@@ -423,7 +438,7 @@ def everything : M Unit := do
   for n in (c.consts.toArray.map (·.1)).qsort Name.lt do
     if let some f := Compiler.isUnsafeRecName? n then
       ensure f
-      unless (← get).equations.any (·.1 == f) do stop "REC" m!"{n} is there, and no equation was asked of it"
+      unless (← get).equations.any (·.1 == f) || (← get).loose.contains f do stop "REC" m!"{n} is there, and no equation was asked of it"
     else ensure n
   for (f, levels, value) in (← get).equations do equationHolds f levels value
   let env ← getEnv
