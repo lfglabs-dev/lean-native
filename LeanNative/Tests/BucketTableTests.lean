@@ -128,11 +128,21 @@ def quick : DecidableEq Nat := fun x b => Nat.decEq x b
 #eval IO.println s!\"{k1 #[3, 5, 3, 900]} {k2 #[3, 5, 3, 900]} {k3 #[3, 5, 3, 900]} {k4 #[3, 5, 3, 900]} {k5 #[3, 5, 3, 900]}\"
 "
 
+/-- Lean leaves out the test, because both branches are the same after a step or two, and with it the key. In `m1` and `m2` other calls of
+`costly` go away, so the count does not show the new ones. `m3` keeps the test. -/
+def noTest : String := "
+@[noinline] def costly (x : Nat) := (List.replicate x 1).length
+@[noinline] def m1 (a : Array Nat) := (Array.range 128).map fun b => ((a.map fun x => (costly (x % 2), x)).map (·.2)).foldl (fun s x => if costly x == b then s + 0 else s) b
+@[noinline] def m2 (a : Array Nat) := ((List.range 128).map fun b => a.foldl (fun s x => if b = costly x then s else s) b, ((a.map fun x => (costly (x % 2), x)).map (·.2)).foldl (· + ·) 0)
+@[noinline] def m3 (a : Array Nat) := (Array.range 128).map fun b => ((a.map fun x => (costly (x % 2), x)).map (·.2)).foldl (fun s x => if costly x == b then s + 1 else s) b
+#eval IO.println s!\"{m1 #[3, 5, 3, 900]} {m2 #[3, 5, 3, 900]} {m3 #[3, 5, 3, 900]}\"
+"
+
 #guard Silent.ofTable == [``BucketLaws.started, ``BucketLaws.listed].map Carried.here
 
 run_cmd Elab.Command.liftCoreM do
   for (source, yes, no) in [(names, ["f", "g"], []), (conversions, ["c1", "c2", "c4", "d1"], ["c3"]), (perBucket, ["e4"], ["e1", "e2", "e3"]),
-      (noKey, ["k4", "k5"], ["k1", "k2", "k3"])] do
+      (noKey, ["k4", "k5"], ["k1", "k2", "k3"]), (noTest, ["m3"], ["m1", "m2"])] do
     let (entries, _, new) ← build source
     let (_, _, old) ← build source (rewrite := false)
     unless new == old && !new.isEmpty do throwError "with rewrites:\n{new}\nwithout:\n{old}"
