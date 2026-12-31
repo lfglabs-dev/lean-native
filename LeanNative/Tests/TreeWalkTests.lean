@@ -98,6 +98,15 @@ def loud : T → T
 @[noinline] def n11 (t : T) : T := Nat.fold 1 (fun _ _ t => pass t) t
 @[noinline] def n12 (f : UInt32 → UInt32) (t : T) : T := Nat.fold 3 (fun _ _ t => t.map f) t
 @[noinline] def n13 (t : T) (n : Nat) : T := (Array.range (n * 2)).foldl (fun t _ => t.map (fun x => x ^^^ 5)) (add 3 t)
+class Offset where
+  offset : UInt32
+@[instance_reducible] def mkOffset (n : Nat) : Offset := ⟨((List.range n).foldl (· + ·) 0).toUInt32⟩
+def addBy (o : Offset) : T → T
+  | .leaf v => .leaf (v + o.offset)
+  | .node l r => .node (addBy o l) (addBy o r)
+  | .mark n t b => .mark n (addBy o t) b
+@[noinline] def roundBy (o : Offset) (t : T) : T := addBy o t
+@[noinline] def n14 (t : T) (n : Nat) : T := let o := mkOffset n; Nat.fold 8 (fun _ _ t => roundBy o t) t
 "
 
 /-- Run everything on trees of six depths. -/
@@ -106,7 +115,7 @@ def runs : String := "
   for d in [0:6] do
     let t := T.build d 1
     IO.println (repr (y1 t, y2 t d 9, y3 t, y4 t d, y5 t, y6 t, y7 (.of (List.range d)) (d - 1)))
-    IO.println (repr (n1 t, n2 t, n3 t, n4 t, n5 t, n6 (T.build (d % 3) 2), n7 t d, n8 t d, n9 t d, n10 t t d, n11 t, n12 (· + 3) t, n13 t d))
+    IO.println (repr (n1 t, n2 t, n3 t, n4 t, n5 t, n6 (T.build (d % 3) 2), n7 t d, n8 t d, n9 t d, n10 t t d, n11 t, n12 (· + 3) t, n13 t d, n14 t d))
 "
 
 def reasons : List (String × String) := [("n1", "does not call itself on each subterm"), ("n2", "does not call itself on each subterm"),

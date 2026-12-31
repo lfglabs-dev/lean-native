@@ -95,10 +95,28 @@ def first (big : Array Nat) : Nat := match big.toList with | [] => 0 | x :: _ =>
 #eval IO.println s!\"{c1 #[1, 2] #[3, 4]} {c2 #[1, 2] #[3, 4]} {d1 #[3, 5, 3]} {c3 #[3, 5, 3] #[4, 5]} {c4 #[3, 5, 3] [1, 2]}\"
 "
 
+/-- Work that Lean does once per bucket, before the loop over the elements: in the new function it would do it once per element. `e3` does it in
+a loop of its own too, and `e4` does no such work. -/
+def perBucket : String := "
+@[noinline] def stepWith {p : Prop} (d : Decidable p) (b s x : Nat) : Nat := if x == b then (if @decide p d then s + 1 else s) else s
+@[noinline] def bucket {p : Prop} (d : Decidable p) (b : Nat) (a : Array Nat) : Nat := a.foldl (stepWith d b) 0
+@[noinline] def e1 (l k : List Nat) (a : Array Nat) : Array Nat := let d : Decidable (l = k) := inferInstance; (Array.range 128).map fun b => bucket d b a
+class Offset where
+  offset : Nat
+@[noinline] def costly (n : Nat) : Nat := (List.range n).foldl (· + ·) 0
+@[instance_reducible] def mkOffset (n : Nat) : Offset := ⟨costly n⟩
+@[noinline] def stepBy (o : Offset) (b s x : Nat) : Nat := if x == b then s + o.offset else s
+@[noinline] def bucketBy (o : Offset) (b : Nat) (a : Array Nat) : Nat := a.foldl (stepBy o b) 0
+@[noinline] def e2 (n : Nat) (a : Array Nat) : Array Nat := let o := mkOffset n; (Array.range 128).map fun b => bucketBy o b a
+@[noinline] def e3 (n : Nat) (a : Array Nat) : Array Nat × Array Nat := let o := mkOffset n; ((Array.range 128).map fun b => bucketBy o b a, a.map fun x => costly n + x)
+@[noinline] def e4 (n : Nat) (a : Array Nat) : Array Nat := (Array.range 128).map fun b => a.foldl (fun s x => if x == b then s + n else s) 0
+#eval IO.println s!\"{e1 [1, 2] [1, 2] #[3, 5, 3]} {e2 9 #[3, 5, 3]} {e3 9 #[3, 5, 3]} {e4 9 #[3, 5, 3]}\"
+"
+
 #guard Silent.ofTable == [``BucketLaws.started, ``BucketLaws.listed].map Carried.here
 
 run_cmd Elab.Command.liftCoreM do
-  for (source, yes, no) in [(names, ["f", "g"], []), (conversions, ["c1", "c2", "c4", "d1"], ["c3"])] do
+  for (source, yes, no) in [(names, ["f", "g"], []), (conversions, ["c1", "c2", "c4", "d1"], ["c3"]), (perBucket, ["e4"], ["e1", "e2", "e3"])] do
     let (entries, _, new) ← build source
     let (_, _, old) ← build source (rewrite := false)
     unless new == old && !new.isEmpty do throwError "with rewrites:\n{new}\nwithout:\n{old}"
