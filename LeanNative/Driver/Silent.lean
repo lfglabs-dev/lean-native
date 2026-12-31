@@ -338,24 +338,30 @@ def isMade (env : Environment) (f n : Name) : Bool :=
   (Compiler.LCNF.impureExt.getState env |>.find? n).isSome && (isPart env f n || toolchain env (origin env n))
 
 open Compiler.LCNF in
-/-- The calls in the code of `n`, but for constants, constructors, the C functions of the library, and the next round of `n` itself. A call
-of a stored function has no name. The third part says if it is a call of the library with a parameter of the loop `n` that is another one in
-each round, such as the list that the loop makes: no code outside of `n` can share it. -/
-def callSites (n : Name) : CoreM (List (Option Name × Bool)) := do
+/-- Can the value of the constant `n` hold a function that its code, or a constant that it reads, makes? -/
+partial def holds (n : Name) : StateT NameSet CoreM Bool := do
+  if (← get).contains n || (← isValue n) then return false
+  modify (·.insert n)
+  (← values n).anyM fun | .pap .. | .fvar .. => pure true | .fap g .. => holds g | _ => pure false
+
+open Compiler.LCNF in
+/-- The calls in the code of `n`, but for constructors, the C functions of the library, and the next round of `n` itself. A constant counts
+if it can hold a function, which is called later. A call of a stored function has no name. A loop such as that of `List.map` reverses at
+its end the list that it has made: this is no call here, for it takes no more work than the loop. -/
+def callSites (n : Name) : CoreM (List (Option Name)) := do
   let env ← getEnv
+  let library g := toolchain env (origin env g) && (impureExt.getState env |>.find? g).isNone
   let all ← values n
   let params := ((impureExt.getState env |>.find? n).map (·.params)).getD #[]
-  let changing := params.zipIdx.filterMap fun (p, i) =>
-    if all.any fun | .fap g as _ => g == n && (match as[i]? with | some (.fvar x) => x != p.fvarId | _ => true) | _ => false then some p.fvarId else none
-  return all.filterMap fun v => do
-    match v with
-    | .fvar .. => return (none, false)
-    | .fap g as _ | .pap g as _ =>
-      guard !(g == n || as.isEmpty && v matches .fap .. || (env.find? g).any (·.isCtor))
-      unless toolchain env (origin env g) && (impureExt.getState env |>.find? g).isNone do return (some g, false)
-      guard !(isExtern env g)
-      return (some g, as.any fun | .fvar x => changing.contains x | _ => false)
-    | _ => none
+  -- a parameter of the loop `n` that is another one in each round
+  let changing (x : FVarId) := params.zipIdx.any fun (p, i) => p.fvarId == x &&
+    all.any fun | .fap g as _ => g == n && (match as[i]? with | some (.fvar y) => y != x | _ => true) | _ => false
+  all.filterMapM fun
+    | .fvar .. => return some none
+    | .fap ``List.reverse #[_, .fvar x] _ | .fap `List.reverse._redArg #[.fvar x] _ => return if changing x then none else some ``List.reverse
+    | .fap g #[] _ => return if !library g && (← (holds g).run' {}) then some g else none
+    | .fap g .. | .pap g .. => return if g == n || (env.find? g).any (·.isCtor) || library g && isExtern env g then none else some g
+    | _ => return none
 
 /-- What a call of `n` can run: the functions of the program, and `.unknown` for a stored function; and with `made` also the functions of
 the library that the code calls which Lean's compiler made of `f`. -/
@@ -366,41 +372,35 @@ partial def reached (f n : Name) (made := true) : StateT (Std.HashSet (Name × B
   let name := origin env n
   let named := !made && !toolchain env name
   modify fun (seen, found) => (seen.insert (n, made), if named then found.insert (.function name) else found)
-  for (g, own) in ← callSites n do
+  for g in ← callSites n do
     match g with
     | none => modify fun (seen, found) => (seen, found.insert .unknown)
     | some g =>
       if !toolchain env (origin env g) || isMade env f g then reached f g made
-      else if made && !own then modify fun (seen, found) => (seen, found.insert (.function (origin env g)))
+      else if made then modify fun (seen, found) => (seen, found.insert (.function (origin env g)))
 
 /-- What two calls in the code of `new` can both run, with that of each function that Lean's compiler made of it. If the two are not in one
-function, then somewhere above them two calls in one function lead to them, so only these are compared. Two calls of functions that
-are not made of `f` are left out, for Lean makes one of them if they are the same. But if one leads into a loop, `f` can have shared what
-is behind it, and the count does not tell if `new` drops other calls of the same function. And if a rule made a function of a loop
-(`_loop`), that one does not know the values that it gets, so there all calls are compared. A stored function can be any. -/
+function, then somewhere above them two calls in one function lead to them, so only these are compared. A stored function can be any.
+Calls that are not the same in `new` can be one in `f`: `new` has the code of a helper where `f` calls it, and a loop that became a
+function of its own does not know the values that it gets. And the count does not tell if `new` drops other calls of the same function. -/
 partial def twice? (f new : Name) : CoreM (Option Key) := do
   let env ← getEnv
-  let rec all (seen : List (Name × List (Option Name × Bool))) : List Name → CoreM (List (Name × List (Option Name × Bool)))
+  let rec all (seen : List (Name × List (Option Name))) : List Name → CoreM (List (Name × List (Option Name)))
     | [] => return seen
     | n :: todo => do
       if seen.any (·.1 == n) then all seen todo else
       let sites ← callSites n
-      all ((n, sites) :: seen) ((sites.filterMap (·.1)).filter (isMade env f) ++ todo)
-  let all ← all [] [new]
-  let loops := all.any (·.1.components.contains `_loop)
-  for (_, sites) in all do
-    let mut before : List (Bool × Std.HashSet Key) := []
-    for (g, own) in sites do
-      if own && !loops then continue
-      let made := g.any (isMade env f)
+      all ((n, sites) :: seen) ((sites.filterMap id).filter (isMade env f) ++ todo)
+  for (_, sites) in ← all [] [new] do
+    let mut before : List (Std.HashSet Key) := []
+    for g in sites do
       let one ← match g with
         | none => pure {.unknown}
-        | some g => if toolchain env (origin env g) && !made then pure {.function (origin env g)} else pure (← (reached f g).run ({}, {})).2.2
-      for (made', other) in before do
-        unless loops || made || made' do continue
+        | some g => if toolchain env (origin env g) && !isMade env f g then pure {.function (origin env g)} else pure (← (reached f g).run ({}, {})).2.2
+      for other in before do
         if let some k := one.toList.find? other.contains then return some k
         if one.contains .unknown && !other.isEmpty || other.contains .unknown && !one.isEmpty then return some .unknown
-      before := (made, one) :: before
+      before := one :: before
   return none
 
 /-- Why a call of `new` can take more work than one of `f`. Either `f` reads something that takes work and that Lean computes once for the

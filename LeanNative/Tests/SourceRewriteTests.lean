@@ -256,6 +256,21 @@ run_cmd Elab.Command.liftCoreM do
       "  ((a.map fun x => (x + 1, " ++ String.join ((List.range 30).map (s!"x * {·} + ")) ++ "(List.replicate x x).length + (List.replicate (x + 1) x).length + (List.replicate (x + 2) x).length)).map (·.1)).foldl (fun s x =>\n" ++
       "    let l := List.replicate (if u then n else 1) s; let m := List.replicate (if v then n else 2) s; (s + x + l.headD 0 + m.headD 0) % 1000) 1\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- the same in two loops that are functions of their own: `f` is that of one list for both
+    (.keeps "two places", "@[noinline] def f (a b : List Nat) : Nat :=\n  let k := a.length\n  (a.map Nat.succ).foldl (fun s x => (List.replicate s x).headD 0 + x) k +\n" ++
+      "  (b.map Nat.succ).foldl (fun s x => (List.replicate s x).headD 0 + x + 1) k\n@[noinline] def run (a : Array Nat) : Nat := f a.toList [a.size]\n", ""),
+    -- `f` calls `helper n a` once; `new` has the code of the first and calls the second, and both run `costly`
+    (.keeps "two places", "@[noinline] def costly (_ : Bool) (n : Nat) (_ : List Nat) : Nat := (List.range n).foldl Nat.add 0\n" ++
+      "@[noinline] def helper (n : Nat) (a : List Nat) := (if costly true n a == 7 then a.reverse else a).map (· + 1)\n" ++
+      "@[noinline] def f (b : Bool) (n : Nat) (a : List Nat) : Nat := if b then (((helper n a).map fun x => (x + 1, (helper x a).headD 0 + costly true x a + x * 3 + x * 5 + 7)).map (·.1)).foldl Nat.add 0 +\n" ++
+      "  (helper n a).headD 0 else 0\n@[noinline] def run (a : Array Nat) : Nat := f true a.size a.toList\n", ""),
+    -- the function for `List.modify` is a constant in `new`, for `k` is known there
+    (.keeps "two places", costly ++ "@[noinline] def helper (k : Nat) (b a : List Nat) : List Nat := let t := (b.modify 0 fun x => costly (x + k)).headD 0; a.map (· + t + 1)\n" ++
+      "@[noinline] def f (c : Bool) (b a : List Nat) : Nat := if c then (((helper 0 b a).map fun x => (x + 1, ([x].modify 0 fun y => costly (y + x)).headD 0 + (helper x [] []).headD 0 + costly x +\n" ++
+      "  (if x == 0 then x * 3 + 7 else x * 5 + 11))).map (·.1)).foldl Nat.add 0 + (helper 0 b a).headD 0 else 0\n@[noinline] def run (a : Array Nat) : Nat := f true a.toList a.toList\n", ""),
+    -- each `List.map` that stays reverses its own list
+    (.installs, "@[noinline] def f (a : List Nat) : Nat × List Nat × List Nat := ((a.map Nat.succ).foldl Nat.add 0, a.map (· * 2), a.map (· * 3))\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := let (n, b, c) := f a.toList; n + b.headD 0 + c.headD 0\n", ""),
     -- a relation can be made by code that panics or does not end
     (.keeps "Array.get!Internal", "instance : Inhabited (LT Nat) := ⟨⟨Nat.lt⟩⟩\n@[noinline] def bad (a : Array Nat) : LT Nat := (Array.mkEmpty a.size : Array (LT Nat))[0]!\n" ++
       "@[noinline] def test (a : Array Nat) : Decidable (((Array.mkEmpty (a.size + 1) : Array (LT Nat)).push (bad a)).size = 1) := inferInstance\n" ++
