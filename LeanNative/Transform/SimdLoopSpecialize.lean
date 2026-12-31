@@ -17,13 +17,13 @@ parameterized bit-parallel SWAR and $\mathbb{F}_2$-linear loop specializations:
      the $O(\text{popcount}(x))$ data-dependent branching loop with 12 straight-line SWAR bit-slicing
      operations (`0` loops, `0` recursive calls) paired with `<4 x i64>` `SimdLower.swarPopcount64VecInstrs`.
 2. **Live Post-`RangeSpec` Cyclic-`.jp` $\mathbb{F}_2$-Linear Shift-XOR Countdown Loop →
-   Parallel 4-Bit $\mathbb{F}_2$-Basis Step (`F2ShiftXorCert` / `buildF2ShiftXor4Loop`)**:
+   4-Bit $\mathbb{F}_2$-Basis `PrimOp.select` Spine (`F2ShiftXorCert` / `buildF2ShiftXor4Loop`)**:
    - Traverses declaration preambles and `.cases`/`.guard` fast-path branches to recognize cyclic
      `.jp jId [s : .i32/.i64, rem : .i64]` loops updating `s ↦ (s >>> 1) ^^^ (if (s & 1) == 1 then poly else 0)`.
    - Exploits $\mathbb{F}_2$-linearity $\text{step}(a \oplus b) = \text{step}(a) \oplus \text{step}(b)$
-     to compute 4 iterations in parallel with zero data-dependent branches:
-     $\text{step}^4(s) = (s \ggg 4) \oplus \bigoplus_{k=0}^3 \bigl(-((s \ggg k) \mathbin{\&} 1) \mathbin{\&} \text{step}^4(1 \ll k)\bigr)$,
-     handing `< 4`-trip remainders to the verbatim original `.jp jId`.
+     to fold 4 iterations per fast-loop trip via a sequential `PrimOp.select` spine (`a₀ = s >>> 4`,
+     `a_{k+1} = select ((s >>> k) & 1) (a_k ⊕ step⁴(1 ≪ k)) a_k`, lowering to `cmov`/`csel` without
+     4-lane SLP vectorization), handing `< 4`-trip remainders to the verbatim original `.jp jId`.
 3. **Closed SWAR Zero-Byte (`lowerSwarZeroSimd`), Universal AND-Nibble LUT (`lowerNibbleClassifySimd`),
    and Cost-Gated Harley–Seal CSA (`lowerTriAddSimd`) Lowerers**.
 -/

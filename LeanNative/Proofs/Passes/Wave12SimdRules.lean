@@ -1191,10 +1191,11 @@ private theorem bv_ushr_ushr (w : BitVec 64) (a b : Nat) :
   apply BitVec.eq_of_getLsbD_eq; intro i _
   simp only [BitVec.getLsbD_ushiftRight, Nat.add_assoc]
 
-/-- **4-Bit Parallel `𝔽₂`-Basis Step Identity** (`0 bv_decide`):
+/-- **4-Bit `𝔽₂`-Basis Step Identity** (`0 bv_decide`):
 for `sTy ∈ {.i32, .i64}` and every `poly s : BitVec 64` with `sc := sTy.clamp s`,
-`f2ShiftXorStep4 sTy poly sc` equals the branchless 4-basis XOR combination emitted by
-`buildF2ShiftXor4Loop`. -/
+`f2ShiftXorStep4 sTy poly sc` equals the 4-basis XOR decomposition (from which
+`f2ShiftXorStep4_select_chain` derives the sequential `PrimOp.select` spine emitted by
+`buildF2ShiftXor4Loop`). -/
 theorem f2ShiftXorStep4_basis (sTy : ScalarTy) (poly s : BitVec 64)
     (hs : sTy = .i32 ∨ sTy = .i64) :
     let sc := sTy.clamp s
