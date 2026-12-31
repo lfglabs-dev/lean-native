@@ -65,7 +65,7 @@ def reporter := imports ++ report ++ "def main (files : List String) : IO Unit :
   unsafe enableInitializersExecution
   let modules := Elab.headerToImports (← Parser.parseHeader (Parser.mkInputContext \"import Lean\" \"\")).1
   let lean := (← importModules modules {} (loadExts := true)).setMainModule `Probe
-  let base := importedOnlyExt.setState lean (some lean)
+  let base := importedOnlyExt.setState lean (some <| .ofKernelEnv lean.toKernelEnv)
   for file in files do
     IO.println file
     let text ← IO.FS.readFile file
