@@ -402,6 +402,10 @@ run_cmd Elab.Command.liftCoreM do
     -- such a version without work of its own
     (.installs, "def sumOf {α : Type} [Add α] [Mul α] (s x : α) : α :=\n  let y := x * x\n  let z := s + y * x\n  let u := z * y + s\n  let v := u * z + y\n  v * u + z * v + u * u + x * v\n" ++
       "@[noinline] def f (a : Array Nat) : Nat := (a.map (· + 1)).foldl (fun s x => sumOf s x % 1000) 0\n@[noinline] def run (a : Array Nat) : Nat := f a\n", ""),
+    -- two calls of one version, also if a declaration has a name with which that of the version starts
+    (.keeps "two places", "def sumOf {α : Type} [Add α] [Mul α] (s x : α) : α :=\n  let y := x * x\n  let z := s + y * x\n  let u := z * y + s\n  let v := u * z + y\n  v * u + z * v + u * u + x * v\n" ++
+      "namespace sumOf\ndeclare_syntax_cat _at\nsyntax ident : _at\nend sumOf\n" ++
+      "@[noinline] def f (a : Array Nat) : Nat := (a.map (· + 1)).foldl (fun s x => (sumOf s x + sumOf x s) % 1000) 0\n@[noinline] def run (a : Array Nat) : Nat := f a\n", ""),
     -- constructors that are C functions
     (.keeps "in each round", "class Offset where\n  offset : Nat\n@[instance_reducible] def mkOffset (l : List Nat) : Offset := ⟨(Array.mk l).size⟩\n" ++
       "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n" ++
