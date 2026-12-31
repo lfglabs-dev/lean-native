@@ -432,19 +432,20 @@ def loopsOf (roots : List Name) : CoreM (NameMap Name) := do
     | [n] => if (next n).contains n then all.insert n n else all
     | _ => circle.foldl (·.insert · (circle.headD .anonymous)) all
 
-/-- With how many loops around it `n` can make each call, at least. Nobody knows here what a function that is handed on is for, so its calls count from
-the place where it is made. -/
-partial def shallowest (loops : NameMap Name) (n : Name) (depth : Nat) : StateT (NameMap Nat × Std.HashMap Key Nat) CoreM Unit := do
+/-- With how many loops around it `n` can make each call, at least. Functions that call each other in a circle are one loop, which `circle` names if
+the call of `n` is in it. Nobody knows here what a function that is handed on is for, so its calls count from the place where it is made. -/
+partial def shallowest (loops : NameMap Name) (n : Name) (depth : Nat) (circle : Option Name := none) : StateT (NameMap Nat × Std.HashMap Key Nat) CoreM Unit := do
+  let own := loops.find? n
+  let depth := if own.isSome && own != circle then depth + 1 else depth
   if ((← get).1.find? n).any (· ≤ depth) then return
   let env ← getEnv
   let found (k : Key) (depth : Nat) := modify fun (seen, all) => (seen, all.insert k (min depth (all.getD k depth)))
-  let depth := if loops.contains n then depth + 1 else depth
-  modify fun (seen, all) => (seen.insert n (depth - if loops.contains n then 1 else 0), all)
+  modify fun (seen, all) => (seen.insert n depth, all)
   for v in valuesIn env n do
     match v with
     | .fap g _ | .pap g _ =>
       found (if isSized env g then .sized g else .function (origin env g)) depth
-      shallowest loops g depth
+      shallowest loops g depth own
     | .fvar .. => found .unknown depth
     | _ => pure ()
 
@@ -492,10 +493,10 @@ partial def repeated (loops : NameMap Name) (f n : Name) (varies : List Bool) (a
       if as.isEmpty || g == n then continue
       if !as.any (isOne all) && (!small env g || isSized env g) && !short g as then same (if isSized env g then .sized g else .function (origin env g))
       if isMade env f g then repeated loops f g (as.toList.map (isOne all)) around
-    -- a function for a loop of the library, which gives it the other arguments
+    -- a function for a loop of the library, which gives it the other arguments; this loop is not the one that `g` can be itself
     | .pap g as _ => if isMade env f g then
       let count := ((impureExt.getState env |>.find? g).map (·.params.size)).getD 0
-      repeated loops f g ((List.range count).map (· ≥ as.size)) (if around.contains g then around else g :: around)
+      repeated loops f g ((List.range count).map (· ≥ as.size)) (if around.contains (.str g "_round") then around else .str g "_round" :: around)
     | .fvar x as => if !all.contains x && !as.any (isOne all) then same .unknown
     | _ => pure ()
 

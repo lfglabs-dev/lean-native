@@ -339,6 +339,22 @@ run_cmd Elab.Command.liftCoreM do
       "@[noinline] def mask (x : Nat) := h0 (x + 0) + h1 (x + 1) + h2 (x + 2) + h5 (x + 5) + h6 (x + 6) + h7 (x + 7) + h8 (x + 8) + h9 (x + 9)\n" ++
       "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n@[noinline] def f (m b c : Nat) (a : Array Nat) : UInt8 × Bool × Nat :=\n" ++
       "  let t := b == c\n  (mask m, t, (pick t a).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f 1 a.size 3 a).2.2\n", ""),
+    -- functions that call each other in a circle are one loop, wherever `f` enters it, and the comparison is in the last one
+    (.keeps "in each round", "mutual\n@[noinline] def left (n : List Nat) (b c : Nat) : Bool := match n with | [] => false | _ :: k => !(right k b c)\n" ++
+      "@[noinline] def right (n : List Nat) (b c : Nat) : Bool := match n with | [] => false | _ :: k => if b == c then true else !(left k b c)\nend\n" ++
+      "@[noinline] def f (n : List Nat) (b c : Nat) (a : Array (Array Nat)) : Bool × Nat :=\n" ++
+      "  (left n b c, (a.map fun xs => xs.foldl (fun s x => if b == c then s + x else s) 0).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f a.toList a.size 3 #[a, a]).2\n", ""),
+    (.keeps "in each round", "mutual\n@[noinline] def one (n : List Nat) (b c : Nat) : Bool := match n with | [] => false | _ :: k => !(two k b c)\n" ++
+      "@[noinline] def two (n : List Nat) (b c : Nat) : Bool := match n with | [] => true | _ :: k => !(three k b c)\n" ++
+      "@[noinline] def three (n : List Nat) (b c : Nat) : Bool := match n with | [] => false | _ :: k => if b == c then true else !(one k b c)\nend\n" ++
+      "@[noinline] def f (n : List Nat) (b c : Nat) (a : Array (Array Nat)) : Bool × Nat :=\n" ++
+      "  (one n b c, (a.map fun xs => xs.foldl (fun s x => if b == c then s + x else s) 0).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f a.toList a.size 3 #[a, a]).2\n", ""),
+    -- a loop that such a circle calls is one more, so `f` compares as deep as the new code
+    (.installs, "@[noinline] def same (l : List Nat) (b c : Nat) : Nat := l.foldl (fun s x => if b == c then s + x else s) 0\n" ++
+      "mutual\n@[noinline] def left (n : List Nat) (b c : Nat) : Nat := match n with | [] => 0 | _ :: k => right k b c + 1\n" ++
+      "@[noinline] def right (n : List Nat) (b c : Nat) : Nat := match n with | [] => 0 | _ :: k => same n b c + left k b c\nend\n" ++
+      "@[noinline] def f (n : List Nat) (b c : Nat) (a : Array (Array Nat)) : Nat × Nat :=\n" ++
+      "  (left n b c, (a.map fun xs => xs.foldl (fun s x => if b == c then s + x else s) 0).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f a.toList a.size 3 #[a, a]).2\n", ""),
     -- constructors that are C functions
     (.keeps "in each round", "class Offset where\n  offset : Nat\n@[instance_reducible] def mkOffset (l : List Nat) : Offset := ⟨(Array.mk l).size⟩\n" ++
       "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n" ++
