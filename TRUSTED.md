@@ -346,7 +346,7 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 423 lines
+`LeanNative/Driver/Silent.lean`, 474 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
