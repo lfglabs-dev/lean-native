@@ -103,7 +103,7 @@
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "classifyAndEmitSource"
      },
-     "note": "runs `Lean.Elab.runFrontend`; the threaded route calls it from `buildParallel`"
+     "note": "runs Lean's frontend by `elaborateFile`; the threaded route calls it from `buildParallel`"
     }
    ],
    "assumes": "Lean's parser, macros, elaborator and the elaborators and initializers of the imports give the declarations that the reader of the source file means.",
@@ -256,7 +256,7 @@
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "withElaboratedFile"
      },
-     "note": "in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites`, and only for a source that `wanted` takes"
+     "note": "in place of `BuildExe.elaborateFile`, only for `--backend=hybrid` without `--no-rewrites`, and only for a source that `wanted` takes"
     },
     {
      "file": "LeanNative/Driver/SourceRewrite.lean",

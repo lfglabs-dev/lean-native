@@ -115,7 +115,7 @@ Lean source file → elaborated environment. **trusted**. Routes: `hybrid`, `hyb
 
 Done by:
 
-- `withElaboratedFile` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`: runs `Lean.Elab.runFrontend`; the threaded route calls it from `buildParallel`
+- `withElaboratedFile` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`: runs Lean's frontend by `elaborateFile`; the threaded route calls it from `buildParallel`
 
 Assumed: Lean's parser, macros, elaborator and the elaborators and initializers of the imports give the declarations that the reader of the source file means.
 
@@ -147,7 +147,7 @@ elaborated environment → environment of the source with proved definitions for
 
 Done by:
 
-- `elaborate` in `LeanNative/Driver/SourceRewrite.lean`, called from `withElaboratedFile`: in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites`, and only for a source that `wanted` takes
+- `elaborate` in `LeanNative/Driver/SourceRewrite.lean`, called from `withElaboratedFile`: in place of `BuildExe.elaborateFile`, only for `--backend=hybrid` without `--no-rewrites`, and only for a source that `wanted` takes
 - `afterCommand` in `LeanNative/Driver/SourceRewrite.lean`, called from `elaborate`: looks at the functions after each command with a loop; the environment stays as it was where a rewrite fails
 - `define?` in `LeanNative/Driver/SourceRewrite.lean`, called from `attempt`
 - `rewrite` in `LeanNative/Driver/FoldFusion.lean`, called from `define?`: proposes, and names what it moves; not trusted for the equation, trusted to name all of it
