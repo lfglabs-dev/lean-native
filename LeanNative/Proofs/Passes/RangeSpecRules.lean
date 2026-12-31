@@ -23,15 +23,16 @@ open LeanNative.Proofs.Ingest (isObjVal)
     looks at the lowest bit of its argument, so `1` is the answer for the word `3` too. `ObjTypes.typed_run`
     shows the premise at each test that the pass inserts. A pointer need not be live, as the C code does not
     read through it. `unbox` may return any word on
-    other values, and a word of `2^63` or more may become any object, as the C code then allocates a big
+    other values, and a different one at each call: for a pointer the C code gives a word that comes from its address,
+    which this heap does not have. A word of `2^63` or more may become any object, as the C code then allocates a big
     number. It constrains an oracle; it does not prove the C shims. That they do this is an assumption
     about runtime code which `TRUSTED.md` already lists: the Lean runtime with `lean.h`, and that each
     `lean_native_rt_*` function of `runtime/lean_native_rt.c` forwards its `lean.h` primitive unchanged.
     `size` also assumes that no allocation is larger than `2^63 - 1` bytes. -/
 structure RangeShimSpec (ext : ExtOracle) : Prop where
   test : ∀ v, isObjVal v = true → ∀ h Q, Q (.word .i8 (if small v then 1 else 0)) h → ext "lean_native_rt_is_scalar" [v] h Q
-  unbox : ∀ v h, ∃ w, (∀ n, v = .imm n → n < 2 ^ 63 → w = BitVec.ofNat 64 n) ∧
-    ∀ Q, Q (.word .i64 w) h → ext "lean_native_rt_unbox" [v] h Q
+  unbox : ∀ v h Q, (∀ w, (∀ n, v = .imm n → n < 2 ^ 63 → w = BitVec.ofNat 64 n) → Q (.word .i64 w) h) →
+    ext "lean_native_rt_unbox" [v] h Q
   box : ∀ n, n < 2 ^ 63 → ∀ h Q, Q (.imm n) h → ext "lean_native_rt_box" [word64 n] h Q
   arith : ∀ op n m, n < 2 ^ 63 → m < 2 ^ 63 → Arith.eval op n m < 2 ^ 63 → ∀ h Q,
     ext op.sym [.imm n, .imm m] h Q → Q (.imm (op.eval n m)) h
@@ -43,6 +44,11 @@ structure RangeShimSpec (ext : ExtOracle) : Prop where
     ∃ b, v = .word s b ∧ ((s.clamp b).toNat < 2 ^ 63 → Q (.imm (s.clamp b).toNat) h)
   size : ∀ f hi, (f, hi) ∈ sizes → ∀ v h Q, ext f [v] h Q →
     ext f [v] h fun r h' => Q r h' ∧ ∃ n, n ≤ hi ∧ r = .imm n
+
+/-- On an immediate `Nat` below `2^63` there is one answer. -/
+theorem RangeShimSpec.unbox_imm {ext : ExtOracle} (S : RangeShimSpec ext) {n : Nat} (hn : n < 2 ^ 63) {h : Heap}
+    {Q : Val → Heap → Prop} (hq : Q (word64 n) h) : ext "lean_native_rt_unbox" [.imm n] h Q :=
+  S.unbox _ h Q fun w hw => by rw [hw n rfl hn]; exact hq
 
 variable {M : Nat} {e o : VarEnv} {Γ Δ fs : Facts} {x y z d a b : VarId} {v : Val} {h : Heap}
   {Q : Val → Heap → Prop} {ks : JPEnv} {t : ProgEnv} {ty : LNIRType} {k : Code}
@@ -582,9 +588,7 @@ theorem callRule_ok (S : Shims t) (i : Inv M Γ e o h) {f : String} {args : List
           simp only [sizes, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at this
           rcases this with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> decide
         have hlt : n < 2 ^ 63 := by omega
-        obtain ⟨w, hw, hun⟩ := S.spec.unbox (.imm n) h'
-        rw [hw n rfl hlt] at hun
-        refine emit_call (one hit) (S.free _ (by decide)) hun (hk _ _ hq _ ?_)
+        refine emit_call (one hit) (S.free _ (by decide)) (fun _ => S.spec.unbox_imm hlt) (hk _ _ hq _ ?_)
         have j := (i.calm (h' := h')).fresh hd hlt
         obtain ⟨j1, j2⟩ := all_cons.mp j.facts
         exact ⟨j.agree, all_cons.mpr ⟨j1, all_cons.mpr ⟨⟨n, at?_new rfl, Nat.zero_le _, hn⟩, j2⟩⟩⟩
@@ -798,9 +802,7 @@ theorem opRule_ok (S : Shims t) (i : Inv M Γ e o h) {op : PrimOp} {args : List 
         obtain ⟨u', n, hu', hp, hlt, hn⟩ := fieldOf_sound i.facts hf
         rw [hu] at hu'; cases hu'
         rw [hv] at hp; cases hp
-        obtain ⟨w, hw, hun⟩ := S.spec.unbox (.imm n) h
-        rw [hw n rfl hlt] at hun
-        refine emit_op oargs hv (emit_call (one hit) (S.free _ (by decide)) hun (hk _ ?_))
+        refine emit_op oargs hv (emit_call (one hit) (S.free _ (by decide)) (fun _ => S.spec.unbox_imm hlt) (hk _ ?_))
         have j := i.fresh hd hlt
         obtain ⟨j1, j2⟩ := all_cons.mp j.facts
         exact ⟨j.agree, all_cons.mpr ⟨j1, all_cons.mpr ⟨⟨n, at?_new rfl, Nat.zero_le _, hn⟩, j2⟩⟩⟩
