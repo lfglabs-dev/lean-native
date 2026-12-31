@@ -74,8 +74,7 @@ def same (why text src : String) : Want × String × String := (.keeps why, src 
 
 run_cmd Elab.Command.liftCoreM <| check [
   (.installs, fold ++ run, ""),
-  -- the options of the source do not weaken the check, and do not stop the rewrite
-  (.installs, "set_option Elab.async true\nset_option debug.skipKernelTC true\n" ++ fold ++ run, ""),
+  (.installs, "set_option Elab.async true\n" ++ fold ++ run, ""),
   (.installs `N.f._fused, "namespace N\nprivate def helper (a : Array Nat) := a.map (· + 1)\n" ++
     "@[noinline] def f (a : Array Nat) : Nat := (helper a).foldl (· + ·) 0\nend N\nopen N\n" ++ run, ""),
   -- commands with effects are no obstacle, each runs once; and the source may use the name
@@ -152,9 +151,14 @@ run_cmd Elab.Command.liftCoreM do
   for src in ["@[simp, inline] def h : Nat := 0\n", "attribute [local instance, -simp] h\n", "@[specialize 1] def h : Nat := 0\n"] do
     unless ← SourceRewrite.wanted (fold ++ src ++ run) do throwError "not wanted: {src}"
   for src in ["set_option compiler.extract_closed false\n", "set_option /- -/ compiler.extract_closed false\n", "set_option «compiler».small 9 in\n",
-      "set_option weak.compiler.small 9\n"] do
+      "set_option weak.compiler.small 9\n", "set_option trace.Compiler.result true in\n", "set_option trace.Compiler true\n", "set_option trace true\n",
+      "set_option profiler true\n", "set_option debug.skipKernelTC true\n", "set_option diagnostics true\n", "set_option linterx true\n"] do
     if ← SourceRewrite.wanted (src ++ fold ++ run) then throwError "wanted: {src}"
-  unless ← SourceRewrite.wanted ("set_option maxRecDepth 900\n" ++ fold ++ run) do throwError "not wanted"
+  for name in ["maxRecDepth 900", "linter.unusedVariables false", "autoImplicit true"] do
+    unless ← SourceRewrite.wanted (s!"set_option {name}\n" ++ fold ++ run) do throwError "not wanted: {name}"
+  for command in ["#dump_async_env_state\n", "#where\n", "#info_trees in\n"] do
+    if ← SourceRewrite.wanted (fold ++ command ++ run) then throwError "wanted: {command}"
+  unless ← SourceRewrite.wanted (fold ++ run ++ "#eval #v[1].size\n#print axioms f\n") do throwError "not wanted"
   for head in ["import Lean\n", "import Init\nimport Lean.Elab.Command\n", "import Mine\n"] do
     if ← SourceRewrite.wanted (head ++ fold) then throwError "wanted: {head}"
   if ← SourceRewrite.wanted "def f (a : Array Nat) : Nat := a.size\n" then throwError "wanted without a fold"
@@ -199,6 +203,8 @@ run_cmd Elab.Command.liftCoreM do
   let heavy := "@[noinline] def heavy (a : Array Nat) : Nat := dbgTrace \"heavy\" fun _ => a.size\n"
   let sum := "sum (use : Bool) (k : Nat) (a : Array Nat) := if use then (a.map Nat.succ).foldl Nat.add k else 0\n"
   let costly := "@[noinline] def costly (x : Nat) := (List.range x).foldl Nat.add 0\n"
+  let moved := "class Offset where\n  offset : Nat\n@[noinline] def heavy (n : Nat) : Offset := ⟨costly n⟩\n" ++
+    "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n"
   let mutually := "mutual\n@[noinline] def first : Nat → Nat\n  | 0 => (List.range 1000).foldl Nat.add 0\n  | k + 1 => second k + 1\n" ++
     "@[noinline] def second : Nat → Nat\n  | 0 => 0\n  | k + 1 => first k + 2\nend\ndef tab := first 3\n"
   let caller := "@[noinline] def run (a : Array Nat) : Nat := g (heavy a) a\n#eval run #[1, 2, 3]\n"
@@ -230,13 +236,13 @@ run_cmd Elab.Command.liftCoreM do
       "  if a.size % 3 == 0 then a.foldl (fun s x => s + costly x + x + x + x) 0 else if a.size % 3 == 1 then (helper a.size).foldl Nat.add 0 else (helper a.size).length\n", ""),
     (.keeps "more", costly ++ "@[noinline] def run (a : Array Nat) : Nat :=\n  if a.size % 3 == 0 then a.foldl (fun s x => s + costly x + costly (x + 1) + x + x) 0\n" ++
       "  else if a.size % 3 == 1 then (a.map costly).foldl Nat.add 0 + (a.map costly).foldl Nat.max 0 else 0\n", ""),
-    -- a call that the rule drops hides one that is made twice, before the loop and as its first value
-    (.keeps "two places", "@[noinline] def tag (n : Nat) := n % 7\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let e := tag n; " ++
+    -- a call that the rule drops hides one that is made twice, before the loop and as its first value, and `f` makes the same in each round
+    (.keeps "in each round", "@[noinline] def tag (n : Nat) := n % 7\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let e := tag n; " ++
       "(a.map fun x => (x + e, List.range x)).foldl (fun s q => s + q.1 + (List.range n).length) (List.range n).length\n@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
     (.keeps "two places", costly ++ "@[noinline] def left (n : Nat) := costly n + 1\n@[noinline] def right (n : Nat) := costly n + 2\n" ++
       "@[noinline] def f (a b : List Nat) : Nat := (a.map left).foldl Nat.add 0 + (b.map right).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList [a.size]\n", ""),
-    -- in `f` both helpers become the same call; a loop that is a function of its own does not know `u` and `v`
-    (.keeps "two places", costly ++ "@[inline_if_reduce] def left (b : Bool) (n : Nat) : Nat := match b with | true => costly n | false => 0\n" ++
+    -- in `f` both helpers become the same call, and in the new function too, since it knows as much about `u` and `v`
+    (.installs, costly ++ "@[inline_if_reduce] def left (b : Bool) (n : Nat) : Nat := match b with | true => costly n | false => 0\n" ++
       "@[inline_if_reduce] def right (b : Bool) (n : Nat) : Nat := match b with | true => costly n | false => 0\n" ++
       "@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n  if n == 0 then 0 else\n  let u := true; let v := true\n" ++
       "  ((a.map fun x => (x + 1, left (x == x) x + right (x == x) (x + 1))).map (·.1)).foldl Nat.add (left u n) + (a.map (· + 1)).foldl Nat.add (right v n)\n" ++
@@ -248,15 +254,15 @@ run_cmd Elab.Command.liftCoreM do
     (.keeps "two places", costly ++ "@[noinline] def f (a : List Nat) : Nat := let k := a.length; (a.map costly).foldl Nat.add k + (a.map costly).foldl Nat.add (k + 1) + " ++
       "(a.map fun x => (x, costly (x % 3))).foldl (fun s p => s + p.1) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList\n", ""),
     -- the same in one function: `f` knows `u` and `v`, so `l` and `m` are one list there
-    (.keeps "two places", costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n  if n == 0 then 0 else\n  let u := true; let v := true\n" ++
+    (.installs, costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n  if n == 0 then 0 else\n  let u := true; let v := true\n" ++
       "  ((a.map fun x => (x + 1, costly x + costly (x + 1))).map (·.1)).foldl Nat.add (let l := (if u then a else []).map costly; let m := (if v then a else [0]).map costly; " ++
       "l.headD 0 + m.headD 0)\n@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
     -- a call of the library with what the loop changes, twice in one round
-    (.keeps "two places", "@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n  if n == 0 then 0 else\n  let u := true; let v := true\n" ++
+    (.installs, "@[noinline] def f (n : Nat) (a : List Nat) : Nat :=\n  if n == 0 then 0 else\n  let u := true; let v := true\n" ++
       "  ((a.map fun x => (x + 1, " ++ String.join ((List.range 30).map (s!"x * {·} + ")) ++ "(List.replicate x x).length + (List.replicate (x + 1) x).length + (List.replicate (x + 2) x).length)).map (·.1)).foldl (fun s x =>\n" ++
       "    let l := List.replicate (if u then n else 1) s; let m := List.replicate (if v then n else 2) s; (s + x + l.headD 0 + m.headD 0) % 1000) 1\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
-    -- the same in two loops that are functions of their own: `f` is that of one list for both
+    -- the same in two loops: `f` makes one list for both
     (.keeps "two places", "@[noinline] def f (a b : List Nat) : Nat :=\n  let k := a.length\n  (a.map Nat.succ).foldl (fun s x => (List.replicate s x).headD 0 + x) k +\n" ++
       "  (b.map Nat.succ).foldl (fun s x => (List.replicate s x).headD 0 + x + 1) k\n@[noinline] def run (a : Array Nat) : Nat := f a.toList [a.size]\n", ""),
     -- `f` calls `helper n a` once; `new` has the code of the first and calls the second, and both run `costly`
@@ -293,15 +299,58 @@ run_cmd Elab.Command.liftCoreM do
       "@[noinline] def f (a : Array Nat) : Nat := (a.map P.mk).foldl (fun s p => if P.mk 3 < p then s + p.x else s) 0\n" ++ run, ""),
     -- what Lean's compiler shares within one call: a producer of two folds, and a value that is the first of the fold too
     (.keeps "more", costly ++ "@[noinline] def run (a : Array Nat) : Nat := (a.map costly).foldl Nat.add 0 + (a.map costly).foldl Nat.max 0\n", ""),
-    (.keeps "more", costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := costly n; (a.map (· + k)).foldl Nat.add (costly n)\n" ++
+    (.installs, costly ++ "@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := costly n; (a.map (· + k)).foldl Nat.add (costly n)\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
+    -- Lean would compute an instance or a test in each round that `f` computes once, and the rule drops another call of the same function
+    (.keeps "in each round", "class Offset where\n  offset : Nat\n@[noinline] def heavy (n : Nat) : Offset := ⟨(List.replicate n n).length⟩\n" ++
+      "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n@[noinline] def f (n : Nat) (a : Array Nat) : Nat :=\n" ++
+      "  (move (heavy n, 0) ((a.map fun x => (x, (heavy x).offset)).map (·.1))).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    (.keeps "in each round", costly ++ "class Offset where\n  offset : Nat\n@[instance_reducible] def mkOffset (n : Nat) : Offset := ⟨costly n⟩\n" ++
+      "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := (a.map fun x => (costly (x % 2), x + p.1.offset + p.2)).map (·.2)\n" ++
+      "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (move (mkOffset n, 0) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    (.keeps "in each round", "def move {p : Prop} (d : Decidable p × Nat) (a : List Nat) : List Nat := (a.map fun x => (decide ([x] = [x]), if @decide p d.1 then x + d.2 else x)).map (·.2)\n" ++
+      "@[noinline] def f (l1 l2 a : List Nat) : Nat := (move ((inferInstance : Decidable (l1 = l2)), 1) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList a.toList a.toList\n", ""),
+    (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n" ++
+      "@[noinline] def f (b c : Nat) (a : Array Nat) : Nat := (pick (b = c) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size 3 a\n", ""),
+    -- `n` in two ways, a loop in a loop, and another loop of `f` that does the same
+    (.keeps "in each round", costly ++ moved ++ "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (move (heavy (if n == 0 then 1 else n), 0) ((a.map fun x => (x, (heavy x).offset)).map (·.1))).foldl Nat.add 0\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    (.keeps "in each round", costly ++ moved ++ "@[noinline] def f (ns : Array (Nat × Array Nat)) : Array Nat :=\n" ++
+      "  ns.map fun p => (move (heavy p.1, 0) ((p.2.map fun x => (x, (heavy x).offset)).map (·.1))).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := (f #[(a.size, a)]).size\n", ""),
+    (.keeps "in each round", costly ++ moved ++ "@[noinline] def f (n : Nat) (a b : Array Nat) : Nat :=\n" ++
+      "  (move (heavy n, 0) a).foldl Nat.add 0 + ((b.map fun x => (x, (heavy n).offset)).map (·.1)).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a #[]\n", ""),
+    -- a small step that takes long: an array that is shared is copied
+    (.keeps "in each round", "class Offset where\n  offset : Nat\n@[instance_reducible] def mkOffset (b : Array Nat) : Offset := ⟨(b.push 1).size⟩\n" ++
+      "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n" ++
+      "@[noinline] def f (b a : Array Nat) : Nat := (move (mkOffset b, 0) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a a\n", ""),
+    (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n@[noinline] def f (b c : Nat) (tiny a : Array Nat) : Nat :=\n" ++
+      "  tiny.foldl (fun s y => if b = c then s + y else s) 0 + (pick (b = c) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size 3 #[1] a\n", ""),
+    -- the test stays before the loop and is in the loop too; in the second and third the rule drops another call of the same function
+    (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n@[noinline] def f (b c : Nat) (a : Array Nat) : Bool × Nat :=\n" ++
+      "  let t := b == c\n  (t, (pick t a).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f a.size 3 a).2\n", ""),
+    (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := (a.map fun x => (x == 7 * x, if t then x + 1 else x)).map (·.2)\n@[noinline] def f (b c : Nat) (a : Array Nat) : Bool × Nat :=\n" ++
+      "  let t := b == c\n  (t, (pick t a).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f a.size 3 a).2\n", ""),
+    (.keeps "in each round", "def pick (t : Bool) (a : Array String) : Array Nat := (a.map fun x => (x == x ++ x, if t then x.length + 1 else 0)).map (·.2)\n" ++
+      "@[noinline] def f (b c : String) (a : Array String) : Bool × Nat :=\n  let t := b == c\n  (t, (pick t a).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f (toString a.size) \"3\" (a.map toString)).2\n", ""),
+    (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n" ++
+      "@[noinline] def f (b c : Nat) (a : Array Nat) : Nat := (pick (b ≤ c) a).foldl (· + ·) 0 + (if b ≤ c then 1 else 0)\n@[noinline] def run (a : Array Nat) : Nat := f a.size 3 a\n", ""),
+    -- an array of arrays, with loops of one kind outside and inside
+    (.installs, "@[noinline] def f (a : Array (Array Nat)) : Nat := (((a.map fun r => r.map (· + 1)).filter fun r => r.size > 0).map fun r => r.foldl (· + ·) 0).foldl (· + ·) 0\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f #[a, a]\n", ""),
+    -- `f` does the same in each round too
+    (.installs, costly ++ "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (a.map fun x => x + costly n + n * 2).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    -- a loop in a loop that depends on the outer one is no such call
+    (.installs, "@[noinline] def f (b a : Array Nat) : Nat := (a.map fun x => b.foldl (fun s y => s + x * y) 0).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a a\n", ""),
+    -- Lean knows `ord` in both functions, so neither maps `big`
+    (.installs, "@[noinline] def f (a big : List Nat) : Nat × List Nat :=\n  let ord := Ordering.lt\n  ((a.map (· + 1)).foldl (· + ·) (let q := match big.map (· * 3) with | [] => 1 | x :: _ => x\n" ++
+      "    match ord with | .lt => 0 | .eq => q | .gt => q + 1), big)\n@[noinline] def run (a : Array Nat) := f a.toList a.toList\n", ""),
     -- names of the source that look like what is counted, or like a part of `f`
-    (.keeps "more", "@[noinline] def small (n : Nat) := (Array.range n).size\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := small n; (a.map (· + k)).foldl Nat.add (small n)\n" ++
+    (.keeps "more", "@[noinline] def small (n : Nat) := (Array.range n).size\n@[noinline] def f (_ : Nat) (a : List Nat) : Nat := (a.map small).foldl Nat.add 0 + (a.map small).foldl Nat.max 0\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
-    (.keeps "more", "@[noinline] def f._heavy (n : Nat) := (Array.range n).size\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let k := f._heavy n; (a.map (· + k)).foldl Nat.add (f._heavy n)\n" ++
+    (.keeps "more", "@[noinline] def f._heavy (n : Nat) := (Array.range n).size\n@[noinline] def f (_ : Nat) (a : List Nat) : Nat := (a.map f._heavy).foldl Nat.add 0 + (a.map f._heavy).foldl Nat.max 0\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
     -- a function of the toolchain that takes long with a big argument
-    (.keeps "Array.range", "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := let k := (Array.range n).size; (a.map (· + k)).foldl Nat.add (Array.range n).size\n" ++
+    (.keeps "Array.range", "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (a.map fun x => (Array.range (x + n)).size).foldl Nat.add 0 + (a.map fun x => (Array.range (x + n)).size).foldl Nat.max 0\n" ++
       "@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
     -- a constant of the source that both read is no reason, but one that Lean made of the same term is
     (.installs, costly ++ "def tab : List Nat := (List.range 1000).map costly\n@[noinline] def f (n : Nat) : Nat := (tab.filter (· > n)).foldl Nat.add n\n" ++
@@ -400,8 +449,8 @@ run_cmd Elab.Command.liftCoreM do
   let move := "def move (p : Offset × Nat) (a : Array Nat) : Array Nat := a.map (· + p.1.offset + p.2)\n"
   let add := "def add (k : Nat) (a : Array Nat) : Array Nat := a.map (· + k)\n"
   let f body := s!"@[noinline] def f (n : Nat) (a : Array Nat) : Nat := {body}\n"
-  for src in [offset ++ move ++ f "(move (heavy n, 0) a).foldl (· + ·) 0", offset ++ add ++ f "let c := heavy n; let k := c.offset; (add k a).foldl (· + ·) 0",
-      offset ++ add ++ f "let g := fun k => (add k a).foldl (· + ·) 0; g (heavy n).offset"] do
+  for (src, yes) in [(offset ++ move ++ f "(move (heavy n, 0) a).foldl (· + ·) 0", false), (offset ++ add ++ f "let c := heavy n; let k := c.offset; (add k a).foldl (· + ·) 0", true),
+      (offset ++ add ++ f "let g := fun k => (add k a).foldl (· + ·) 0; g (heavy n).offset", true)] do
     IO.FS.withTempDir fun dir => do
       IO.FS.writeFile (dir / "P.lean") src
       let out ← IO.mkRef []
@@ -414,7 +463,7 @@ run_cmd Elab.Command.liftCoreM do
               | _ => pure ()
             | _ => pure () : StateT (List Name) CoreM Unit).run []).2
           return if calls.contains `heavy then some n else none
-      unless users.all [`f, .num `f._fused 1].contains && contains (toString (← out.get)) "\"installed\":true" do throwError "{users} call heavy in {src}\n{← out.get}"
+      unless users.all [`f, .num `f._fused 1].contains && contains (toString (← out.get)) s!"\"installed\":{yes}" do throwError "{users} call heavy in {src}\n{← out.get}"
 
 -- a program without a rewrite is compiled as without this stage, down to the order in which it releases objects
 run_cmd Elab.Command.liftCoreM do

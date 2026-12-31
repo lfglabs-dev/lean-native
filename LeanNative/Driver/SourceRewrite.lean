@@ -19,7 +19,6 @@ namespace LeanNative.Driver.SourceRewrite
 open Lean Meta Elab
 
 def fusedName (f : Name) : Name := .num (f ++ `_fused) 1
-def loopName (f : Name) (k : Nat) : Name := .num (f ++ `_loop) k
 def takesName (f : Name) : Name := .num (f ++ `_takes) 1
 def theoremName (f : Name) : Name := .num (f ++ `_fused_eq) 1
 
@@ -99,20 +98,16 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
     if let some why ← Silent.still? moved body then return ← keep why
     let fused := fusedName f
     let us := info.levelParams.map mkLevelParam
-    -- the proof is about `w.new`, and the new definition is that by unfolding
-    let loops ← IO.mkRef #[]
-    let value ← FoldFusion.apart (loopName f) info.levelParams loops (← IO.mkRef 0) w.new
     let define (value : Expr) : MetaM Unit := do
       addDecl <| .defnDecl { info with name := fused, value := ← instantiateMVars (← mkLambdaFVars xs value), hints := .abbrev, all := [fused] }
       Carried.compileApart fused
-    for g in ← loops.get do Carried.compileApart g
     let before ← getEnv
-    define value
+    define w.new
     -- a caller must not see that the new function gives back an array that the old one used up
     let lent := (← Silent.onlyLent f fused).filterMap (xs[·]?)
     unless lent.isEmpty do
       setEnv before
-      define (← takes (takesName f) lent value)
+      define (← takes (takesName f) lent w.new)
     unless ← Silent.sameArguments f fused do return ← keep "its callers would compute other arguments"
     unless ← Silent.sameToCallers f fused do return ← keep "Lean would know less about it in its callers"
     if let some why ← Silent.moreWork? f fused then return ← keep why
@@ -152,6 +147,14 @@ def compilerWords : List String := ["csimp", "implemented_by", "extern", "export
   "Ptr", "ptrEq", "Exclusive", "ShareCommon", "shareCommon", "Heartbeats", "allocprof", "initialize",
   "mapTR", "filterTR"]
 
+/-- The commands with `#` that a source may use, and `#v[…]`. Others, such as `#dump_async_env_state`, list what is in the environment. -/
+def plainCommands : List String := ["eval", "check", "check_failure", "print", "reduce", "synth", "guard", "guard_expr", "guard_msgs", "v"]
+
+/-- Is each word after a `#` one of `plainCommands`? -/
+def onlyPlainCommands (src : String) : Bool := (src.splitOn "#").drop 1 |>.all fun text =>
+  let word := (text.takeWhile fun c => c.isAlphanum || c == '_').toString
+  word.isEmpty || plainCommands.contains word
+
 /-- A command without any of these words defines no function for a rule: the folds, `Nat.repeat`, and the outer loops of a table. -/
 def loopWords : List String := ["fold", "repeat", "range", "ofFn"]
 
@@ -181,15 +184,19 @@ def noInlineTerm (src : String) : Bool :=
   let lists := (src.splitOn "@[").drop 1 ++ ((src.splitOn "attribute").drop 1)
   count src == (lists.map fun text => count (text.splitOn "]").head!).sum
 
-/-- Does the source leave the options of the compiler as they are? -/
-def noCompilerOption (src : String) : Bool := (src.splitOn "set_option").drop 1 |>.all fun text =>
+/-- The options that a source may set, with those below them. Others change the code that the compiler makes, or show it: with
+`trace.Compiler.result` a source can see which function `run` calls, and `#guard_msgs` makes an error of it. -/
+def plainOptions : List Name := [`autoImplicit, `relaxedAutoImplicit, `linter, `pp, `maxRecDepth, `Elab.async]
+
+/-- Does the source set `plainOptions` only? -/
+def onlyPlainOptions (src : String) : Bool := (src.splitOn "set_option").drop 1 |>.all fun text =>
   let name := (text.trimAsciiStart.takeWhile (!·.isWhitespace)).toString
-  !name.isEmpty && name.all (fun c => c.isAlphanum || c == '_' || c == '.') && !mentions name "compiler"
+  plainOptions.any fun o => name == toString o || name.startsWith s!"{o}."
 
 /-- Only a source of this kind is elaborated here: it has a loop, it imports nothing but `Init` and `Std`, and it says nothing to
 the compiler about the code of a function. `elaborate` looks at the imported files too. -/
 def wanted (src : String) : IO Bool := do
-  unless loopWords.any (mentions src) && !compilerWords.any (mentions src) && onlyPlainAttributes src && noInlineTerm src && noCompilerOption src do return false
+  unless loopWords.any (mentions src) && !compilerWords.any (mentions src) && onlyPlainAttributes src && noInlineTerm src && onlyPlainOptions src && onlyPlainCommands src do return false
   let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext src "")
   return (headerToImports header).all fun i => ofLibrary i.module
 where ofLibrary (m : Name) := m.getRoot == `Init || m.getRoot == `Std
