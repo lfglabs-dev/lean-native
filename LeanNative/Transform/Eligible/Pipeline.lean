@@ -128,7 +128,7 @@ def signedDivBranch : GatedPass := gated { name := "signed-div-branch", runModul
 def gatedPasses : List GatedPass :=
   [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple
   , unboxScalarArray, bitpackArray, copyForward, unboxScalarTuple, perceusReuse
-  , kWayLoopReassoc, simdLoopSpecialize, selectConvert, wordPeephole, rangeSpec
+  , rangeSpec, kWayLoopReassoc, simdLoopSpecialize, selectConvert, wordPeephole
   , signedDivBranch ]
 
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
