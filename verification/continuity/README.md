@@ -84,6 +84,18 @@ python3 -I verification/continuity/ownership.py --test           # runs the func
 python3 -I verification/continuity/ownership.py --write          # after a change of the toolchain or of the shims
 ```
 
+[`runtime-laws.json`](runtime-laws.json) has one row for each statement about the C runtime that the theorems take as a premise: each
+field of `ShimAgree`, `ArrayShimSpec`, `RangeShimSpec` and `RtLawsOn`, and `SetterSpec`, `ObjSetterSpec` and `UnpackLawful`. The page is
+[`docs/runtime-laws.md`](../../docs/runtime-laws.md). **Each row is an assumption.** Change a law and its row together. `source` and
+`statement` are hashes of the Lean text and of the statement as Lean prints it with all types: no command writes them, so read the
+new statement, correct the row, then copy the values from the messages. Who uses a law is computed from the compiled proofs.
+
+```sh
+python3 -I verification/continuity/proof_map.py --check            # no compiler: rows, Lean text, page, and the links in map.json
+python3 -I verification/continuity/proof_map.py --check-premises   # also the compiled statements and who uses them; test_report.py too
+python3 -I verification/continuity/proof_map.py --write-uses       # needs `lake build LeanNativeProofs`; then writes both pages
+```
+
 ## Certified frontier (`continuity.v3`)
 
 `report.py` pins the reviewed Git tree across `INPUTS` (`TREE`) and the sources in

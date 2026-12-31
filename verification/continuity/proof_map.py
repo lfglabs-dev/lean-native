@@ -3,11 +3,13 @@
 
   python3 -I verification/continuity/proof_map.py --check            no compiler: page, call path, theorems, audit list
   python3 -I verification/continuity/proof_map.py --check-premises   with Lean, after `lake build`: hypotheses
-  python3 -I verification/continuity/proof_map.py --write            write the page again
+  python3 -I verification/continuity/proof_map.py --write            write the page again, and that of the register
+  python3 -I verification/continuity/proof_map.py --write-uses       with Lean: who uses each runtime law, then as --write
 
 `--check-premises` reads the hypotheses out of the compiled theorems and compares them with the map, both ways. It also
 looks at the axioms of each theorem: `AxiomAudit` cannot see the packages outside the main one.
-`report.py` takes its theorem lists from the same file."""
+`report.py` takes its theorem lists from the same file. The register of runtime laws, `runtime_laws.py`, has no command of its own:
+these check and write it too."""
 from __future__ import annotations
 
 import argparse
@@ -641,11 +643,19 @@ def check_edge(root: Path, data: dict, edge: dict, errors: list[str]) -> None:
             errors.append(f"{at}: test {test['file']} does not say whether CI runs it")
 
 
-def ownership_module():
-    spec = importlib.util.spec_from_file_location('lean_native_ownership', Path(__file__).resolve().with_name('ownership.py'))
+def module_beside(name: str):
+    spec = importlib.util.spec_from_file_location(f'lean_native_{name}', Path(__file__).resolve().with_name(f'{name}.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def ownership_module():
+    return module_beside('ownership')
+
+
+def runtime_laws_module():
+    return module_beside('runtime_laws')
 
 
 def ownership_errors(root: Path) -> list[str]:
@@ -656,6 +666,17 @@ def ownership_errors(root: Path) -> list[str]:
     if not errors and (root / module.PAGE).read_text(encoding='utf-8') != module.page(rows):
         errors.append(f'{module.PAGE} is not what ownership.json gives; run ownership.py --write')
     return [f'ownership: {e}' for e in errors]
+
+
+def runtime_laws_errors(root: Path, data: dict) -> list[str]:
+    """The register of the runtime laws, to which the laws of the map point."""
+    module = runtime_laws_module()
+    register = module.load()
+    errors = module.check(register, root, data, Source)
+    page = root / module.PAGE
+    if not errors and (not page.is_file() or page.read_text(encoding='utf-8') != module.page(register)):
+        errors.append(f'{module.PAGE} is not what {module.TABLE.name} gives; run proof_map.py --write')
+    return [f'runtime laws: {e}' for e in errors]
 
 
 def check(root: Path, data: dict) -> list[str]:
@@ -746,6 +767,7 @@ def check(root: Path, data: dict) -> list[str]:
     errors += [f"trust table: no row for the {e['class']} edge {e['id']}" for e in data['edges']
                if e['class'] in ('trusted', 'tested') and e['id'] not in with_rows]
     errors += ownership_errors(root)
+    errors += runtime_laws_errors(root, data)
     if not errors:
         page = root / PAGE
         if not page.is_file() or page.read_text(encoding='utf-8') != render(data):
@@ -996,7 +1018,8 @@ run_meta do
 def read_premises(root: Path, package: dict, theorems: list[str], shapes: list[str]) -> dict[str, dict]:
     strings = lambda xs: ', '.join(json.dumps(x, ensure_ascii=False) for x in xs)
     names = lambda xs: ', '.join('`' + x for x in xs)
-    source = (LEAN.replace('IMPORTS', '\n'.join('import ' + m for m in package['imports']))
+    lean = LEAN + (runtime_laws_module().lean() if package is PACKAGES['main'] else '')
+    source = (lean.replace('IMPORTS', '\n'.join('import ' + m for m in package['imports']))
               .replace('[ROOTS]', f"[{names(package['roots'])}]").replace('[SHAPES]', f'[{names(shapes)}]')
               .replace('[BUNDLES]', f'[{names(BUNDLES)}]')
               .replace('[CARRIERS]', f'[{names(sorted(CARRIERS))}]')
@@ -1074,13 +1097,22 @@ def main(argv: list[str] | None = None) -> int:
     what.add_argument('--check', action='store_true')
     what.add_argument('--check-premises', action='store_true')
     what.add_argument('--write', action='store_true')
+    what.add_argument('--write-uses', action='store_true')
     parser.add_argument('--package', action='append', help='with --check-premises: only this package (default: main)')
     args = parser.parse_args(argv)
     try:
         data = load()
-        if args.write:
+        if args.write or args.write_uses:
+            laws = runtime_laws_module()
+            register = laws.load()
+            if args.write_uses:
+                found = laws.uses(read_premises(ROOT, PACKAGES['main'], *of_package(data, 'main'))[laws.ANSWER], data)
+                for r in register['rows']:
+                    r.update(found.get(r['law'], {}))
+                laws.TABLE.write_text(laws.dump(register), encoding='utf-8')
             (ROOT / PAGE).write_text(render(data), encoding='utf-8')
-            print(f'wrote {PAGE}')
+            (ROOT / laws.PAGE).write_text(laws.page(register), encoding='utf-8')
+            print(f'wrote {PAGE} and {laws.PAGE}')
             return 0
         if args.check:
             errors = check(ROOT, data)
@@ -1091,7 +1123,11 @@ def main(argv: list[str] | None = None) -> int:
                 if package not in PACKAGES:
                     raise MapError(f'unknown package {package}')
                 theorems, shapes = of_package(data, package)
-                errors += compare(data, package, read_premises(ROOT, PACKAGES[package], theorems, shapes))
+                rows = read_premises(ROOT, PACKAGES[package], theorems, shapes)
+                errors += compare(data, package, rows)
+                if package == 'main':
+                    laws = runtime_laws_module()
+                    errors += [f'runtime laws: {e}' for e in laws.compare(laws.load(), rows.get(laws.ANSWER), data)]
                 count += sum(len(t['premises']) for n, t in data['theorems'].items() if package_of(n) == package)
             done = f"{count} premises, packages {', '.join(args.package or ['main'])}"
     except MapError as e:

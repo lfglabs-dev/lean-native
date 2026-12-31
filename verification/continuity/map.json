@@ -3172,15 +3172,15 @@
   },
   "setter": {
    "by": "runtime law",
-   "states": "The four runtime setters `lean_native_rt_ctor_set_uint8`, `16`, `32` and `64`: a store at an aligned offset of a fresh object takes a word of exactly the type of the field, changes that one field only and returns unit."
+   "states": "[`SetterSpec`](runtime-laws.md#SetterSpec): each setter of a scalar field changes that field of a fresh object and nothing else. The register of runtime laws, to which the link leads, has the exact domain, the cases outside it and the tests."
   },
   "array-shim": {
    "by": "runtime law",
-   "states": "The eleven runtime shims on arrays of immediate scalars (`mk_empty_array_with_capacity`, `mk_array`, `array_push`, `array_fget`, `array_fget_borrowed`, `array_fset`, `array_uget`, `array_uget_borrowed`, `array_uset`, `array_size` and `array_get_size`) allocate, read, write and report sizes as `ArrayShimSpec` states."
+   "states": "[`ArrayShimSpec`](runtime-laws.md#ArrayShimSpec): eleven laws for the runtime shims that allocate, read, write and measure arrays of immediate scalars. Each has a row in the register of runtime laws."
   },
   "obj-setter": {
    "by": "runtime law",
-   "states": "`ObjSetterSpec`, the contract of `lean_native_rt_ctor_set`: on a live constructor object (tag below 244) with one reference and at most 255 fields, with an index in range, it stores the object in that field, changes no count and nothing else, and returns unit. The stored pointer need not be live. For a pointer to a live object that is not the object itself, this follows from `shim-agree`, `extern-det` and `extern-serial` (`SetterContract.setter_of_oset`); for the other pointers it does not (`SetterContract.setter_adds`)."
+   "states": "[`ObjSetterSpec`](runtime-laws.md#ObjSetterSpec): the contract of `lean_native_rt_ctor_set` on a live constructor object with one reference. For a stored pointer to a live object that is not the object itself, it follows from `shim-agree`, `extern-det` and `extern-serial` (`SetterContract.setter_of_oset`); for the other pointers it does not (`SetterContract.setter_adds`)."
   },
   "init-ok": {
    "by": "runtime law",
@@ -3188,7 +3188,7 @@
   },
   "range-shim": {
    "by": "runtime law",
-   "states": "The runtime shims for box, unbox, `Nat` arithmetic, comparison, conversion and size compute that, with arguments and results below 2^63."
+   "states": "[`RangeShimSpec`](runtime-laws.md#RangeShimSpec): eight laws for the runtime shims for box, unbox, `Nat` arithmetic, comparison, conversion and size, on numbers below 2^63. Each has a row in the register of runtime laws."
   },
   "obj-ext": {
    "by": "runtime law",
@@ -3220,7 +3220,7 @@
   },
   "shim-agree": {
    "by": "runtime law",
-   "states": "The runtime shims do what the LCNF semantics says for the primitive they stand for."
+   "states": "[`ShimAgree`](runtime-laws.md#ShimAgree): the runtime shims do what the LCNF semantics says for the primitive they stand for. Each law has a row in the register of runtime laws."
   },
   "oracle-agree": {
    "by": "runtime law",
@@ -3370,7 +3370,7 @@
   },
   "unpack-lawful": {
    "by": "runtime law",
-   "states": "`UnpackLawful A ext m`: the stage `unpackLoops` leaves the module as it is, or else `obj-setter` holds, `lean_native_rt_ctor_set` is in `A`, and the module calls outside only functions of `A` at entry. So where the stage changes a module, the laws on addresses are assumed for the setter too. `Measure.lean` evaluates the parts that a program decides; no build does."
+   "states": "[`UnpackLawful`](runtime-laws.md#UnpackLawful): the stage `unpackLoops` leaves the module as it is, or else `obj-setter` holds, `lean_native_rt_ctor_set` is in `A`, and the module calls outside only functions of `A` at entry. So where the stage changes a module, the laws on addresses are assumed for the setter too."
   },
   "pipe-own-ok": {
    "by": "nobody",
@@ -3654,7 +3654,7 @@
   },
   "rt-rel": {
    "by": "nobody",
-   "states": "What the relation `Rel` between heap and memory must give: all pointers in the heap are below the next free address, no address has two cells, and two live cells never have the same 64-bit pointer. `Rel` is a parameter of the theorem. It is defined for the model of the witnesses only, not for the objects of the C runtime."
+   "states": "What the relation `Rel` between heap and memory must give: [`wf`](runtime-laws.md#RtLawsOn.wf), [`inj`](runtime-laws.md#RtLawsOn.inj) in the register of runtime laws. `Rel` is a parameter of the theorem, and it is not defined for the objects of the C runtime."
   },
   "rt-start": {
    "by": "nobody",
@@ -3662,31 +3662,31 @@
   },
   "rt-ext": {
    "by": "runtime law",
-   "states": "Each declared function in the table `sig` does to the bytes what its LNIR0 meaning `ext` does to the heap, or it does not return and `Stops` says so. The law speaks only about calls after which every heap that `ext` allows is in `Safe`. Assumed for each such function. The answer is a function of the name, the arguments and the memory: a C function that depends on something else (clock, input, another thread) has no such oracle, unless that state is in the memory. False for a call that C leaves undefined and `ext` allows, and for a function that makes an object shared between threads if `Rel` has no such object. A function that releases an argument can run other code, as `rt-counts` says; it is then false if `ext` and `Rel` do not describe what that code does."
+   "states": "[`RtLawsOn.ext`](runtime-laws.md#RtLawsOn.ext): each declared function in the table `sig` does to the bytes what its LNIR0 meaning `ext` does to the heap, or it does not return and `Stops` says so. Assumed for each such function. The register names the functions for which it is false."
   },
   "rt-counts": {
    "by": "runtime law",
-   "states": "`lean_native_rt_inc` and `lean_native_rt_dec` change the count, and free cells, as LNIR0 does, if the heap after is in `Safe`. A persistent object (`m_rc = 0`) stands for a cell with the mark `pers`, which neither C nor LNIR0 counts or frees. Without `Safe` false: a count that reaches 2^31 changes its meaning in C, and LNIR0 counts a cell without the mark, also if the object is persistent. False too if the last release runs code that the heap does not describe: the finalizer of an external object, or the runtime's code that ends a task or a promise. No premise names this case. That `Rel` admits no heap in which it can happen is a part of the assumption, and nothing here proves it."
+   "states": "[`inc`](runtime-laws.md#RtLawsOn.inc), [`dec`](runtime-laws.md#RtLawsOn.dec): the two functions change the count, and free cells, as LNIR0 does, if the heap after is in `Safe`. That `Rel` admits no heap in which the last release runs code that the heap does not describe is a part of the assumption, and nothing here proves it."
   },
   "rt-read": {
    "by": "runtime law",
-   "states": "`lean_native_rt_ctor_get` and the getters of scalar fields return the field that LNIR0 reads, if the argument is a live **constructor object** (tag below 244) that has this field. For another kind of object it would be false: the first word of an array is its size (`param_read`). The law speaks only about a scalar read at an offset that is a multiple of its width: C leaves the others undefined, LNIR0 does not, and the check `rtCode` refuses them (`rejects_unaligned`)."
+   "states": "[`get`](runtime-laws.md#RtLawsOn.get), [`getScalar`](runtime-laws.md#RtLawsOn.getScalar): the getters return the field that LNIR0 reads, if the argument is a live **constructor object** (tag below 244) that has this field."
   },
   "rt-tag": {
    "by": "runtime law",
-   "states": "`lean_native_rt_obj_tag` returns the tag of a live object, and the low 32 bits of the number in a scalar."
+   "states": "[`RtLawsOn.tag`](runtime-laws.md#RtLawsOn.tag): `lean_native_rt_obj_tag` returns the tag that LNIR0 reads."
   },
   "rt-exclusive": {
    "by": "runtime law",
-   "states": "`lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. For a cell with count 0 LNIR0 has no answer, so the law says nothing about it. False for an object that is shared between threads and has the count 1, where C returns 0, and for a persistent object to which the heap gives the count 1 and no mark `pers`. So `Rel` must admit neither. A live cell with the mark never has the count 1. This law does not ask for `Safe`."
+   "states": "[`RtLawsOn.exclusive`](runtime-laws.md#RtLawsOn.exclusive): `lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. The register names two kinds of objects that `Rel` must not admit."
   },
   "rt-box": {
    "by": "runtime law",
-   "states": "`lean_native_rt_is_scalar`, `_box`, `_unbox`, `_box_uint32` and `_unbox_uint32` do what LNIR0 does: `_box` for numbers below 2^63, both `_unbox` for scalars only. For a target with 64-bit pointers; on another the last two are false."
+   "states": "[`isScalar`](runtime-laws.md#RtLawsOn.isScalar), [`box`](runtime-laws.md#RtLawsOn.box), [`unbox`](runtime-laws.md#RtLawsOn.unbox), [`box32`](runtime-laws.md#RtLawsOn.box32), [`unbox32`](runtime-laws.md#RtLawsOn.unbox32): the test for a scalar, and boxing and unboxing, do what LNIR0 does."
   },
   "rt-ctor": {
    "by": "runtime law",
-   "states": "The calls that make one constructor object (`lean_native_rt_alloc_ctor` or `_reuse_or_alloc_ctor`, then the setters of its fields), taken together, do what the LNIR0 allocation does: tag below 244, fewer than 256 object fields, fewer than 1024 bytes of scalar fields without padding, the heap after in `Safe`, and memory or a stop. The slot to reuse must be a scalar or a constructor object: for an array with one owner LNIR0 can keep the address, and C frees the array and allocates (`array_reuse`). A reuse releases the fields of the slot, so `Rel` must exclude the same objects as for `rt-counts`. The setters release nothing."
+   "states": "[`RtLawsOn.ctor`](runtime-laws.md#RtLawsOn.ctor): the calls that make one constructor object, taken together, do what the LNIR0 allocation does, or one of them does not return. An array as the slot to reuse is outside the law (`array_reuse`)."
   },
   "args-rel": {
    "by": "nobody",
@@ -12827,7 +12827,7 @@
   },
   {
    "id": "runtime-setters",
-   "statement": "The setters of scalar fields write exactly the field, and return unit.",
+   "statement": "The setters of scalar fields write exactly the field, and return unit ([`SetterSpec`](runtime-laws.md#SetterSpec)).",
    "where": "`opt`: two stages move initializers.",
    "if_false": "Wrong result, without a message.",
    "today": "The 64-bit setter is proved over a fixed LLVM text (`rt_llvm_ctor_set_get_uint64_roundtrip`). `RuntimeLawTests.lean` tests all four on the compiled functions.",
@@ -12840,7 +12840,7 @@
   },
   {
    "id": "runtime-arrays",
-   "statement": "The runtime shims on arrays of immediate scalars allocate, read, write and report sizes as `ArrayShimSpec` states.",
+   "statement": "The runtime shims on arrays of immediate scalars allocate, read, write and report sizes as [`ArrayShimSpec`](runtime-laws.md#ArrayShimSpec) states.",
    "where": "`opt`: `unbox-scalar-array` and `bitpack-array`.",
    "if_false": "Wrong result, without a message, where a local array of immediate scalars is forwarded, coalesced or packed into a 64-bit word.",
    "today": "The shims in `lean.h` and `lean_native_rt.c` are short wrappers over `lean_array_*`. `ArrayShim.arrayModel_spec` and `UnboxScalarArrayProofs.cFsetMixedExt_spec` prove consistency of the eleven clauses across relocated `array_push` and mixed-array `array_fset`, `RuntimeLawTests.lean` tests the `ArrayShim` column (with planted fault `bad_array_uset`) on the compiled C functions, and `Wave10RepIsoTests` tests compiled executables.",
@@ -12852,7 +12852,7 @@
   },
   {
    "id": "runtime-object-setter",
-   "statement": "The setter of object fields `lean_native_rt_ctor_set` stores exactly the one field, changes no count and returns unit, also when the stored pointer is no longer live. For a module that the stage changes, the two laws on addresses are assumed for it as well.",
+   "statement": "The setter of object fields `lean_native_rt_ctor_set` stores exactly the one field, changes no count and returns unit, also when the stored pointer is no longer live ([`ObjSetterSpec`](runtime-laws.md#ObjSetterSpec)). For a module that the stage changes, the two laws on addresses are assumed for it as well.",
    "where": "`opt`: `unpackLoops` fills with it the objects that it builds again. The theorems of `ingest`, `heap` and `print` that start before this stage (`lcnf_build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`) assume it too, inside `unpack-lawful`.",
    "if_false": "Wrong result, without a message, in a module that the stage changes. No other module needs it.",
    "today": "`RuntimeLawTests.lean` tests it on the compiled function, with the limits of index, tag and number of fields, and finds planted faults.",
@@ -12865,7 +12865,7 @@
   },
   {
    "id": "runtime-nat",
-   "statement": "The shims on small `Nat`s and on sizes compute the numbers, below 2^63.",
+   "statement": "The shims on small `Nat`s and on sizes compute the numbers, below 2^63 ([`RangeShimSpec`](runtime-laws.md#RangeShimSpec), [`ShimAgree`](runtime-laws.md#ShimAgree)).",
    "where": "`opt`: `range-spec`.",
    "if_false": "Wrong result, without a message in counted loops.",
    "today": "The code in `lean.h` is short. `RuntimeLawTests.lean` tests the law on the compiled functions.",
@@ -13182,10 +13182,10 @@
   },
   {
    "id": "runtime-calls",
-   "statement": "The functions of the runtime that emitted code calls do to the bytes what LNIR0 does to the heap (`RtLaws`), for one relation `Rel` between heap and memory that also holds at entry.",
+   "statement": "The functions of the runtime that emitted code calls do to the bytes what LNIR0 does to the heap ([`RtLaws`](runtime-laws.md#RtLawsOn)), for one relation `Rel` between heap and memory that also holds at entry.",
    "where": "`heap`: `pipeline_emit_llvm_rt_from` and `pipeline_emit_llvm_rt_counts`.",
    "if_false": "Crash, or a wrong result.",
-   "today": "**Assumed.** The laws were compared with `lean.h` and `lean_native_rt.c` by reading. This found three that were false for some argument, and they now ask for more (see the laws `rt-read` and `rt-ctor`). The laws do not mention the finalizer of an external object, or the end of a task or a promise; `Rel` has to exclude a heap where a release runs such code. All laws are proved only for the model of the witnesses. No relation `Rel` is defined for the objects of the C runtime, so nobody has shown that one exists. The compiler accepts a constructor tag 244, which C takes for a promise; the check `rtEmitOK` refuses it.",
+   "today": "**Assumed.** The laws were compared with `lean.h` and `lean_native_rt.c` by reading. This found three that were false for some argument, and they now ask for more (see the laws `rt-read` and `rt-ctor`). All laws are proved only for the model of the witnesses. No relation `Rel` is defined for the objects of the C runtime, so nobody has shown that one exists. The register names the cases that `Rel` or a check has to exclude.",
    "close": "Define `Rel` for the objects of `lean.h`, and prove the laws of the small functions from the parsed bitcode, as `parsed_obj_shims` does for a fixed text. The law of the other declared functions (`rt-ext`) stays.",
    "effort": "L",
    "laws": [

@@ -440,7 +440,7 @@ class ContinuityTests(unittest.TestCase):
 
 
 class ProofMapTests(unittest.TestCase):
-    """`map.json`, its page, and the rules of `proof_map.py`. No compiler: `--check-premises` needs Lean."""
+    """`map.json`, its page, and the rules of `proof_map.py`. Only the test of the compiled runtime laws needs Lean."""
 
     def setUp(self):
         self.data = proof_map.load()
@@ -691,6 +691,56 @@ class ProofMapTests(unittest.TestCase):
         self.assertEqual(judge(decl(False)), 'header-disagrees')
         self.assertEqual(judge(decl(True), decl(False)), 'declarations-disagree')
         self.assertEqual(judge(), 'no-declaration')
+
+    def test_register_of_runtime_laws_must_fit_the_lean_text(self):
+        laws = proof_map.runtime_laws_module()
+        register = laws.load()
+
+        def found(change, data=self.data):
+            other = copy.deepcopy(register)
+            change({laws.short(r['law']): r for r in other['rows']}, other['rows'])
+            return laws.check(other, report.ROOT, data, proof_map.Source)
+
+        self.assertEqual(found(lambda by, rows: None), [])
+        for law in ('RangeShimSpec.unbox', 'RtLawsOn.wf', 'SetterSpec'):
+            for change, text in ((lambda by, rows: rows.remove(by[law]), 'a law without a row'),
+                                 (lambda by, rows: by[law].update(law='LeanNative.gone'), 'a row, but no such law'),
+                                 (lambda by, rows: by[law].update(source='0' * 64), 'the Lean text is not the one')):
+                self.assertTrue(any(text in e for e in found(change)), (law, text))
+        self.assertTrue(any('the statement names lean_native_rt_unbox' in e for e in found(lambda by, rows: by['RangeShimSpec.unbox'].update(c=[], no_c='x'))))
+        data = copy.deepcopy(self.data)
+        data['laws']['range-shim']['states'] = 'The shims compute.'
+        self.assertIn('law range-shim of map.json does not point to RangeShimSpec in the register', found(lambda by, rows: None, data))
+
+    def test_changed_field_is_seen_in_the_lean_text(self):
+        laws = proof_map.runtime_laws_module()
+        name, file = next(x for x in laws.STRUCTURES.items() if x[0].endswith('.RangeShimSpec'))
+        old = laws.sources(report.ROOT, proof_map.Source)
+        text = (report.ROOT / file).read_text(encoding='utf-8')
+        for a, b, changed in (('  unbox :', '  unbox (extra : False) :', {f'{name}.unbox'}), ('  box :', '  new : True\n  box :', {f'{name}.new'})):
+            self.assertEqual(text.count(a), 1)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / file
+                path.parent.mkdir(parents=True)
+                path.write_text(text.replace(a, b), encoding='utf-8')
+                with patch.object(laws, 'STRUCTURES', {name: file}), patch.object(laws, 'DEFINITIONS', {}):
+                    new = laws.sources(Path(tmp), proof_map.Source)
+            self.assertEqual({n for n in new if new[n] != old.get(n)}, changed)
+
+    @unittest.skipUnless((report.ROOT / '.lake/build/lib/lean/LeanNativeProofs.olean').is_file(), 'needs `lake build LeanNativeProofs`')
+    def test_register_of_runtime_laws_must_fit_the_compiled_laws(self):
+        laws = proof_map.runtime_laws_module()
+        register = laws.load()
+        rows = proof_map.read_premises(report.ROOT, proof_map.PACKAGES['main'], *proof_map.of_package(self.data, 'main'))
+        answer = rows[laws.ANSWER]
+        self.assertEqual(laws.compare(register, answer, self.data), [])
+        for key, value, text in (('statement', '0' * 64, 'the statement is not the one'), ('users', [], '`users` is not what Lean gives'),
+                                 ('theorems', [], '`theorems` is not what Lean gives')):
+            other = copy.deepcopy(register)
+            next(r for r in other['rows'] if r['law'].endswith('RangeShimSpec.unbox'))[key] = value
+            self.assertTrue(any(text in e for e in laws.compare(other, answer, self.data)), text)
+        gone = register['rows'].pop()['law']
+        self.assertIn(f'{gone}: a law without a row', laws.compare(register, answer, self.data))
 
     def test_qualified_name_must_have_its_package(self):
         name = next(n for n, t in self.data['theorems'].items() if t['package'] == 'x86')
