@@ -161,10 +161,12 @@ def costly (f : String) : Bool :=
     f.startsWith "lean_native_rt_string_" && !cheapUtf8 f
   else !f.startsWith "__lnir_const_"
 
-/-- A shim that stores an element. -/
+/-- A shim that loads or stores an element of an array, `ByteArray`, `FloatArray`, or mutable string. -/
 def stores (f : String) : Bool :=
-  f == "lean_native_rt_string_utf8_set" ||
-    ["array_push", "array_set", "array_fset", "array_uset"].any fun s =>
+  f == "lean_native_rt_string_utf8_set" || f == "lean_native_rt_sarray_uget" ||
+    ["array_push", "array_set", "array_fset", "array_uset",
+     "array_get", "array_get_borrowed", "array_fget", "array_fget_borrowed",
+     "array_uget", "array_uget_borrowed"].any fun s =>
       f == "lean_native_rt_" ++ s || f == "lean_native_rt_byte_" ++ s || f == "lean_native_rt_float_" ++ s
 
 mutual
