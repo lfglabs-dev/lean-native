@@ -200,89 +200,93 @@ def check (toolchain? : Option String := none) : IO Unit := do
       refusedBuild "ShimExtern" "lean_native_rt_nat_mul" shimExtern,
       refusedBuild "ShimExport" "lean_native_rt_nat_mul" shimExport,
       runs "ShimBothStock" shimBoth "lake-llvm" "e=14\n"]
-    for (name, text, native) in [("ExportOwnName", exportOwnName, true), ("ExportCalled", exportCalled, false)] do
-      let o ← cli #["emit-llvm", ← source name text]
-      unless o.exitCode == 0 && ((o.stdout.splitOn "@l_f(").length > 1) == native do
-        throw <| IO.userError s!"{name}: expected native f = {native}: {describe o}"
-    -- The same when both declarations are imported.
     let leanPath := s!"{dir}{System.SearchPath.separator}{(← IO.getEnv "LEAN_PATH").getD ""}"
-    IO.FS.writeFile (p "ShimLib.lean") ((shimBoth.splitOn "@[noinline]").head!)
-    let lib ← IO.Process.output
-      { cmd := lean, args := #[s!"--root={dir}", "-o", p "ShimLib.olean", p "ShimLib.lean"] }
-    unless lib.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe lib}"
-    let user ← source "ShimUser" ("import ShimLib\n@[noinline]" ++ (shimBoth.splitOn "@[noinline]").getLast!)
-    refused "imported shim name" "lean_native_rt_nat_mul"
-      #["build-exe", user, "--backend=hybrid", "-o", p "ShimUser.bin"] #[("LEAN_PATH", some leanPath)]
+    let imports : IO Unit := do
+      for (name, text, native) in [("ExportOwnName", exportOwnName, true), ("ExportCalled", exportCalled, false)] do
+        let o ← cli #["emit-llvm", ← source name text]
+        unless o.exitCode == 0 && ((o.stdout.splitOn "@l_f(").length > 1) == native do
+          throw <| IO.userError s!"{name}: expected native f = {native}: {describe o}"
+      -- The same when both declarations are imported.
+      IO.FS.writeFile (p "ShimLib.lean") ((shimBoth.splitOn "@[noinline]").head!)
+      let lib ← IO.Process.output
+        { cmd := lean, args := #[s!"--root={dir}", "-o", p "ShimLib.olean", p "ShimLib.lean"] }
+      unless lib.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe lib}"
+      let user ← source "ShimUser" ("import ShimLib\n@[noinline]" ++ (shimBoth.splitOn "@[noinline]").getLast!)
+      refused "imported shim name" "lean_native_rt_nat_mul"
+        #["build-exe", user, "--backend=hybrid", "-o", p "ShimUser.bin"] #[("LEAN_PATH", some leanPath)]
 
-    -- An imported declaration whose signature native code does not support is refused by its name too.
-    IO.FS.writeFile (p "ShimFloat.lean") "@[extern \"lean_native_rt_nat_mul\"] opaque e : Float → Float\n"
-    let lib ← IO.Process.output
-      { cmd := lean, args := #[s!"--root={dir}", "-o", p "ShimFloat.olean", p "ShimFloat.lean"] }
-    unless lib.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe lib}"
-    let user ← source "FloatUser" "import ShimFloat\ndef main : IO Unit := IO.println s!\"e={e 2.0}\"\n"
-    refused "imported shim name, Float" "lean_native_rt_nat_mul"
-      #["build-exe", user, "--backend=hybrid", "-o", p "FloatUser.bin"] #[("LEAN_PATH", some leanPath)]
+      -- An imported declaration whose signature native code does not support is refused by its name too.
+      IO.FS.writeFile (p "ShimFloat.lean") "@[extern \"lean_native_rt_nat_mul\"] opaque e : Float → Float\n"
+      let lib ← IO.Process.output
+        { cmd := lean, args := #[s!"--root={dir}", "-o", p "ShimFloat.olean", p "ShimFloat.lean"] }
+      unless lib.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe lib}"
+      let user ← source "FloatUser" "import ShimFloat\ndef main : IO Unit := IO.println s!\"e={e 2.0}\"\n"
+      refused "imported shim name, Float" "lean_native_rt_nat_mul"
+        #["build-exe", user, "--backend=hybrid", "-o", p "FloatUser.bin"] #[("LEAN_PATH", some leanPath)]
 
-    -- The walk over the environment misses the call in an initializer, but `stock.o` has it. (The same check finds a
-    -- call below the walk's depth bound; clang needs minutes for such a function, so there is no case for it.)
-    IO.FS.writeFile (p "ShimInit.lean")
-      "@[export lean_native_rt_io_mono_ms_now] def start : IO Nat := pure 999\n"
-    let lib ← IO.Process.output
-      { cmd := lean, args := #[s!"--root={dir}", "-o", p "ShimInit.olean", p "ShimInit.lean"] }
-    unless lib.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe lib}"
-    let user ← source "InitUser" ("import ShimInit\n" ++ initCall)
-    let o ← cli #["build-exe", user, "--backend=hybrid", "--lto=off", "-o", p "InitUser.bin"]
-      #[("LEAN_PATH", some leanPath)]
-    unless o.exitCode != 0 && (o.stderr.splitOn (diag "lean_native_rt_io_mono_ms_now")).length > 1 &&
-        (o.stderr.splitOn "the program's C code names it").length > 1 && !(← (dir / "InitUser.bin").pathExists) do
-      throw <| IO.userError s!"InitUser: expected refusal by the check of stock.o: {describe o}"
-    -- Control: the same build of a program without such a name.
-    let user ← source "ShimPlain" (fH "zz_unrelated_h")
-    let o ← cli #["build-exe", user, "--backend=hybrid", "--lto=off", "-o", p "ShimPlain.bin"]
-    unless o.exitCode == 0 do throw <| IO.userError s!"ShimPlain: {describe o}"
-    let r ← IO.Process.output { cmd := p "ShimPlain.bin" }
-    unless r.stdout == "f=500 h=12\n" do throw <| IO.userError s!"ShimPlain: {describe r}"
+      -- The walk over the environment misses the call in an initializer, but `stock.o` has it. (The same check finds a
+      -- call below the walk's depth bound; clang needs minutes for such a function, so there is no case for it.)
+      IO.FS.writeFile (p "ShimInit.lean")
+        "@[export lean_native_rt_io_mono_ms_now] def start : IO Nat := pure 999\n"
+      let lib ← IO.Process.output
+        { cmd := lean, args := #[s!"--root={dir}", "-o", p "ShimInit.olean", p "ShimInit.lean"] }
+      unless lib.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe lib}"
+      let user ← source "InitUser" ("import ShimInit\n" ++ initCall)
+      let o ← cli #["build-exe", user, "--backend=hybrid", "--lto=off", "-o", p "InitUser.bin"]
+        #[("LEAN_PATH", some leanPath)]
+      unless o.exitCode != 0 && (o.stderr.splitOn (diag "lean_native_rt_io_mono_ms_now")).length > 1 &&
+          (o.stderr.splitOn "the program's C code names it").length > 1 && !(← (dir / "InitUser.bin").pathExists) do
+        throw <| IO.userError s!"InitUser: expected refusal by the check of stock.o: {describe o}"
+      -- Control: the same build of a program without such a name.
+      let user ← source "ShimPlain" (fH "zz_unrelated_h")
+      let o ← cli #["build-exe", user, "--backend=hybrid", "--lto=off", "-o", p "ShimPlain.bin"]
+      unless o.exitCode == 0 do throw <| IO.userError s!"ShimPlain: {describe o}"
+      let r ← IO.Process.output { cmd := p "ShimPlain.bin" }
+      unless r.stdout == "f=500 h=12\n" do throw <| IO.userError s!"ShimPlain: {describe r}"
 
-    -- The other ingesting routes refuse as well, on source and on `--from-olean`.
-    let src ← source "Routes" (fH "l_f")
-    refused "emit-llvm" "l_f" #["emit-llvm", src, "-o", p "routes.ll"]
-    refused "census" "l_f" #["census", src, "--module", "Main"]
-    refused "ingest-check" "l_f" #["ingest-check", src]
-    refused "backend-plan" "l_f" #["backend-plan", src, "--backend=hybrid"]
-    let plan ← cli #["backend-plan", src, "--backend=lake-llvm"]
-    unless plan.exitCode == 0 do throw <| IO.userError s!"backend-plan lake-llvm: {describe plan}"
-    let compiled ← IO.Process.output
-      { cmd := lean, args := #[s!"--root={dir}", "-o", p "Routes.olean", src] }
-    unless compiled.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe compiled}"
-    refused "build-exe --from-olean" "l_f"
-      #["build-exe", "--from-olean", "Routes", "--backend=hybrid", "-o", p "olean.bin"]
-      #[("LEAN_PATH", some leanPath)]
+    let routes : IO Unit := do
+      -- The other ingesting routes refuse as well, on source and on `--from-olean`.
+      let src ← source "Routes" (fH "l_f")
+      refused "emit-llvm" "l_f" #["emit-llvm", src, "-o", p "routes.ll"]
+      refused "census" "l_f" #["census", src, "--module", "Main"]
+      refused "ingest-check" "l_f" #["ingest-check", src]
+      refused "backend-plan" "l_f" #["backend-plan", src, "--backend=hybrid"]
+      let plan ← cli #["backend-plan", src, "--backend=lake-llvm"]
+      unless plan.exitCode == 0 do throw <| IO.userError s!"backend-plan lake-llvm: {describe plan}"
+      let compiled ← IO.Process.output
+        { cmd := lean, args := #[s!"--root={dir}", "-o", p "Routes.olean", src] }
+      unless compiled.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe compiled}"
+      refused "build-exe --from-olean" "l_f"
+        #["build-exe", "--from-olean", "Routes", "--backend=hybrid", "-o", p "olean.bin"]
+        #[("LEAN_PATH", some leanPath)]
 
-    -- A user module under a toolchain root name, loaded from its `.olean`.
-    let user := dir / "user"
-    IO.FS.createDirAll (user / "Lake")
-    let userPath := s!"{user}{System.SearchPath.separator}{(← IO.getEnv "LEAN_PATH").getD ""}"
-    for (name, text) in [("Mine", exportImported "l_List_range"), ("Ext", externShimName)] do
-      let file := (user / "Lake" / s!"{name}.lean").toString
-      IO.FS.writeFile file text
-      let o ← IO.Process.output { cmd := lean, args :=
-        #[s!"--root={user}", "-o", (user / "Lake" / s!"{name}.olean").toString, file] }
-      unless o.exitCode == 0 do throw <| IO.userError s!"lean -o Lake.{name} failed: {describe o}"
-    for backend in ["hybrid", "lake-llvm"] do
-      refused s!"--from-olean Lake.Mine {backend}" "l_List_range"
-        #["build-exe", "--from-olean", "Lake.Mine", s!"--backend={backend}", "-o", p "mine.bin"]
-        #[("LEAN_PATH", some userPath)]
-      let bin := p s!"ext.{backend}.bin"
-      let o ← cli #["build-exe", "--from-olean", "Lake.Ext", s!"--backend={backend}", "-o", bin]
-        #[("LEAN_PATH", some userPath)]
-      unless o.exitCode == 0 do throw <| IO.userError s!"Lake.Ext {backend}: {describe o}"
-      let r ← IO.Process.output { cmd := bin }
-      unless r.stdout == "h=501\n" do
-        throw <| IO.userError s!"Lake.Ext {backend}: expected h=501: {describe r}"
+      -- A user module under a toolchain root name, loaded from its `.olean`.
+      let user := dir / "user"
+      IO.FS.createDirAll (user / "Lake")
+      let userPath := s!"{user}{System.SearchPath.separator}{(← IO.getEnv "LEAN_PATH").getD ""}"
+      for (name, text) in [("Mine", exportImported "l_List_range"), ("Ext", externShimName)] do
+        let file := (user / "Lake" / s!"{name}.lean").toString
+        IO.FS.writeFile file text
+        let o ← IO.Process.output { cmd := lean, args :=
+          #[s!"--root={user}", "-o", (user / "Lake" / s!"{name}.olean").toString, file] }
+        unless o.exitCode == 0 do throw <| IO.userError s!"lean -o Lake.{name} failed: {describe o}"
+      for backend in ["hybrid", "lake-llvm"] do
+        refused s!"--from-olean Lake.Mine {backend}" "l_List_range"
+          #["build-exe", "--from-olean", "Lake.Mine", s!"--backend={backend}", "-o", p "mine.bin"]
+          #[("LEAN_PATH", some userPath)]
+        let bin := p s!"ext.{backend}.bin"
+        let o ← cli #["build-exe", "--from-olean", "Lake.Ext", s!"--backend={backend}", "-o", bin]
+          #[("LEAN_PATH", some userPath)]
+        unless o.exitCode == 0 do throw <| IO.userError s!"Lake.Ext {backend}: {describe o}"
+        let r ← IO.Process.output { cmd := bin }
+        unless r.stdout == "h=501\n" do
+          throw <| IO.userError s!"Lake.Ext {backend}: expected h=501: {describe r}"
 
-    -- A genuine toolchain module keeps its own export names.
-    let own ← cli #["ingest-check", "--from-olean", "Init.Meta.Defs"]
-    unless own.exitCode == 0 do throw <| IO.userError s!"Init.Meta.Defs refused: {describe own}"
+      -- A genuine toolchain module keeps its own export names.
+      let own ← cli #["ingest-check", "--from-olean", "Init.Meta.Defs"]
+      unless own.exitCode == 0 do throw <| IO.userError s!"Init.Meta.Defs refused: {describe own}"
+
+    forEach [imports, routes] id
 
 run_cmd check
 

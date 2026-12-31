@@ -450,19 +450,21 @@ def toolchainSymbolCollision? (env : Environment) (names : List Name) :
   let inputs ← match ← staticLeanc? sysroot with
     | some leanc => staticLinkInputs leanc
     | none => pure #[]
-  let tables ← (shared ++ inputs).mapM fun (a, dynamic) => do
+  let wanted : Std.HashMap String (String × Name) :=
+    exported.foldl (fun m (s, n) => m.insert (if osx then "_" ++ s else s) (s, n)) {}
+  -- The tables have about 70 MB, so each file has its own task. The first file in link order decides, as without tasks.
+  let found ← (shared ++ inputs).mapM fun (a, dynamic) => IO.asTask (prio := .dedicated) do
     let flags := if osx then #["-gU"] else #[if dynamic then "-D" else "-g", "--defined-only"]
     let o ← IO.Process.output { cmd := "nm", args := flags.push a.toString }
     -- Some members and start-up objects define nothing; any other complaint means a part was not read.
     let complaints := (o.stderr.splitOn "\n").filter fun l => !l.isEmpty && !l.endsWith ": no symbols"
     unless o.exitCode == 0 && complaints.isEmpty && ((!dynamic && a.extension != some "a") || !o.stdout.isEmpty) do
       throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {a}: {o.stderr}"
-    return o.stdout
-  let wanted : Std.HashMap String (String × Name) :=
-    exported.foldl (fun m (s, n) => m.insert (if osx then "_" ++ s else s) (s, n)) {}
-  -- A shared library's table gives a version after the name: `read@@GLIBC_2.2.5`.
-  return tables.findSome? fun table =>
-    (table.splitOn "\n").findSome? fun line => wanted[((line.splitOn " ").getLast!.splitOn "@").head!]?
+    -- For few names it is faster to look first whether the text contains one at all.
+    if exported.length ≤ 3 && exported.all fun (s, _) => !s.isEmpty && (o.stdout.splitOn s).length == 1 then return none
+    -- A shared library's table gives a version after the name: `read@@GLIBC_2.2.5`.
+    return (o.stdout.splitOn "\n").findSome? fun line => wanted[((line.splitOn " ").getLast!.splitOn "@").head!]?
+  return (← found.mapM fun t => IO.ofExcept t.get).findSome? id
 
 /-- Declarations that call a local declaration which has compiled code and an `extern` entry that is C
     text: `EmitC` prints the text in place of the call, and native code would call the compiled code. -/
