@@ -1,4 +1,5 @@
 import LeanNative.Transform.WordPeephole
+import LeanNative.Proofs.Passes.WordAlgRules
 import LeanNative.Proofs.Passes.WordClamp
 import LeanNative.Proofs.Passes.ValNorm
 import LeanNative.Proofs.Passes.Tnum64Proofs
@@ -434,7 +435,7 @@ theorem add_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b
     · obtain ⟨vx, vy, hx0, hy0, heq⟩ := matchCsaAdd_sound hF ha hb hm
       exact ⟨[.word s vx, .word s vy], by simp [hx0, hy0], by simp [evalPrimOp, heq]⟩
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_add]
   rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
     dsimp only
   · rcases hfa : lookupFact? wenv a with _ | fa <;>
@@ -527,11 +528,14 @@ theorem sub_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b
   have nx : s.clamp x = x := lookup_norm hN ha
   have ny : s.clamp y = y := lookup_norm hN hb
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_sub]
   split
   · rename_i hab; simp at hab; subst hab
     obtain rfl := sameVar ha hb
-    exact step_lit (by simp [BitVec.sub_self, ScalarTy.clamp])
+    exact step_lit (congrArg (Val.word s) (by
+      rw [show s.clamp (y - y) = (Transform.WordAlg.WOp.sub).evalConst s y y from rfl,
+          WordAlgRules.wop_selfLaw_zero_sound s .sub rfl y]
+      simp [ScalarTy.clamp]))
   · rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
       dsimp only
     · exact step_same hA (by simp [evalPrimOp])
@@ -568,7 +572,7 @@ theorem mul_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b
   have nx : s.clamp x = x := lookup_norm hN ha
   have ny : s.clamp y = y := lookup_norm hN hb
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_mul]
   rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
     dsimp only
   · exact step_same hA (by simp [evalPrimOp])
@@ -618,7 +622,7 @@ theorem udiv_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a 
   have nx : s.clamp x = x := lookup_norm hN ha
   have ny : s.clamp y = y := lookup_norm hN hb
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_udiv]
   rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
     dsimp only
   · exact step_same hA (by simp [evalPrimOp])
@@ -650,7 +654,7 @@ theorem urem_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a 
   have nx : s.clamp x = x := lookup_norm hN ha
   have ny : s.clamp y = y := lookup_norm hN hb
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_urem]
   rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
     dsimp only
   · exact step_same hA (by simp [evalPrimOp])

@@ -49,7 +49,8 @@ theorem band_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a 
   have hta := lookupTnum_sound_norm hF hN ha
   have htb := lookupTnum_sound_norm hF hN hb
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_band]
+  dsimp only
   split
   · rename_i hab; simp at hab; subst hab
     obtain rfl := sameVar ha hb
@@ -145,7 +146,8 @@ theorem bor_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b
   have hta := lookupTnum_sound_norm hF hN ha
   have htb := lookupTnum_sound_norm hF hN hb
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_bor]
+  dsimp only
   split
   · rename_i hab; simp at hab; subst hab
     obtain rfl := sameVar ha hb
@@ -491,6 +493,118 @@ theorem matchDeltaSwapCancel_sound {wenv : WordEnv} {env : VarEnv} {s : ScalarTy
     · cases hrest
   | _ => cases hrest
 
+private theorem validFrobeniusXorshift_spec {s : ScalarTy} {k : Nat}
+    (hv : LeanNative.Transform.WordAlg.validFrobeniusXorshift s k = true) :
+    1 ≤ k ∧ k < s.bits ∧ s.bits ≤ 2 * k := by
+  unfold LeanNative.Transform.WordAlg.validFrobeniusXorshift at hv
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hv
+  exact ⟨hv.1.1, hv.1.2, hv.2⟩
+
+theorem matchXorshiftHalf_sound {wenv : WordEnv} {env : VarEnv} {s : ScalarTy}
+    {x shVar xOut : VarId} {isRight : Bool} {k : Nat} {vx vsh : BitVec 64}
+    (hF : FactsSound wenv env) (hN : EnvNorm env)
+    (hx : env.lookup? x = some (.word s vx))
+    (hsh : env.lookup? shVar = some (.word s vsh))
+    (hm : matchXorshiftHalf? wenv s x shVar = some (xOut, isRight, k)) :
+    xOut = x ∧ k < s.bits ∧ s.bits ≤ 2 * k ∧
+      s.clamp (vx ^^^ vsh) =
+        (if isRight then s.clamp (vx ^^^ s.clamp (vx >>> k))
+         else s.clamp (vx ^^^ s.clamp (vx <<< k))) := by
+  have hnx : s.clamp vx = vx := lookup_norm hN hx
+  unfold matchXorshiftHalf? at hm
+  split at hm
+  · rename_i s' x' k' _ hf
+    split at hm
+    · rename_i hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at hm
+      rcases hm with ⟨rfl, rfl, rfl⟩
+      simp only [Bool.and_eq_true] at hc
+      cases sty_beq hc.1.1
+      have hxx : x = x' := eq_of_beq hc.1.2; subst hxx
+      obtain ⟨_, hk_lt, hk_half⟩ := validFrobeniusXorshift_spec hc.2
+      obtain ⟨va, ha, hsh', _⟩ := lookupFact_sound hF hf
+      obtain rfl := sameVar hx ha
+      obtain rfl := sameVar hsh hsh'
+      rw [hnx]
+      exact ⟨rfl, hk_lt, hk_half, rfl⟩
+    · cases hm
+  · rename_i s' x' k' _ hf
+    split at hm
+    · rename_i hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at hm
+      rcases hm with ⟨rfl, rfl, rfl⟩
+      simp only [Bool.and_eq_true] at hc
+      cases sty_beq hc.1.1
+      have hxx : x = x' := eq_of_beq hc.1.2; subst hxx
+      obtain ⟨_, hk_lt, hk_half⟩ := validFrobeniusXorshift_spec hc.2
+      obtain ⟨va, ha, hsh', _⟩ := lookupFact_sound hF hf
+      obtain rfl := sameVar hx ha
+      obtain rfl := sameVar hsh hsh'
+      rw [hnx]
+      exact ⟨rfl, hk_lt, hk_half, rfl⟩
+    · cases hm
+  · cases hm
+
+theorem matchXorshiftPair_sound {wenv : WordEnv} {env : VarEnv} {s : ScalarTy}
+    {a b x : VarId} {isRight : Bool} {k : Nat} {va vb : BitVec 64}
+    (hF : FactsSound wenv env) (hN : EnvNorm env)
+    (ha : env.lookup? a = some (.word s va))
+    (hb : env.lookup? b = some (.word s vb))
+    (hm : matchXorshiftPair? wenv s a b = some (x, isRight, k)) :
+    k < s.bits ∧ s.bits ≤ 2 * k ∧
+      ∃ vx, env.lookup? x = some (.word s vx) ∧
+        s.clamp (va ^^^ vb) =
+          (if isRight then s.clamp (vx ^^^ s.clamp (vx >>> k))
+           else s.clamp (vx ^^^ s.clamp (vx <<< k))) := by
+  unfold matchXorshiftPair? at hm
+  cases h1 : matchXorshiftHalf? wenv s a b with
+  | some r =>
+    rw [h1] at hm; cases hm
+    obtain ⟨rfl, hk_lt, hk_half, heq⟩ := matchXorshiftHalf_sound hF hN ha hb h1
+    exact ⟨hk_lt, hk_half, va, ha, heq⟩
+  | none =>
+    rw [h1] at hm
+    obtain ⟨rfl, hk_lt, hk_half, heq⟩ := matchXorshiftHalf_sound hF hN hb ha hm
+    exact ⟨hk_lt, hk_half, vb, hb, by rw [BitVec.xor_comm va vb]; exact heq⟩
+
+theorem matchXorshiftCancel_sound {wenv : WordEnv} {env : VarEnv} {s : ScalarTy}
+    {a b x : VarId} {va vb : BitVec 64}
+    (hF : FactsSound wenv env) (hN : EnvNorm env)
+    (ha : env.lookup? a = some (.word s va))
+    (hb : env.lookup? b = some (.word s vb))
+    (hm : matchXorshiftCancel? wenv s a b = some x) :
+    ∃ vx, env.lookup? x = some (.word s vx) ∧ s.clamp (va ^^^ vb) = vx := by
+  unfold matchXorshiftCancel? at hm
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hm
+  obtain ⟨⟨y, isRight, k⟩, hp1, f, hfy, hrest⟩ := hm
+  obtain ⟨hk_lt, hk_half, vy, hy, heq1⟩ := matchXorshiftPair_sound hF hN ha hb hp1
+  have hfs := lookupFact_sound hF hfy
+  cases f with
+  | xorPair sy u v =>
+    dsimp only at hrest
+    split at hrest
+    · rename_i hsy
+      cases sty_beq hsy
+      simp only [Option.bind_eq_some_iff] at hrest
+      obtain ⟨⟨x', isRight', k'⟩, hp2, hcond⟩ := hrest
+      split at hcond
+      · rename_i hck
+        cases hcond
+        simp only [Bool.and_eq_true, beq_iff_eq] at hck
+        rcases hck with ⟨rfl, rfl⟩
+        obtain ⟨vu, vv, hu, hv, hy'⟩ := hfs
+        obtain rfl := sameVar hy hy'
+        obtain ⟨_, _, vx, hx, heq2⟩ := matchXorshiftPair_sound hF hN hu hv hp2
+        have hnx : s.clamp vx = vx := lookup_norm hN hx
+        refine ⟨vx, hx, ?_⟩
+        rw [heq1, heq2]
+        cases isRight
+        · exact WordAlgRules.frobenius_xorshiftLeft_clamp_inv s k hk_lt hk_half hnx
+        · exact WordAlgRules.frobenius_xorshiftRight_clamp_inv s k hk_lt hk_half hnx
+      · cases hcond
+    · cases hrest
+  | _ => cases hrest
+
 theorem bxor_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b : VarId}
     {vs : List Val} {v : Val} (hF : FactsSound wenv env) (hN : EnvNorm env)
     (hA : [a, b].mapM env.lookup? = some vs) (hOp : evalPrimOp (.bxor s) vs h = some v) :
@@ -500,7 +614,7 @@ theorem bxor_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a 
   have nx : s.clamp x = x := lookup_norm hN ha
   have ny : s.clamp y = y := lookup_norm hN hb
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_bxor]
   split
   · rename_i hab; simp at hab; subst hab
     obtain rfl := sameVar ha hb
@@ -508,29 +622,32 @@ theorem bxor_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a 
   · rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
       dsimp only
     · rcases hdc : matchDeltaSwapCancel? wenv s a b with _ | xds
-      · rcases hf : lookupFact? wenv a with _ | f
-        · exact step_same hA (by simp [evalPrimOp])
-        · have hfs := lookupFact_sound hF hf
-          cases f with
-          | xorPair s' x0 y0 =>
-            obtain ⟨vx, vy, hx0, hy0, ha'⟩ := hfs
-            dsimp only
-            split
-            · rename_i hc; simp only [Bool.and_eq_true] at hc
-              obtain ⟨hs, hy⟩ := hc
-              cases sty_beq hs; simp at hy; subst hy
-              obtain rfl := sameVar hb hy0
-              obtain rfl := sameVar ha' ha
-              exact step_copy hx0 (by rw [clamp_xor_cancel_right, lookup_norm hN hx0])
-            · split
-              · rename_i _ hc; simp only [Bool.and_eq_true] at hc
-                obtain ⟨hs, hx⟩ := hc
-                cases sty_beq hs; simp at hx; subst hx
-                obtain rfl := sameVar hb hx0
+      · rcases hxc : matchXorshiftCancel? wenv s a b with _ | xxs
+        · rcases hf : lookupFact? wenv a with _ | f
+          · exact step_same hA (by simp [evalPrimOp])
+          · have hfs := lookupFact_sound hF hf
+            cases f with
+            | xorPair s' x0 y0 =>
+              obtain ⟨vx, vy, hx0, hy0, ha'⟩ := hfs
+              dsimp only
+              split
+              · rename_i hc; simp only [Bool.and_eq_true] at hc
+                obtain ⟨hs, hy⟩ := hc
+                cases sty_beq hs; simp at hy; subst hy
+                obtain rfl := sameVar hb hy0
                 obtain rfl := sameVar ha' ha
-                exact step_copy hy0 (by rw [clamp_xor_cancel_left, lookup_norm hN hy0])
-              · exact step_same hA (by simp [evalPrimOp])
-          | _ => exact step_same hA (by simp [evalPrimOp])
+                exact step_copy hx0 (by rw [clamp_xor_cancel_right, lookup_norm hN hx0])
+              · split
+                · rename_i _ hc; simp only [Bool.and_eq_true] at hc
+                  obtain ⟨hs, hx⟩ := hc
+                  cases sty_beq hs; simp at hx; subst hx
+                  obtain rfl := sameVar hb hx0
+                  obtain rfl := sameVar ha' ha
+                  exact step_copy hy0 (by rw [clamp_xor_cancel_left, lookup_norm hN hy0])
+                · exact step_same hA (by simp [evalPrimOp])
+            | _ => exact step_same hA (by simp [evalPrimOp])
+        · obtain ⟨vx, hxxs, heq⟩ := matchXorshiftCancel_sound hF hN ha hb hxc
+          exact step_copy hxxs (congrArg (Val.word s) heq.symm)
       · obtain ⟨vx, hxds, heq⟩ := matchDeltaSwapCancel_sound hF hN ha hb hdc
         exact step_copy hxds (congrArg (Val.word s) heq.symm)
     · rw [lookupConst_sound hF hb hcb]
@@ -555,7 +672,8 @@ theorem shl_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b
   have nx : s.clamp x = x := lookup_norm hN ha
   have htb := lookupTnum_sound_norm hF hN hb
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_shl]
+  dsimp only
   rcases hca : lookupConst? wenv a s with _ | ca <;>
     rcases hcb : (lookupTnum wenv b s).isConst? with _ | cb <;> dsimp only
   all_goals try (
@@ -580,7 +698,8 @@ theorem lshr_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a 
   have nx : s.clamp x = x := lookup_norm hN ha
   have htb := lookupTnum_sound_norm hF hN hb
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_lshr]
+  dsimp only
   rcases hca : lookupConst? wenv a s with _ | ca <;>
     rcases hcb : (lookupTnum wenv b s).isConst? with _ | cb <;> dsimp only
   all_goals try (
@@ -603,7 +722,7 @@ theorem not_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a :
   obtain ⟨va, ha, rfl⟩ := mapM1 hA
   obtain ⟨x, rfl⟩ := inv_word1 (s := s) (by simp) hOp
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_not]
   rcases hca : lookupConst? wenv a s with _ | ca <;> dsimp only
   · rcases hf : lookupFact? wenv a with _ | f
     · exact step_same hA (by simp [evalPrimOp])
@@ -628,7 +747,7 @@ theorem neg_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a :
   obtain ⟨va, ha, rfl⟩ := mapM1 hA
   obtain ⟨x, rfl⟩ := inv_word1 (s := s) (by simp) hOp
   simp [evalPrimOp] at hOp; subst hOp
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_neg]
   rcases hca : lookupConst? wenv a s with _ | ca <;> dsimp only
   · rcases hf : lookupFact? wenv a with _ | f
     · exact step_same hA (by simp [evalPrimOp])
@@ -658,7 +777,7 @@ theorem select_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {
   cases sty_beq hs1; cases sty_beq hs2
   have nt : s.clamp tv = tv := lookup_norm hN ht
   have ne : s.clamp ev = ev := lookup_norm hN he
-  simp only [rewriteOp]
+  rw [WordAlgRules.rewriteOp_select]
   split
   · rename_i hte; simp at hte; subst hte
     obtain rfl := sameVar ht he
@@ -815,7 +934,7 @@ theorem eq_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b 
   obtain ⟨va, vb, ha, hb, rfl⟩ := mapM2 hA
   obtain ⟨x, y, rfl, rfl⟩ := inv_wordCmp2 (s := s) (Or.inl rfl) hOp
   simp [evalPrimOp] at hOp; subst hOp
-  simpa [rewriteOp] using oddDivZeroCmp_sound false hF ha hb
+  simpa [WordAlgRules.rewriteOp_eq] using oddDivZeroCmp_sound false hF ha hb
 
 theorem ne_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b : VarId}
     {vs : List Val} {v : Val} (hF : FactsSound wenv env) (_hN : EnvNorm env)
@@ -824,7 +943,7 @@ theorem ne_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b 
   obtain ⟨va, vb, ha, hb, rfl⟩ := mapM2 hA
   obtain ⟨x, y, rfl, rfl⟩ := inv_wordCmp2 (s := s) (Or.inr rfl) hOp
   simp [evalPrimOp] at hOp; subst hOp
-  simpa [rewriteOp] using oddDivZeroCmp_sound true hF ha hb
+  simpa [WordAlgRules.rewriteOp_ne] using oddDivZeroCmp_sound true hF ha hb
 
 /-- Umbrella: every `rewriteOp` result computes the original primitive's value, provided the
     pass facts are sound and the environment holds only clamped words. -/

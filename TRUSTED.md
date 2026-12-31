@@ -346,7 +346,7 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 391 lines
+`LeanNative/Driver/Silent.lean`, 435 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
@@ -358,8 +358,11 @@ the runtime.
   that they return, for by these it drops and moves work in a caller. `f` may not read anything that takes work and that Lean
   computes once for the program, but for constants of the source that hold no function and that `f._fused` reads too; a range is no work here, however long. And `f._fused` may not call anything more
   often, on the longest or the shortest way through the code or in all branches together, where a call in a loop counts as 1000.
-  Two functions that Lean's compiler makes of `f._fused`, such as two loops, may not both call the same function that takes work: `f` could have
-  shared the call (`twice?`; not for C functions, nor for a library function called with what a loop changes in each round).
+  Functions that call each other, or themselves through a loop of the library, count as one step each. And no two calls in one function
+  that Lean's compiler makes of `f._fused` may be able to run the same function of the program, for `f` could have shared it
+  (`twice?`). A call of a stored function counts as any, and a constant that can hold a function as a call of it. Of the library only the
+  calls in that code itself are compared, and neither C functions nor the reversal with which
+  the loops of `List.map` and `List.filter` end, for `wanted` takes no source that names one of these loops.
   Free are up to 100 small steps outside loops and one call of what a rule names itself (`BucketTable.once`), and a loop of the
   toolchain may stand in place of another one.
 - **Trusted:**
