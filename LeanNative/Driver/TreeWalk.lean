@@ -299,11 +299,14 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
   let args := fn.getAppArgs
   -- also two arguments that are the same are two variables, as in `pass`; but not one that is part of the type of another
   let types ← args.mapM inferType
-  let kinds ← (args.zip types).mapM fun (a, type) => do
+  let copied := (Compiler.LCNF.getSpecEntryCore? env fn.getAppFn.constName!).elim #[] (·.paramsInfo)
+  let kinds ← (args.zip types).zipIdx.mapM fun ((a, type), i) => do
     let ofType := a.isFVar && types.any (·.containsFVar a.fvarId!)
     if ofType && args.count a > 1 then throwError "an argument in a type is there twice"
-    -- an instance is like a function: Lean can make a copy of `pass` for it, or not, also if it is a variable
-    return (ofType || (← isTypeFormer a), (← whnf type).isForall || (← isClass? type).isSome)
+    -- an instance is like a function: Lean can make a copy of `pass` for it, or not, also if it is a variable. What Lean noted for this parameter
+    -- counts too: the type of the argument can be another name of the class
+    let own := match copied[i]? with | none | some .other | some .fixedNeutral => false | _ => true
+    return (ofType || (← isTypeFormer a), own || (← whnf type).isForall || (← isClass? type).isSome)
   let given := kinds.any fun (known, isFunction) => !known && isFunction
   let places (functions : Bool) := (Array.range args.size).filter fun i => let (known, isFunction) := kinds[i]!; !known && (functions || !isFunction)
   let hidden (functions : Bool) := (places functions).map (args[·]!)

@@ -242,6 +242,9 @@ class Step where
   | .box a b c t => .box (a + g 1) (b ^^^ h 1) c (both3 g h t)
 @[noinline] def n22 (u v : Nat) (t : V) : V := let w : Step := ⟨u⟩; Nat.fold 3 (fun _ _ t => both2 w w v t) t
 @[noinline] def n23 (n u v : Nat) (t : V) : V := let w := fun x => x + u * v; n.fold (fun _ _ t => both3 w w t) t
+def Other := Step
+@[noinline] def n26 (u v : Nat) (t : V) : V := let w : Other := ⟨u⟩; Nat.fold 3 (fun _ _ t => both2 w w v t) t
+@[noinline] def n27 (n u v : Nat) (t : V) : V := let w : Other := ⟨u⟩; n.fold (fun _ _ t => both2 w w v t) t
 def V.up [Step] : V → V
   | .leaf x => .leaf (x + Step.step)
   | .box a b c t => .box (a + Step.step) b (c * 3) t.up
@@ -285,7 +288,7 @@ def W.count : W → Nat | .leaf v => v.toNat | .node l r => l.count + r.count
     let t := U.build d
     IO.println s!\"{(n6 d 7 t).sum} {(n7 (some false) d 7 t).1.sum} {(n7 none d 7 t).1.sum} {(y4 d 7 t).1.sum}\"
     IO.println s!\"{(n4 #[d, 3] d t).1} {(n4 #[d, 3] d t).2.sum} {(n8 d t).1.sum} {(n9 d t).sum} {(n10 7 d t).sum} {(y6 d 2 d t).sum} {y7 d 3 t}\"
-    IO.println s!\"{(n11 d 7 t).sum} {(n12 false d 7 t).sum} {(n13 false d t).sum} {(y8 d 7 t).sum} {(y9 d 7 t).sum} {(n14 2 d 7 t).sum} {(y10 d 7 (.build d)).sum} {(n17 false false d (.node (.leaf true) (.leaf false))).count} {(n15 d 7 (.box d 2 3 (.leaf d))).sum} {(n16 d 7 (.box d 2 3 (.leaf d))).sum} {(n21 d 7 (.box d 2 3 (.leaf d))).sum} {(n22 d 7 (.box d 2 3 (.leaf d))).sum} {(n23 d 3 7 (.box d 2 3 (.leaf d))).sum} {(y11 d (.box d 2 3 (.leaf d))).sum} {(n18 d 7 (.box d 2 3 (.leaf d))).sum} {(n19 d 3 7 (.box d 2 3 (.leaf d))).sum} {(n20 d 3 7 (.box d 2 3 (.leaf d))).sum} {(n24 d 7 (.box d 2 3 (.leaf d))).1.sum} {(n25 d 3 7 (.box d 2 3 (.leaf d))).1.sum}\"
+    IO.println s!\"{(n11 d 7 t).sum} {(n12 false d 7 t).sum} {(n13 false d t).sum} {(y8 d 7 t).sum} {(y9 d 7 t).sum} {(n14 2 d 7 t).sum} {(y10 d 7 (.build d)).sum} {(n17 false false d (.node (.leaf true) (.leaf false))).count} {(n15 d 7 (.box d 2 3 (.leaf d))).sum} {(n16 d 7 (.box d 2 3 (.leaf d))).sum} {(n21 d 7 (.box d 2 3 (.leaf d))).sum} {(n22 d 7 (.box d 2 3 (.leaf d))).sum} {(n23 d 3 7 (.box d 2 3 (.leaf d))).sum} {(y11 d (.box d 2 3 (.leaf d))).sum} {(n18 d 7 (.box d 2 3 (.leaf d))).sum} {(n19 d 3 7 (.box d 2 3 (.leaf d))).sum} {(n20 d 3 7 (.box d 2 3 (.leaf d))).sum} {(n24 d 7 (.box d 2 3 (.leaf d))).1.sum} {(n25 d 3 7 (.box d 2 3 (.leaf d))).1.sum} {(n26 d 7 (.box d 2 3 (.leaf d))).sum} {(n27 d 3 7 (.box d 2 3 (.leaf d))).sum}\"
     let s := #[(y1 t).sum, (y2 d t).sum, (y3 d t).2.sum, (y3 d t).1, (n1 t).sum, (n2 d 7 t).sum, (n3 d 7 t).sum]
     IO.println s!\"{s} {(y5 #[d] d t).1} {(y5 #[d] d t).2.sum} {(n5 #[t, t] t).1} {(n5 #[] t).2.1.sum} {(n5 #[] t).2.2.sum}\"
 "
@@ -329,7 +332,8 @@ run_cmd Elab.Command.liftCoreM do check hidden 11 [("n1", "does not call itself 
   ("n14", "more calls of Nat.mul"), ("n15", "more calls of Nat.mul"), ("n16", "more calls of Nat.mul"), ("n17", "Lean knows more"), ("n18", "in the walk"),
   ("n19", "more calls of Nat.mul"), ("n20", "more calls of Nat.mul"), ("n21", "more calls of Nat.mul"),
   ("n22", "more calls of Nat.mul"), ("n23", "comes from the caller"),
-  ("n24", "names arguments to specialize"), ("n25", "names arguments to specialize")] ["n4"]
+  ("n24", "names arguments to specialize"), ("n25", "names arguments to specialize"),
+  ("n26", "more calls of Nat.mul"), ("n27", "more calls of Nat.mul")] ["n4"]
 
 /-- The refuted mutant: a walk that forgets that an odd number of rounds turns the tree around. -/
 inductive T | leaf (v : Nat) | node (l r : T)
