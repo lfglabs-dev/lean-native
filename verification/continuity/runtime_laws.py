@@ -88,9 +88,11 @@ LIMITS = [
     'argument, whatever the function gives, or if the end has the form too: a `Prop` whose last argument is a function (a condition on the results), or an '
     '`Option` of results with a field of the type of the last argument (the state), which stands directly behind the list. Data counts if a constructor of its type holds such a function, at any depth, '
     'with the parameters of the type put in.',
-    'A constant is reported if it takes such a function or such data, or gives one. To give one, its whole type must have the end above, or the type that is '
-    'written behind its arguments must be a name for such a function, or for data that holds one; the name of a function to `Prop` counts only if its last argument is a function. So a function that gives a number, and has all its arguments written out, is not reported for what it gives; it is if it takes such a function or such data.',
-    'A theorem is not reported. Nor is a field of data with outside functions if the field itself gives none, such as a number stored beside them; an ordinary definition that takes such data is.',
+    'A constant is reported if it takes such a function or such data, or gives one; `Settled.speaks` and `Settled.gives` in `proof_map.py` decide it. What a constant '
+    'gives is read more narrowly than what it takes. Among those that take no such function and no such data, two kinds are known to be missed: an ordinary definition '
+    'with all arguments written out whose result is something else, such as a number, and one that gives a `Prop` but whose last argument is no function.',
+    'A theorem is not reported. Nor is a field of data with outside functions if the field gives neither such a function, nor such data, nor a `Prop` or a type, such as '
+    'a number stored beside them; an ordinary definition that takes such data is.',
     'A relation of another form is not recognised, such as a call trace of the interpreter, a law without the list of arguments, or a relation whose state or condition stands '
     'before the list.',
     'A polymorphic constant is judged by its own type, without what a premise puts in for the parameter; the premise that uses it is judged with it.',
