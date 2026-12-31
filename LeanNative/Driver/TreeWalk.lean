@@ -77,20 +77,22 @@ inductive Slot where
   | same
   deriving Inhabited
 
-/-- `act` for the `let`s of `e` and what is behind them. -/
-partial def underLets {α : Type} (act : Array Expr → Expr → MetaM α) (e : Expr) (lets : Array Expr := #[]) : MetaM α := do
-  match (← withConfig ({ · with zeta := false }) (whnfCore e)).consumeMData with
-  | .letE n t v b _ => withLetDecl n t v fun x => underLets act (b.instantiate1 x) (lets.push x)
-  | e => act lets e
+/-- `act` for the first `let`s of `e` and what is behind them. -/
+def underLets {α : Type} (act : Array Expr → Expr → MetaM α) (e : Expr) (lets : Array Expr := #[]) (fuel : Nat := 64) : MetaM α := do
+  match fuel, (← withConfig ({ · with zeta := false }) (whnfCore e)).consumeMData with
+  | fuel + 1, .letE n t v b _ => withLetDecl n t v fun x => underLets act (b.instantiate1 x) (lets.push x) fuel
+  | _, e => act lets e
 
-/-- Collect the terms in `e` that take work and use no variable that is bound in `e`: this work is the same for each value of these. -/
-partial def sameWork (e : Expr) : StateT (Std.HashSet Expr × Std.HashSet Expr) MetaM Unit := do
-  if (← get).1.contains e then return
-  modify fun (seen, found) => (seen.insert e, found)
-  if e.isApp && e.hasFVar && !e.hasLooseBVars then
-    unless ← isAtom e do modify fun (seen, found) => (seen, found.insert e)
+/-- Collect the terms in `e` that take work and use no variable that is bound in `e`: this work is the same for each value of these.
+`head`: `e` gets more arguments. -/
+def sameWork (e : Expr) (head := false) : StateT (Std.HashSet Expr × Std.HashSet Expr) MetaM Unit := do
+  if !head then
+    if (← get).1.contains e then return
+    modify fun (seen, found) => (seen.insert e, found)
+    if e.isApp && e.hasFVar && !e.hasLooseBVars then
+      unless ← isAtom e do modify fun (seen, found) => (seen, found.insert e)
   match e with
-  | .app .. => sameWork e.getAppFn; e.getAppArgs.forM sameWork
+  | .app f a => sameWork f true; sameWork a
   | .letE _ _ v b _ => sameWork v; sameWork b
   | .lam _ _ b _ | .mdata _ b | .proj _ _ b => sameWork b
   | _ => pure ()
