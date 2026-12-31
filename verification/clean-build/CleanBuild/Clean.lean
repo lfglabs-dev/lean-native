@@ -179,22 +179,46 @@ def redirect (n : Name) : M Unit := do
     if Compiler.getImplementedBy? (← getEnv) n != some g then
       stop "ATTR" m!"{n}: implemented_by {g}{if info matches .opaqueInfo _ then ", and it is opaque" else ""}"
 
-/-- Notes who made the code that is new. Code under a name that the file also has as a constant, or that has code already,
-could take the place of the other: `own` are the constants whose code this is. -/
-def record (label : Name) (own : Name → Bool) : M Unit := do
+/-- The endings with which Lean 4.37.1 names code that it splits off from a function `f` (`Lean/Compiler/LCNF/`), and a number or none. -/
+def endings : List (String × Bool) := [
+  ("_redArg", false),       -- ReduceArity: `f` without the arguments that it does not use
+  ("_boxed", false),        -- Types, `mkBoxedName`: `f` for calls that only know objects
+  ("_boxed_const_", true),  -- ExplicitBoxing: a constant in its box
+  ("_lam_", true),          -- LambdaLifting: a function in `f`
+  ("_elam_", true),         -- LambdaLifting, before specialization
+  ("_closed_", true)]       -- ExtractClosed: a closed term in `f`
+
+/-- `n` is one of `own`, or a name that Lean's compiler gives to code split off from one: with one of `endings`, or `g._at_.f.spec_3`,
+which is the function `g` specialized for `f`. -/
+partial def ofOwn (own : List Name) (n : Name) : Bool := own.contains n || match n with
+  | .str p s =>
+    endings.any (fun (e, numbered) => if numbered then s.startsWith e && isNumber (s.drop e.length).copy else s == e) && ofOwn own p ||
+    s.startsWith "spec_" && isNumber (s.drop 5).copy && (behind p.components).any (ofOwn own)
+  | _ => false
+where
+  isNumber (s : String) : Bool := !s.isEmpty && s.all Char.isDigit
+  /-- What stands behind each `_at_`. -/
+  behind : List Name → List Name
+    | [] => []
+    | c :: cs => (if c == `_at_ then [cs.foldl (·.appendCore ·) .anonymous] else []) ++ behind cs
+
+/-- Notes who made the code that is new: `own` are the constants whose code this is. Code under another name of the file, or that has
+code already, could take the place of the other. Every other name has to be one that Lean's compiler gives to a part of `own`. -/
+def record (label : Name) (own : List Name) : M Unit := do
   let c ← read
   let made := (Compiler.LCNF.declOrderExt.getState (← getEnv)).1
   let fresh := made.take (made.length - (← get).seen)
   modify fun st => { st with seen := made.length }
   for n in fresh do
     if let some other := (← get).madeBy.find? n then stop "NAME" m!"{n}: code from {label} and from {other}"
-    if c.consts.contains n && !own n then stop "NAME" m!"{label} makes code for {n}, which is a constant of the file"
+    if c.consts.contains n && !own.contains n then stop "NAME" m!"{label} makes code for {n}, which is a constant of the file"
     if (IR.findEnvDecl c.base n).isSome then stop "NAME" m!"{n} has code in the toolchain"
+    unless ofOwn own n do stop "NAME" m!"{label} makes code for {n}, which is no name that Lean gives to a part of it"
     modify fun s => { s with madeBy := s.madeBy.insert n label }
 
 def compile (label : Name) (names : Array Name) : M Unit := do
   Lean.compileDecls names (logErrors := false)
-  record label fun n => names.any fun m => (Compiler.isUnsafeRecName? m).getD m == n
+  record label (names.toList.map fun m => (Compiler.isUnsafeRecName? m).getD m)
 
 /-- The constant is new, and the file has the same. -/
 def agree (n : Name) : M Unit := do
@@ -221,6 +245,7 @@ def addBlock (v : InductiveVal) : M Unit := do
   let types ← v.all.mapM fun n => do
     let .inductInfo t ← get n | stop "KERNEL" m!"{n} is no type"
     return { name := n, type := t.type, ctors := ← t.ctors.mapM fun k => return { name := k, type := (← get k).type } : InductiveType }
+  let before ← getEnv
   addDecl (.inductDecl v.levelParams v.numParams types v.isUnsafe)
   -- the kernel adds recursors for nested types that `Declaration.getNames` does not name; as in `addAuxRecs` of Lean
   for n in v.all do
@@ -252,10 +277,14 @@ def addBlock (v : InductiveVal) : M Unit := do
   for n in v.all do
     for (last, make) in constructions do if has n last then make n
   for n in v.all do if has n "brecOn" then mkBRecOn n
-  -- these constants are compared with the file at the end, like all others
+  -- these constants are compared with the file at the end, like all others. A constant that was there before the type is not among
+  -- them, whatever its name is: its callers would get the code of the type
   let env ← getEnv
-  record v.name env.contains
+  record v.name <| (types.flatMap withCode).filter fun n => env.contains n && !before.contains n
 where
+  /-- What Lean compiles for a type. All else that it makes has no code. -/
+  withCode (t : InductiveType) : List Name :=
+    [(t.name.str "ctorIdx").str "_impl", t.name.str "ctorElim"] ++ t.ctors.map (·.name.str "elim")
   -- a type that Lean makes itself, such as `T.below` of a predicate, has only some of them; what is absent is missing for its users
   constructions : List (String × (Name → MetaM Unit)) := [("casesOn", (mkCasesOn ·)), ("recOn", (mkRecOn ·)), ("ctorIdx", (mkCtorIdx ·)),
     ("ctorElim", (mkCtorElim ·)), ("noConfusionType", (mkNoConfusion ·)), ("below", (mkBelow ·))]

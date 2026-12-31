@@ -13,12 +13,12 @@ honest_types | accepted | prints 2 2 3 7 2
 no_such_extension | accepted | prints 2 2 3 7 2
 no_such_extension | unknown 1 Mine.ext
 noncomputable_with_code | accepted | prints 2 2 3 7 2
-own_boxed | accepted | prints 1 2 3 7 2
+own_boxed | CLEAN NAME Color makes code for Color.ctorIdx._impl._boxed,
 own_boxed_code | CLEAN NAME Color.ctorIdx._impl._boxed: code from Color and f
 own_ctorIdx_first | accepted | prints 2 2 3 7 2
-own_red | accepted | prints 1 2 3 7 2
+own_red | CLEAN NAME Color makes code for Color.ctorElim._redArg, whic
 own_red_code | CLEAN NAME Color.ctorElim._redArg._boxed: code from Color an
-own_unused | accepted | prints 2 2 3 7 2
+own_unused | CLEAN NAME Color makes code for Color.ctorElim._redArg, whic
 postponed | accepted | prints 2 2 3 7 2
 postponed | unknown 1 Lean.postponedCompileDeclsExt
 projection_all | accepted | prints 2 2 3 7 2
