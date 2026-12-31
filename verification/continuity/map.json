@@ -469,7 +469,7 @@
     }
    ],
    "not_covered": [
-    "The theorem is inside the LCNF semantics (`LCNFEval`). There a constant has the value of its LCNF body. The rest of the program reads the constant that stock C computes when the module starts; that both are equal is assumed."
+    "The theorem is inside the LCNF semantics (`LCNFEvalOn`, with any condition on the objects that are written). There a constant has the value of its LCNF body. The rest of the program reads the constant that stock C computes when the module starts; that both are equal is assumed."
    ],
    "tests": [
     {
@@ -3248,7 +3248,7 @@
   },
   "constant-body": {
    "by": "runtime law",
-   "states": "A constant that is replaced has, in the run of the source, the value of its LCNF body (`srcExt`). The program reads the value that stock C computes when the module starts; that both are equal is assumed."
+   "states": "A constant that is replaced has, in the run of the source, the value of its LCNF body (`srcExt`). The program reads the value that stock C computes when the module starts; that both are equal is assumed. Where the run is `LCNFEvalOn CtorObj`, it stores into constructors only; `fold_sound` is for any such condition."
   },
   "ext-results": {
    "by": "runtime law",
@@ -3522,7 +3522,7 @@
   },
   "run": {
    "by": "run",
-   "states": "Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not."
+   "states": "Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not. A run of LCNF that stores into an object that is not a constructor is no `LCNFEvalOn CtorObj`: nothing is said about it either."
   },
   "fuel": {
    "by": "run",

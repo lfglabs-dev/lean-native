@@ -33,10 +33,14 @@ theorem ingest_sound_final {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
 ```
 
 Reading: for every declaration `d` of a program in the fragment, if `d` run on conforming inputs satisfies
-postcondition `Q` under `LCNFEval` (big-step, omni/angelic-oracle style), then its ingested `LNIR0` body, run on the
+postcondition `Q` under `LCNFEvalOn CtorObj` (big-step, omni/angelic-oracle style), then its ingested `LNIR0` body, run on the
 same inputs in the ingested module, satisfies `Q` under `OmniEval` (the `LNIR0` semantics Track B lowers from), and
 its result conforms to the declared return class with a conforming heap. `ingest_sound_final` is C4's
 `ingest_sound` with its two call-case hypotheses discharged: `hLoc := fapLocalSim_holds`, `hExt := fapExtSim_holds`.
+
+`LCNFEvalOn CtorObj` is `LCNFEval` with one more condition: `oset`, `uset`, `sset` and `setTag` write to constructor objects
+only. A run that writes to another object, such as an array, is no run of it, and the theorem says nothing about that run.
+It is not proved that Lean's compiler writes to constructors only. `ingest_sound_final_any` is the form without the condition.
 
 ## Hypotheses
 
@@ -55,12 +59,12 @@ its result conforms to the declared return class with a conforming heap. `ingest
 | Hypothesis | Meaning | Status |
 |---|---|---|
 | `InputsConform d args h` | Entry arguments have the parameters' classes (canonical words of the right width for scalars, `ptr`/`imm` for objects) and the heap's object fields are objects. Input typing, needed: `CexConf` (below). | Per run; satisfiable (witness). |
-| `bindL? … = some ρ`, `LCNFEval lp ρ [] h code Q` | The source run being simulated. | Per run. |
+| `bindL? … = some ρ`, `LCNFEvalOn CtorObj lp ρ [] h code Q` | The source run being simulated, with stores into constructor objects only. | Per run; not proved for the output of Lean's compiler. |
 | `ExtResultsConform callees lp.extCall` | **FFI boundary.** The LCNF-side extern oracle, called with arguments of the declared parameter classes (checked by `extCallOK`), returns values of the class declared in the callee table and keeps the heap conforming: a C function declared `: UInt64` returns a `uint64_t`, one declared to return an object returns a `lean_object*`. Not provable: it is a property of the C code behind `@[extern]`/`@[export]`. | Trusted (FFI); satisfiable (witness). |
 | `OracleAgree callees lp.extCall progN.extCall` | The two oracles agree: (a) every tabled callee behaves on the `LNIR0` side, at `calleeCallSym` on the kept (non-erased) arguments, as on the LCNF side (nullary non-extern constants are read through `__lnir_const_<sym>`). The setter shims are `ShimAgree`'s matter. | Environment assumption (C runtime + FFI); satisfiable (witness). |
 | `ApplyResultsConform lp.applyCall` | When the source semantics allows the call of a closure with 1 to 16 objects, in a heap whose object fields are objects, the result is an object and the heap it leaves is such a heap. It does not say that the call returns. | Assumed for every closure, also when its code is a function of the same program; satisfiable (witness). |
 | `ApplyAgree lp.applyCall progN.extCall` | `lean_native_rt_apply_<n>` does in `LNIR0` what the source semantics says about the call of a closure with `n` arguments, 1 to 16. | Assumed for every closure, also when its code is a function of the same program. With the default `LProg.applyCall`, which allows no call, the theorem says nothing about runs that call a closure. A closure that does not return has no evaluation only if `applyCall` rejects every postcondition for that call; no premise asks this. Satisfiable (witness). |
-| `ShimAgreeOn CtorObj progN` | The `lean_native_rt_ctor_set*` shims are not module declarations and implement `heapObjSet`/`heapScalarSet`/`heapTagSet` at the ingest literals after `evalLit` clamping (what `lean_ctor_set*` do in `lean.h`), for the arguments the C is defined for: index and byte offset below `2^32`, scalar offset a multiple of the scalar's size, an object value, a tag below 244. | Environment assumption (C runtime); satisfiable (witness). |
+| `ShimAgreeOn CtorObj progN` | The `lean_native_rt_ctor_set*` shims are not module declarations and implement `heapObjSet`/`heapScalarSet`/`heapTagSet` at the ingest literals after `evalLit` clamping (what `lean_ctor_set*` do in `lean.h`), for the arguments the C is defined for: index and byte offset below `2^32`, scalar offset a multiple of the scalar's size, an object value, a tag below 244, and a constructor as the object that is written. | Environment assumption (C runtime); satisfiable (witness). |
 
 Not hypotheses any more: `FapLocalSim` and `FapExtSim` (proved as stated, `IngestSimCallFinal`).
 

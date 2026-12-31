@@ -536,7 +536,7 @@
      "says": "the law without the bound on the slot is false: 2^32 reaches C as slot 0"
     },
     {
-     "says": "Without the condition on the object, a cell with the tag of an array and scalar fields would be in the domain. No C object is like that. So no counterexample in C is known; the condition is the same as for the other two stores."
+     "says": "Without the condition on the object, a cell with the tag of an array and scalar fields would be in the domain. No C object is like that. So no counterexample in C is known; the condition is the same as for `oset` and `setTag`."
     },
     {
      "says": "A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can."
@@ -582,7 +582,7 @@
      "says": "the law without the condition that the offset is a multiple of the width is false: the witness stores 16 bits at byte 1"
     },
     {
-     "says": "Without the condition on the object, a cell with the tag of an array and scalar fields would be in the domain. No C object is like that. So no counterexample in C is known; the condition is the same as for the other two stores."
+     "says": "Without the condition on the object, a cell with the tag of an array and scalar fields would be in the domain. No C object is like that. So no counterexample in C is known; the condition is the same as for `oset` and `setTag`."
     },
     {
      "says": "A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can."
