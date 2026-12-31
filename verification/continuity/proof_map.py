@@ -3,11 +3,13 @@
 
   python3 -I verification/continuity/proof_map.py --check            no compiler: page, call path, theorems, audit list
   python3 -I verification/continuity/proof_map.py --check-premises   with Lean, after `lake build`: hypotheses
-  python3 -I verification/continuity/proof_map.py --write            write the page again
+  python3 -I verification/continuity/proof_map.py --write            write the page again, and that of the register
+  python3 -I verification/continuity/proof_map.py --write-uses       with Lean: who uses each runtime law, then as --write
 
 `--check-premises` reads the hypotheses out of the compiled theorems and compares them with the map, both ways. It also
 looks at the axioms of each theorem: `AxiomAudit` cannot see the packages outside the main one.
-`report.py` takes its theorem lists from the same file."""
+`report.py` takes its theorem lists from the same file. The register of runtime laws, `runtime_laws.py`, has no command of its own:
+these check and write it too."""
 from __future__ import annotations
 
 import argparse
@@ -645,11 +647,19 @@ def check_edge(root: Path, data: dict, edge: dict, errors: list[str]) -> None:
             errors.append(f"{at}: test {test['file']} does not say whether CI runs it")
 
 
-def ownership_module():
-    spec = importlib.util.spec_from_file_location('lean_native_ownership', Path(__file__).resolve().with_name('ownership.py'))
+def module_beside(name: str):
+    spec = importlib.util.spec_from_file_location(f'lean_native_{name}', Path(__file__).resolve().with_name(f'{name}.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def ownership_module():
+    return module_beside('ownership')
+
+
+def runtime_laws_module():
+    return module_beside('runtime_laws')
 
 
 def ownership_errors(root: Path) -> list[str]:
@@ -660,6 +670,17 @@ def ownership_errors(root: Path) -> list[str]:
     if not errors and (root / module.PAGE).read_text(encoding='utf-8') != module.page(rows):
         errors.append(f'{module.PAGE} is not what ownership.json gives; run ownership.py --write')
     return [f'ownership: {e}' for e in errors]
+
+
+def runtime_laws_errors(root: Path, data: dict) -> list[str]:
+    """The register of the runtime laws, to which the laws of the map point."""
+    module = runtime_laws_module()
+    register = module.load()
+    errors = module.check(register, root, data, Source)
+    page = root / module.PAGE
+    if not errors and (not page.is_file() or page.read_text(encoding='utf-8') != module.page(register)):
+        errors.append(f'{module.PAGE} is not what {module.TABLE.name} gives; run proof_map.py --write')
+    return [f'runtime laws: {e}' for e in errors]
 
 
 def check(root: Path, data: dict) -> list[str]:
@@ -750,6 +771,7 @@ def check(root: Path, data: dict) -> list[str]:
     errors += [f"trust table: no row for the {e['class']} edge {e['id']}" for e in data['edges']
                if e['class'] in ('trusted', 'tested') and e['id'] not in with_rows]
     errors += ownership_errors(root)
+    errors += runtime_laws_errors(root, data)
     if not errors:
         page = root / PAGE
         if not page.is_file() or page.read_text(encoding='utf-8') != render(data):
@@ -904,11 +926,166 @@ def whole (e : Expr) : MetaM String :=
     let s ← text e
     if s.contains '⋯' then throwError "a statement is cut in print" else return s
 
-def assumption (site : String) (name : Name) (type : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
-  out.modify (·.push (Json.mkObj [("name", toString name.eraseMacroScopes), ("type", ← text type), ("in", site)]))
+/-- What `f` finds in the parts of `e`, each once. -/
+partial def parts [BEq α] (f : Expr → Option α) (e : Expr) (seen : Array α := #[]) : Array α :=
+  match (e.find? fun x => (f x).any (!seen.contains ·)).bind f with
+  | some a => parts f e (seen.push a)
+  | none => seen
+
+/-- The constants in `e`. A primitive projection counts as the function of that field. -/
+def named (e : Expr) : MetaM (Array Name) := do
+  let env ← getEnv
+  let fields := parts (e := e) fun
+    | .proj s i _ => if isStructure env s then some (s, i) else none
+    | _ => none
+  return e.getUsedConstants ++ fields.filterMap fun (s, i) => (getStructureFields env s)[i]?.map (s ++ ·)
+
+/-- A type with a field of the type `state`, such as the results of a call with the memory after it. -/
+def carries (type state : Expr) : MetaM Bool := do
+  let type ← whnf type
+  let .const s us := type.getAppFn | return false
+  unless isStructure (← getEnv) s do return false
+  let c := getStructureCtor (← getEnv) s
+  let t ← instantiateForall (c.type.instantiateLevelParams c.levelParams us) (type.getAppArgs.extract 0 c.numParams)
+  forallTelescope t fun xs _ => xs.anyM fun x => do isDefEq (← inferType x) state
+
+/-- The one rule for the form of outside functions. A type is read with all its arguments, also those that a definition hides or that are
+written out. The answer has each argument at which the form begins: a name, or the pointer of a closure, then values, then a state. The
+second part says that the end has the form too: a condition on the results (`Prop`, and the last argument is a function), or an
+`Option` of results that hold a state. A proof has no such place. -/
+def places (type : Expr) : MetaM (Array (Nat × Bool)) :=
+  forallTelescopeReducing type fun xs b => do
+    if ← isProp b then return #[]
+    let mut out := #[]
+    for i in [0:xs.size - 2] do
+      unless (← whnf (← inferType xs[i+1]!)).isAppOf ``List do continue
+      let last ← inferType xs.back!
+      let full ← if b.isProp then pure (← whnf last).isForall else do
+        let b ← whnf b
+        if b.isAppOf ``Option && xs.size == i + 3 then carries b.appArg! last else pure false
+      out := out.push (i, full)
+    return out
+
+/-- What is decided already, for types and for constants. -/
+structure Settled where
+  types : IO.Ref (Std.HashMap Expr Bool)
+  constants : IO.Ref (Std.HashMap Name Bool)
+
+def Settled.new : IO Settled := return ⟨← IO.mkRef {}, ← IO.mkRef {}⟩
+
+/-- Outside functions, a function that gives them, or data that holds them in an argument of a constructor, at any depth and with the
+parameters of the type put in: a program, or a pair with a program. -/
+partial def Settled.holds (settled : Settled) (type : Expr) : MetaM Bool := do
+  let seen ← IO.mkRef ({} : Std.HashSet Expr)
+  let r ← go seen type
+  unless r do for t in ← seen.get do unless t.hasFVar do settled.types.modify (·.insert t false)
+  return r
+where go (seen : IO.Ref (Std.HashSet Expr)) (type : Expr) : MetaM Bool := do
+  if let some r := (← settled.types.get)[type]? then return r
+  if (← seen.get).contains type then return false
+  seen.modify (·.insert type)
+  let r ← if (← places type).any fun (i, full) => i == 0 || full then pure true else
+    forallTelescopeReducing type fun _ b => do
+      if b.isSort then return false
+      if ← isProp b then return false
+      let b ← whnf b
+      let .const s us := b.getAppFn | return false
+      let some (.inductInfo i) := (← getEnv).find? s | return false
+      i.ctors.anyM fun c => do
+        let c ← getConstInfo c
+        let t ← instantiateForall (c.type.instantiateLevelParams c.levelParams us) (b.getAppArgs.extract 0 i.numParams)
+        forallTelescope t fun xs _ => xs.anyM fun x => do go seen (← inferType x)
+  if r then settled.types.modify (·.insert type true)
+  return r
+
+/-- What Lean makes for a declaration: a case split, or a part of its body. The declaration itself is looked at. -/
+def helper (n : Name) : MetaM Bool := do
+  let env ← getEnv
+  return isRecCore env n || isAuxRecursor env n || isNoConfusion env n || (← isMatcher n) || n.isInternalDetail && env.contains n.getPrefix
+
+/-- A constant that gives outside functions, or data that holds them. By the whole type, and by the type that is written behind the
+arguments: if that is the name of a type of functions, the end does not have to have the form. -/
+def Settled.gives (settled : Settled) (n : Name) : MetaM Bool := do
+  if ← helper n then return false
+  let type := (← getConstInfo n).type
+  if (← places type).any (·.2) then return true
+  if ← forallTelescopeReducing type fun _ b => pure !b.isSort <&&> settled.holds b then return true
+  forallTelescope type fun xs b => do
+    let b ← match (← getEnv).getProjectionFnInfo? n with
+      | some p => inferType (mkAppN (mkConst n ((← getConstInfo n).levelParams.map .param)) (xs.extract 0 (p.numParams + 1)))
+      | none => pure b
+    forallTelescopeReducing b fun _ r => pure !r.isProp <&&> return (← places b).any (·.1 == 0)
+
+/-- A constant that speaks about outside functions: it gives them, or it takes them as an argument, alone or in data. The function of a
+field that is data counts only by what it gives. -/
+def Settled.speaks (settled : Settled) (n : Name) : MetaM Bool := do
+  if let some r := (← settled.constants.get)[n]? then return r
+  let r ← if ← helper n then pure false else if ← settled.gives n then pure true else
+    forallTelescopeReducing (← getConstInfo n).type fun xs b => do
+      if ← isProp b then return false
+      if !b.isSort && ((← getEnv).getProjectionFnInfo? n).isSome then return false
+      xs.anyM fun x => do settled.holds (← inferType x)
+  settled.constants.modify (·.insert n r)
+  return r
+
+/-- `e` with the value of each local definition (`let`) in its place. -/
+def withoutLets (e : Expr) : MetaM Expr :=
+  Meta.transform e (pre := fun e => do
+    if let .letE _ _ v b _ := e then return .visit (b.instantiate1 v)
+    let .fvar x := e.getAppFn | return .continue
+    let some v ← x.getValue? | return .continue
+    return .visit (v.beta e.getAppArgs))
+
+/-- An assumption: as the map has it, its place, the constants in it, and whether it speaks about outside functions itself: it applies
+them (a variable, the field of a program, or a definition that gives them), or it has them, alone or in data, as an argument of something
+that is neither a predicate of the project on them nor gives them again, such as `=`. -/
+structure Found where
+  row : Json
+  place : Name
+  names : Array Name
+  direct : Bool
+
+/-- What the walk finds, and what it has decided on the way. -/
+structure Finds where
+  found : IO.Ref (Array Found)
+  settled : Settled
+
+def Finds.new (settled : Settled) : IO Finds := return ⟨← IO.mkRef #[], settled⟩
+
+def assumption (site : String) (name : Name) (type : Expr) (out : Finds) : MetaM Unit := do
+  let name := name.eraseMacroScopes
+  let direct ← IO.mkRef false
+  let env ← getEnv
+  let full ← withoutLets type
+  Meta.forEachExpr full fun e => do
+    let .app f a := e | return
+    if ← direct.get then return
+    let head := f.getAppFn
+    let field := head.constName?.bind env.getProjectionFnInfo?
+    let here ← match head.constName? with
+      | some n => ofProject n <&&> pure !(env.find? n matches some (.inductInfo _)) <&&> pure (field.all (·.numParams < f.getAppNumArgs))
+      | none => pure (head.isFVar || head.isProj)
+    if here then
+      let at' ← places (← inferType f)
+      let at0 := at'.filter (·.1 == 0)
+      let written ← match head.constName? with
+        | some n => if field.isSome then pure true else forallTelescope (← getConstInfo n).type fun xs b => do
+            if xs.size > f.getAppNumArgs then return false
+            forallTelescopeReducing b fun _ r => return !r.isProp
+        | none => pure true
+      if at0.any (·.2) && !at'.any (fun (i, full) => i > 0 && full) || written && !at0.isEmpty then direct.set true
+    if ← out.settled.holds (← inferType a) then
+      let named ← match head.constName? with
+        | some n => ofProject n <&&> (pure field.isSome <||> out.settled.gives n <||> (out.settled.speaks n <&&>
+            forallTelescopeReducing (← getConstInfo n).type fun _ b => pure b.isSort))
+        | none => pure false
+      unless named do direct.set true
+  let row := Json.mkObj [("name", toString name), ("type", ← text type), ("in", site)]
+  let found : Found := ⟨row, site.toName ++ name, ← named full, ← direct.get⟩
+  out.found.modify (·.push found)
 
 /-- The fields of a structure in `bundles`, each as an assumption. -/
-def fields (type : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
+def fields (type : Expr) (out : Finds) : MetaM Unit := do
   let n := type.getAppFn.constName!
   let ctor := getStructureCtor (← getEnv) n
   let t ← instantiateForall (ctor.type.instantiateLevelParams ctor.levelParams type.getAppFn.constLevels!)
@@ -923,7 +1100,7 @@ def fields (type : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
 definition of the project that it uses for what it gives. A name in `shapes` is not entered. `out` gets the assumptions,
 `data` the types of all other arguments, `outside` what the walk does
 not enter: no module of `roots` declares it, or it is neither a definition nor a structure. -/
-partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Array Json))
+partial def walk (site : String) (seen : List Name) (e : Expr) (out : Finds)
     (data outside : IO.Ref (Array String)) : MetaM Unit := do
   let skipped (n : String) : MetaM Unit := outside.modify fun d => if d.contains n then d else d.push n
   let e := e.consumeMData
@@ -941,10 +1118,13 @@ partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Ar
         data.modify fun d => if d.contains t then d else d.push t
       walk site seen body out data outside
   | .letE n t v b _ => withLetDecl n t v fun x => walk site seen (b.instantiate1 x) out data outside
-  | .proj .. | .mvar .. | .fvar .. => return
+  | .proj .. | .mvar .. => return
   | _ =>
     let f := e.getAppFn
     let args := e.getAppArgs
+    if let .fvar x := f then
+      if let some v ← x.getValue? then walk site seen (v.beta args) out data outside
+      return
     if f.isLambda then return ← walk site seen e.headBeta out data outside
     match f.constName? with
     | some ``And | some ``Or => for a in args do walk site seen a out data outside
@@ -970,7 +1150,7 @@ partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Ar
       | _ => skipped (toString n)
     | none => return
 
-def row (kind : String) (s : String) : MetaM Unit := do
+def row (settled : Settled) (kind : String) (s : String) : MetaM Unit := do
   let some c := (← getEnv).find? s.toName | IO.println (Json.mkObj [("name", s), ("kind", "missing")]).compress
   if kind == "shape" then
     let body ← match c with
@@ -979,7 +1159,7 @@ def row (kind : String) (s : String) : MetaM Unit := do
       | _ => return
     IO.println (Json.mkObj [("name", s), ("kind", "shape"), ("is", body)]).compress
   else
-    let out ← IO.mkRef #[]
+    let out ← Finds.new settled
     let data ← IO.mkRef #[]
     let outside ← IO.mkRef #[]
     walk "" [] c.type out data outside
@@ -987,20 +1167,22 @@ def row (kind : String) (s : String) : MetaM Unit := do
     IO.println (Json.mkObj [("name", s), ("kind", if c.isTheorem then "theorem" else "other"),
       ("axioms", toJson ((← collectAxioms s.toName).map toString)),
       ("module", toString (← getEnv).header.moduleNames[i.toNat]!),
-      ("premises", .arr (← out.get)), ("data", toJson (← data.get)),
+      ("premises", .arr ((← out.found.get).map (·.row))), ("data", toJson (← data.get)),
       ("outside", toJson (← outside.get)), ("gives", ← forallTelescope c.type fun _ b => text b),
       ("whole", s!"{c.levelParams} {← whole c.type}")]).compress
 
 run_meta do
-  for s in [THEOREMS] do row "theorem" s
-  for s in [SHAPE_ROWS] do row "shape" s
+  let settled ← Settled.new
+  for s in [THEOREMS] do row settled "theorem" s
+  for s in [SHAPE_ROWS] do row settled "shape" s
 '''
 
 
 def read_premises(root: Path, package: dict, theorems: list[str], shapes: list[str]) -> dict[str, dict]:
     strings = lambda xs: ', '.join(json.dumps(x, ensure_ascii=False) for x in xs)
     names = lambda xs: ', '.join('`' + x for x in xs)
-    source = (LEAN.replace('IMPORTS', '\n'.join('import ' + m for m in package['imports']))
+    lean = LEAN + (runtime_laws_module().lean() if package is PACKAGES['main'] else '')
+    source = (lean.replace('IMPORTS', '\n'.join('import ' + m for m in package['imports']))
               .replace('[ROOTS]', f"[{names(package['roots'])}]").replace('[SHAPES]', f'[{names(shapes)}]')
               .replace('[BUNDLES]', f'[{names(BUNDLES)}]')
               .replace('[CARRIERS]', f'[{names(sorted(CARRIERS))}]')
@@ -1078,13 +1260,22 @@ def main(argv: list[str] | None = None) -> int:
     what.add_argument('--check', action='store_true')
     what.add_argument('--check-premises', action='store_true')
     what.add_argument('--write', action='store_true')
+    what.add_argument('--write-uses', action='store_true')
     parser.add_argument('--package', action='append', help='with --check-premises: only this package (default: main)')
     args = parser.parse_args(argv)
     try:
         data = load()
-        if args.write:
+        if args.write or args.write_uses:
+            laws = runtime_laws_module()
+            register = laws.load()
+            if args.write_uses:
+                found = laws.uses(read_premises(ROOT, PACKAGES['main'], *of_package(data, 'main'))[laws.ANSWER])
+                for r in register['rows']:
+                    r.update(found.get(r['law'], {}))
+                laws.TABLE.write_text(laws.dump(register), encoding='utf-8')
             (ROOT / PAGE).write_text(render(data), encoding='utf-8')
-            print(f'wrote {PAGE}')
+            (ROOT / laws.PAGE).write_text(laws.page(register), encoding='utf-8')
+            print(f'wrote {PAGE} and {laws.PAGE}')
             return 0
         if args.check:
             errors = check(ROOT, data)
@@ -1095,7 +1286,11 @@ def main(argv: list[str] | None = None) -> int:
                 if package not in PACKAGES:
                     raise MapError(f'unknown package {package}')
                 theorems, shapes = of_package(data, package)
-                errors += compare(data, package, read_premises(ROOT, PACKAGES[package], theorems, shapes))
+                rows = read_premises(ROOT, PACKAGES[package], theorems, shapes)
+                errors += compare(data, package, rows)
+                if package == 'main':
+                    laws = runtime_laws_module()
+                    errors += [f'runtime laws: {e}' for e in laws.compare(laws.load(), rows.get(laws.ANSWER))]
                 count += sum(len(t['premises']) for n, t in data['theorems'].items() if package_of(n) == package)
             done = f"{count} premises, packages {', '.join(args.package or ['main'])}"
     except MapError as e:
