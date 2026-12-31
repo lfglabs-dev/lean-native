@@ -307,14 +307,29 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
   let first ← match law with
     | none => mkEqRefl e
     | some l => pure (mkAppN (.const l [← getDecLevel s.type]) #[s.type, f, n, t])
-  -- the walk alone against the loop alone. It is the code that is installed below, for Lean makes no copy of a walk for its caller.
-  -- Then the environment and the numbers of new variables are as before
+  -- a walk alone against the loop alone. What `pass` gets is not known in both: Lean may leave out a step in the walk because it knows the
+  -- argument there, and this would hide another step that the walk has more. Where Lean makes a copy of `pass` for a function that it
+  -- gets, the two are compared with this function too. Then the environment and the numbers of new variables are as before
   let (core, types) := (← getThe Core.State, ← getThe Meta.State)
-  let why ← withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
-    let m := if count.isSome then rounds else m
-    let old ← alone (← fresh (fn.getAppFn.constName! ++ `_loop)) (← mkLambdaFVars #[x] (← repeated fn m x))
-    let (walk, _) ← define s fn m slotsOf
-    Silent.longer? old.getAppFn.constName! walk.getAppFn.constName!
+  let args := fn.getAppArgs
+  let kinds ← args.mapM fun a => do
+    let type ← inferType a
+    return (a.isFVar || (← isTypeFormer a) || (← isClass? type).isSome, (← whnf type).isForall)
+  let compare (functions : Bool) : MetaM (Option String) := do
+    let hidden := (args.zip kinds).filterMap fun (a, known, isFunction) => if known || isFunction && !functions then none else some a
+    withLocalDeclsD (← hidden.mapM fun a => do let type ← inferType a; return (`g, fun _ => pure type)) fun gs => do
+    let general := mkAppN fn.getAppFn (args.map fun a => match hidden.idxOf? a with | some i => gs[i]! | none => a)
+    unless ← isTypeCorrect general do return some "the type of an argument depends on another one"
+    let slots ← s.info.ctors.mapM fun c => return (c, ← slots? s general c)
+    for (_, a) in slots do if let .error why := a then return some why
+    withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
+      let m := if count.isSome then rounds else m
+      let old ← alone (← fresh (fn.getAppFn.constName! ++ `_loop)) (← mkLambdaFVars #[x] (← repeated general m x))
+      let (walk, _) ← define s general m fun c => (slots.lookup c).bind (·.toOption.join)
+      Silent.longer? old.getAppFn.constName! walk.getAppFn.constName! s.info.ctors (functions || !kinds.any fun (known, isFunction) => !known && isFunction)
+  let why ← match ← compare true with
+    | none => if kinds.any fun (known, isFunction) => !known && isFunction then compare false else pure none
+    | why => pure why
   set core; set types
   if let some why := why then return ← refuse why
   let (new, proof) ← if count.isSome then do

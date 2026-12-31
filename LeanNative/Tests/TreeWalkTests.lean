@@ -208,13 +208,28 @@ def more (k : Nat) : U → U
   | false => Nat.fold 8 (fun _ _ t => t.map fun v => let q := long k; match flag with | true => q | false => if v == 0 then v + q else v + 1) t
 @[noinline] def y8 (n k : Nat) (t : U) : U := n.fold (fun _ _ t => t.map fun v => if v == 0 then v + long k else v + 1) t
 @[noinline] def y9 (u v : Nat) (t : U) : U := Nat.fold 3 (fun _ _ t => both (fun x => x + u * v) t) t
+def leafy (g : Nat → Nat) (u v : Nat) : U → U
+  | .leaf _ => .leaf (g 0)
+  | .box a b t => .box (a + u * v) (b ^^^ u * v) (leafy g u v t)
+  | .node l r => .node (leafy g u v l) (leafy g u v r)
+inductive V | leaf (v : Nat) | box (a b c : Nat) (t : V)
+def V.sum : V → Nat | .leaf v => v | .box a b c t => a + 3 * b + 5 * c + t.sum
+def third (g : Nat → Nat) (u v : Nat) : V → V
+  | .leaf x => .leaf x
+  | .box a b c t => .box (a + u * v) (b ^^^ u * v) (c + g 0) (third g u v t)
+def times (k u v : Nat) : V → V
+  | .leaf x => .leaf x
+  | .box a b c t => .box (a + u * v) (b ^^^ u * v) (c * k) (times k u v t)
+@[noinline] def n14 (n u v : Nat) (t : U) : U := n.fold (fun _ _ t => leafy (fun x => x * 2) u v t) t
+@[noinline] def n15 (u v : Nat) (t : V) : V := Nat.fold 3 (fun _ _ t => third (fun x => x * 2) u v t) t
+@[noinline] def n16 (u v : Nat) (t : V) : V := Nat.fold 3 (fun _ _ t => times 0 u v t) t
 @[noinline] def y7 (n k : Nat) (t : U) : Nat := (n.fold (fun _ _ t => more k t) t).sum
 #eval show IO Unit from do
   for d in [0:5] do
     let t := U.build d
     IO.println s!\"{(n6 d 7 t).sum} {(n7 (some false) d 7 t).1.sum} {(n7 none d 7 t).1.sum} {(y4 d 7 t).1.sum}\"
     IO.println s!\"{(n4 #[d, 3] d t).1} {(n4 #[d, 3] d t).2.sum} {(n8 d t).1.sum} {(n9 d t).sum} {(n10 7 d t).sum} {(y6 d 2 d t).sum} {y7 d 3 t}\"
-    IO.println s!\"{(n11 d 7 t).sum} {(n12 false d 7 t).sum} {(n13 false d t).sum} {(y8 d 7 t).sum} {(y9 d 7 t).sum}\"
+    IO.println s!\"{(n11 d 7 t).sum} {(n12 false d 7 t).sum} {(n13 false d t).sum} {(y8 d 7 t).sum} {(y9 d 7 t).sum} {(n14 2 d 7 t).sum} {(n15 d 7 (.box d 2 3 (.leaf d))).sum} {(n16 d 7 (.box d 2 3 (.leaf d))).sum}\"
     let s := #[(y1 t).sum, (y2 d t).sum, (y3 d t).2.sum, (y3 d t).1, (n1 t).sum, (n2 d 7 t).sum, (n3 d 7 t).sum]
     IO.println s!\"{s} {(y5 #[d] d t).1} {(y5 #[d] d t).2.sum} {(n5 #[t, t] t).1} {(n5 #[] t).2.1.sum} {(n5 #[] t).2.2.sum}\"
 "
@@ -254,7 +269,8 @@ run_cmd Elab.Command.liftCoreM do check (trees ++ forms ++ lookalikes ++ runs) 8
 run_cmd Elab.Command.liftCoreM do check hidden 9 [("n1", "does not call itself on each subterm"), ("n2", "more calls of Nat.mul"),
   ("n3", "more calls of Nat.mul"), ("n4", "Lean knows more"), ("n5", "two places"), ("n6", "more calls of Nat.mul"), ("n7", "Lean knows more"),
   ("n8", "Lean knows more"), ("n9", "more calls of Nat"), ("n10", "more calls of Nat.sub"),
-  ("n11", "more calls of Nat.mul"), ("n12", "Lean knows more"), ("n13", "Lean knows more")] ["n4"]
+  ("n11", "more calls of Nat.mul"), ("n12", "Lean knows more"), ("n13", "Lean knows more"),
+  ("n14", "more calls of Nat.mul"), ("n15", "more calls of Nat.mul"), ("n16", "more calls of Nat.mul")] ["n4"]
 
 /-- The refuted mutant: a walk that forgets that an odd number of rounds turns the tree around. -/
 inductive T | leaf (v : Nat) | node (l r : T)
