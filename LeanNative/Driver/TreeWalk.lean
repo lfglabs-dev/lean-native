@@ -292,7 +292,7 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
     let new := mkAppN (← alone (← fresh (f ++ `_loop)) loop) given
     return some { rule := "apart", parts := [], new, proof := ← mkExpectedTypeHint (← mkEqRefl e) (← mkEq e new) }
   -- What `pass` gets is a variable in the walk, too: Lean does not know it in `pass` either. Else a step could go away in the walk only and hide
-  -- another one that it has more, or a constructor could fall apart into fields that share work. Only a function is put in its place, for the walk to
+  -- another one that it has more, or a constructor could fall apart into fields that share work. Only a function or an instance is put in its place, for the walk to
   -- call it directly; but how a constructor falls apart is what it is without this
   let args := fn.getAppArgs
   -- also two arguments that are the same are two variables, as in `pass`; but not one that is part of the type of another
@@ -300,7 +300,8 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
   let kinds ← (args.zip types).mapM fun (a, type) => do
     let ofType := a.isFVar && types.any (·.containsFVar a.fvarId!)
     if ofType && args.count a > 1 then throwError "an argument in a type is there twice"
-    return (ofType || (← isTypeFormer a) || (← isClass? type).isSome, !a.isFVar && (← whnf type).isForall)
+    -- an instance is like a function: Lean can make a copy of `pass` for it, or not
+    return (ofType || (← isTypeFormer a), !a.isFVar && ((← whnf type).isForall || (← isClass? type).isSome))
   let given := kinds.any fun (known, isFunction) => !known && isFunction
   let places (functions : Bool) := (Array.range args.size).filter fun i => let (known, isFunction) := kinds[i]!; !known && (functions || !isFunction)
   let hidden (functions : Bool) := (places functions).map (args[·]!)
