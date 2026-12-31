@@ -26,7 +26,7 @@ try() { # arch name compiler
         $run "$p" 2>&1 </dev/null | tail -1 | grep -qx ok && ran=$((ran + 1)) || { echo "WRONG RESULT: $what"; bad=$((bad + 1)); }
       fi
       all=$((all + 1))
-      text=$($image check "$p" sum_u64 "$d/sum_u64.bin" "$p.o") || { echo "REFUSED: $what: $text"; bad=$((bad + 1)); }
+      text=$($image check "$p" sum_u64 "$d/sum_u64.bin" rich,tail "$p.o") || { echo "REFUSED: $what: $text"; bad=$((bad + 1)); }
     done; done
   done
   # test/rewrite.c without libc, linked and not run; the variables are in the program or in a shared library
@@ -41,7 +41,7 @@ try() { # arch name compiler
     fi
     $cc $l -nostdlib -fuse-ld=$ld -Wl,-z,$z "$p-user.o" "$defs" "$d/kernels.o" -o "$p" 2>"$p.log" || { echo "does not link: $what: $(tail -1 "$p.log")"; continue; }
     all=$((all + 1))
-    text=$($image check "$p" sum_u64 "$d/sum_u64.bin" "$p-user.o") || { echo "REFUSED: $what: $text"; bad=$((bad + 1)); }
+    text=$($image check "$p" sum_u64 "$d/sum_u64.bin" total "$p-user.o") || { echo "REFUSED: $what: $text"; bad=$((bad + 1)); }
   done; done; done
 }
 try x86_64 clang "${CC:-clang}"

@@ -2,7 +2,8 @@
 """Change linked programs in every way that matters; `image check` must refuse each one, for the right reason.
 
 python3 -I test/tamper.py DIR      DIR as made by test/link.sh; CC can be set.
-OLD: an `image` built before the gaps were closed (22a67ea0); then every case made by `gap` must be accepted by it.
+OLD: an `image` built before the gaps were closed (22a67ea0); then every case made by `gap` must be accepted by it. It has no
+argument for the functions that may call the kernel.
 Exit code 0: all programs accepted, all changed ones refused with the expected reason, and no case in this file was left out."""
 import ast, os, shutil, struct, subprocess, sys, tempfile
 from collections import Counter
@@ -17,11 +18,13 @@ ran, absent = set(), []  # the lines of this file that made a case; what this ma
 get = lambda b, f, o: struct.unpack_from('<' + f, b, o)[0]
 
 
-def check(data, name, code, callers, image=IMAGE):
+def check(data, name, code, callers, allowed=None, image=IMAGE):
+    """allowed: the functions that may call the kernel, with commas; None: the one of test/user.c."""
+    allowed = [allowed or ('total' if name == 'sum_u64' else 'kept')] if image == IMAGE else []
     fd, path = tempfile.mkstemp(dir=TMP)
     with os.fdopen(fd, 'wb') as f:
         f.write(data)
-    r = subprocess.run([image, 'check', path, name, code, *callers], capture_output=True, text=True)
+    r = subprocess.run([image, 'check', path, name, code, *allowed, *callers], capture_output=True, text=True)
     os.unlink(path)
     return r.returncode, (r.stdout + r.stderr).strip()
 
@@ -518,7 +521,7 @@ LINKERS = {a: ['lld'] + ['bfd'] * bool(shutil.which(BFD[a])) for a in BFD}
 print('GNU ld for the calling functions:', [a for a in LINKERS if 'bfd' in LINKERS[a]])
 
 
-def linked(arch, what, reason, user, flags, kernels, extra=(), name='sum_u64', callers=None, layout=None, ld='lld'):
+def linked(arch, what, reason, user, flags, kernels, extra=(), name='sum_u64', callers=None, layout=None, ld='lld', allowed=None):
     """Real links that must be refused (or accepted)."""
     out = Path(tempfile.mkdtemp(dir=TMP)) / 'a.out'
     d = DIR / arch
@@ -526,7 +529,7 @@ def linked(arch, what, reason, user, flags, kernels, extra=(), name='sum_u64', c
     use = 'lld' if ld == 'lld' else shutil.which(BFD[arch])
     layout = SEPARATE[ld] if layout is None else layout
     subprocess.run([CC, f'--target={arch}-linux-gnu', '-nostdlib', f'-fuse-ld={use}', *layout, *flags, *objs, '-o', out], check=True)
-    expect(f'{arch}: {what}', reason, out.read_bytes(), name, d / f'{name}.bin', callers or [user])
+    expect(f'{arch}: {what}', reason, out.read_bytes(), name, d / f'{name}.bin', callers or [user], allowed)
     return out
 
 
@@ -535,6 +538,141 @@ def compiled(arch, text, *flags):
     (d / 'a.c').write_text(text)
     subprocess.run([CC, f'--target={arch}-linux-gnu', '-O1', '-fPIC', '-ffreestanding', *flags, '-c', d / 'a.c', '-o', d / 'a.o'], check=True)
     return d / 'a.o'
+
+
+class Object(Elf):
+    """An object to which sections are added."""
+    def add(self, data, like, **fields):
+        """A section with these bytes; its header is that of the section `like`, with these fields changed."""
+        new = len(self.sh)
+        head = [bytes(self.b[s:s + 64]) for s in self.sh] + [bytes(self.b[like:like + 64])]
+        self.b += bytes(-len(self.b) % 8)
+        place = len(self.b)
+        self.b += data + bytes(-len(data) % 8)
+        struct.pack_into('<Q', self.b, 40, len(self.b))
+        struct.pack_into('<H', self.b, 60, new + 1)
+        self.b += b''.join(head)
+        self.__init__(self.b)
+        s = self.sh[new]
+        for f, o, v in ('Q', 24, place), ('Q', 32, len(data)), *((*FIELDS[k], v) for k, v in fields.items()):
+            struct.pack_into('<' + f, self.b, s + o, v)
+        return new
+
+    def table(self, name):
+        """The relocations of the function `name`, which has a section of its own: header, place, size."""
+        sec = get(self.b, 'H', self.symbol(name) + 6)
+        s = [s for s in self.sh if get(self.b, 'I', s + 4) == 4 and get(self.b, 'I', s + 44) == sec][0]
+        return s, get(self.b, 'Q', s + 24), get(self.b, 'Q', s + 32)
+
+
+FIELDS = {'type': ('I', 4), 'flags': ('Q', 8), 'link': ('I', 40), 'info': ('I', 44), 'entry': ('Q', 56)}
+
+
+def objects(arch, second, CALL, REST, pie, kernels, visible):
+    """Uses of the kernel that the checker could miss, and callers that are not allowed. The function `sneak` has a use besides the
+    call in `total`; where the object is changed after compiling, the program is the link of the object before."""
+    d = DIR / arch
+    code = d / 'sum_u64.bin'
+    more = 'unsigned long other(const void *, unsigned long); unsigned long sneak(const void *p, unsigned long n) { return other(p, n) + 2; }\n'
+    user = compiled(arch, CALL + TOTAL + REST + more, '-ffunction-sections', '-fno-asynchronous-unwind-tables')
+    helper = compiled(arch, 'unsigned long other(const void *p, unsigned long n) { return n; }')
+    out = linked(arch, 'a second function without a use', None, user, pie, kernels, [helper]).read_bytes()
+
+    def fake(e):
+        path = Path(tempfile.mkdtemp(dir=TMP)) / 'a.o'
+        path.write_bytes(e.b)
+        return [path]
+    def changed(*edits):
+        e = Object(user.read_bytes())
+        e.b = e.put(*edits)
+        return fake(e)
+    def index(e, name):
+        return (e.symbol(name) - e.section('.symtab')[1]) // 24
+    new = lambda: Object(user.read_bytes())
+    u = new()
+    kernel, other = index(u, 'sum_u64'), index(u, 'other')
+    s, o, n = u.table('sneak')
+    t, to, tn = u.table('total')
+    # sh_link: `other` in .symtab is the kernel in the table that the relocations of `sneak` name
+    e = new()
+    _, so, sn = e.section('.symtab')
+    copy = bytearray(e.b[so:so + sn])
+    copy[24 * other:24 * other + 24] = copy[24 * kernel:24 * kernel + 24]
+    x = e.add(bytes(copy), e.section('.symtab')[0], type=1)
+    struct.pack_into('<I', e.b, e.table('sneak')[0] + 40, x)
+    gap(f'{arch}: sh_link names a copy of the symbol table', 'names no symbol table', out, 'sum_u64', code, fake(e))
+    struct.pack_into('<I', e.b, e.sh[x] + 4, 11)
+    expect(f'{arch}: sh_link names dynamic symbols', 'names no symbol table|unknown section type 11', out, 'sum_u64', code, fake(e))
+    struct.pack_into('<I', e.b, e.sh[x] + 4, 2)
+    expect(f'{arch}: sh_link names a second symbol table', 'no unique symbol table', out, 'sum_u64', code, fake(e))
+    for v in 0, get(u.b, 'I', u.section('.symtab')[0] + 40), len(u.sh), 2 ** 32 - 1:
+        gap(f'{arch}: wrong sh_link', 'names no symbol table', out, 'sum_u64', code, changed(('I', t + 40, v)))
+        gap(f'{arch}: wrong sh_link without a use', 'names no symbol table', out, 'sum_u64', code, changed(('I', s + 40, v)))
+    # sh_info
+    sneak = 'I', o + 12, kernel
+    gap(f'{arch}: sh_info names a section that is not loaded', 'in a section that is not loaded', out, 'sum_u64', code,
+        changed(sneak, ('I', s + 44, u.sh.index(u.section('.comment')[0]))))
+    gap(f'{arch}: sh_info is 0', 'in a section that is not loaded', out, 'sum_u64', code, changed(sneak, ('I', s + 44, 0)))
+    for v in len(u.sh), 2 ** 32 - 1:
+        expect(f'{arch}: sh_info names no section', 'a relocation table for no section', out, 'sum_u64', code, changed(('I', s + 44, v)))
+    expect(f'{arch}: sh_info names another function', 'two relocation tables|no direct call', out, 'sum_u64', code,
+           changed(sneak, ('I', s + 44, get(u.b, 'I', t + 44))))
+    expect(f'{arch}: sh_info names data', 'no direct call', out, 'sum_u64', code, changed(sneak, ('I', s + 44, get(u.b, 'H', u.symbol('sneak') + 6)), ('Q', u.sh[get(u.b, 'H', u.symbol('sneak') + 6)] + 8, 3)))
+    # a second table for the same section
+    for kind, reason, make in ('RELA', 'two relocation tables', gap), ('REL', 'unknown section type 9', expect):
+        e = new()
+        size = 24 if kind == 'RELA' else 16
+        entry = bytearray(e.b[o:o + size])
+        e.add(bytes(entry), s, type=4 if kind == 'RELA' else 9, entry=size)
+        make(f'{arch}: a second table, {kind}', reason, out, 'sum_u64', code, fake(e))
+        struct.pack_into('<I', entry, 12, kernel)
+        e = new()
+        e.add(bytes(entry), s, type=4 if kind == 'RELA' else 9, entry=size)
+        expect(f'{arch}: a use in a second table, {kind}', reason, out, 'sum_u64', code, fake(e))
+    for v in 0, 16, 23, 25, 48:
+        gap(f'{arch}: size of an entry', 'another size of its entries', out, 'sum_u64', code, changed(('Q', s + 56, v)))
+    expect(f'{arch}: a symbol that does not exist', 'a symbol that does not exist', out, 'sum_u64', code, changed(('I', o + 12, 2 ** 32 - 1)))
+    e = new()
+    e.add(bytes(4 * (get(e.b, 'Q', e.section('.symtab')[0] + 32) // 24)), e.section('.symtab')[0], type=18, link=e.sh.index(e.section('.symtab')[0]), entry=4)
+    expect(f'{arch}: extended section numbers', 'unknown section type 18', out, 'sum_u64', code, fake(e))
+    # the same as a use: a function, data, a section that is not loaded, a table of functions that run at the start
+    call = more.replace('other', 'sum_u64')
+    twice = compiled(arch, CALL + TOTAL + REST + call)
+    linked(arch, 'two callers', None, twice, pie, kernels, allowed='total,sneak')
+    gap(f'{arch}: a second caller that is not allowed', 'sneak may not call the kernel', linked(arch, 'two callers, one allowed', 'sneak may not call the kernel', twice, pie, kernels).read_bytes(), 'sum_u64', code, [twice])
+    gap(f'{arch}: no allowed caller', 'total may not call the kernel', out, 'sum_u64', code, [user], 'sneak,tota,totals,sum_u64')
+    second_name = compiled(arch, CALL + TOTAL + REST + 'unsigned long wrong(const void *, unsigned long) __attribute__((alias("total")));')
+    program = linked(arch, 'a caller with two allowed names', None, second_name, pie, kernels, allowed='total,wrong').read_bytes()
+    for names in 'total', 'wrong':
+        gap(f'{arch}: a caller with a second name', 'may not call the kernel', program, 'sum_u64', code, [second_name], names)
+    for what, text in (('constant data', 'extern void *const table; void *const table = sum_u64;'),
+                       ('a table of functions', '__attribute__((section(".init_array"), used)) static void *table = sum_u64;'),
+                       ('the middle', 'void *table = (char *)sum_u64 + 8;'),
+                       ('an address in code', 'void *take(void) { return (char *)sum_u64 + 16; }')):
+        linked(arch, f'use in {what}', 'no direct call', compiled(arch, CALL + TOTAL + REST + text), pie, kernels)
+    note = compiled(arch, CALL + TOTAL + REST + '__asm__(".section .mine,\\"\\",%progbits\\n .quad sum_u64\\n .text");')
+    gap(f'{arch}: use in a section that is not loaded', 'in a section that is not loaded',
+        linked(arch, 'use in a section that is not loaded, linked', 'in a section that is not loaded', note, pie, kernels).read_bytes(), 'sum_u64', code, [note])
+    # a second name for the kernel, in the program and in the object
+    alias = compiled(arch, CALL + TOTAL + REST + call.replace('sum_u64', 'second'))
+    name = ['-Wl,--defsym=second=sum_u64']
+    program = linked(arch, 'a second symbol, linked', 'a second symbol', alias, pie + name, kernels).read_bytes()
+    gap(f'{arch}: a second symbol for the kernel', 'a second symbol', program, 'sum_u64', code, [alias])
+    inside = linked(arch, 'a second symbol inside, linked', 'a second symbol', alias, pie + [name[0] + '+16'], kernels).read_bytes()
+    gap(f'{arch}: a second symbol inside the kernel', 'a second symbol', inside, 'sum_u64', code, [alias])
+    linked(arch, 'a second symbol, exported', 'dynamic symbol|a second symbol', alias, ['-pie', '-Wl,-E'] + name, visible)
+    e = Elf(out)
+    f = e.symbol('other')
+    at = get(e.b, 'Q', e.symbol('sum_u64') + 8)
+    size = code.stat().st_size
+    for v, reason in (at, 'a second symbol'), (at + size - 1, 'a second symbol'), (at + size, None), (at - 1, None):
+        for info in 0x12, 0x10, 0x02, 0x00, 0x22, 0x01:
+            expect(f'{arch}: a symbol at the kernel', reason, e.put(('Q', f + 8, v), ('B', f + 4, info)), 'sum_u64', code, [user])
+    for spelled in 'sum_u64@V1', 'sum_u64@@V1', '__real_sum_u64':
+        text = CALL + TOTAL + REST + f'unsigned long second(const void *, unsigned long) __asm__("{spelled}");' + call.replace('sum_u64', 'second')
+        gap(f'{arch}: a use as {spelled}', 'a second name for the kernel', out, 'sum_u64', code, [compiled(arch, text)])
+    # the object that defines the kernel is no caller; and nothing is left to report
+    linked(arch, 'the object of the kernel as a caller', 'its own symbol for the kernel', user, pie, kernels, [helper], callers=[user, kernels])
 
 
 MANY = '''
@@ -629,7 +767,8 @@ unsigned long total(const void *p, unsigned long n) { near += f(near); return su
         loader(arch, what, out, full)
     static = compiled(arch, CALL + '__attribute__((noinline)) static unsigned long f(const void *p) { return sum_u64(p, 1) + 1; }\n'
                       'unsigned long total(const void *p) { return f(p) + f(p + 8); }\n' + REST)
-    linked(arch, 'call in a static function', None, static, pie, kernels)
+    linked(arch, 'call in a static function', None, static, pie, kernels, allowed='f')
+    objects(arch, second, CALL, REST, pie, kernels, visible)
 
 start_table()
 static_pie()
