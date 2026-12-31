@@ -114,7 +114,7 @@ Lean source file → elaborated environment. **trusted**. Routes: `hybrid`, `hyb
 
 Done by:
 
-- `withElaboratedFile` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`: runs `Lean.Elab.runFrontend`; the threaded route calls it from `buildParallel`
+- `withElaboratedFile` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`: runs Lean's frontend by `elaborateFile`; the threaded route calls it from `buildParallel`
 
 Assumed: Lean's parser, macros, elaborator and the elaborators and initializers of the imports give the declarations that the reader of the source file means.
 

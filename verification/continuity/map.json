@@ -103,7 +103,7 @@
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "classifyAndEmitSource"
      },
-     "note": "runs `Lean.Elab.runFrontend`; the threaded route calls it from `buildParallel`"
+     "note": "runs Lean's frontend by `elaborateFile`; the threaded route calls it from `buildParallel`"
     }
    ],
    "assumes": "Lean's parser, macros, elaborator and the elaborators and initializers of the imports give the declarations that the reader of the source file means.",

@@ -26,7 +26,7 @@ import LeanNative.Dataflow.Lower
 # Native & Hybrid Object-Linking Executable Builder (`LeanNative.Driver.BuildExe`)
 
 Implements `--backend=lnir|lake-llvm|hybrid` end-to-end compilation:
-1. Elaborates `.lean` sources via `Lean.Elab.runFrontend`.
+1. Elaborates `.lean` sources with Lean's own frontend (`elaborateFile`).
 2. Ingests local impure LCNF declarations 1-to-1 into `LNIR0`, applies `Transform.optimizeModule`,
    runs `IngestValidate.validateDecl` on every ingested declaration (a rejected declaration is an
    `ingest_validate_rejected` fallback and fails `--backend=lnir` closed), computes the transitively closed native call-cone fixed point (any native declaration calling a
@@ -297,6 +297,24 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
     act pkgPfx pkg? modData.imports
   ).toIO ctx { env := env }
 
+/-- The environment that `withElaboratedFile` had right after the imports of the file, before its first command. It is put here after
+    the last command, so nothing in the file can have changed it. -/
+initialize importedOnlyExt : Lean.EnvExtension (Option Lean.Environment) ← Lean.registerEnvExtension (pure none)
+
+/-- What `Lean.Elab.runFrontend` does for a file without a setup and without output files. It keeps the environment after the imports,
+    too, which `runFrontend` does not give. The log of the code quality linter, which nothing here reads, stays out. -/
+private def elaborateFile (src : String) (opts : Lean.Options) (filePath : String) (modName : Lean.Name) :
+    IO (Option Lean.Environment) := do
+  let opts := Lean.Elab.async.setIfNotSet (Lean.internal.cmdlineSnapshots.setIfNotSet opts true) true
+  let setup (stx : Lean.Elab.HeaderSyntax) : Lean.Language.ProcessingT IO _ :=
+    return .ok { imports := stx.imports, isModule := stx.isModule, mainModuleName := modName, opts, trustLevel := 0, plugins := #[] }
+  let snap ← Lean.Language.Lean.process setup none { Lean.Parser.mkInputContext src filePath with }
+  let hasErrors ← (Lean.Language.toSnapshotTree snap).runAndReport opts false {}
+  let some final := Lean.Language.Lean.waitForFinalCmdState? snap | return none
+  if hasErrors then return none
+  let imported := snap.result?.bind (·.processedSnap.get.result?) |>.map (·.cmdState.env)
+  return some (importedOnlyExt.setState final.env imported)
+
 /-- Elaborate `filePath`, which may also import modules from `dirs`, and execute `act` inside `CoreM`. -/
 def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `Main)
     (act : Lean.CoreM α) (dirs : Lean.SearchPath := []) : IO α := do
@@ -307,7 +325,7 @@ def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `
   unsafe Lean.enableInitializersExecution
   let src ← IO.FS.readFile filePath
   let opts : Lean.Options := {}
-  let some env ← keepingFolder <| Lean.Elab.runFrontend src opts filePath modName
+  let some env ← keepingFolder <| elaborateFile src opts filePath modName
     | throw <| IO.userError s!"[lean-native] elaboration failed for {filePath}"
   let ctx : Lean.Core.Context := { fileName := filePath, fileMap := src.toFileMap, options := opts }
   Prod.fst <$> act.toIO ctx { env := env }
@@ -558,8 +576,11 @@ where
     makes a closure of, directly or through the declarations compiled with it. -/
 def reachedCalls (root : Lean.Name) : Lean.CoreM (Array Lean.Name) := return (← reachedCode root).1.2.2
 
-/-- A fresh environment with the given modules of the toolchain. -/
-private def toolchainOnly (modules : Array Lean.Name) : IO Lean.Environment := do
+/-- An environment with the given modules of the toolchain, which `env` imports, and nothing else. When `env` imports no other module,
+    it is the one from before the first command of the file; a `module` sees less of its imports, so not for one. -/
+def toolchainOnly (env : Lean.Environment) (modules : Array Lean.Name) : IO Lean.Environment := do
+  if let some imported := importedOnlyExt.getState env then
+    if !imported.header.isModule && imported.header.moduleNames == modules then return imported
   unsafe Lean.enableInitializersExecution
   Lean.importModules (modules.map ({ module := · })) {} (loadExts := true) (level := .private)
 
@@ -580,7 +601,7 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
   if !cands.any recognized then return cands
   let toolchain ← env.header.moduleNames.filterM (IR.isToolchainModule ·)
   if !toolchain.contains `Init || (IR.ConstFold.misplaced? env).isSome then return cands.filter (!recognized ·)
-  let fresh ← toolchainOnly toolchain
+  let fresh ← toolchainOnly env toolchain
   let mut follows := []
   for (name, _) in (Lean.Compiler.LCNF.impureExt.getState env).toList do
     let some (.defnInfo ci) := env.find? name | continue
@@ -687,7 +708,7 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
     return copies.map fun n => (n, refusalForCopy? n)
   let toolchain ← env.header.moduleNames.filterM (IR.isToolchainModule ·)
   if !toolchain.contains `Init then return all "copy: without `Init`"
-  let base ← toolchainOnly toolchain
+  let base ← toolchainOnly env toolchain
   -- what another module declares is not the toolchain's, whatever its name
   let foreign := (env.header.moduleNames.zip env.header.moduleData).foldl (init := ({} : Lean.NameSet)) fun s (m, d) =>
     if toolchain.contains m then s else d.constNames.foldl (·.insert ·) s

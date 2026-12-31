@@ -3,6 +3,7 @@ import LeanNative.Tests.StockCodegenPrograms
 /-! Sequential builds of the programs in `StockCodegenPrograms`, from source, from an `.olean` and over an
 imported module. -/
 namespace LeanNative.Tests.StockCodegen
+open LeanNative.Driver.BuildExe
 
 /- `forEach` runs every case, also after an error, and `withHarness` reports what is thrown and what is recorded. -/
 run_cmd do
@@ -15,6 +16,34 @@ run_cmd do
   let failed ← (withHarness fun h => forEach (List.range 7) fun i => if i % 3 == 0 then h.fail s!"case {i};" else pure ()).toBaseIO
   unless ["case 0;", "case 3;", "case 6;"].all fun m => (error failed).splitOn m |>.length |> (· == 2) do
     throwError "withHarness: {error failed}"
+
+/- Without other imports than the toolchain's, `toolchainOnly` gives the environment from before the first command. It must be the one that
+   an import of the same modules gives: nothing of the file is in it, neither a constant, nor a `@[csimp]` theorem, nor a value that the file
+   put there itself. For a `module`, which does not see all that its imports import, there is an import. -/
+run_cmd do
+  let file := "@[noinline] def mine (n : Nat) : Nat := n + 1\ntheorem same : @List.length = @List.length := rfl\n"
+  for (head, kept) in [("import Init\n", true), ("module\nimport Init\npublic section\n", false)] do
+    IO.FS.withTempFile fun _ path => show IO Unit from do
+      IO.FS.writeFile path (head ++ file)
+      let problem ← withElaboratedFile path.toString `Main do
+        let env ← Lean.getEnv
+        let modules := env.header.moduleNames
+        let given ← toolchainOnly env modules
+        let fresh ← toolchainOnly (importedOnlyExt.setState env none) modules
+        let some imported := importedOnlyExt.getState env | return "no environment kept"
+        let coded (e : Lean.Environment) := (Lean.Compiler.LCNF.impureExt.getState e).toList.length
+        unless env.contains `mine && coded env > 0 do return "the file has no code"
+        if (imported.header.moduleNames == modules && !imported.header.isModule) != kept then return "kept for a wrong file"
+        if (given.header.mainModule == `Main) != kept then return "not the environment expected"
+        for e in [given, fresh] do
+          if e.contains `mine || e.contains `same || coded e != 0 then return "something of the file is in it"
+          let names := e.header.moduleNames
+          unless (if kept then names == modules else modules.all names.contains) && (importedOnlyExt.getState e).isNone do return "other modules"
+        unless given.constants.map₁.size == fresh.constants.map₁.size && given.constants.map₂.toList.isEmpty do return "other constants"
+        -- with a module left out, the kept one is not used
+        unless (← toolchainOnly env #[`Init.Prelude]).header.moduleNames == #[`Init.Prelude] do return "used for other modules"
+        return ""
+      unless problem.isEmpty do throw <| IO.userError s!"toolchainOnly, {repr head}: {problem}"
 
 run_cmd withHarness fun h => do
   forEach programs fun (name, src, rewritten, expected, _) => do
