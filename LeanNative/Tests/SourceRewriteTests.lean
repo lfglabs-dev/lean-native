@@ -140,7 +140,9 @@ run_cmd Elab.Command.liftCoreM do
       -- its lookups are code of the program, and which of them run depends on that too
       "def g (a : ShareCommon.StateFactoryImpl) := ShareCommon.StateFactory.mk a\n", "open ShareCommon in\ndef g (a : Nat) : ShareCommonM f Nat := shareCommonM a\n",
 
-      "macro \"mark\" : command => `(attribute [inline] f)\n", "@[export lean_nat_add] def g (a b : Nat) := a * b\n"] do
+      "macro \"mark\" : command => `(attribute [inline] f)\n", "@[export lean_nat_add] def g (a b : Nat) := a * b\n",
+      -- names as Lean's compiler makes them, by which `Silent` knows its functions
+      "def f._at_ : Nat := 7\n", "def f._lam_0 : Nat := 7\n", "def f._closed_1 : Nat := 7\n", "namespace f\ndef _redArg : Nat := 7\nend f\n"] do
     if ← SourceRewrite.wanted (fold ++ src ++ run) then throwError "wanted: {src}"
   -- a constant that is computed when the program starts, also if the source says so later; and lists that hide it
   for src in ["@[init g, noinline] def h : Nat := 0\n", "attribute [init g] f\n", "attribute [inline, init g] f\n", "attribute\n  [init g] f\n",
@@ -388,6 +390,20 @@ run_cmd Elab.Command.liftCoreM do
       "def add [o : Offset] (s x : Nat) : Nat :=\n  let a1 := s + x\n  let a2 := (a1 ^^^ 1) + (x ^^^ 2)\n  let a3 := (a2 ^^^ 3) + (x ^^^ 4)\n  let a4 := (a3 ^^^ 5) + (x ^^^ 6)\n  let a5 := (a4 ^^^ 7) + (x ^^^ 8)\n  a5 + o.offset\n" ++
       "def wrap (o : Offset) (a : Array Nat) : Array Nat := (a.map fun x => (costly (x % 2), @add o 0 x)).map (·.2)\n" ++
       "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := let o := mkOffset n; (wrap o (a.map (· + 1))).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
+    -- the call is in a `fun` that Lean made for `seed`, and takes again because it is the same
+    (.keeps "in each round", costly ++ "class Offset where\n  offset : UInt16\n@[instance_reducible] def mkOffset (n : Nat) : Offset := ⟨(costly n).toUInt16⟩\n" ++
+      "@[noinline] def seed (n : Nat) (k z x : UInt16) : UInt16 × UInt16 :=\n  let p := (z, x + k)\n  (p.1, (Option.merge (fun _ _ =>\n    let r : UInt16 := (costly n).toUInt16\n    let a1 := p.2 ^^^ k\n    let a2 := (a1 ^^^ p.2) + (p.2 ^^^ k)\n    let a3 := (a2 ^^^ p.2) + (a1 ^^^ k)\n    let a4 := (a3 ^^^ a2) + (a1 ^^^ p.2)\n    a4 + r + z) (some z) (some z)).getD z)\n" ++
+      "@[noinline] def stage (n : Nat) (k z : UInt16) (ps : List (Bool × UInt16)) : List UInt16 := ps.map fun p => if p.1 then (seed n k z p.2).2 else p.2 + k\n" ++
+      "@[noinline] def wrap (o : Offset) (k z : UInt16) (ys : List UInt16) : List UInt16 := ys.map fun y =>\n  (Option.merge (fun _ _ =>\n    let r : UInt16 := o.offset\n    let a1 := y ^^^ k\n    let a2 := (a1 ^^^ y) + (y ^^^ k)\n    let a3 := (a2 ^^^ y) + (a1 ^^^ k)\n    let a4 := (a3 ^^^ a2) + (a1 ^^^ y)\n    a4 + r + z) (some z) (some z)).getD z\n" ++
+      "@[noinline] def f (k : UInt16) (n : Nat) (z init : UInt16) (a : List UInt16) : Nat × UInt16 :=\n  let o := mkOffset n\n  (n, (wrap o k z (stage n k z (a.map fun x => (false, x)))).foldl (· + ·) init)\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := (f 3 a.size 1 2 (a.toList.map (·.toUInt16))).2.toNat\n", ""),
+    -- a constant that Lean made for `seed` holds a function of the library, which `f` calls once
+    (.keeps "two places", "@[noinline] def seed (o : Option Int) : Option Int := Option.merge (Int.Cooper.resolve_left_inv 0) o o\n@[noinline] def keepFirst (_ : UInt16) (a _ : Int) : Int := a\n" ++
+      "@[noinline] def stage (ps : List (Bool × UInt16)) : List (UInt16 × UInt16) := ps.map fun p =>\n  if p.1 then\n    let v : Int := Int.Cooper.resolve_left_inv (Int.ofNat p.2.toNat) (Int.ofNat p.2.toNat) (Int.ofNat p.2.toNat)\n" ++
+      "    let m := Option.merge (keepFirst p.2) (some v) (some v)\n    (0, ((Option.merge (keepFirst p.2) m m).getD 0).toNat.toUInt16)\n  else (0, p.2 + 1)\n" ++
+      "@[noinline] def wrap (qs : List (UInt16 × UInt16)) : List UInt16 := qs.map fun q =>\n  let v : Int := Int.ofNat q.2.toNat\n  ((Option.merge (Int.Cooper.resolve_left_inv (Int.ofNat q.1.toNat)) (some v) (some v)).getD 0).toNat.toUInt16 + q.2\n" ++
+      "@[noinline] def f (k : Int) (init : UInt16) (a : List UInt16) : UInt16 :=\n  let s := (wrap (stage (a.map fun x => (false, x)))).foldl (· + ·) init\n  if Int.Cooper.resolve_left_inv k k k == k then s else s + 1\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := (f 3 2 (a.toList.map (·.toUInt16))).toNat\n", ""),
     -- such a version without work of its own
     (.installs, "def sumOf {α : Type} [Add α] [Mul α] (s x : α) : α :=\n  let y := x * x\n  let z := s + y * x\n  let u := z * y + s\n  let v := u * z + y\n  v * u + z * v + u * u + x * v\n" ++
       "@[noinline] def f (a : Array Nat) : Nat := (a.map (· + 1)).foldl (fun s x => sumOf s x % 1000) 0\n@[noinline] def run (a : Array Nat) : Nat := f a\n", ""),

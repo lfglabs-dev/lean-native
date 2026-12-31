@@ -141,11 +141,12 @@ def attempt (f : Name) (early : Bool) : CoreM (Option Entry) := do
 
 /-- Words with which a source can give a function other code than its definition, or hide that it does; and those for effects in code
 that says it has none, which Lean's compiler moves about in the callers of a function by what it knows of that. The next are those
-with which a caller sees which values are one object in memory, or how many were made: an equation does not say that. The last two are
-loops of the library that `Silent.callSites` knows with an empty list to start from. -/
+with which a caller sees which values are one object in memory, or how many were made: an equation does not say that. Then two
+loops of the library that `Silent.callSites` knows with an empty list to start from, and the names that Lean's compiler makes, by which
+`Silent` knows its functions. -/
 def compilerWords : List String := ["csimp", "implemented_by", "extern", "export", "macro", "dbg", "unsafe", "markLinear",
   "Ptr", "ptrEq", "Exclusive", "ShareCommon", "shareCommon", "Heartbeats", "allocprof", "initialize",
-  "mapTR", "filterTR"]
+  "mapTR", "filterTR", "_at_", "_lam", "_elam", "_closed", "_redArg", "_boxed", "_fused"]
 
 /-- The commands with `#` that a source may use, and `#v[…]`. Others, such as `#dump_async_env_state`, list what is in the environment. -/
 def plainCommands : List String := ["eval", "check", "check_failure", "print", "reduce", "synth", "guard", "guard_expr", "guard_msgs", "v"]
