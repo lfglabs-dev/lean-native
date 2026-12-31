@@ -38,6 +38,8 @@ structure Program where
   fallbacks : List (String × String)
   stockC : String
   staticRuntime : Bool := false
+  /-- the receipt entries of `SourceRewrite` -/
+  rewrites : List String := []
   deriving ToJson, FromJson
 
 /-- What `build-exe` hands to `kernel-install`: names, the digests of the two files, and the program. -/
@@ -187,7 +189,7 @@ def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (l
     let some text := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? closed arch | throw "llvm: not lowered"
     if let some why := Gate.textRefusal f closed arch text then throw why
     return {
-      module := closed, receipt := { receipt with staticRuntime := p.staticRuntime }, stockC := p.stockC, text
+      module := closed, receipt := { receipt with staticRuntime := p.staticRuntime, rewrites := p.rewrites }, stockC := p.stockC, text
       fields := handover.append [("path", "kernel"), ("decl", f), ("source", toString fn), ("theorem", table.thm),
         ("statement", toString a.statement), ("k", (repr a.k).pretty 1000000), ("calls", toJson calls),
         ("table", Json.mkObj [("Main", table.main), (toString proofModule, table.proof)]),

@@ -274,16 +274,22 @@ def gain (old new m : Module) (P : Plan) (f : String) : Bool :=
   let own := P.workers.filter (·.fn == f)
   let again (w : Worker) : Bool := own.any fun v =>
     (m.findDecl? v.name).any (·.body.callees.contains w.name) && (reach own m own.length [w.name]).contains v.name
-  let rounds := own.map fun w => (roundCost new (fun g => own.any (·.name == g)) w.name, again w)
+  let closedCost (fn : String) : Cost :=
+    (new.findDecl? fn).bind fun d =>
+      if d.body.callees.any (fun g => own.any (·.name == g)) then none
+      else cost ⟨fun _ => false, true, callCost new 4⟩ (flags none d.body).flatten [] d.body
+  let rounds := own.map fun w =>
+    (roundCost new (fun g => own.any (·.name == g)) w.name, closedCost w.name, again w)
   -- the first round, if it runs in the old loop
   let first (a b : Nat) : Bool := match roundCost new (fun g => g == f || own.any (·.name == g)) f with
     | some (c, d) => c ≤ a && d ≤ b
     | none => true
   match oldRound with
   | none => false
-  | some (a, b) => rounds.any (·.2) && first a b && rounds.all fun
-    | (some (c, d), again) => c ≤ a && d ≤ b && (!again || c + d < a + b)
-    | (none, again) => !again
+  | some (a, b) => rounds.any (·.2.2) && first a b && rounds.all fun
+    | (some (c, d), _, again) => c ≤ a && d ≤ b && (!again || c + d < a + b)
+    | (none, some (c, d), true) => c ≤ a && d ≤ b && c + d < a + b
+    | (none, _, again) => !again
 
 /-! ## Whether a loop keeps its constant stack
 

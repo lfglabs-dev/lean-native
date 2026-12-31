@@ -102,8 +102,8 @@ def program():
     return data
 
 
-TREE = '25f2143253634478f5758cea1ebe67a7f735c3536a3705f0748fd9c579da4973'
-MACHINE_TREE = 'b9d286b197800295bf4f8f1a44c44a5015d4e3fd5c361686b3eda085acafc65b'
+TREE = '3dd8418865bb25c1b1b1b6d84bbbe4f8e965596db2b72ab049b844264f3bf98c'
+MACHINE_TREE = '6dcdc543b8225556aba735ffb6c6ef2b340768ee5fa94eb83922107f66a5c8b6'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -554,6 +554,7 @@ TRUSTED_FILES = (
     'LeanNative/IR/LCNFIngest.lean',
     'LeanNative/Driver/BuildExe.lean',
     'LeanNative/Driver/ReplaceGate.lean',
+    'LeanNative/Driver/Silent.lean',
 )
 # The same for the entries below `## Not trusted`.
 NOT_TRUSTED_FILES = (
@@ -568,7 +569,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '658be25fccfb095dc35242fb1b26b22c52519d91c054a7b81ae5f98cf211f4df'
+TRUSTED_TEXT = 'b1711c509a5717b4d35aab530e7f78048154c28c3797848c45da9e3afe7c968e'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -915,11 +916,11 @@ def report(artifact_receipt: dict | None = None):
         ('copy-forward', 'CopyForward.runModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
         ('perceus-reuse', 'PerceusReuse.runModule'),
+        ('range-spec', 'RangeSpec.runModule'),
         ('kway-loop-reassoc', 'KWayLoopReassoc.runModule'),
         ('simd-loop-specialize', 'SimdLoopSpecialize.runModule'),
         ('select-convert', 'SelectConvert.runModule'),
         ('word-peephole', 'WordPeephole.runModule'),
-        ('range-spec', 'RangeSpec.runModule'),
         ('signed-div-branch', 'SignedDivBranch.runModule'),
     ]:
         raise ValueError('review default pass inventory')

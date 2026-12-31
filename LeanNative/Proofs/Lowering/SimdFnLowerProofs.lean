@@ -525,4 +525,255 @@ theorem false_goal_select_differing_obj_jmp_rejected :
   dsimp only
   exact .jp (.guardTrue rfl (.jmp rfl rfl rfl (.ret rfl rfl ⟨rfl, rfl⟩)))
 
+/-! ## 5. Wave 12 Runtime-Parameterized Multi-Width `SimdFnLower` Soundness & End-to-End Witnesses -/
+
+private theorem bitmask_pow2_eq_shr_shl (n : BitVec 64) (k : Nat) (_hk : k ≤ 5)
+    (hMask : ∀ i < 64, (BitVec.ofNat 64 (2 ^ k - 1)).getLsbD i = decide (i < k)) :
+    n &&& ~~~(BitVec.ofNat 64 (2 ^ k - 1)) = (n >>> k) <<< k := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  rw [BitVec.getLsbD_and, BitVec.getLsbD_not, hMask i hi, BitVec.getLsbD_shiftLeft]
+  by_cases hik : i < k
+  · simp [hi, hik]
+  · simp [hi, hik, BitVec.getLsbD_ushiftRight, show k + (i - k) = i by omega]
+
+private theorem mask_lsb_pow2 (k : Nat) (hk : k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5) :
+    ∀ i < 64, (BitVec.ofNat 64 (2 ^ k - 1)).getLsbD i = decide (i < k) := by
+  rcases hk with rfl | rfl | rfl | rfl
+  · intro i _
+    by_cases h2 : i < 2
+    · rcases i with _ | _ | i <;> first | decide | omega
+    · simp only [h2, decide_false]
+      exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (by decide : 3 < 2 ^ 2)
+        (Nat.pow_le_pow_right (by decide) (by omega)))
+  · intro i _
+    by_cases h3 : i < 3
+    · rcases i with _ | _ | _ | i <;> first | decide | omega
+    · simp only [h3, decide_false]
+      exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (by decide : 7 < 2 ^ 3)
+        (Nat.pow_le_pow_right (by decide) (by omega)))
+  · intro i _
+    by_cases h4 : i < 4
+    · rcases i with _ | _ | _ | _ | i <;> first | decide | omega
+    · simp only [h4, decide_false]
+      exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (by decide : 15 < 2 ^ 4)
+        (Nat.pow_le_pow_right (by decide) (by omega)))
+  · intro i _
+    by_cases h5 : i < 5
+    · rcases i with _ | _ | _ | _ | _ | i <;> first | decide | omega
+    · simp only [h5, decide_false]
+      exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (by decide : 31 < 2 ^ 5)
+        (Nat.pow_le_pow_right (by decide) (by omega)))
+
+/-- **Overflow-Free Vector-Bound Bitmask Identity** (`0 bv_decide`):
+for every power-of-two lane width `lanes ∈ {4, 8, 16, 32}` (`validPow2Lanes lanes = true`) and
+every `n : BitVec 64` across the full `[0, 2^64)` range, `%ln.simd.vhi = %n & ~(lanes - 1)` in
+`buildParamVectorLoopFn` equals `(n.toNat / lanes) * lanes` with zero unsigned wraparound. -/
+theorem bitmask_vecHi_eq_div_mul {lanes : Nat} (n : BitVec 64)
+    (hLanes : validPow2Lanes lanes = true) :
+    (n &&& ~~~(BitVec.ofNat 64 (lanes - 1))).toNat = (n.toNat / lanes) * lanes := by
+  have hCases : lanes = 4 ∨ lanes = 8 ∨ lanes = 16 ∨ lanes = 32 := by
+    unfold validPow2Lanes at hLanes
+    simp only [Bool.or_eq_true, beq_iff_eq] at hLanes
+    rcases hLanes with ((h | h) | h) | h <;> simp [h]
+  have hPow : ∃ k, (k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5) ∧ lanes = 2 ^ k := by
+    rcases hCases with rfl | rfl | rfl | rfl
+    · exact ⟨2, Or.inl rfl, rfl⟩
+    · exact ⟨3, Or.inr (Or.inl rfl), rfl⟩
+    · exact ⟨4, Or.inr (Or.inr (Or.inl rfl)), rfl⟩
+    · exact ⟨5, Or.inr (Or.inr (Or.inr rfl)), rfl⟩
+  obtain ⟨k, hk, rfl⟩ := hPow
+  have hkLe : k ≤ 5 := by rcases hk with rfl | rfl | rfl | rfl <;> omega
+  rw [bitmask_pow2_eq_shr_shl n k hkLe (mask_lsb_pow2 k hk)]
+  rw [BitVec.toNat_shiftLeft, BitVec.toNat_ushiftRight,
+    Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
+  have hLt : (n.toNat / 2 ^ k) * 2 ^ k < 2 ^ 64 :=
+    Nat.lt_of_le_of_lt (Nat.div_mul_le_self n.toNat (2 ^ k)) n.isLt
+  exact Nat.mod_eq_of_lt hLt
+
+/-- **Two-Sided `FALSE_GOAL` Regression 3**: `buildParamVectorLoopFn` rejects SSA parameter names
+that collide with vector-skeleton block labels, phis, or entry bounds registers (`"entry"`, `"vi"`,
+`"ln.simd.vhi"`), while accepting disjoint parameter names (`"x0"`). -/
+theorem false_goal_param_reg_collision_rejected :
+    buildParamVectorLoopFn "f" { name := "entry", ty := .int .i64 } 0 4
+      (packIndexVec4i64Instrs ++ swarZeroByteInstrs 4 ++ accumVec4i64Instrs) swarZeroRemInstrs = none ∧
+    buildParamVectorLoopFn "f" { name := "vi", ty := .int .i64 } 0 4
+      (packIndexVec4i64Instrs ++ swarZeroByteInstrs 4 ++ accumVec4i64Instrs) swarZeroRemInstrs = none ∧
+    buildParamVectorLoopFn "f" { name := "ln.simd.vhi", ty := .int .i64 } 0 4
+      (packIndexVec4i64Instrs ++ swarZeroByteInstrs 4 ++ accumVec4i64Instrs) swarZeroRemInstrs = none ∧
+    (buildParamVectorLoopFn "f" { name := "x0", ty := .int .i64 } 0 4
+      (packIndexVec4i64Instrs ++ swarZeroByteInstrs 4 ++ accumVec4i64Instrs) swarZeroRemInstrs).isSome = true := by
+  decide +kernel
+
+/-- Deterministic fuel-bounded interpreter for call-free `LNIR0.Code` (certifying concrete `OmniEval`
+runs via pure kernel reduction with `0 native_decide` and `0 Lean.ofReduceBool`). -/
+def evalClosedCode : Nat → VarEnv → JPEnv → Heap → Code → Option (Val × Heap)
+  | 0, _, _, _, _ => none
+  | _ + 1, env, _, h, .ret x => do
+    let v ← env.lookup? x
+    if valWellFormed h v then some (v, h) else none
+  | fuel + 1, env, jps, h, .letLit dst _ lit k =>
+    evalClosedCode fuel (env.bind dst (evalLit lit)) jps h k
+  | fuel + 1, env, jps, h, .letOp dst _ op args k => do
+    let vs ← args.mapM env.lookup?
+    let v ← evalPrimOp op vs h
+    evalClosedCode fuel (env.bind dst v) jps h k
+  | fuel + 1, env, jps, h, .jp id params body k =>
+    evalClosedCode fuel env (JPEntry.mk id params env jps body :: jps.filter (·.id != id)) h k
+  | fuel + 1, env, jps, h, .jmp id args => do
+    let vs ← args.mapM env.lookup?
+    match jps.find? (·.id == id) with
+    | some (.mk jid params capEnv capJps body) =>
+      if jid == id then do
+        let env' ← bindParamList params vs capEnv
+        evalClosedCode fuel env'
+          (JPEntry.mk id params capEnv capJps body :: capJps.filter (·.id != id)) h body
+      else none
+    | none => none
+  | fuel + 1, env, jps, h, .guard cond fast ref => do
+    match ← evalGuard cond env h with
+    | true => evalClosedCode fuel env jps h fast
+    | false => evalClosedCode fuel env jps h ref
+  | _, _, _, _, _ => none
+
+theorem evalClosedCode_omni {prog : ProgEnv} {fuel : Nat} {env : VarEnv} {jps : JPEnv}
+    {h h' : Heap} {c : Code} {v : Val}
+    (he : evalClosedCode fuel env jps h c = some (v, h')) :
+    OmniEval prog env jps h c (fun v1 h1 => v1 = v ∧ h1 = h') := by
+  induction fuel generalizing env jps h c with
+  | zero => simp [evalClosedCode] at he
+  | succ fuel' ih =>
+    cases c with
+    | ret x =>
+      simp only [evalClosedCode, Option.bind_eq_bind] at he
+      cases hlk : env.lookup? x with
+      | none => simp [hlk] at he
+      | some vx =>
+        simp only [hlk, Option.bind_some] at he
+        cases hwf : valWellFormed h vx with
+        | false => simp [hwf] at he
+        | true =>
+          simp only [hwf, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at he
+          rcases he with ⟨rfl, rfl⟩
+          exact .ret hlk hwf ⟨rfl, rfl⟩
+    | letLit dst ty lit k => exact .letLit (ih he)
+    | letOp dst ty op args k =>
+      simp only [evalClosedCode, Option.bind_eq_bind] at he
+      cases hm : args.mapM env.lookup? with
+      | none => simp [hm] at he
+      | some vs =>
+        simp only [hm, Option.bind_some] at he
+        cases ho : evalPrimOp op vs h with
+        | none => simp [ho] at he
+        | some vo =>
+          simp only [ho, Option.bind_some] at he
+          exact .letOp hm ho (ih he)
+    | jp id params body k => exact .jp (ih he)
+    | jmp id args =>
+      simp only [evalClosedCode, Option.bind_eq_bind] at he
+      cases hm : args.mapM env.lookup? with
+      | none => simp [hm] at he
+      | some vs =>
+        simp only [hm, Option.bind_some] at he
+        cases hf : jps.find? (·.id == id) with
+        | none => simp [hf] at he
+        | some entry =>
+          cases entry with
+          | mk jid params capEnv capJps body =>
+            simp only [hf] at he
+            split at he <;> try cases he
+            rename_i hjEq; simp only [beq_iff_eq] at hjEq; subst hjEq
+            cases hb : bindParamList params vs capEnv with
+            | none => simp [hb] at he
+            | some env' =>
+              simp only [hb, Option.bind_some] at he
+              exact .jmp hm hf hb (ih he)
+    | guard cond fast ref =>
+      simp only [evalClosedCode, Option.bind_eq_bind] at he
+      cases hg : evalGuard cond env h with
+      | none => simp [hg] at he
+      | some b =>
+        simp only [hg, Option.bind_some] at he
+        cases b
+        · exact .guardFalse hg (ih he)
+        · exact .guardTrue hg (ih he)
+    | _ => simp [evalClosedCode] at he
+
+/-! ### Family 5: Runtime-Parameterized `<4 x i64>` `swarZero64Param` (`n = 11 = 2 * 4 + 3`, `init = 5`) -/
+
+def swarZeroParamDecl : Decl :=
+  { name := "l_swarZeroParam"
+  , params := [{ id := 0, name := "n", ty := .scalar .i64 }]
+  , retTy := .scalar .i64
+  , body := swarZeroBodyParam 0 5 }
+
+def swarZeroParamMod : LNIR0.Module :=
+  { moduleName := "Wave12SwarZeroParam", decls := [swarZeroParamDecl] }
+
+theorem wave12_simdFnLower_swarZeroParam11_end_to_end :
+    let sum := (List.range 11).foldl swarStep 5
+    OmniEval {} [(0, word 11)] [] {} swarZeroParamDecl.body (returns sum) ∧
+    ∃ ll fn,
+      lowerModuleSimdChecked swarZeroParamMod .x86_64 = some ll ∧
+      parseModule (PP.ppModule ll) = some ll ∧
+      countVectorizedFns ll = 1 ∧
+      ll.fns.find? (·.name == "l_swarZeroParam") = some fn ∧
+      execFn ll fn [.bits .i64 11#64] 64 = .returned (some (.bits .i64 sum.toBitVec)) :=
+  ⟨evalClosedCode_omni (fuel := 256) (by decide +kernel),
+   simdFnExecArgs_of_check (by decide +kernel)⟩
+
+/-! ### Family 6: Runtime-Parameterized `<4 x i64>` `swarPopcount64Param` (`n = 11 = 2 * 4 + 3`, `init = 5`) -/
+
+def swarPopStep (acc : UInt64) (i : Nat) : UInt64 :=
+  acc + UInt64.ofBitVec (popcountSwar64 (UInt64.ofNat i).toBitVec)
+
+def swarPopcountParamDecl : Decl :=
+  { name := "l_swarPopcountParam"
+  , params := [{ id := 0, name := "n", ty := .scalar .i64 }]
+  , retTy := .scalar .i64
+  , body := swarPopcountBodyParam 0 5 }
+
+def swarPopcountParamMod : LNIR0.Module :=
+  { moduleName := "Wave12SwarPopcountParam", decls := [swarPopcountParamDecl] }
+
+theorem wave12_simdFnLower_swarPopcountParam11_end_to_end :
+    let sum := (List.range 11).foldl swarPopStep 5
+    OmniEval {} [(0, word 11)] [] {} swarPopcountParamDecl.body (returns sum) ∧
+    ∃ ll fn,
+      lowerModuleSimdChecked swarPopcountParamMod .x86_64 = some ll ∧
+      parseModule (PP.ppModule ll) = some ll ∧
+      countVectorizedFns ll = 1 ∧
+      ll.fns.find? (·.name == "l_swarPopcountParam") = some fn ∧
+      execFn ll fn [.bits .i64 11#64] 64 = .returned (some (.bits .i64 sum.toBitVec)) :=
+  ⟨evalClosedCode_omni (fuel := 512) (by decide +kernel),
+   simdFnExecArgs_of_check (by decide +kernel)⟩
+
+/-! ### Family 7: Runtime-Parameterized `<16 x i8>` `nibbleClassify8Param` (`n = 35 = 2 * 16 + 3`, JSON Whitespace) -/
+
+def jsonWsLoTbl : Nat :=
+  match synthNibbleTables? jsonWsBytes with | some (l, _) => l | none => 0
+
+def jsonWsHiTbl : Nat :=
+  match synthNibbleTables? jsonWsBytes with | some (_, h) => h | none => 0
+
+def nibbleParamDecl : Decl :=
+  { name := "l_nibbleParam"
+  , params := [{ id := 0, name := "n", ty := .scalar .i64 }]
+  , retTy := .scalar .i64
+  , body := nibbleClassifyBodyParam 0 0 jsonWsLoTbl jsonWsHiTbl }
+
+def nibbleParamMod : LNIR0.Module :=
+  { moduleName := "Wave12NibbleParam", decls := [nibbleParamDecl] }
+
+theorem wave12_simdFnLower_nibbleParam35_end_to_end :
+    let sum := (List.range 35).foldl (nibbleStep jsonWsBytes) 0
+    OmniEval {} [(0, word 35)] [] {} nibbleParamDecl.body (returns sum) ∧
+    ∃ ll fn,
+      lowerModuleSimdChecked nibbleParamMod .x86_64 = some ll ∧
+      parseModule (PP.ppModule ll) = some ll ∧
+      countVectorizedFns ll = 1 ∧
+      ll.fns.find? (·.name == "l_nibbleParam") = some fn ∧
+      execFn ll fn [.bits .i64 35#64] 96 = .returned (some (.bits .i64 sum.toBitVec)) :=
+  ⟨evalClosedCode_omni (fuel := 2048) (by decide +kernel),
+   simdFnExecArgs_of_check (by decide +kernel)⟩
+
 end LeanNative.Proofs.Lowering.SimdFnLowerProofs

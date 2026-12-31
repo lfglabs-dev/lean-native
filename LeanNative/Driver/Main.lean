@@ -431,7 +431,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--simd] [--dataflow-workers=W] [--no-kernel] [--cpu=x86-64|x86-64-v2|x86-64-v3|x86-64-v4|native] [--opt-facts <json>] [--clang-remarks <json>]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--simd] [--dataflow-workers=W] [--no-kernel] [--no-rewrites] [--cpu=x86-64|x86-64-v2|x86-64-v3|x86-64-v4|native] [--opt-facts <json>] [--clang-remarks <json>]"
   IO.println "    --dataflow-workers=W (1 to 16, 1 builds sequentially): one loop on W threads; needs --backend=hybrid --enable-dataflow. --lto=thin is accepted, but a build with threads compiles lnir.o as machine code and does no ThinLTO link."
   IO.println "    --cpu (default: x86-64; on ARM64 only native, or no --cpu; needs --backend=hybrid; with --dataflow-workers only x86-64): machine code for this processor level and newer ones; native is the processor of this machine. Float results stay the same. The program does not choose at run time: on an older processor glibc 2.37 or newer refuses to start it (CPU ISA level is lower than required). glibc 2.33 to 2.36 does too, but may overlook missing BMI1 and BMI2. There, with older versions, on ARM64, on macOS, and for what native has beyond the greatest x86-64 level it includes, the program can end with an illegal instruction instead."
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
@@ -583,15 +583,17 @@ def runMain (args : List String) : IO UInt32 := do
       let tryKernel := mode == .hybrid && fromOlean?.isNone && parRefused.isNone && !enableDataflow &&
         !useSimd && !rest.contains KernelRoute.offFlag && ((← IO.getEnv "LEAN_NATIVE_INGEST_MUTANT").getD "").isEmpty
       let why ← IO.mkRef (none : Option String)
+      let rewrites ← IO.mkRef []
+      let rewrite := mode == .hybrid && fromOlean?.isNone && !rest.contains "--no-rewrites"
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) => sequential
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
-            (enableDataflow := enableDataflow) (facts := facts) (inspect := fun module fallbacks stockC => do
+            (enableDataflow := enableDataflow) (facts := facts) (rewrites := if rewrite then some rewrites else none) (inspect := fun module fallbacks stockC => do
               if tryKernel then
                 let state ← get
                 let staticRuntime ← IR.onlyInitAndStd (← Lean.getEnv).header.moduleNames
-                match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC, staticRuntime } with
+                match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC, staticRuntime, rewrites := ← rewrites.get } with
                 | .ok code => waitFatLto; IO.Process.exit code.toUInt8
                 | .error reason => set state; why.set (some reason))
       let simdText? :=

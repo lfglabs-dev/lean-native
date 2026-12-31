@@ -86,7 +86,7 @@ def rules : Rules where
   still? _ := return none
 
 /-- The stages found in `f`, after the kernel has accepted the equation. -/
-def joined (f : Name) : MetaM (List (List Stage)) := checked do
+def joined (f : Name) : MetaM (List (List String)) := checked do
   let d ← getConstInfoDefn f
   lambdaTelescope d.value fun xs body => do
     let { found, new, proof, .. } ← rewrite rules body
@@ -99,30 +99,25 @@ def joined (f : Name) : MetaM (List (List Stage)) := checked do
     -- no producer is left, or the fold still reads an intermediate array
     let left := new.getUsedConstants.filter [``Array.map, ``Array.filter, ``Array.filterMap, ``List.map, ``List.filter, ``List.filterMap, ``prepare].contains
     unless left.isEmpty do throwError "{f}: {left} left"
-    return found
+    return found.map (·.2)
 
 run_meta
-  for (f, want) in [(``four, [[.map, .filter, .map]]), (``helper, [[.filterMap, .map]]), (``steps, [[.map, .filter]]),
-      (``lists, [[.filter, .map]]), (``anyType, [[.filter, .map]]), (``rows, [[.map], [.map]]),
-      (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [[.map]]), (``named, [[.map]]),
-      (``plain, [[.map, .filter]]), (``work, [[.map]]), (``redex, [[.map]]), (``test, []),
-      (``partly, [[.map]]), (``operator, []), (``context, []), (``constant, [[.map]]), (``bare, []),
-      (``literal, [[.map]]), (``width, [[.map]]), (``inOperator, []), (``equal, [[.map]]), (``pair, [[.map]]), (``named', [[.map]]), (``matched, [[.map]]), (``bound, [[.map]]),
-      (``chosen, []), (``chosenStep, []), (``waiting, [[.map]]), (``letHead, [[.map]])] do
+  for (f, want) in [(``four, [["map", "filter", "map"]]), (``helper, [["filterMap", "map"]]), (``steps, [["map", "filter"]]),
+      (``lists, [["filter", "map"]]), (``anyType, [["filter", "map"]]), (``rows, [["map"], ["map"]]),
+      (``part, []), (``partOfFilter, []), (``twice, []), (``inLambda, []), (``shared, []), (``closed, []), (``noRange, [["map"]]), (``named, [["map"]]),
+      (``plain, [["map", "filter"]]), (``work, [["map"]]), (``redex, [["map"]]), (``test, []),
+      (``partly, [["map"]]), (``operator, []), (``context, []), (``constant, [["map"]]), (``bare, []),
+      (``literal, [["map"]]), (``width, [["map"]]), (``inOperator, []), (``equal, [["map"]]), (``pair, [["map"]]), (``named', [["map"]]), (``matched, [["map"]]), (``bound, [["map"]]),
+      (``chosen, []), (``chosenStep, []), (``waiting, [["map"]]), (``letHead, [["map"]])] do
     let got ← joined f
     unless got == want do throwError "{f}: {repr got}"
 
-/-- What takes work and does not depend on the element stays before the loop: no function of the new body contains it, and the
-loop is a function of its own. -/
+/-- What takes work and does not depend on the element stays before the loop: no function of the new body contains it. -/
 def outside (f heavy : Name) : MetaM Unit := checked do
   let d ← getConstInfoDefn f
   lambdaTelescope d.value fun xs body => do
-    let made ← IO.mkRef #[]
-    let { new := joined, .. } ← rewrite rules body
-    let new ← apart (.num (f ++ `loop)) d.levelParams made (← IO.mkRef 0) joined
+    let { new, .. } ← rewrite rules body
     check (← mkLambdaFVars xs new)
-    unless (← made.get).size == 1 && (← isDefEq joined new) do throwError "{f}: {new}"
-    if (← getConstInfoDefn (.num (f ++ `loop) 0)).value.getUsedConstants.contains heavy && heavy != ``Array.foldl then throwError "{f}: {heavy} is in the loop"
     let inside ← IO.mkRef false
     new.forEach' fun e => do
       if e.isLambda && e.getUsedConstants.contains heavy then inside.set true
@@ -150,7 +145,7 @@ run_meta
 def keepOdd (a : List Nat) : Nat := (a.filter fun x => Nat.beq (x % 2) 1).foldl Nat.add 0
 run_meta
   let { new, found, .. } ← rewrite rules (← getConstInfoDefn ``keepOdd).value
-  unless found == [[.filter]] && !new.getUsedConstants.contains ``loud do throwError "{new}"
+  unless found == [("fold-fusion", ["filter"])] && !new.getUsedConstants.contains ``loud do throwError "{new}"
 attribute [-instance] loud
 
 -- shared subterms are visited once: as a tree this term has 2^64 leaves

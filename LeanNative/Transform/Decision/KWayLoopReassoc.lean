@@ -1,13 +1,13 @@
 import LeanNative.Transform.Decision.Basic
 import LeanNative.Transform.KWayLoopReassoc
 
-/-! Decision records of `KWayLoopReassoc`: every top-level `jp 0` loop header is a site. -/
+/-! Decision records of `KWayLoopReassoc`: every top-level `jp 0` or cyclic `.jp j .. (.jmp j ..)` loop header is a site. -/
 
 namespace LeanNative.Transform.Decision.KWayLoopReassoc
 open LeanNative.IR.LNIR0 LeanNative.Transform.KWayLoopReassoc
 
 inductive Reason where
-  /-- The `jp 0` header is not a supported sequential reduction or `>= 2`-trip affine loop. -/
+  /-- The `.jp` loop header is not a supported sequential reduction or `>= 2`-trip affine loop. -/
   | otherShape
 
 instance : Explains Reason where
@@ -16,10 +16,10 @@ instance : Explains Reason where
   code_mem r := by cases r; simp
 
 def traceDecl (d : Decl) : Decl × Log Reason :=
-  let d' := runDecl d
-  (d', match d.body with
-    | .jp 0 .. => [⟨.join, 0, if d'.body.exactEq d.body then some .otherShape else none⟩]
-    | _ => [])
+  let (d', sites) := specializeDeclFull d
+  (d', sites.map fun (isDecl, siteId, applied) =>
+    ⟨if isDecl then .declaration else .join, siteId,
+     if applied then none else some .otherShape⟩)
 
 theorem traceDecl_fst (d : Decl) : (traceDecl d).1 = runDecl d := rfl
 
