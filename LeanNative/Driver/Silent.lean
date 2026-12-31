@@ -537,7 +537,8 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
     if toolchain env (origin env n) && Compiler.getInlineAttribute? env (origin env n) != some .inlineIfReduce then none else some circle
   let old := (← (shallowest (loops.filter fun _ circle => !once.contains circle) f 0).run ({}, {})).2.2
   for (k, depth) in (← (repeated loops new new [] []).run ([], {})).2.2.toList do
-    unless (old.get? k).any (· ≥ depth) do return some s!"{named k} could be called in each round of a loop instead of before it"
+    -- the loop over the buckets was one more around that over the elements: what it did once per bucket would be done once per element
+    unless (old.get? k).any (· ≥ if table then depth + 1 else depth) do return some s!"{named k} could be called in each round of a loop instead of before it"
   if let some k ← twice? f new then return some s!"two places of the new code could share a call of {named k}"
   return none
 
