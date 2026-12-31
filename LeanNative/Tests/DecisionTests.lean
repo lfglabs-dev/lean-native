@@ -492,10 +492,25 @@ def kWayArrayFoldGood : List Decl := [{ decl "f" [object 0, word 1, word 2, word
 def kWayArrayFoldBad : List Decl := [{ decl "f" [object 0, word 1, word 2, word 3, word 4] <|
   .call 8 u64 "f" [0, 1, 2, 3, 4] (.ret 8) with recursive := true }]
 
+def kWayNestedJpGood : List Decl := [decl "f" [word 0] <|
+  .jp 9 [word 10]
+    (.letLit 1 u64 (.word .i64 0) <|
+     .jp 2 [word 3, word 4]
+       (.letLit 5 u64 (.word .i64 1) <|
+        .guard (.nonZero .i64 3)
+          (.letOp 6 u64 (.mul .i64) [3, 3] <|
+           .letOp 7 u64 (.sub .i64) [3, 5] <|
+           .letOp 8 u64 (.add .i64) [4, 6] <|
+           .jmp 2 [7, 8])
+          (.ret 4))
+       (.jmp 2 [10, 1]))
+    (.jmp 9 [0])]
+
 def kWayPrograms : List Program := [
   rewrites kWayLoopReassoc [decl "f" [] (LeanNative.Dataflow.squareBody 0 8 0)] ["join 0 applied"],
   leaves kWayLoopReassoc [decl "f" [] (LeanNative.Dataflow.squareBody 0 2 0)] ["join 0 other-shape"],
   rewrites kWayLoopReassoc kWayCountdownGood ["join 2 applied"],
+  rewrites kWayLoopReassoc kWayNestedJpGood ["join 9 other-shape", "join 2 applied"],
   leaves kWayLoopReassoc kWayCountdownBad ["join 2 other-shape"],
   rewrites kWayLoopReassoc kWayArrayFoldGood ["declaration 0 applied"],
   leaves kWayLoopReassoc kWayArrayFoldBad ["declaration 0 other-shape"],
@@ -559,14 +574,54 @@ def simdClosedF2Jp0Good : List Decl := [decl "f" [] <|
 def simdClosedTwoParamJp0Bad : List Decl := [decl "f" [] <|
   .jp 0 [word 3, word 4] (.ret 3) (.jmp 0 [3, 4])]
 
+def simdNestedF2Good : List Decl := [decl "f" [word 0, word 1] <|
+  .jp 9 [word 20, word 21]
+    (.jp 2 [word 3, word 4]
+       (.letLit 5 u64 (.word .i64 1) <|
+        .letLit 6 u64 (.word .i64 0xD800000000000000) <|
+        .guard (.nonZero .i64 4)
+          (.letOp 7 u64 (.sub .i64) [4, 5] <|
+           .letOp 8 u64 (.band .i64) [3, 5] <|
+           .letOp 9 (.scalar .i1) (.eq .i64) [8, 5] <|
+           .letOp 10 (.scalar .i8) (.zext .i1 .i8) [9] <|
+           .letOp 11 u64 (.lshr .i64) [3, 5] <|
+           .cases 10
+             [ .litAlt (.word .i8 0) (.jmp 2 [11, 7])
+             , .litAlt (.word .i8 1) (.letOp 12 u64 (.bxor .i64) [11, 6] (.jmp 2 [12, 7])) ] none)
+          (.ret 3))
+       (.jmp 2 [20, 21]))
+    (.jmp 9 [0, 1])]
+
+def simdClosedOuterJp0NestedF2 : List Decl := [decl "f" [] <|
+  .jp 0 []
+    (.letLit 20 u64 (.word .i64 9) <|
+     .letLit 21 u64 (.word .i64 5) <|
+     .jp 0 [word 3, word 4]
+       (.letLit 5 u64 (.word .i64 1) <|
+        .letLit 6 u64 (.word .i64 0xD800000000000000) <|
+        .guard (.nonZero .i64 4)
+          (.letOp 7 u64 (.sub .i64) [4, 5] <|
+           .letOp 8 u64 (.band .i64) [3, 5] <|
+           .letOp 9 (.scalar .i1) (.eq .i64) [8, 5] <|
+           .letOp 10 (.scalar .i8) (.zext .i1 .i8) [9] <|
+           .letOp 11 u64 (.lshr .i64) [3, 5] <|
+           .cases 10
+             [ .litAlt (.word .i8 0) (.jmp 0 [11, 7])
+             , .litAlt (.word .i8 1) (.letOp 12 u64 (.bxor .i64) [11, 6] (.jmp 0 [12, 7])) ] none)
+          (.ret 3))
+       (.jmp 0 [20, 21]))
+    (.jmp 0 [])]
+
 def simdSpecializePrograms : List Program := [
   rewrites simdLoopSpecialize [decl "f" [] (LeanNative.Dataflow.swarZeroRefBody 8 0)] ["join 0 applied"],
   rewrites simdLoopSpecialize simdClosedF2Jp0Good ["join 0 applied"],
   leaves simdLoopSpecialize simdClosedTwoParamJp0Bad ["join 0 other-shape"],
+  rewrites simdLoopSpecialize simdClosedOuterJp0NestedF2 ["join 0 other-shape", "join 0 applied"],
   rewrites simdLoopSpecialize simdKernighanGood ["declaration 0 applied"],
   rewrites simdLoopSpecialize simdCtzGood ["declaration 0 applied"],
   leaves simdLoopSpecialize simdSelfRecBad ["declaration 0 other-shape"],
   rewrites simdLoopSpecialize simdF2Good ["join 2 applied"],
+  rewrites simdLoopSpecialize simdNestedF2Good ["join 9 other-shape", "join 2 applied"],
   leaves simdLoopSpecialize [decl "f" [] (.jp 0 [] (.ret 0) (.jmp 0 []))] ["join 0 other-shape"],
   leaves simdLoopSpecialize [decl "f" [word 0] (.ret 0)] []]
 

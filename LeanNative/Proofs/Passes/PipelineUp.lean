@@ -132,7 +132,7 @@ theorem startsFrom_zero {Adm : DeclAdmitted} {ext : ExtOracle} {m m' : Module}
   (up_weakenAdm (fun _ _ _ _ _ hA => ⟨hA, Nat.zero_le _⟩)
     (rel_ofPointwise (pass := fun _ => m') h) m rfl).2
 
-/-- The first fourteen stages. -/
+/-- The first ten stages. -/
 theorem beforeCountdown_refinesUp {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext)

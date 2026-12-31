@@ -1440,7 +1440,11 @@ def specializeDeclFull (h : HardwareProfile := defaultSimdProfile) (d : Decl) :
             if hasTwoParamCyclicJp d.body then
               let (b', _, _, jSites) := walkF2Code (d.maxVar + 1) (d.body.maxJp + 1) d.body
               let f2Sites := jSites.map fun (jId, app) => (false, jId, app)
-              let allSites := if jSites.any (·.1 == 0) then f2Sites else closedSite false ++ f2Sites
+              let topIsTwoParamJp0 :=
+                match d.body with
+                | .jp 0 [_, _] _ (.jmp 0 [_, _]) => true
+                | _ => false
+              let allSites := if topIsTwoParamJp0 then f2Sites else closedSite false ++ f2Sites
               ({ d with body := b' }, .sequential b', allSites)
             else
               (d, .sequential d.body, closedSite false)
@@ -1448,14 +1452,12 @@ def specializeDeclFull (h : HardwareProfile := defaultSimdProfile) (d : Decl) :
     match matchKernighanDecl? d with
     | some cert =>
       let body' := buildSwarPopcount64Body (d.maxVar + 1) cert.xId cert.accId
-      let vPlan : VectorLoop := ⟨8, 0, 4, identityRoute, swarPopcount64VecInstrs 4⟩
-      ({ d with body := body' }, .simd body' vPlan, [(true, 0, true)])
+      ({ d with body := body' }, .sequential body', [(true, 0, true)])
     | none =>
       match matchCtzDecl? d with
       | some cert =>
         let body' := buildSwarCtz64Body (d.maxVar + 1) (d.body.maxJp + 1) cert.xId cert.accId
-        let vPlan : VectorLoop := ⟨8, 0, 4, identityRoute, swarPopcount64VecInstrs 4⟩
-        ({ d with body := body' }, .simd body' vPlan, [(true, 0, true)])
+        ({ d with body := body' }, .sequential body', [(true, 0, true)])
       | none =>
         if hasTwoParamCyclicJp d.body then
           let (b', _, _, jSites) := walkF2Code (d.maxVar + 1) (d.body.maxJp + 1) d.body

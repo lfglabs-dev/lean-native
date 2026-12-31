@@ -205,7 +205,8 @@ private def mkEstrinArrayFoldDecl : Decl :=
   let swarPipeOk :=
     ["kern64", "ctz64"].all (fun nm => swarSites.any (fun r => r.decl == nm && r.why?.isNone)) &&
     (mSwar.findDecl? "kern64").map (fun d => !d.body.callees.contains "kern64") == some true &&
-    (mSwar.findDecl? "ctz64").map (fun d => !d.body.callees.contains "ctz64") == some true
+    (mSwar.findDecl? "ctz64").map (fun d => !d.body.callees.contains "ctz64") == some true &&
+    (SimdLoopSpecialize.collectSimdPlans { moduleName := "W12SwarPipe", decls := [kernDecl, ctzDecl] }).isEmpty
   let ctzZeroDivergesOk :=
     Proofs.Lowering.SimdFnLowerProofs.evalClosedCode 64
       [(0, .word .i64 0#64), (1, .word .i64 10#64)] [] {}
@@ -214,7 +215,8 @@ private def mkEstrinArrayFoldDecl : Decl :=
       [(0, .word .i64 8#64), (1, .word .i64 10#64)] [] {}
       (SimdLoopSpecialize.buildSwarCtz64Body 10 1 0 1) == some (.word .i64 13#64, {})
   let labelCollisionRejected :=
-    (SimdFnLower.buildParamVectorLoopFn "f" { name := "entry", ty := .int .i64 } 0 4 [] []).isNone
+    ["entry", "vec.hdr", "vec.body", "rem.hdr", "rem.body", "exit"].all fun lbl =>
+      (SimdFnLower.buildParamVectorLoopFn "f" { name := lbl, ty := .int .i64 } 0 4 [] []).isNone
   popOk && ctzOk && f2BasisOk && simdLlOk && swarPipeOk && ctzZeroDivergesOk && labelCollisionRejected
 
 -- 4. End-to-end native `buildExecutable (.hybrid)` probe verifying LIVE `kway-loop-reassoc` and
