@@ -19,7 +19,11 @@ import LeanNative.Proofs.Passes.PassProofsAndMutants
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.SignedDivBranchProofs
+import LeanNative.Proofs.Passes.Wave12KWayCountdown
+import LeanNative.Proofs.Passes.Wave12KWayArrayFold
 import LeanNative.Proofs.Passes.KWayLoopReassocProofs
+import LeanNative.Proofs.Passes.Wave12SimdRules
+import LeanNative.Proofs.Passes.Wave12SimdOmni
 import LeanNative.Proofs.Passes.SimdLoopSpecializeProofs
 import LeanNative.Proofs.Passes.SelectConvertProofs
 import LeanNative.Proofs.Passes.PassContract
@@ -141,6 +145,7 @@ import LeanNative.Proofs.Dataflow.SegmentScanSoundness
 import LeanNative.Proofs.Dataflow.DomainPruneSoundness
 import LeanNative.Proofs.Dataflow.F2AffineSoundness
 import LeanNative.Proofs.Dataflow.TreeCatamorphismSoundness
+import LeanNative.Proofs.Dataflow.AffineNestSoundness
 import LeanNative.Proofs.Par.Recognise
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof

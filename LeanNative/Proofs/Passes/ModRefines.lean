@@ -115,11 +115,11 @@ theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitt
   · exact hCopy
   · exact hUnbox
   · exact hPerceus
+  · exact hRange
   · exact hKWay
   · exact hSimd
   · exact hSelect
   · exact hPeep
-  · exact hRange
   · exact hDiv
 
 /-! ## Non-vacuity: a literal-changing mutant is rejected -/
