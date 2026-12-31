@@ -113,8 +113,18 @@ def place? (key bucket b m : Expr) (buckets : Nat) : MetaM (Option (Expr × (Exp
   return some (mkApp (mkConst toNat) key, fun h => do
     mkAppM (Carried.here law) #[key, b, m, ← mkDecideProof (← mkAppM ``LE.le #[m, mkNatLit values]), h])
 
-/-- One pass instead of the loops in `e`, if `e` is such a pair of loops. -/
-def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := do
+/-- The key behind a call of a new function that gives it back, which Lean's compiler does not look into. -/
+def marked (key : Expr) (marks : IO.Ref (List Name)) : MetaM Expr := do
+  let name := .num `_key (← marks.get).length
+  let type ← inferType key
+  addDecl <| .defnDecl { name, levelParams := [], type := ← mkArrow type type, value := .lam `x type (.bvar 0) .default, hints := .abbrev, safety := .safe }
+  Carried.compileApart name
+  marks.modify (name :: ·)
+  return mkApp (mkConst name) key
+
+/-- One pass instead of the loops in `e`, if `e` is such a pair of loops. With `marks` the loops stay, but the key that they compare gets a
+name: the compiled code then shows if Lean leaves out the comparison, and with it the key, which a table needs for each element. -/
+def table? (rules : Rules) (marks : Option (IO.Ref (List Name))) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := do
   -- a table without a variable is computed only once anyway
   unless e.hasFVar && (e.isAppOf ``Array.map || e.isAppOf ``List.map || e.isAppOf ``Array.ofFn) do return none
   withLocalDeclD `b (mkConst ``Nat) fun b => do
@@ -154,6 +164,16 @@ def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) :=
   let some (place, isPlace) ← place? key (← inlined lets bucket) b m buckets | return ← refuse "the key is not compared with the number of the bucket"
   -- all code of the old loops: it runs less often now
   if let some why ← rules.still? round then return ← refuse why
+  if let some marks := marks then
+    -- the simplifier comes here again
+    if key.getAppFn.constName? matches some (.num `_key _) then return none
+    let named ← marked key marks
+    let test := mkAppN choice.getAppFn (choice.getAppArgs.mapIdx fun i a => if i == 1 || i == 2 then a.replace fun t => if t == key then some named else none else a)
+    let rounds ← mkLambdaFVars #[b] (← mkLetFVars outside (← inner.with (← mkLambdaFVars xs (← mkLetFVars inside test)) inner.start))
+    let new ← match outer with
+      | .list => mkAppM ``List.map #[rounds, ← mkAppM ``List.range #[m]]
+      | _ => mkAppM ``Array.map #[rounds, ← mkAppM ``Array.range #[m]]
+    return some { rule := "marked", parts := [], new, proof := ← mkExpectedTypeHint (← mkEqRefl e) (← mkEq e new) }
   unless (← getEnv).contains (Carried.here ``BucketLaws.uint64) do Carried.add laws
   let entry ← mkLambdaFVars #[state] yes
   let start ← mkLambdaFVars #[b] inner.start
@@ -189,7 +209,8 @@ def table? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) :=
       pure (mkApp toList table, ← mkEqTrans (← mkAppM (Carried.here ``BucketLaws.list_range) #[m, rounds]) (← mkCongrArg toList proof))
   return some { rule := "bucket-table", parts := [toString buckets], new, proof := ← mkExpectedTypeHint proof (← mkEq e new) }
 
-/-- Put a table in the place of every such pair of loops in `body`. -/
-def rewrite (rules : Rules) (body : Expr) : MetaM Result := do everywhere (table? rules) (← IO.mkRef 0) body body
+/-- Put a table in the place of every such pair of loops in `body`, or only `marks`. -/
+def rewrite (rules : Rules) (body : Expr) (marks : Option (IO.Ref (List Name)) := none) : MetaM Result := do
+  everywhere (table? rules marks) (← IO.mkRef 0) body body
 
 end LeanNative.Driver.BucketTable

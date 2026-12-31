@@ -346,7 +346,7 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 598 lines
+`LeanNative/Driver/Silent.lean`, 605 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
@@ -395,7 +395,8 @@ the runtime.
     of it. If Lean's compiler moves it into the loop, `Silent.repeated` and `Silent.shallowest` refuse
     `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` has to call as well, and not in fewer loops of the library.
     Beside a table or a walk it has to be one loop more, because the loop over the buckets or the rounds is gone. A test that could decide without the
-    key gets no table (`compares`), for the table computes the key of each element.
+    key gets no table (`compares`), for the table computes the key of each element. Nor does one that Lean leaves out: `f` is compiled once
+    more with a name for the key, and has to call it in both loops (`inBothLoops`).
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. The count of the calls is no proof of
   the cost: it does not know how often a loop runs or how much work an argument makes.
 

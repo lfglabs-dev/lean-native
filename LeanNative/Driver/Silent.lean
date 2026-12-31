@@ -501,6 +501,13 @@ partial def shallowest (loops : NameMap Name) (n : Name) (depth : Nat) (circle :
     | .fvar .. => found .unknown depth
     | _ => pure ()
 
+/-- Does the code of `n` call `g` in a loop in a loop? Lean can have the first round of a loop apart, so one loop around a call is enough if
+there is another call with two. -/
+def inBothLoops (n g : Name) : CoreM Bool := do
+  let least := (← (shallowest (← loopsOf [n]) n 0).run ({}, {})).2.2.get? (.function g)
+  let calls ← (callsOf n).run' { root := n, choose := max, tangled := ← tangled [n] }
+  return least.any (· ≥ 1) && calls.getD (.function g) 0 ≥ 1000 * 1000
+
 open Compiler.LCNF in
 /-- What the loops that Lean's compiler made of `f` call with nothing that changes from one round of the innermost loop to the next, but for steps of
 a fixed size, and with how many loops around it at most. `varies` says which arguments of `n` change, and `around` names the loops around a call of `n`.

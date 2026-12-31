@@ -20,6 +20,7 @@ open Lean Meta Elab
 
 def fusedName (f : Name) : Name := .num (f ++ `_fused) 1
 def takesName (f : Name) : Name := .num (f ++ `_takes) 1
+def keyedName (f : Name) : Name := .num (f ++ `_keyed) 1
 def theoremName (f : Name) : Name := .num (f ++ `_fused_eq) 1
 
 /-- What became of one function. -/
@@ -98,16 +99,23 @@ def define? (f : Name) : CoreM (Option Entry) := checked do
     if let some why ← Silent.still? moved body then return ← keep why
     let fused := fusedName f
     let us := info.levelParams.map mkLevelParam
-    let define (value : Expr) : MetaM Unit := do
+    let define (fused : Name) (value : Expr) : MetaM Unit := do
       addDecl <| .defnDecl { info with name := fused, value := ← instantiateMVars (← mkLambdaFVars xs value), hints := .abbrev, all := [fused] }
       Carried.compileApart fused
     let before ← getEnv
-    define w.new
+    -- does the old code, with a name for the key of each table, compute it in both loops?
+    let marks ← IO.mkRef []
+    unless t.found.isEmpty do
+      define (keyedName f) (← BucketTable.rewrite rules body marks).new
+      let computed ← (← marks.get).allM fun mark => Silent.inBothLoops (keyedName f) mark
+      setEnv before
+      unless computed do return ← keep "Lean leaves out a test, and a table would compute its key"
+    define fused w.new
     -- a caller must not see that the new function gives back an array that the old one used up
     let lent := (← Silent.onlyLent f fused).filterMap (xs[·]?)
     unless lent.isEmpty do
       setEnv before
-      define (← takes (takesName f) lent w.new)
+      define fused (← takes (takesName f) lent w.new)
     unless ← Silent.sameArguments f fused do return ← keep "its callers would compute other arguments"
     unless ← Silent.sameToCallers f fused do return ← keep "Lean would know less about it in its callers"
     if let some why ← Silent.moreWork? f fused then return ← keep why
