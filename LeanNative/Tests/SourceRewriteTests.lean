@@ -303,6 +303,10 @@ run_cmd Elab.Command.liftCoreM do
       "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (move (mkOffset n, 0) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
     (.keeps "in each round", "def move {p : Prop} (d : Decidable p × Nat) (a : List Nat) : List Nat := (a.map fun x => (decide ([x] = [x]), if @decide p d.1 then x + d.2 else x)).map (·.2)\n" ++
       "@[noinline] def f (l1 l2 a : List Nat) : Nat := (move ((inferInstance : Decidable (l1 = l2)), 1) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList a.toList a.toList\n", ""),
+    (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n" ++
+      "@[noinline] def f (b c : Nat) (a : Array Nat) : Nat := (pick (b = c) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size 3 a\n", ""),
+    -- `f` does the same in each round too
+    (.installs, costly ++ "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (a.map fun x => x + costly n + n * 2).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
     -- a loop in a loop that depends on the outer one is no such call
     (.installs, "@[noinline] def f (b a : Array Nat) : Nat := (a.map fun x => b.foldl (fun s y => s + x * y) 0).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a a\n", ""),
     -- Lean knows `ord` in both functions, so neither maps `big`

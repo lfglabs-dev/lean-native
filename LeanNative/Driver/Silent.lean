@@ -404,15 +404,16 @@ partial def twice? (f new : Name) : CoreM (Option Key) := do
   return none
 
 open Compiler.LCNF in
-/-- A call in a loop that Lean's compiler made of `f` that is the same in each round: none of its arguments comes from what changes. Lean
-moves some work there that `f` has before a loop, such as an instance. The count does not show it if the rule dropped another call of the same
-function. `moves` are the parameters of `n` that change, and `around` says if a call of `n` is in a loop already. -/
-partial def steady? (f n : Name) (moves : List Nat) (around : Bool) : StateT (List (Name × List Nat × Bool)) CoreM (Option Key) := do
-  if (← get).contains (n, moves, around) then return none
-  modify ((n, moves, around) :: ·)
+/-- The calls in the loops that Lean's compiler made of `f` that are the same in each round, for none of their arguments comes from what
+changes. Each is given as a term of the parameters of `f`. `args` are the arguments of `n`, or `none` for one that changes, and `around`
+says if a call of `n` is in a loop already. Without steps of a fixed size. -/
+partial def steady (f n : Name) (args : List (Option Expr)) (around : Bool) (fuel : Nat := 50) : StateT (List (Name × List (Option Expr) × Bool) × Std.HashSet Expr) CoreM Unit := do
+  if (← get).1.contains (n, args, around) then return
+  modify fun (seen, found) => ((n, args, around) :: seen, found)
+  let fuel + 1 := fuel | throwError "the function is too large"
   let env ← getEnv
-  let some d := impureExt.getState env |>.find? n | return none
-  let .code c := d.value | return none
+  let some d := impureExt.getState env |>.find? n | return
+  let .code c := d.value | return
   let loops g := (valuesIn env g).any fun | .fap h .. => h == g | _ => false
   let round := around || loops n
   let (lets, joins, jumps) := ((c.forM fun
@@ -420,43 +421,47 @@ partial def steady? (f n : Name) (moves : List Nat) (around : Bool) : StateT (Li
     | .jp d _ => modify fun (ls, js, ks) => (ls, d :: js, ks)
     | .jmp x as => modify fun (ls, js, ks) => (ls, js, (x, as) :: ks)
     | _ => pure () : StateM (List (LetDecl .impure) × List (FunDecl .impure) × List (FVarId × Array (Arg .impure))) Unit).run ([], [], [])).2
-  let next (g : Name) (i : Nat) (x : FVarId) := lets.any fun l => match l.value with
-    | .fap h as _ => h == g && (match as[i]? with | some (.fvar y) => y != x | _ => true)
+  let next (i : Nat) (x : FVarId) := lets.any fun l => match l.value with
+    | .fap h as _ => h == n && (match as[i]? with | some (.fvar y) => y != x | _ => true)
     | _ => false
-  -- what changes: parameters, what is made from them, and what a join point gets, if a jump gives it that or if there are two jumps
-  let mut changes : Std.HashSet FVarId := {}
-  for (p, i) in d.params.zipIdx do if moves.contains i || next n i p.fvarId then changes := changes.insert p.fvarId
-  let mut size := changes.size + 1
-  while size != changes.size do
-    size := changes.size
-    for l in lets.reverse do if anyFVar changes.contains l.value then changes := changes.insert l.fvarId
+  -- what each variable is, if that does not change
+  let mut terms : Std.HashMap FVarId Expr := {}
+  for (p, i) in d.params.zipIdx do
+    if let some (some e) := args[i]? then unless next i p.fvarId do terms := terms.insert p.fvarId e
+  let term (terms : Std.HashMap FVarId Expr) (a : Arg .impure) : Option Expr := match a with | .fvar x => terms[x]? | _ => some (.const `erased [])
+  let mut size := terms.size + 1
+  while size != terms.size do
+    size := terms.size
+    for l in lets.reverse do
+      if !terms.contains l.fvarId && !anyFVar (!terms.contains ·) l.value then
+        let e := match l.value with
+          -- the identity `takes`
+          | .fap (.num (.str _ "_takes") _) as _ => (as.back?.bind (term terms ·)).getD (.const `erased [])
+          | v => v.toExpr.replace fun | .fvar x => terms[x]? | _ => none
+        terms := terms.insert l.fvarId e
+    -- what a join point gets is known if there is one jump
     for d in joins do
-      let here := jumps.filter (·.1 == d.fvarId)
-      for (p, i) in d.params.zipIdx do
-        if here.length > 1 || here.any fun (_, as) => as[i]?.any (anyFVar changes.contains) then changes := changes.insert p.fvarId
-  let changing (as : Array (Arg .impure)) := as.toList.zipIdx.filterMap fun (a, i) => if anyFVar changes.contains a then some i else none
+      if let [(_, as)] := jumps.filter (·.1 == d.fvarId) then
+        for (p, i) in d.params.zipIdx do
+          if let some e := as[i]?.bind (term terms ·) then terms := terms.insert p.fvarId e
   for l in lets do
-    let same := round && !anyFVar changes.contains l.value
-    let found ← match l.value with
-      | .fap _ #[] _ => pure none
-      | .fap g as _ =>
-        if g == n || (env.find? g).any (·.isCtor) || small env g then pure none
-        else if isMade env f g && !(same && loops g) then steady? f g (changing as) round
-        else pure (if same then some (.function (origin env g)) else none)
-      -- a function for a loop of the library, which gives it the other arguments
-      | .pap g as _ =>
-        let all := ((impureExt.getState env |>.find? g).map (·.params.size)).getD 0
-        if isMade env f g then steady? f g (changing as ++ (List.range all).drop as.size) true else pure none
-      | .fvar .. => pure (if same then some .unknown else none)
-      | _ => pure none
-    if found.isSome then return found
-  return none
+    let same := if round then terms[l.fvarId]? else none
+    let found := modify fun (seen, found) => (seen, same.elim found found.insert)
+    match l.value with
+    | .fap g as _ =>
+      if as.isEmpty || g == n || (env.find? g).any (·.isCtor) || small env g && ![`Nat, `Int].contains g.getRoot then continue
+      if isMade env f g && !(same.isSome && loops g) then steady f g (as.toList.map (term terms ·)) round fuel else found
+    -- a function for a loop of the library, which gives it the other arguments
+    | .pap g as _ => if isMade env f g then steady f g (as.toList.map (term terms ·)) true fuel
+    | .fvar .. => found
+    | _ => pure ()
 
 /-- Why a call of `new` can take more work than one of `f`. Either `f` reads something that takes work and that Lean computes once for the
 program: this can be a part of what a rule moves. A constant of the source that can hold no function is no part of it, but `new` has to read
 it too. Or `new` calls something more often, on the longest or the shortest way through the code, or in all branches together. Or it calls
-something twice, or in each round of a loop, that `f` may call once. -/
+something twice that `f` may call once, or in each round of a loop what `f` does not call in one. -/
 def moreWork? (f new : Name) : CoreM (Option String) := do
+  let env ← getEnv
   let after := (← (once new).run ({}, [])).2.2
   for n in (← (once f).run ({}, [])).2.2 do
     unless after.contains n && (← isValue n) do
@@ -469,6 +474,12 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
       if k > old.getD n 0 then return some (toString n)
   let named (k : Key) := match k with | .function n => toString n | _ => "a stored function"
   if let some k ← twice? f new then return some s!"two places of the new code could share a call of {named k}"
-  return (← (steady? f new [] false).run' []).map fun k => s!"{named k} would be called in each round with the same arguments"
+  let steady (n : Name) := do
+    let count := ((Compiler.LCNF.impureExt.getState env |>.find? n).map (·.params.size)).getD 0
+    let args := (List.range count).map fun i => some (.const (.num `argument i) [])
+    return (← (steady f n args false).run ([], {})).2.2
+  let old ← steady f
+  return (← steady new).toList.find? (!old.contains ·) |>.map fun e =>
+    s!"{(e.getAppFn.constName?.map (toString <| origin env ·)).getD "a stored function"} would be called in each round with the same arguments"
 
 end LeanNative.Driver.Silent
