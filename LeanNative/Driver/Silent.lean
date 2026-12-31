@@ -358,6 +358,12 @@ end
 def isMade (env : Environment) (f n : Name) : Bool :=
   (Compiler.LCNF.impureExt.getState env |>.find? n).isSome && (isPart env f n || toolchain env (origin env n))
 
+/-- Is `n` a version of a function of the program that Lean's compiler made for certain arguments? It can have code of its caller, such as an
+instance. Lean can take one that it made for another function, so the name does not tell for which. -/
+def isCopy (env : Environment) (n : Name) : Bool :=
+  let name := origin env n
+  !toolchain env name && (n.replacePrefix name .anonymous).components.contains `_at_
+
 open Compiler.LCNF in
 /-- Can the value of the constant `n` hold a function that its code, or a constant that it reads, makes? -/
 partial def holds (n : Name) : StateT NameSet CoreM Bool := do
@@ -386,13 +392,13 @@ def callSites (n : Name) : CoreM (List (Option Name)) := do
     | _ => return none
 
 /-- What a call of `n` can run: the functions of the program, and `.unknown` for a stored function; and with `made` also the functions of
-the library that the code calls which Lean's compiler made of `f`. -/
+the library that the code calls which Lean's compiler made for `f`. -/
 partial def reached (f n : Name) (made := true) : StateT (Std.HashSet (Name × Bool) × Std.HashSet Key) CoreM Unit := do
   let env ← getEnv
-  let made := made && isMade env f n
+  let made := made && (isMade env f n || isCopy env n)
   if (← get).1.contains (n, made) then return
   let name := origin env n
-  let named := !made && !toolchain env name
+  let named := !toolchain env name && (!made || isCopy env n)
   modify fun (seen, found) => (seen.insert (n, made), if named then found.insert (.function name) else found)
   for g in ← callSites n do
     match g with
@@ -411,7 +417,7 @@ partial def twice? (f new : Name) : CoreM (Option Key) := do
     | n :: todo => do
       if seen.any (·.1 == n) then all seen todo else
       let sites ← callSites n
-      all ((n, sites) :: seen) ((sites.filterMap id).filter (isMade env f) ++ todo)
+      all ((n, sites) :: seen) ((sites.filterMap id).filter (fun g => isMade env f g || isCopy env g) ++ todo)
   for (_, sites) in ← all [] [new] do
     let mut before : List (Std.HashSet Key) := []
     for g in sites do
@@ -492,9 +498,9 @@ partial def repeated (loops : NameMap Name) (f n : Name) (varies : List Bool) (a
     | .fap g as _ =>
       if as.isEmpty || g == n then continue
       if !as.any (isOne all) && (!small env g || isSized env g) && !short g as then same (if isSized env g then .sized g else .function (origin env g))
-      if isMade env f g then repeated loops f g (as.toList.map (isOne all)) around
+      if isMade env f g || isCopy env g then repeated loops f g (as.toList.map (isOne all)) around
     -- a function for a loop of the library, which gives it the other arguments; this loop is not the one that `g` can be itself
-    | .pap g as _ => if isMade env f g then
+    | .pap g as _ => if isMade env f g || isCopy env g then
       let count := ((impureExt.getState env |>.find? g).map (·.params.size)).getD 0
       repeated loops f g ((List.range count).map (· ≥ as.size)) (if around.contains (.str g "_round") then around else .str g "_round" :: around)
     | .fvar x as => if !all.contains x && !as.any (isOne all) then same .unknown
