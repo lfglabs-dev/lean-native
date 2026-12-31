@@ -280,6 +280,8 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
     log.modify fun l => { l with left := s!"{fn.getAppFn}: {why}" :: l.left }
     return none
   unless (← fn.getAppArgs.allM (isAtom ·)) do return ← refuse "an argument takes work that is done once per round"
+  -- `@[specialize k]`: Lean puts the value of any such argument in its place, also of a number, which is a variable in the walk
+  if (Compiler.getSpecializationArgs? env fn.getAppFn.constName!).any (!·.isEmpty) then return ← refuse "the source names arguments to specialize"
   let count := (← whnf n).rawNatLit?
   if count.any (· < 2) then return none
   -- the loop as a function of the tree, and of the number of rounds if this has to be computed
