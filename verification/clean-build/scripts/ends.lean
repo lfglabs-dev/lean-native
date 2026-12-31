@@ -52,10 +52,13 @@ run_cmd Command.liftTermElabM do
   let env ← getEnv
   let some i := env.getModuleIdx? `Main | throwError "no Main"
   let mut seen : NameSet := {}
-  for n in env.header.moduleData[i.toNat]!.constNames do
+  -- `env.find?` does not find a constant that was added to the file without its other parts
+  let constants := env.header.moduleData[i.toNat]!.constants
+  let find (n : Name) := constants.find? (·.name == n)
+  for n in constants.map (·.name) do
     if seen.contains n || (Compiler.isUnsafeRecName? n).isNone then continue
-    let some (.defnInfo d) := env.find? n | continue
-    let group := d.all.filterMap fun m => match env.find? m, Compiler.isUnsafeRecName? m with
+    let some (.defnInfo d) := find n | continue
+    let group := d.all.filterMap fun m => match find m, Compiler.isUnsafeRecName? m with
       | some (.defnInfo d), some f => some (f, d)
       | _, _ => none
     seen := d.all.foldl (·.insert ·) seen
