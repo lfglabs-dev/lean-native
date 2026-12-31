@@ -268,6 +268,10 @@ partial def takesWork (root n : Name) : StateT NameSet CoreM Bool := do
     | .fvar .. => pure true
     | _ => pure false
 
+/-- `BucketLaws.listed` in the environment of a program: it turns a finished table into the list that a loop of `f` made. No source can
+write this name, so each call of it is one that the rule put in the place of such a loop, and is no work that `f` does not do. -/
+def listed : Name := .num `LeanNative 0 ++ `Driver.BucketLaws.listed
+
 /-- How often a function calls each other one. -/
 abbrev Calls := Std.HashMap Key Nat
 
@@ -300,6 +304,7 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
     set { s with loops := s.loops.insert n }
     return {}
   let env ← getEnv
+  if origin env n == listed then return {}
   if s.tangled.contains n then return {(.function (origin env n), 1)}
   -- a function of the toolchain has no code here
   let itself : Calls := {(if small env n then .small else .function (origin env n), 1)}
@@ -312,7 +317,7 @@ partial def callsOf (n : Name) : StateT Counting CoreM Calls := do
     if toolchain env (origin env n) then
       calls := calls.plus {(.loops, 1)}
       modify fun t => { t with library := t.library.insert (origin env n) }
-  if n.components.contains `_walk then modify fun t => { t with walked := t.walked.insert (origin env n).getPrefix.getPrefix }
+  if let .num (.str g "_walk") _ := origin env n then modify fun t => { t with walked := t.walked.insert g }
   else unless d.params.isEmpty || isPart env s.root n do calls := calls.plus itself
   modify fun t => { t with around := s.around, known := t.known.insert n calls }
   return calls
@@ -376,7 +381,7 @@ partial def placed (around : Place) : Code .impure → List (LetValue .impure ×
   | .oset (k := k) .. | .uset (k := k) .. | .sset (k := k) .. | .setTag (k := k) .. | .inc (k := k) .. | .dec (k := k) .. | .del (k := k) .. => placed around k
 
 open Compiler.LCNF in
-/-- The calls in the code of `n`, but for constructors, the C functions of the library, and the next round of `n` itself. A constant counts
+/-- The calls in the code of `n`, but for constructors, the C functions of the library, and the next round of `n` itself. `listed` does not count. A constant counts
 if it can hold a function, which is called later. A call of a stored function has no name. The loops of `List.map` and
 `List.filter` reverse at their end the list that they have made: this is no call here, for it takes no more work than the loop. -/
 def callSites (n : Name) : CoreM (List (Option Name × Place)) := do
@@ -394,7 +399,7 @@ def callSites (n : Name) : CoreM (List (Option Name × Place)) := do
   let site : LetValue .impure → CoreM (Option (Option Name))
     | .fvar .. => return some none
     | .fap g #[] _ => return if !library g && (← (holds g).run' {}) then some g else none
-    | .fap g as _ | .pap g as _ => return if g == n || (env.find? g).any (·.isCtor) || library g && isExtern env g || atEnd g as then none else some g
+    | .fap g as _ | .pap g as _ => return if g == n || (env.find? g).any (·.isCtor) || origin env g == listed || library g && isExtern env g || atEnd g as then none else some g
     | _ => return none
   (placed [] c).filterMapM fun (v, place) => return (← site v).map (·, place)
 
@@ -417,14 +422,14 @@ partial def reached (f n : Name) (made := true) : StateT (Std.HashSet (Name × B
 /-- What two calls in the code of `new` can both run, with that of each function that Lean's compiler made of it. If the two are not in one
 function, then somewhere above them two calls in one function lead to them, so only these are compared, and not two in different branches. A stored function can be any.
 Calls that are not the same in `new` can be one in `f`: `new` has the code of a helper where `f` calls it, and a loop that became a
-function of its own does not know the values that it gets. And the count does not tell if `new` drops other calls of the same function. A rule may call its `own` twice. -/
-partial def twice? (own : List Name) (f new : Name) : CoreM (Option Key) := do
+function of its own does not know the values that it gets. And the count does not tell if `new` drops other calls of the same function. -/
+partial def twice? (f new : Name) : CoreM (Option Key) := do
   let env ← getEnv
   let rec all (seen : List (Name × List (Option Name × Place))) : List Name → CoreM (List (Name × List (Option Name × Place)))
     | [] => return seen
     | n :: todo => do
       if seen.any (·.1 == n) then all seen todo else
-      let sites := (← callSites n).filter fun (g, _) => !g.any own.contains
+      let sites ← callSites n
       all ((n, sites) :: seen) ((sites.filterMap (·.1)).filter (isMade env f) ++ todo)
   for (_, sites) in ← all [] [new] do
     let mut before : List (Std.HashSet Key × Place) := []
@@ -441,10 +446,10 @@ partial def twice? (own : List Name) (f new : Name) : CoreM (Option Key) := do
 
 /-- Why a call of `new` can take more work than one of `f`. Either `f` reads something that takes work and that Lean computes once for the
 program: this can be a part of what a rule moves. A constant of the source that can hold no function is no part of it, but `new` has to read
-it too. Or `new` calls something more often, on the longest or the shortest way through the code, or in all branches together. A rule may call each of
-`own` before or after its loop and take up to 100 small steps there. It may use another loop than the program, but not more loops.
+it too. Or `new` calls something more often, on the longest or the shortest way through the code, or in all branches together. A rule may
+take up to 100 small steps outside of its loop. It may use another loop than the program, but not more loops.
 If a rule put a loop inside of the function that it called, the calls of that function, small steps and loops can not be compared this way. -/
-def moreWork? (own : List Name) (f new : Name) : CoreM (Option String) := do
+def moreWork? (f new : Name) : CoreM (Option String) := do
   let after := (← (once new).run ({}, [])).2.2
   for n in (← (once f).run ({}, [])).2.2 do
     unless after.contains n && (← isValue n) do
@@ -455,10 +460,10 @@ def moreWork? (own : List Name) (f new : Name) : CoreM (Option String) := do
     let (calls, counted) ← (callsOf new).run { root := f, choose, tangled }
     for (n, k) in calls.toList do
       let inside := !counted.walked.isEmpty && match n with | .small | .loops => true | .function g => counted.library.contains g || counted.walked.contains g | _ => false
-      let free := match n with | .small => 100 | .function g => if own.contains g then 999 else 0 | _ => 0
+      let free := match n with | .small => 100 | _ => 0
       let another := match n with | .function g => old.getD n 0 == 0 && counted.library.contains g | _ => false
       if k > old.getD n 0 + free && !another && !inside then return some (toString n)
-  return (← twice? own f new).map fun k =>
+  return (← twice? f new).map fun k =>
     s!"two places of the new code could share a call of {match k with | .function n => toString n | _ => "a stored function"}"
 
 end LeanNative.Driver.Silent

@@ -65,7 +65,10 @@ theorem array {α : Type v} {σ : Type u} (m : Nat) (a : Array α) (test : α �
 /-- The other ways to write the outer loop. -/
 theorem ofFn {σ : Type u} (m : Nat) (f : Nat → σ) : Array.ofFn (n := m) (fun b => f b.val) = (Array.range m).map f := by
   apply Array.ext <;> simp
-theorem list_range {σ : Type u} (m : Nat) (f : Nat → σ) : (List.range m).map f = ((Array.range m).map f).toList := by simp
+/-- The list of a finished table. It has a name of its own because `Silent` lets only this conversion go: it stands for the loop with
+which `List.map` made that list. -/
+def listed {σ : Type u} (table : Array σ) : List σ := table.toList
+theorem list_range {σ : Type u} (m : Nat) (f : Nat → σ) : (List.range m).map f = listed ((Array.range m).map f) := by simp [listed]
 
 /-- A key that is equal to the number of the bucket, as a number of `w` bits. -/
 theorem uint8 (x : UInt8) (b m : Nat) (hm : m ≤ 256) (h : b < m) : x = b.toUInt8 ↔ x.toNat = b := by

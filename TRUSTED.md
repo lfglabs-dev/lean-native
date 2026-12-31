@@ -346,7 +346,7 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 464 lines
+`LeanNative/Driver/Silent.lean`, 469 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
@@ -363,8 +363,9 @@ the runtime.
   (`twice?`), unless they are in two branches of one case (`together`), of which only one runs. A call of a stored function counts as any, and a constant that can hold a function as a call of it. Of the library only the
   calls in that code itself are compared, and neither C functions nor the reversal with which
   the loops of `List.map` and `List.filter` end, for `wanted` takes no source that names one of these loops.
-  Free are up to 100 small steps outside loops and one call of what a rule names itself (`BucketTable.once`), and a loop of the
-  toolchain may stand in place of another one. If a rule put a loop inside of the function that it called (`TreeWalk`), the calls of
+  Free are up to 100 small steps, counted in the same way, so none in a loop; among them is `Array.set`, which copies an array that is shared. A loop of the
+  toolchain may stand in place of another one. The conversion of a finished table to a list (`Silent.listed`, a name that no source can
+  write) is not counted: it stands for the loop that made this list. If a rule put a loop inside of the function that it called (`TreeWalk`), the calls of
   this function, small steps and loops are not compared.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.

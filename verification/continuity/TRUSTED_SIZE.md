@@ -3,7 +3,7 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 20 files with 8,240 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 19 files with 7,929 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
 ## In use by the product
@@ -14,9 +14,9 @@ The entries of `TRUSTED.md`.
 | `runtime/lean_native_rt.c` | 1 | 577 |
 | `LeanNative/IR/LCNFIngest.lean` | 1 | 1,203 |
 | `LeanNative/Driver/BuildExe.lean` | 1 | 1,476 |
-| `LeanNative/Driver/Silent.lean` | 1 | 464 |
+| `LeanNative/Driver/Silent.lean` | 1 | 440 |
 | `LeanNative/Driver/ReplaceGate.lean` | 1 | 1,020 |
-| **Total** | **5** | **4,740** |
+| **Total** | **5** | **4,716** |
 
 ## Experimental, not relied on yet
 Models of processors for the machine code backend. No claim about the product uses them, and `TRUSTED.md` does not
@@ -38,22 +38,21 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | File | Files | Lines |
 |---|---:|---:|
 | `LeanNative/Backend/RuntimeAbi.lean` | 1 | 207 |
-| `LeanNative/Driver/BucketTable.lean` | 1 | 182 |
+| `LeanNative/Driver/BucketTable.lean` | 1 | 181 |
 | `LeanNative/Driver/FoldFusion.lean` | 1 | 408 |
 | `LeanNative/Driver/KernelBase.lean` | 1 | 35 |
 | `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |
 | `LeanNative/Driver/KernelRoute.lean` | 1 | 220 |
 | `LeanNative/Driver/ParRecognise.lean` | 1 | 472 |
-| `LeanNative/Driver/SourceRewrite.lean` | 1 | 272 |
-| `LeanNative/Driver/TreeWalk.lean` | 1 | 278 |
+| `LeanNative/Driver/SourceRewrite.lean` | 1 | 264 |
 | `LeanNative/IR/LNIR0.lean` | 1 | 407 |
 | `LeanNative/IR/ToolchainOrigin.lean` | 1 | 158 |
 | `LeanNative/Transform/Replace/Decode.lean` | 1 | 285 |
 | `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |
 | `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` | 1 | 93 |
 | `scripts/check_runtime_abi_sync.py` | 1 | 180 |
-| **Total** | **15** | **3,500** |
-| **Entries and named files** | **20** | **8,240** |
+| **Total** | **14** | **3,213** |
+| **Entries and named files** | **19** | **7,929** |
 
 ## Trusted without a size here
 These are not in this repository. They are far larger than everything above.

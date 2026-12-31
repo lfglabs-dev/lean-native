@@ -142,4 +142,24 @@ def wrong : T → T
 def right (t : T) : T := Nat.fold 3 (fun _ _ t => flip t) t
 #guard wrong (.node (.leaf 0) (.leaf 1)) != right (.node (.leaf 0) (.leaf 1))
 
+/-- A source sees nothing of the carried theorems, and a walk of its own is no walk of the rule. -/
+def names : String := "
+inductive T | leaf (v : Nat) | node (l r : T)
+def T.up (k : Nat) : T → T | .leaf v => .leaf (v + k) | .node l r => .node (l.up k) (r.up k)
+def T.sum : T → Nat | .leaf v => v | .node l r => l.sum + r.sum
+@[noinline] def f (t : T) : T := Nat.fold 3 (fun _ _ t => t.up 2) t
+def seen : Nat := by first | (have _h := @LeanNative.Driver.WalkLaws.walk; exact 1) | (open LeanNative.Driver.WalkLaws in exact 2) | exact 0
+def LeanNative.Driver.WalkLaws.array : Nat := 7
+def LeanNative.Driver.WalkLaws.walk : Nat := 8
+@[noinline] def g (t : T) : T := Nat.fold 4 (fun _ _ t => t.up 5) t
+#eval IO.println s!\"{(f (.node (.leaf 1) (.leaf 2))).sum} {(g (.node (.leaf 1) (.leaf 2))).sum} {seen} {LeanNative.Driver.WalkLaws.array}\"
+"
+
+run_cmd Elab.Command.liftCoreM do
+  let (entries, _, new) ← build names
+  let (_, _, old) ← build names (rewrite := false)
+  unless new == old && !new.isEmpty do throwError "with rewrites:\n{new}\nwithout:\n{old}"
+  for f in ["f", "g"] do
+    unless entries.any fun e => (e.getObjValAs? String "function").toOption == some f && installed e do throwError "{entries}"
+
 end LeanNative.Tests.TreeWalk

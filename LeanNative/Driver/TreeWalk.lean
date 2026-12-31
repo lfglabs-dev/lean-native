@@ -36,9 +36,9 @@ def rounds? (e : Expr) : MetaM (Option (Expr × Expr × Expr × Option Name)) :=
     let .lam _ _ g _ := f | return none
     if g.hasLooseBVar 0 || g.containsFVar i.fvarId! then return none
     return some (g.lowerLooseBVars 1 1, n, t, none)
-  | (``Nat.repeat, #[_, f, n, t]), _ => return some (f, n, t, some ``WalkLaws.repeated)
-  | (``List.foldl, #[_, _, step, t, r]), _ => if r.isAppOfArity ``List.range 1 then element step r.appArg! t ``WalkLaws.list else return none
-  | (``Array.foldl, _), some #[_, _, step, t, r] => if r.isAppOfArity ``Array.range 1 then element step r.appArg! t ``WalkLaws.array else return none
+  | (``Nat.repeat, #[_, f, n, t]), _ => return some (f, n, t, some (Carried.here ``WalkLaws.repeated))
+  | (``List.foldl, #[_, _, step, t, r]), _ => if r.isAppOfArity ``List.range 1 then element step r.appArg! t (Carried.here ``WalkLaws.list) else return none
+  | (``Array.foldl, _), some #[_, _, step, t, r] => if r.isAppOfArity ``Array.range 1 then element step r.appArg! t (Carried.here ``WalkLaws.array) else return none
   | _, _ => return none
 
 /-- `n.fold (fun _ _ x => f x) x`, with `f` a function of one argument. -/
@@ -172,10 +172,10 @@ def allRounds (s : Shape) (fn n : Expr) (c : Name) (slots : Array Slot) (ys : Ar
     let us := [← getDecLevel s.type, ← getDecLevel dataType]
     let args := [s.type, dataType, mkNatLit k, fn, make] ++ places ++ [once, each, zero, succ, step, n, ts, x]
     return mkAppN (.const name us) args.toArray
-  let (proof, from_) ← if fixed then pure (← law ``WalkLaws.stay [], id) else do
+  let (proof, from_) ← if fixed then pure (← law (Carried.here ``WalkLaws.stay) [], id) else do
     let some count := (← whnf n).rawNatLit? | throwError "the places of the subterms depend on the number of rounds"
     let places ← choose index (← to.mapM (place k))
-    pure (← law ``WalkLaws.walk [places], source to count)
+    pure (← law (Carried.here ``WalkLaws.walk) [places], source to count)
   let fields ← (Array.range ys.size).mapM fun i => do
     if let some j := subs.idxOf? i then return .inl subs[from_ j]! else return .inr (← change (some n) i ys[i]!)
   let args ← fields.mapM fun | .inl j => repeated fn n ys[j]! | .inr e => pure e
@@ -250,7 +250,7 @@ def walk? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
       if moves && !count.any (· ≤ most) then return ← refuse "it moves subterms, and the number of rounds is not a small constant"
       slots := slots.push a
   if let some why ← rules.still? e then return ← refuse why
-  unless (← getEnv).contains ``WalkLaws.array do Carried.add laws
+  unless (← getEnv).contains (Carried.here ``WalkLaws.array) do Carried.add laws
   let slotsOf (c : Name) := slots[s.info.ctors.idxOf c]!
   let first ← match law with
     | none => mkEqRefl e
@@ -261,7 +261,7 @@ def walk? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
     else withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
       let (walk, thm) ← define s fn m slotsOf
       let new ← mkAppM ``ite #[← mkEq m (mkNatLit 0), x, ← mkAppM ``ite #[← mkEq m (mkNatLit 1), mkApp fn x, mkApp walk x]]
-      let proof := mkAppN (.const ``WalkLaws.guarded [← getDecLevel s.type]) #[s.type, fn, m, x, mkApp walk x, mkApp thm x]
+      let proof := mkAppN (.const (Carried.here ``WalkLaws.guarded) [← getDecLevel s.type]) #[s.type, fn, m, x, mkApp walk x, mkApp thm x]
       -- what is not a value yet is computed once
       let mut (new, all) := (new, (← mkLambdaFVars #[m, x] proof).beta #[n, t])
       for (v, a) in [(x, t), (m, n)] do
