@@ -39,6 +39,8 @@ unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
     inline := toMap claims.inline, reducibility := toMap claims.reducibility, specialize := toMap claims.specialize
     tags := claims.tags.foldl (fun m (n, t) => m.insert n ((m.find? n).getD #[] |>.push t)) {}
     instances := toMap claims.instances, implementedBy := toMap claims.implementedBy }
+  let used := reached ctx
+  let ctx := { ctx with compiled := ctx.compiled.filter used.contains, implementedBy := ctx.implementedBy.filter fun n _ => used.contains n }
   let act : CoreM St := do
     let (_, s) ← ((everything.run ctx).run {}).run'
     time' start "compiled"

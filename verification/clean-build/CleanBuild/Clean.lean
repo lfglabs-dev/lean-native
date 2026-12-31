@@ -54,6 +54,8 @@ structure St where
   notes : Array (String × Name) := #[]
   /-- function, level parameters, the body that was compiled -/
   equations : Array (Name × List Name × Expr) := #[]
+  /-- opaque constants with a second body for which no equation can be asked, and whether the body is compiled -/
+  loose : NameMap Bool := {}
 
 abbrev M := ReaderT Ctx (StateRefT St MetaM)
 
@@ -367,7 +369,7 @@ partial def code (info : ConstantInfo) : M Unit := do
   match c.consts[u]? with
   | some (.defnInfo d) =>
     -- done with another function of its group, and only then: no `_unsafe_rec` is passed over without its equation
-    if (← get).equations.any (·.1 == n) then return
+    if (← get).equations.any (·.1 == n) || (← get).loose.contains n then return
     let group : List (Name × DefinitionVal) ← d.all.mapM fun (m : Name) => match (c.consts[m]? : Option ConstantInfo), Compiler.isUnsafeRecName? m with
       | some (ConstantInfo.defnInfo d), some f => pure (f, d)
       | _, _ => stop "REC" m!"{u}: its group has {m}"
@@ -389,7 +391,12 @@ partial def code (info : ConstantInfo) : M Unit := do
       unless d.safety == .partial do stop "REC" m!"{d.name} is not what Lean makes for a recursive function: it is not partial"
       -- marks such as `borrow` are in the type, and the compiler reads the type of the second one
       unless i.levelParams == d.levelParams && unsafe sameExpr i.type d.type do stop "REC" m!"{d.name} has another type than {f}"
-      if i matches .opaqueInfo _ then stop "REC" m!"{f} is opaque, and its code is {d.name}"
+      if i matches .opaqueInfo _ then
+        unless group.any fun (f, _) => c.compiled.contains f do
+          note "opaque and not reached: its code is not looked at, and not made" f
+          modify fun s => { s with loose := s.loose.insert f false }
+          continue
+        stop "REC" m!"{f} is opaque, and its code is {d.name}"
       let value := d.value.replace fun e => match e with
         | .const m us => (Compiler.isUnsafeRecName? m).map (mkConst · us)
         | _ => none
@@ -402,6 +409,23 @@ partial def code (info : ConstantInfo) : M Unit := do
     if c.compiled.contains n then compile n #[n]
 
 end
+
+/-- What the code of `main` may use: through values, second bodies, and the right sides of the equations for the compiler. Anything
+else gets no code; if the compiler asks for it all the same, the program does not compile. -/
+partial def reached (c : Ctx) : NameSet := Id.run do
+  let csimp := c.claims.csimp.filterMap fun t => (c.consts[t]?).bind fun i => i.type.eq?.map fun (_, a, b) => (a, b)
+  let mut seen : NameSet := {}
+  let mut todo := [`main]
+  while true do
+    let n :: rest := todo | break
+    todo := rest
+    if seen.contains n then continue
+    let some i := c.consts[n]? | continue
+    seen := seen.insert n
+    if i matches .thmInfo _ then continue
+    todo := (mentions i).toList ++ Compiler.mkUnsafeRecName n :: (c.implementedBy.find? n).toList ++ todo
+    for (a, b) in csimp do if a.getAppFn.constName? == some n then todo := b.getUsedConstants.toList ++ todo
+  return seen
 
 /-- Everything of the file, in the order of the source text as far as the file tells it. -/
 def everything : M Unit := do
@@ -423,9 +447,11 @@ def everything : M Unit := do
   for n in (c.consts.toArray.map (·.1)).qsort Name.lt do
     if let some f := Compiler.isUnsafeRecName? n then
       ensure f
-      unless (← get).equations.any (·.1 == f) do stop "REC" m!"{n} is there, and no equation was asked of it"
+      unless (← get).equations.any (·.1 == f) || (← get).loose.contains f do stop "REC" m!"{n} is there, and no equation was asked of it"
     else ensure n
   for (f, levels, value) in (← get).equations do equationHolds f levels value
+  for (f, compiled) in (← get).loose do
+    if !compiled && (← get).madeBy.contains f then stop "REC" m!"{f} is not reached, and has code"
   let env ← getEnv
   for (n, _) in c.consts do if (← get).done.contains n then agree n
   for (n, _) in env.constants.map₂.toList do agree n
