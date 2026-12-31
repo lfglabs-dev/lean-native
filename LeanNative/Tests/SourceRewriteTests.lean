@@ -236,8 +236,8 @@ run_cmd Elab.Command.liftCoreM do
       "  if a.size % 3 == 0 then a.foldl (fun s x => s + costly x + x + x + x) 0 else if a.size % 3 == 1 then (helper a.size).foldl Nat.add 0 else (helper a.size).length\n", ""),
     (.keeps "more", costly ++ "@[noinline] def run (a : Array Nat) : Nat :=\n  if a.size % 3 == 0 then a.foldl (fun s x => s + costly x + costly (x + 1) + x + x) 0\n" ++
       "  else if a.size % 3 == 1 then (a.map costly).foldl Nat.add 0 + (a.map costly).foldl Nat.max 0 else 0\n", ""),
-    -- a call that the rule drops hides one that is made twice, before the loop and as its first value
-    (.keeps "two places", "@[noinline] def tag (n : Nat) := n % 7\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let e := tag n; " ++
+    -- a call that the rule drops hides one that is made twice, before the loop and as its first value, and `f` makes the same in each round
+    (.keeps "in each round", "@[noinline] def tag (n : Nat) := n % 7\n@[noinline] def f (n : Nat) (a : List Nat) : Nat := let e := tag n; " ++
       "(a.map fun x => (x + e, List.range x)).foldl (fun s q => s + q.1 + (List.range n).length) (List.range n).length\n@[noinline] def run (a : Array Nat) : Nat := f a.size a.toList\n", ""),
     (.keeps "two places", costly ++ "@[noinline] def left (n : Nat) := costly n + 1\n@[noinline] def right (n : Nat) := costly n + 2\n" ++
       "@[noinline] def f (a b : List Nat) : Nat := (a.map left).foldl Nat.add 0 + (b.map right).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.toList [a.size]\n", ""),
@@ -320,6 +320,18 @@ run_cmd Elab.Command.liftCoreM do
       "@[noinline] def f (b a : Array Nat) : Nat := (move (mkOffset b, 0) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a a\n", ""),
     (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n@[noinline] def f (b c : Nat) (tiny a : Array Nat) : Nat :=\n" ++
       "  tiny.foldl (fun s y => if b = c then s + y else s) 0 + (pick (b = c) a).foldl (· + ·) 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size 3 #[1] a\n", ""),
+    -- the test stays before the loop and is in the loop too; in the second and third the rule drops another call of the same function
+    (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n@[noinline] def f (b c : Nat) (a : Array Nat) : Bool × Nat :=\n" ++
+      "  let t := b == c\n  (t, (pick t a).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f a.size 3 a).2\n", ""),
+    (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := (a.map fun x => (x == 7 * x, if t then x + 1 else x)).map (·.2)\n@[noinline] def f (b c : Nat) (a : Array Nat) : Bool × Nat :=\n" ++
+      "  let t := b == c\n  (t, (pick t a).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f a.size 3 a).2\n", ""),
+    (.keeps "in each round", "def pick (t : Bool) (a : Array String) : Array Nat := (a.map fun x => (x == x ++ x, if t then x.length + 1 else 0)).map (·.2)\n" ++
+      "@[noinline] def f (b c : String) (a : Array String) : Bool × Nat :=\n  let t := b == c\n  (t, (pick t a).foldl Nat.add 0)\n@[noinline] def run (a : Array Nat) : Nat := (f (toString a.size) \"3\" (a.map toString)).2\n", ""),
+    (.keeps "in each round", "def pick (t : Bool) (a : Array Nat) : Array Nat := a.map fun x => if t then x + 1 else x\n" ++
+      "@[noinline] def f (b c : Nat) (a : Array Nat) : Nat := (pick (b ≤ c) a).foldl (· + ·) 0 + (if b ≤ c then 1 else 0)\n@[noinline] def run (a : Array Nat) : Nat := f a.size 3 a\n", ""),
+    -- an array of arrays, with loops of one kind outside and inside
+    (.installs, "@[noinline] def f (a : Array (Array Nat)) : Nat := (((a.map fun r => r.map (· + 1)).filter fun r => r.size > 0).map fun r => r.foldl (· + ·) 0).foldl (· + ·) 0\n" ++
+      "@[noinline] def run (a : Array Nat) : Nat := f #[a, a]\n", ""),
     -- `f` does the same in each round too
     (.installs, costly ++ "@[noinline] def f (n : Nat) (a : Array Nat) : Nat := (a.map fun x => x + costly n + n * 2).foldl Nat.add 0\n@[noinline] def run (a : Array Nat) : Nat := f a.size a\n", ""),
     -- a loop in a loop that depends on the outer one is no such call
