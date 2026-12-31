@@ -30,6 +30,12 @@ run_cmd do
         let modules := env.header.moduleNames
         let given ← toolchainOnly env modules
         let fresh ← toolchainOnly (importedOnlyExt.setState env none) modules
+        -- the file's environment shares its store of constants made on demand with the one it came from
+        let plant (n : Nat) : Lean.MetaM Unit := Lean.Meta.realizeConst `Nat `Nat.planted <| Lean.addDecl <| .defnDecl
+          { name := `Nat.planted, levelParams := [], type := .const `Nat [], value := .lit (.natVal n), hints := .abbrev, safety := .safe }
+        (plant 7).run'
+        let planted ← try Lean.withEnv given (do (plant 1).run'; return ((← Lean.getEnv).find? `Nat.planted).bind (·.value?)) catch _ => pure none
+        if planted == some (.lit (.natVal 7)) then return "a constant that the file made on demand is in it"
         let some imported := importedOnlyExt.getState env | return "no environment kept"
         let coded (e : Lean.Environment) := (Lean.Compiler.LCNF.impureExt.getState e).toList.length
         unless env.contains `mine && coded env > 0 do return "the file has no code"
@@ -44,6 +50,28 @@ run_cmd do
         unless (← toolchainOnly env #[`Init.Prelude]).header.moduleNames == #[`Init.Prelude] do return "used for other modules"
         return ""
       unless problem.isEmpty do throw <| IO.userError s!"toolchainOnly, {repr head}: {problem}"
+
+/- A module of the user's under a name of the toolchain. Afterwards that name leads to the toolchain's module again. What the file imported
+   counts, so there is a new import. A command of the file does not change where we look for modules. -/
+run_cmd withHarness fun h => do
+  IO.FS.writeFile (h.path "Lake.lean") "import Lean.Util.Path\ndef planted := 1\n"
+  let r ← IO.Process.output { cmd := h.lean, env := h.env, args := #["-R", h.path "", "-o", h.path "Lake.olean", h.path "Lake.lean"] }
+  unless r.exitCode == 0 do h.fail s!"Lake.lean: {r.stdout}{r.stderr}"
+  IO.FS.writeFile (h.path "User.lean") "import Lake\n#eval (Lean.searchPathRef.modify (·.drop 1) : IO Unit)\n"
+  let sysroot ← LeanNative.IR.resolveLeanSysroot
+  -- the second path starts like the toolchain's library
+  for dir in ([h.path "", s!"{sysroot}/lib/lean/{String.join (List.replicate 40 "../")}{h.path ""}"] : List System.FilePath) do
+    let problem ← withElaboratedFile (h.path "User.lean") `Main (dirs := [dir]) do
+      let env ← Lean.getEnv
+      unless env.contains `planted && env.header.moduleNames.contains `Lake do return "not the module of the user"
+      let path ← Lean.searchPathRef.get
+      unless path.head? == some dir do return "the file changed the search path"
+      if ← LeanNative.IR.isToolchainModule `Lake then return "taken for the toolchain's"
+      Lean.searchPathRef.set (path.drop 1)
+      unless ← LeanNative.IR.isToolchainModule `Lake do return "the toolchain's Lake is not found"
+      if (← toolchainOnly env env.header.moduleNames).contains `planted then return "used with a module of the user"
+      return ""
+    unless problem.isEmpty do h.fail s!"another Lake in {dir}: {problem}"
 
 run_cmd withHarness fun h => do
   forEach programs fun (name, src, rewritten, expected, _) => do

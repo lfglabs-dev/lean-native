@@ -230,7 +230,7 @@ the runtime.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting the frontend inside a standalone CLI binary. `BuildExe.elaborateFile`
   runs `Lean.Language.Lean.process`, reports and takes the last environment, like the part of `Lean.Elab.runFrontend` that
-  is used for a file without output files; it keeps the environment after the imports, too.
+  is used for a file without output files, but without the log of the code quality linter; it keeps the environment after the imports, too.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
   `PerceusReuse`, `WordPeephole`, `UnboxScalarArray`, `BitpackArray`, `RangeSpec`, `LLVMLower`, `VeIRValidator`,
   `FastCheck`, `Lint`) do not use `unsafe` or `partial`.
@@ -240,7 +240,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 1203 lines\
-`LeanNative/Driver/BuildExe.lean`, 1486 lines
+`LeanNative/Driver/BuildExe.lean`, 1494 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -298,8 +298,9 @@ the runtime.
   `BuildExe.toolchainOnly` does so before it imports the toolchain's modules alone, to compile a
   definition again with the toolchain's own passes: for dataflow and the replacement gate below
   (`stockCandidates`), and for the eight toolchain loop templates (`whileCopies`). There is no second import for a
-  source file that is no `module` and whose imports, with all that these import, are modules of the toolchain: then this is
-  the environment that the file itself had after its imports and before its first command.
+  source file that is no `module` and whose imports, with all that these import, were loaded from the toolchain's library: then this is
+  the environment that the file itself had after its imports and before its first command, without the store of
+  `Lean.Meta.realizeConst`, which the later environments of the file share.
 - **Trusted:**
   - Lean's compiler puts code into a definition only along the steps that `policyDecls` follows. This was read off the
     sources of the pinned toolchain, and nothing proves it. What can deceive the check: a compiler pass of the program or
