@@ -283,7 +283,24 @@ def walk? (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := 
   let proof ← mkEqTrans first (← mkExpectedTypeHint proof (← mkEq (← repeated f n t) new))
   return some { rule := "tree-walk", parts := [toString fn.getAppFn, toString (count.elim "n" toString)], new, proof := ← mkExpectedTypeHint proof (← mkEq e new) }
 
-/-- Put one walk in the place of every such loop in `body`. -/
-def rewrite (rules : Rules) (body : Expr) : MetaM Result := do everywhere (walk? rules) (← IO.mkRef 0) body body
+/-- Is `e` a number, by an instance of the library, or a constructor with such arguments? -/
+def isKnown (env : Environment) (e : Expr) : Bool :=
+  let library (i : Expr) := i.getAppFn.constName?.any fun c => (env.getModuleIdxFor? c).isSome
+  match e with
+  | .lit _ | .sort _ => true
+  | .const c _ => (env.find? c).any fun i => i.isCtor || (i matches .inductInfo _)
+  | .mdata _ e => isKnown env e
+  | .app f a => f.isAppOfArity ``OfNat.ofNat 2 && f.appArg!.isRawNatLit && !e.hasFVar && !e.hasLooseBVars && library a || isKnown env f && isKnown env a
+  | _ => false
+
+/-- Put one walk in the place of every such loop in `body`. A `let` for a known value goes away first: the walk would get it as a
+variable, and Lean could not use there that it is known. -/
+def rewrite (rules : Rules) (body : Expr) : MetaM Result := do
+  let env ← getEnv
+  let start ← Core.transform body fun
+    | .letE _ _ v b _ => return if isKnown env v then .visit (b.instantiate1 v) else .continue
+    | _ => return .continue
+  let r ← everywhere (walk? rules) (← IO.mkRef 0) body start
+  if r.found.isEmpty then return { r with new := body, proof := ← mkEqRefl body } else return r
 
 end LeanNative.Driver.TreeWalk

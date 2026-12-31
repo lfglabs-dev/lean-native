@@ -140,6 +140,14 @@ def share2 (u v : Nat) : U → U
   | .leaf x => .leaf x
   | .box a b t => .box (a + u * v) (b ^^^ Nat.mul u v) (share2 u v t)
   | .node l r => .node (share2 u v l) (share2 u v r)
+def share3 (u v : Nat) : U → U
+  | .leaf x => .leaf x
+  | .box a b t => let u1 := u; let w := u1 * v; .box (a + w) (b + w) (share3 u v t)
+  | .node l r => .node (share3 u v l) (share3 u v r)
+def U.map (g : Nat → Nat) : U → U
+  | .leaf x => .leaf (g x)
+  | .box a b t => .box (a * a) b (t.map g)
+  | .node l r => .node (l.map g) (r.map g)
 def apart (k : Nat) : U → U
   | .leaf x => .leaf x
   | .box a b t => .box (a + long k) (b + long (k + 1)) (apart k t)
@@ -160,9 +168,20 @@ def more (k : Nat) : U → U
 @[noinline] def n5 (zs : Array U) (t : U) : Nat × U × U :=
   let u := up t
   (((zs.map up).map fun _ => 1).foldl (· + ·) 0, Nat.fold 8 (fun _ _ t => up t) u, u)
+@[noinline] def n6 (u v : Nat) (t : U) : U := Nat.fold 3 (fun _ _ t => share3 u v t) t
+@[noinline] def n7 (flag : Option Bool) (b c : Nat) (t : U) : U × Nat :=
+  match flag with
+  | some false => (Nat.fold 8 (fun _ _ t => t.map fun v => let q := b * c; match flag with | none => q | some false => v + 1 | some true => v + q) t, b)
+  | some true => (t, c)
+  | none => (t, c)
+@[noinline] def y4 (b c : Nat) (t : U) : U × Nat :=
+  let flag := some false
+  let k := 0
+  (Nat.fold 8 (fun _ _ t => t.map fun v => let q := b * c; match flag with | none => q | some false => v + 1 + long v * k | some true => v + q) t, b + c)
 #eval show IO Unit from do
   for d in [0:5] do
     let t := U.build d
+    IO.println s!\"{(n6 d 7 t).sum} {(n7 (some false) d 7 t).1.sum} {(n7 none d 7 t).1.sum} {(y4 d 7 t).1.sum}\"
     let s := #[(y1 t).sum, (y2 d t).sum, (y3 d t).2.sum, (y3 d t).1, (n1 t).sum, (n2 d 7 t).sum, (n3 d 7 t).sum]
     IO.println s!\"{s} {(n4 #[d] d t).1} {(n4 #[d] d t).2.sum} {(n5 #[t, t] t).1} {(n5 #[] t).2.1.sum} {(n5 #[] t).2.2.sum}\"
 "
@@ -201,8 +220,8 @@ def check (src : String) (walks : Nat) (reasons : List (String × String)) (join
       throwError "{f}: not refused because of {why}: {entries.filter (text · "function" == f)}"
 
 run_cmd Elab.Command.liftCoreM do check (trees ++ forms ++ lookalikes ++ runs) 7 reasons
-run_cmd Elab.Command.liftCoreM do check hidden 3 [("n1", "does not call itself on each subterm"), ("n2", "share a call of Nat.mul"), ("n3", "share a call of Nat.mul"),
-  ("n4", "long could be called in each round of a loop"), ("n5", "two places")] ["n4"]
+run_cmd Elab.Command.liftCoreM do check hidden 4 [("n1", "does not call itself on each subterm"), ("n2", "share a call of Nat.mul"), ("n3", "share a call of Nat.mul"),
+  ("n4", "long could be called in each round of a loop"), ("n5", "two places"), ("n6", "share a call of Nat.mul"), ("n7", "leaves out of the loop")] ["n4"]
 
 /-- The refuted mutant: a walk that forgets that an odd number of rounds turns the tree around. -/
 inductive T | leaf (v : Nat) | node (l r : T)

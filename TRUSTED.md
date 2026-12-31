@@ -371,7 +371,8 @@ the runtime.
   without subterms, that counts for one node. The code of the walk is looked into as that of `f._fused` (`Silent.isMade`). If it saves
   rounds over the tree, it may start 10 loops of `Nat.fold` at a node, and take 10 small steps more there for each round: these are the
   loops for the data of the node. Two of these loops may not both do the same step in each round that is not of a fixed size, such as
-  `Nat.mul` of two parameters: one round of `f` can do it once for both. As beside a table, the functions of the library are not compared on the shortest way, and neither
+  `Nat.mul` of two parameters: one round of `f` can do it once for both. No loop of such a
+  definition may test a value that does not change from round to round: Lean may know the outcome at the loop in `f`, but not in the walk. As beside a table, the functions of the library are not compared on the shortest way, and neither
   is the walked function.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.

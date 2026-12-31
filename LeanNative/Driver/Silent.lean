@@ -196,6 +196,8 @@ inductive Key where
   | unknown
   /-- a small one that `isSized`: only for `repeated` and `shallowest` -/
   | sized (n : Name)
+  /-- a test of something that a loop does not change: only for `repeated` -/
+  | test
 deriving BEq, Hashable
 
 instance : ToString Key where
@@ -204,6 +206,7 @@ instance : ToString Key where
     | .small => "a call would take more steps"
     | .unknown => "there would be more calls of an argument"
     | .sized n => s!"there would be more calls of {n}"
+    | .test => "there would be more tests"
 
 /-- Steps of a fixed size: on numbers of a fixed width, the size of an array, and reading one element. -/
 def isFixed (n : Name) : Bool :=
@@ -524,6 +527,8 @@ partial def repeated (loops : NameMap Name) (f n : Name) (varies : List Bool) (a
     | _ => false
   let around := match loops.find? n with | some circle => if around.contains circle then around else circle :: around | none => around
   let same (k : Key) := unless around.isEmpty || d.params.isEmpty do modify fun (seen, found) => (seen, found.insert k (max around.length (found.getD k 0)))
+  let tests := ((c.forM fun | .cases c => modify (c.discr :: ·) | _ => pure () : StateM (List FVarId) Unit).run []).2
+  if tests.any (!all.contains ·) then same .test
   for l in lets do
     match l.value with
     | .fap g as _ =>
@@ -589,12 +594,12 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
   let walks := used.filterMap (walked? env)
   let table := used.any ofTable.contains
   let tangled ← tangled [f, new]
-  let named (k : Key) := match k with | .function n | .sized n => toString n | .small => "a small step" | .unknown => "a stored function"
+  let named (k : Key) := match k with | .function n | .sized n => toString n | .small => "a small step" | .unknown => "a stored function" | .test => "a test"
   for (choose, shortest) in [(max, false), (min, true), ((· + ·), false)] do
     let old ← (callsOf f).run' { root := f, choose, tangled }
     let calls ← (callsOf new).run' { root := f, choose, tangled }
     for (n, k) in calls.toList do
-      if shortest && (table || !walks.isEmpty) && (match n with | .small => true | .function g | .sized g => toolchain env g || walks.contains g | .unknown => false) then continue
+      if shortest && (table || !walks.isEmpty) && (match n with | .small => true | .function g | .sized g => toolchain env g || walks.contains g | _ => false) then continue
       -- a walk goes once through the tree, and has loops over the rounds at each node. It saves 999 calls of 1000, so this allows 10 loops
       let saved := (walks.map fun g => old.getD (.function g) 0 - calls.getD (.function g) 0).sum
       let more := match n with
@@ -609,6 +614,10 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
     if (toolchain env (origin env n) || walks.contains (origin env n)) && Compiler.getInlineAttribute? env (origin env n) != some .inlineIfReduce then none else some circle
   let old := (← (shallowest (loops.filter fun _ circle => !once.contains circle) f 0).run ({}, {})).2.2
   for (k, depth) in (← (repeated loops new new [] []).run ([], {})).2.2.toList do
+    -- a walk is a function of its own, in which Lean does not know what it knows at the loop, such as the outcome of a test around it. Then code
+    -- that it leaves out of the loop would be back in the walk
+    if k matches .test then
+      if walks.isEmpty then continue else return some "the walk could do what Lean leaves out of the loop"
     -- the loop over the buckets was one more around that over the elements: what it did once per bucket would be done once per element
     unless (old.get? k).any (· ≥ if table then depth + 1 else depth) do return some s!"{named k} could be called in each round of a loop instead of before it"
   if let some k ← twice? loops (!walks.isEmpty) f new then return some s!"two places of the new code could share a call of {named k}"
