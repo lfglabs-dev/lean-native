@@ -573,44 +573,62 @@ def moreWork? (f new : Name) : CoreM (Option String) := do
   if let some k ← twice? f new then return some s!"two places of the new code could share a call of {named k}"
   return none
 
-/-- A call, and the way to it from the start of a function: which branch of how many, and into which loops. -/
-abbrev Places := Std.HashMap (Name × List (Nat × Nat)) Nat
-
 open Compiler.LCNF in
-/-- Each call in the code of `n` with its place. The functions that Lean's compiler made for `f` are looked into where they are called; any other is
-the same function wherever it is called. `around` are the functions around the code, `way` is the way to it. -/
-partial def placesOf (f n : Name) (around : List Name) (way : List (Nat × Nat)) : StateT Places CoreM Unit := do
+/-- The code of `n` without its arguments: the steps up to the first test, sorted, for their order costs nothing; and how it ends, for a test with
+where the tested value comes from, and each branch. A function that Lean's compiler made for `f` is looked into where it is called; any other is
+the same function wherever it is called. A loop of `apart` stands where it is called. `origins` says where the arguments come from, and `around` are the
+functions around the code. A literal counts only in a loop, for outside of one Lean puts equal ones together. -/
+partial def shapeOf (f n : Name) (origins : Array String) (around : List Name) (inLoop : Bool) : CoreM (Array String × String) := do
   Core.checkSystem "SourceRewrite"
   let env ← getEnv
-  let add (g : Name) (way : List (Nat × Nat)) := modify fun all => all.insert (g, way) (all.getD (g, way) 0 + 1)
-  if let some i := around.idxOf? n then return ← add (.num `again i) way
-  let some d := impureExt.getState env |>.find? n | return ← add n way
-  let .code c := d.value | return ← add n way
-  -- a function that calls itself is a loop: what it does is not once here
-  let way := if (valuesIn env n).any fun | .fap g _ | .pap g _ => g == n | _ => false then (0, 0) :: way else way
-  let rec go (way : List (Nat × Nat)) : Code .impure → StateT Places CoreM Unit
+  if let some i := around.idxOf? n then return (#[], s!"again {i}")
+  let some d := impureExt.getState env |>.find? n | return (#[], s!"{n}")
+  let .code c := d.value | return (#[], s!"{n}")
+  let inLoop := inLoop || (valuesIn env n).any fun | .fap g _ | .pap g _ => g == n | _ => false
+  let text (code : Array String × String) := s!"({"; ".intercalate (code.1.qsort (· < ·)).toList}; {code.2})"
+  let rec go (steps : Array String) (known : FVarIdMap String) (joins : List FVarId) : Code .impure → CoreM (Array String × String)
     | .let l k => do
-      match l.value with
-      | .fap g as _ | .pap g as _ =>
-        let way := if l.value matches .pap .. then (0, 1) :: way else way
-        if !as.isEmpty && isMade env f g then placesOf f g (n :: around) way else add g way
-      | .fvar .. => add `stored way
-      | .ctor _ as _ => unless as.isEmpty do add `memory way
-      | _ => pure ()
-      go way k
-    | .jp d k => do go way d.value; go way k
-    | .cases c => c.alts.zipIdx.forM fun | (.ctorAlt _ k _, i) | (.default k, i) => go ((i + 1, c.alts.size) :: way) k
-    | .jmp .. | .return _ | .unreach _ => return
-    | .oset (k := k) .. | .uset (k := k) .. | .sset (k := k) .. | .setTag (k := k) .. | .inc (k := k) .. | .dec (k := k) .. | .del (k := k) .. => go way k
-  go way c
+      let from_ x := (known.get? x).getD "?"
+      if let .fap g as _ := l.value then
+        if origin env g matches .num (.str _ "_loop") _ then
+          let (more, last) ← shapeOf f g (as.map fun | .fvar x => from_ x | _ => "erased") (n :: around) inLoop
+          if k matches .return _ then return (steps ++ more, last)
+          return ← go (steps ++ more) (known.insert l.fvarId ((last.dropPrefix "return ").toString)) joins k
+      let (step, what) ← match l.value with
+        | .fap g as _ | .pap g as _ => do
+          let kind := if l.value matches .pap .. then "function " else ""
+          let what ← if isMade env f g then text <$> shapeOf f g (as.map fun _ => "argument") (n :: around) (inLoop || kind != "") else pure s!"{g} {as.size}"
+          pure (some (kind ++ what), if isMade env f g then "made" else what)
+        | .fvar _ as => pure (some s!"stored {as.size}", "stored")
+        | .ctor i as _ => pure (some s!"make {i.name} {as.size}", s!"{i.name}")
+        | .lit v => pure (if inLoop then some s!"literal {hash v}" else none, "literal")
+        | .oproj i x _ | .uproj i x _ | .sproj i _ x _ => pure (some s!"field {i} of {from_ x}", s!"field {i} of {from_ x}")
+        | .erased => pure (none, "erased")
+        | _ => pure (some "memory", "memory")
+      go (steps ++ step.toArray) (known.insert l.fvarId what) joins k
+    | .jp d k => do
+      let code ← go #[] (d.params.foldl (fun m p => m.insert p.fvarId "joined") known) joins d.value
+      go (steps.push s!"join {text code}") known (d.fvarId :: joins) k
+    | .cases c => do
+      let alts ← c.alts.mapM fun
+        | .ctorAlt i k _ => return s!"{i.name} {text (← go #[] known joins k)}"
+        | .default k => return s!"else {text (← go #[] known joins k)}"
+      return (steps, s!"test {c.typeName} {(known.get? c.discr).getD "?"} {alts}")
+    | .jmp x _ => return (steps, s!"jump {(joins.idxOf? x).getD 0}")
+    | .return x => return (steps, s!"return {(known.get? x).getD "?"}")
+    | .unreach _ => return (steps, "never")
+    | .oset (k := k) .. | .uset (k := k) .. | .sset (k := k) .. | .setTag (k := k) .. => go (steps.push "set") known joins k
+    | .inc (k := k) .. | .dec (k := k) .. | .del (k := k) .. => go steps known joins k
+  let (steps, last) ← go #[] ((d.params.zip origins).foldl (fun m (p, g) => m.insert p.fvarId g) {}) [] c
+  return (steps.qsort (· < ·), last)
 
 /-- Does the code of `f` stay the same if each loop that becomes a walk is a function of its own, as in `apart`? Else Lean uses something at the
 loop that it could not know in the walk, such as the outcome of a test around it or a number, and can leave out work there, or do it only in one
-branch. So the same calls have to be at the same places, not only as many in all. The names of the new functions are parts of `f`. -/
+branch. So the two have to do the same steps between the same tests. The names of the new functions are parts of `f`. -/
 def sameApart (f apart : Name) : CoreM Bool := do
-  let places (n : Name) := return (← (placesOf f n [] []).run {}).2
-  let (old, new) := (← places f, ← places apart)
-  return old.size == new.size && old.toList.all fun (k, n) => new.getD k 0 == n
+  let shape (n : Name) := shapeOf f n ((List.range 100).toArray.map fun i => s!"argument {i}") [] false
+  let (old, new) := (← shape f, ← shape apart)
+  return old == new
 
 open Compiler.LCNF in
 /-- What the function `n` does with a tree made by the constructor `c`: its code, if the first thing that it looks at is which one that is. -/

@@ -372,9 +372,10 @@ the runtime.
   of the tree alone, by the name of each called function, also the small ones, on the longest way and in all branches together. In both, what the
   function of a round gets is a variable, so Lean cannot leave out a step in one of them only. If Lean makes a copy of this function for a function that it gets, the two are
   compared with that one too. At a node the walk may start 10 loops of `Nat.fold` for the data, each with one comparison and one subtraction per round, and make 10 values
-  per round. Its calls of the old function on a node without subterms count for one node. Lean makes no copy of the installed walk for certain arguments (`nospecialize`).
-  And `f`, compiled once more with each such loop as a function of its own, has to call the same
-  as before, by name, number and place: in the same branches and in as many loops (`Silent.sameApart`). Else Lean uses something at the loop that it
+  per round. Its calls of the old function on a node without subterms count for one node. The installed walk gets the same variables, with only the functions in their place, and Lean makes no
+  copy of it for certain arguments (`nospecialize`). How a constructor falls apart into fields is decided with all of them as variables.
+  And `f`, compiled once more with each such loop as a function of its own, has to do the same
+  as before (`Silent.sameApart`): the same steps between the same tests of the same values, in all functions that Lean's compiler makes for it (`Silent.shapeOf`). Else Lean uses something at the loop that it
   cannot know in the walk, and may leave out work, or do it in one branch only.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
