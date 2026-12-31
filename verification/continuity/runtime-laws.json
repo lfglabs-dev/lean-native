@@ -2622,7 +2622,7 @@
    "c": [],
    "no_c": "each function in the set `A` of the theorem",
    "kind": "behaviour of C",
-   "domain": "The functions of `A`. The theorems about the pipeline take it for every `n₀`, those of them that assume `ExtRenameFrom` for every `n₀` from `N` on. Those about threads take a law for one `n₀` only: `installPar_observes` this one, for the next free address of its starting heap, and `installPar_refines` `ExtRename`, for a given `n₀`.",
+   "domain": "The functions of `A`. A theorem about the pipeline assumes either this law for every `n₀`, or `ExtRenameFrom`, which asks for it only for every `n₀` from `N` on. The theorems about threads take a law for one `n₀` only: `installPar_observes` this one, for the next free address of its starting heap, and `installPar_refines` `ExtRename`, for a given `n₀`.",
    "outside": [
     {
      "theorem": "withHeld_not_laws",

@@ -106,6 +106,8 @@ CLOSED_FORMS = {
         's ∈ m.externSigs',
         's.fst = f',
         'site ∈ a.calls',
+        'n ∈ u.holders',
+        'q ∈ r.calls',
         'site ∈ r.sites',
         'site ∈ rep.sites',
         'sym ∈ T',
@@ -240,6 +242,7 @@ DATA_TYPES = {
     'Expr',
     'Feas.St',
     'Fin (h.lastCore + 1)',
+    'Image.Call',
     'Image.Caller',
     'Image.Memory',
     'Image.Patch',
@@ -433,7 +436,8 @@ PACKAGES = {
 # Structures that hold the premises of a theorem together. Where a theorem asks for one, each field is read as a premise of its own.
 BUNDLES = ('LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom', 'LeanNative.Proofs.Lowering.RtSim.RtLawsOn')
 # A closed text that is closed only where it stands: elsewhere the same words would be an assumption about the heap.
-ONLY_IN = {('run', 'LeanNative.Proofs.Passes.Own.persAt h a = false'): 'LeanNative.Proofs.Passes.Own.RcInv'}
+ONLY_IN = {('run', 'LeanNative.Proofs.Passes.Own.persAt h a = false'): 'LeanNative.Proofs.Passes.Own.RcInv',
+           ('run', 'n ∈ u.holders'): 'Image.From'}
 # The edges that may be called proved, each with its general theorems. The roles stand in `map.json`, and only the premises of a
 # general theorem count: with another role an open premise would no longer stop the word.
 PROVED = {'print': ['LeanNative.Proofs.verifyModuleRoundtrip_parse_pp']}
@@ -988,9 +992,15 @@ where go (seen : IO.Ref (Std.HashSet Expr)) (type : Expr) : MetaM Bool := do
       let b ← whnf b
       let .const s us := b.getAppFn | return false
       let some (.inductInfo i) := (← getEnv).find? s | return false
+      -- The indices do not say what a constructor takes. With them a type that holds itself at another index would never be seen again.
+      let params := b.getAppArgs.extract 0 i.numParams
+      let family := mkAppN b.getAppFn params
+      if i.numIndices > 0 then
+        if (← seen.get).contains family then return false
+        seen.modify (·.insert family)
       i.ctors.anyM fun c => do
         let c ← getConstInfo c
-        let t ← instantiateForall (c.type.instantiateLevelParams c.levelParams us) (b.getAppArgs.extract 0 i.numParams)
+        let t ← instantiateForall (c.type.instantiateLevelParams c.levelParams us) params
         forallTelescope t fun xs _ => xs.anyM fun x => do go seen (← inferType x)
   if r then settled.types.modify (·.insert type true)
   return r

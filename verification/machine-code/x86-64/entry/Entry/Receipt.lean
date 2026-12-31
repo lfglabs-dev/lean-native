@@ -37,32 +37,33 @@ def Receipt.address (r : Receipt) : Option Nat := r.image.toOption.map (·.1)
 def Receipt.accepted (r : Receipt) : Bool := r.entry && r.image.toBool
 
 /-- The file must also be one for x86-64. -/
-def imageAnswer (file name code : ByteArray) (callers : List ByteArray) : Except String (Nat × List Nat) :=
-  match Image.check file name code callers with
+def imageAnswer (file name code : ByteArray) (allowed callers : List ByteArray) : Except String (Nat × List Nat) :=
+  match Image.check file name code allowed callers with
   | .ok r => if r.view.machine = .x86_64 then .ok (r.addr, r.sites) else .error "the file is not for x86-64"
   | .error e => .error e
 
-/-- `file` is the linked program or library, `code` the bytes that `compile` made, `callers` the objects that call it. -/
-def receipt (p : Plan) (f g : Found) (file code : ByteArray) (callers : List ByteArray) : Receipt where
+/-- `file` is the linked program or library, `code` the bytes that `compile` made, `callers` the objects that call it,
+`allowed` the functions that may. -/
+def receipt (p : Plan) (f g : Found) (file code : ByteArray) (allowed callers : List ByteArray) : Receipt where
   name := p.name
   sha256 := Sha256.hex code
   size := code.size
   always := p.needs.map featureName
   ifSet := match p.fast with | some k => k.2.map featureName | none => []
   entry := check p f g (Installed.bits code)
-  image := imageAnswer file p.name.toUTF8 code callers
+  image := imageAnswer file p.name.toUTF8 code allowed callers
 
 /-- An accepted receipt gives the hypotheses about the files. -/
-theorem receipt_checked {p : Plan} {f g : Found} {file code : ByteArray} {callers : List ByteArray} :
-    (receipt p f g file code callers).accepted = true →
-    check p f g (Installed.bits code) = true ∧ ∃ rep, Image.check file p.name.toUTF8 code callers = .ok rep ∧
-      rep.view.machine = .x86_64 ∧ (receipt p f g file code callers).image = .ok (rep.addr, rep.sites) := by
+theorem receipt_checked {p : Plan} {f g : Found} {file code : ByteArray} {allowed callers : List ByteArray} :
+    (receipt p f g file code allowed callers).accepted = true →
+    check p f g (Installed.bits code) = true ∧ ∃ rep, Image.check file p.name.toUTF8 code allowed callers = .ok rep ∧
+      rep.view.machine = .x86_64 ∧ (receipt p f g file code allowed callers).image = .ok (rep.addr, rep.sites) := by
   intro h
   rw [Receipt.accepted, Bool.and_eq_true] at h
   refine ⟨h.1, ?_⟩
-  have h2 : (imageAnswer file p.name.toUTF8 code callers).toBool = true := h.2
-  show ∃ rep, _ ∧ _ ∧ imageAnswer file p.name.toUTF8 code callers = _
-  cases hk : Image.check file p.name.toUTF8 code callers with
+  have h2 : (imageAnswer file p.name.toUTF8 code allowed callers).toBool = true := h.2
+  show ∃ rep, _ ∧ _ ∧ imageAnswer file p.name.toUTF8 code allowed callers = _
+  cases hk : Image.check file p.name.toUTF8 code allowed callers with
   | error e => rw [imageAnswer, hk] at h2; cases h2
   | ok rep =>
     refine ⟨rep, rfl, ?_⟩

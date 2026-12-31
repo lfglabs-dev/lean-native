@@ -68,25 +68,26 @@ Each branch to the entry that `Image.check` reports is the place of a call `u` i
 every call from there, the CPU, with or without SVE, comes back after finitely many steps: to the next instruction if the
 branch in the object is a `bl`, to the caller's caller if it is a `b`. If the guard holds, the status is 1 and the result
 is that of the task; if not, the status is 0 and memory is as it was. -/
-theorem object_call_correct {T : Task} {file name code : ByteArray} {callers : List ByteArray}
+theorem object_call_correct {T : Task} {file name code : ByteArray} {allowed callers : List ByteArray}
     {rep : Image.Report} (hc : Fits T (Installed.bits code))
-    (hk : Image.check file name code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory}
+    (hk : Image.check file name code allowed callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory}
     (hl : Image.Loaded P file rep.view b m) (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) :
-    ∃ c ∈ callers, ∃ u, Image.From file name rep.view c u site ∧
+    ∃ c ∈ callers, ∃ u, ∃ q ∈ rep.calls, q.site = site ∧ Image.From file name allowed rep.view c u q ∧
       ∀ {cpu : Cpu} {xs : List Arg} {s : St}, s.pc = BitVec.ofNat 64 (b + site) → Installed.Agree m s.mem →
         Called cpu T xs s →
         Reaches cpu prog (Returned T xs s
           (if Image.isCall .aarch64 fun i => u.byte c (u.call + i) then s.pc + 4#64 else s.regs.regs 30#5)) s := by
   have h := (Image.check_sound hk).2.2 hl
-  obtain ⟨c, hcs, u, hu⟩ := (Image.callers_sound hk).2 site hsite
-  refine ⟨c, hcs, u, hu, fun {cpu xs s} hpc hm hs => ?_⟩
-  obtain ⟨a, ha, hcopy⟩ := hu.copied
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hsite
+  obtain ⟨c, hcs, u, hu⟩ := (Image.callers_sound hk).2 q hq
+  refine ⟨c, hcs, u, q, hq, rfl, hu, fun {cpu xs s} hpc hm hs => ?_⟩
+  obtain ⟨a, ha, hcopy, _⟩ := hu.copied
   have hkind := (hcopy hl).kind
-  simp only [hv, ← Nat.add_assoc, show b + a + u.call = b + site by omega] at hkind
+  simp only [hv, ← Nat.add_assoc, show b + a + u.call = b + q.site by omega] at hkind
   rw [hv] at h
   rw [← hkind]
   refine Installed.reaches_step (h.calls _ (List.mem_map_of_mem hsite)) hm hs.running hpc cpu ?_
-  generalize (Image.isCall .aarch64 fun i => m.byte (b + site + i)) = call
+  generalize (Image.isCall .aarch64 fun i => m.byte (b + q.site + i)) = call
   have same := same_arrive call (BitVec.ofNat 64 (b + rep.addr)) s
   obtain ⟨h1, -, -, h30⟩ := Installed.arrive_facts call (BitVec.ofNat 64 (b + rep.addr)) s
   have h0 : 0 < code.size := by
@@ -100,13 +101,13 @@ theorem object_call_correct {T : Task} {file name code : ByteArray} {callers : L
   exact same.returned h8 hu
 
 /-- The same without the object: some direct branch, `bl` or `b`. `object_call_correct` says which. -/
-theorem call_correct {T : Task} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : Fits T (Installed.bits code)) (hk : Image.check file name code callers = .ok rep)
+theorem call_correct {T : Task} {file name code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (hc : Fits T (Installed.bits code)) (hk : Image.check file name code allowed callers = .ok rep)
     (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view b m)
     (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) {cpu : Cpu} {xs : List Arg} {s : St}
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Installed.Agree m s.mem) (hs : Called cpu T xs s) :
     ∃ call : Bool, Reaches cpu prog (Returned T xs s (if call then s.pc + 4#64 else s.regs.regs 30#5)) s :=
-  let ⟨_, _, _, _, h⟩ := object_call_correct hc hk hv hl prog hsite
+  let ⟨_, _, _, _, _, _, _, h⟩ := object_call_correct hc hk hv hl prog hsite
   ⟨_, h hpc hm hs⟩
 
 end Entry

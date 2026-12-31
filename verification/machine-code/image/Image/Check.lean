@@ -62,9 +62,45 @@ def callerAt (f : ByteArray) (v : View) (syms : List Sym) (c : ByteArray) (u : C
   sameFunction v.machine u (u.byte c) (fun i => f.get! (o + i))
   return s.value
 
-/-- Every use of `name` in the object `c`, as addresses in the final file. A use that is no direct call is refused. -/
-def callSites (f : ByteArray) (v : View) (syms : List Sym) (name c : ByteArray) : Read (List Nat) := do
-  (← uses v.machine name c).mapM fun u => return (← callerAt f v syms c u) + u.call
+/-- A call of the kernel in the final file. -/
+structure Call where
+  /-- The address of the branch, without the load base. -/
+  site : Nat
+  /-- The function whose range holds the branch. -/
+  caller : ByteArray
+  deriving DecidableEq
+
+/-- Where a call comes from, and where the function around it lies in the final file. -/
+structure Origin where
+  /-- The number of the object, the number of the section there, and the place of the branch in the file of the object. -/
+  object : Nat
+  sec : Nat
+  place : Nat
+  /-- The address of the calling function in the final file, and its size. -/
+  start : Nat
+  size : Nat
+
+/-- Two calls of one section of one object are as far from each other in the final file as in the object: linkers move a section as a whole.
+All other calls lie in functions that do not overlap in the final file. -/
+def ownCopy (x y : Call × Origin) : Bool :=
+  if x.2.object = y.2.object ∧ x.2.sec = y.2.sec then x.2.place + y.1.site = y.2.place + x.1.site
+  else x.2.start + x.2.size ≤ y.2.start || y.2.start + y.2.size ≤ x.2.start
+
+/-- The symbols of the objects that define `name`, also with a version (`name@@V`: a linker can leave the version out in the final file) or
+as `__real_name`: number of the object, number of the symbol. `tables` are their symbols. -/
+def definers (callers : List ByteArray) (tables : List (List Sym)) (name : ByteArray) : List (Nat × Nat) :=
+  (callers.zip tables).zipIdx.flatMap fun ((c, t), a) =>
+    (t.zipIdx.filter fun (s, _) => s.sec ≠ 0 && (named c name s || detour c name s)).map fun (_, j) => (a, j)
+
+/-- Every use of `name` in the object `c`, number `a`, in the final file. Refused: a use that is no direct call, and a call in a function
+that is not `allowed`. All symbols of the object count whose range holds the call. -/
+def callSites (f : ByteArray) (v : View) (syms : List Sym) (name : ByteArray) (allowed : List ByteArray) (c : ByteArray) (a : Nat) :
+    Read (List (Call × Origin)) := do
+  (← uses v.machine name c).mapM fun u => do
+    need (u.holders.all allowed.contains)
+      s!"{", ".intercalate (u.holders.map shown)} may not call the kernel"
+    let s ← callerAt f v syms c u
+    return ({ site := s + u.call, caller := u.name }, { object := a, sec := u.sec, place := u.place + u.call, start := s, size := u.size })
 
 /-! ## The whole check -/
 
@@ -72,26 +108,47 @@ structure Report where
   view : View
   /-- The address of the kernel, without the load base. -/
   addr : Nat
-  /-- The addresses of the calls. -/
-  sites : List Nat
+  calls : List Call
 
-/-- Does the final file `f` hold `code` as the function `name`, and do all calls in the objects `callers` reach it? -/
-def check (f name code : ByteArray) (callers : List ByteArray) : Read Report := do
+/-- The addresses of the calls. -/
+def Report.sites (r : Report) : List Nat := r.calls.map (·.site)
+
+/-- Does this symbol of the final file name an address from `a` to `a + n`? Not symbols of sections, files and thread-local
+variables, undefined ones, and the marks `$x` and `$d` of AArch64. -/
+def names (f : ByteArray) (m : Machine) (a n : Nat) (s : Sym) : Bool :=
+  s.sec ≠ 0 && ![3, 4, 6].contains (s.info % 16) && a ≤ s.value && s.value < a + n &&
+    !(m = .aarch64 && s.info = 0 && s.size = 0 && byteAt f s.name = some 0x24)
+
+/-- No symbol for the dynamic linker has the name of the kernel `k` or an address in it. -/
+def notDynamic (f name : ByteArray) (m : Machine) (secs : List Sec) (k : Sym) (t : Sec) : Read Unit := do
+  if t.type = 11 then
+    need ((← symbols f secs t).all fun s => !(named f name s || names f m k.value k.size s))
+      "the kernel is a dynamic symbol: it can be replaced"
+
+/-- Does the final file `f` hold `code` as the function `name`, do all calls in the objects `callers` reach it, each calling
+function with a copy of its own there, and are they all in functions with a name in `allowed`? -/
+def check (f name code : ByteArray) (allowed callers : List ByteArray) : Read Report := do
+  need (name.data.all (· ≠ 0)) "a name with a zero byte"
   let view ← view f
   let h ← header f
   let syms ← symtab f h.secs
   let k ← function f syms name
   need (k.size = code.size) "the symbol has another size than the code"
-  for t in h.secs do
-    if t.type = 11 then need (!(← symbols f h.secs t).any (named f name)) "the kernel is a dynamic symbol: it can be replaced"
+  h.secs.forM (notDynamic f name view.machine h.secs k)
   need (k.value % 16 = 0) "the kernel is not aligned"
   let o ← quiet view k.value code.size
   need (sameBytes f o code) "the bytes are not the proved bytes"
   need (h.segs.all fun s => s.type = 0 || s.type = 1 || s.type = 0x6474e551 || k.value + code.size ≤ s.vaddr ||
     s.vaddr + s.memsz ≤ k.value) "another program header touches the kernel"
-  let sites := (← callers.mapM (callSites f view syms name)).flatten
-  need (!sites.isEmpty) "no call of the kernel"
-  need (sites.all (goodSite f view k.value)) "a call does not reach the kernel"
-  return { view, addr := k.value, sites }
+  need (syms.all fun s => named f name s || !names f view.machine k.value code.size s) "the kernel has a second symbol"
+  let found := (← callers.zipIdx.mapM fun (c, a) => callSites f view syms name allowed c a).flatten
+  let calls := found.map (·.1)
+  need (!calls.isEmpty) "no call of the kernel"
+  need (calls.all fun q => goodSite f view k.value q.site) "a call does not reach the kernel"
+  need (found.all fun x => found.all (ownCopy x)) "the calls are not where one copy of each section puts them: a calling function is there twice, or its name is at another one"
+  let tables ← callers.mapM fun c => do symtab c (← header c).secs
+  need (calls.all fun q => (definers callers tables q.caller).all fun x => (definers callers tables q.caller).all (x == ·))
+    "the objects define a calling function twice"
+  return { view, addr := k.value, calls }
 
 end Image

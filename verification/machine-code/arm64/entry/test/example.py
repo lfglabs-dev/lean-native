@@ -40,6 +40,9 @@ def entryCode : ByteArray := {lit(code)}
 /-- The bytes of `filter_mod3`. -/
 def entryName : ByteArray := ⟨#[{', '.join(str(c) for c in b'filter_mod3')}]⟩
 
+/-- The function with the call, `kept`. -/
+def callerName : ByteArray := ⟨#[107, 101, 112, 116]⟩
+
 /-- The program is one segment at 0x400000, of so many bytes. -/
 def loadSize : Nat := {end:#x}
 
@@ -49,7 +52,7 @@ def site : Nat := 0x4000bc
 def report : Image.Report where
   view := {{ machine := .aarch64, fixed := true, loads := [⟨1, 5, 0, 0x400000, loadSize, loadSize, 0x10000⟩], relro := [], writes := [] }}
   addr := 0x4000d0
-  sites := [site]
+  calls := [⟨site, callerName⟩]
 
 /-- The checker of the entry accepts the bytes. -/
 theorem entry_accepted : {"checkOther" if other else "check"} filterPlan (search filterPlan.base) (search filterSve) (Installed.bits entryCode) = true := by
@@ -65,32 +68,44 @@ theorem report_eq {{x : Image.Read Image.Report}} {{r : Image.Report}}
   | error => cases h
   | ok y => exact congrArg _ (of_decide_eq_true h)
 
-/-- `Image.sameBytes` as one walk over two lists: the kernel needs far less memory for it. -/
-theorem same_eq (f code : ByteArray) (o : Nat) :
-    Image.sameBytes f o code = decide ((f.data.toList.drop o).take code.size = code.data.toList) := by
-  have at_eq (g : ByteArray) (i : Nat) : Image.byteAt g i = g.data.toList[i]? := by
-    unfold Image.byteAt
-    split
-    · next h => rw [List.getElem?_eq_getElem (by simpa using h)]; rfl
-    · next h => rw [List.getElem?_eq_none (by simpa using h)]
-  have size : code.data.toList.length = code.size := rfl
-  rw [Bool.eq_iff_iff, decide_eq_true_iff]
-  simp only [Image.sameBytes, List.all_eq_true, List.mem_range, decide_eq_true_iff, at_eq]
-  constructor
-  · intro h
-    apply List.ext_getElem?
-    intro i
-    rw [List.getElem?_take]
-    split
-    · next hi => rw [List.getElem?_drop, h i hi]
-    · next hi => rw [List.getElem?_eq_none (by omega)]
-  · intro h i hi
-    rw [← h, List.getElem?_take, ite_eq_left hi, List.getElem?_drop]
+/-- The bytes as one number: the first byte is the lowest one. -/
+def number (f : ByteArray) : Nat := f.data.toList.foldr (fun b n => n * 256 + b.toNat) 0
+
+/-- One byte from the number. For `f.get! i` the kernel of Lean walks over `i` bytes of the list, each time; the number it makes once,
+and then a byte is one shift. -/
+theorem get_eq (f : ByteArray) (i : Nat) : f.get! i = UInt8.ofNat (number f >>> (8 * i)) := by
+  have walk (l : List UInt8) (i : Nat) :
+      l[i]?.getD 0 = UInt8.ofNat (l.foldr (fun b n => n * 256 + b.toNat) 0 >>> (8 * i)) := by
+    induction l generalizing i with
+    | nil => simp
+    | cons b l ih =>
+      cases i with
+      | zero => simp [UInt8.ofNat_add, UInt8.ofNat_mul]
+      | succ i =>
+        have : (l.foldr (fun b n => n * 256 + b.toNat) 0 * 256 + b.toNat) >>> 8 = l.foldr (fun b n => n * 256 + b.toNat) 0 := by
+          have := b.toNat_lt
+          rw [Nat.shiftRight_eq_div_pow]
+          omega
+        rw [List.getElem?_cons_succ, ih, List.foldr_cons, show 8 * (i + 1) = 8 + 8 * i by omega, Nat.shiftRight_add, this]
+  rw [number, ← walk]
+  show f.data[i]! = _
+  rw [getElem!_def, Array.getElem?_toList]
+  cases f.data[i]? <;> rfl
+
+theorem byteAt_eq (f : ByteArray) (i : Nat) :
+    Image.byteAt f i = if i < f.size then some (UInt8.ofNat (number f >>> (8 * i))) else none := by
+  unfold Image.byteAt
+  split
+  · next h => rw [← get_eq]; exact congrArg some (getElem!_pos f.data i h).symm
+  · rfl
 
 /-- `Image.check` accepts the program: the entry is at 0x4000d0, and the one call at 0x4000bc goes there. -/
-theorem program_accepted : Image.check program entryName entryCode [callerObject] = .ok report := by
-  unfold Image.check
-  simp only [same_eq]
+theorem program_accepted : Image.check program entryName entryCode [callerName] [callerObject] = .ok report := by
+  -- The parts of the checker that read bytes. Without one of them the kernel has more work, and the proof says the same.
+  delta Image.check Image.view Image.header Image.segment Image.section' Image.num Image.symtab Image.symbols Image.function Image.named
+    Image.sameBytes Image.startWrites Image.startPlaces Image.startSymbols Image.names Image.callSites Image.callerAt Image.uses
+    Image.usesIn Image.useAt Image.relocs Image.detour Image.goodSite Image.Caller.byte Image.definers
+  simp only [get_eq, byteAt_eq]
   exact report_eq (by decide +kernel)
 
 end Entry''')

@@ -2,13 +2,14 @@
 """`arm64-code` on linked programs: python3 -I test/linked.py. Needs clang, ld.lld and qemu-aarch64 (CC and QEMU can be set), and `lake build
 arm64-code`. Three codes in one program, not position-independent and position-independent: the program runs right with SVE and without it, and
 `check` accepts it. Then `check` must refuse, each time for the reason given here: every byte of the three codes changed, a call that goes
-elsewhere, the code of another plan, no caller, a name without a plan, a file for another processor, and what is no program at all."""
+elsewhere, the code of another plan, no caller, a caller that is not allowed, a name without a plan, a file for another processor, and what is no program at all."""
 import concurrent.futures, hashlib, json, os, pathlib, struct, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 TOOL = HERE.parent / '.lake/build/bin/arm64-code'
 CC, QEMU = os.environ.get('CC', 'clang'), os.environ.get('QEMU', 'qemu-aarch64')
 NAMES = ['filter_mod3', 'emit_u32_ATErv3_0_av1_', 'total_u32_u32_0_v']
+FUNCTIONS = 'flat,emit,total'  # those of linked_caller.c
 
 
 def tool(*args):
@@ -48,7 +49,7 @@ def program(dir, kind):
         if r.returncode:
             sys.exit(f'NOT passed: {kind} on CPU {cpu}: exit code {r.returncode}')
     names, (main, caller) = ','.join(NAMES), objects
-    code, text = tool('check', out, names, main, caller)
+    code, text = tool('check', out, names, FUNCTIONS, main, caller)
     if code:
         sys.exit(f'NOT passed: {kind}: {text}')
     answer, file = json.loads(text), pathlib.Path(out).read_bytes()
@@ -60,7 +61,7 @@ def program(dir, kind):
     def changed(what, reason, offset, mask, name):
         bad = dir / f'{kind}-{offset}'
         bad.write_bytes(file[:offset] + bytes([file[offset] ^ mask]) + file[offset + 1:])
-        refuse(what, reason, 'check', str(bad), name, caller)
+        refuse(what, reason, 'check', str(bad), name, FUNCTIONS, caller)
         bad.unlink()
 
     todo = []
@@ -73,11 +74,12 @@ def program(dir, kind):
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         list(pool.map(lambda t: changed(*t), todo))
 
-    refuse('no caller', 'no call of the kernel', 'check', out, names, main)
-    refuse('a name without a plan', 'no plan', 'check', out, names + ',emit_u32_Tv0', caller)
-    refuse('an empty name', 'no plan', 'check', out, names + ',', caller)
-    refuse('no program', 'not a linked program', 'check', caller, names, caller)
-    refuse('an empty file', 'a number is outside the file', 'check', '/dev/null', names, caller)
+    refuse('no caller', 'no call of the kernel', 'check', out, names, FUNCTIONS, main)
+    refuse('a caller that is not allowed', 'total may not call the kernel', 'check', out, names, 'flat,emit', caller)
+    refuse('a name without a plan', 'no plan', 'check', out, names + ',emit_u32_Tv0', FUNCTIONS, caller)
+    refuse('an empty name', 'no plan', 'check', out, names + ',', FUNCTIONS, caller)
+    refuse('no program', 'not a linked program', 'check', caller, names, FUNCTIONS, caller)
+    refuse('an empty file', 'a number is outside the file', 'check', '/dev/null', names, FUNCTIONS, caller)
     return f'{kind}: right on both CPUs, accepted; {len(todo)} changed programs refused'
 
 
@@ -109,12 +111,12 @@ def main():
             objects = [str(dir / 'one.o'), str(dir / 'code.o')]
             cc('-O1', '-fno-pie', '-c', str(one), '-o', objects[0], target=f'{target}-linux-gnu')
             cc('-nostdlib', '-static', '-fuse-ld=lld', '-Wl,-z,separate-loadable-segments', *objects, '-o', str(dir / 'one'), target=f'{target}-linux-gnu')
-            args = ('check', str(dir / 'one'), a, objects[0])
+            args = ('check', str(dir / 'one'), a, '_start', objects[0])
             if reason:
                 refuse(what, reason, *args)
             elif tool(*args)[0]:
                 sys.exit(f'NOT passed: {tool(*args)[1]}')
-        for args in ((), ('check', 'x', 'y'), ('object', codes)):
+        for args in ((), ('check', 'x', 'y', 'z'), ('object', codes)):
             if tool(*args)[0] != 2:
                 sys.exit(f'NOT passed: wrong use {args} is not reported')
         print('another processor, another plan, wrong use: refused')

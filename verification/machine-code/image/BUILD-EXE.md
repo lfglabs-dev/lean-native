@@ -7,7 +7,7 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
 
 1. **Take bytes instead of LLVM text.** For a kernel on this path the module holds only a declaration of its symbol and the
    wrapper. The driver runs `compile k`; on `none` it keeps LLVM. Then: `object`, link, `check` on the final file with
-   `lnir.o` as the caller, and stop the build if it refuses. `compile` and `check` can run compiled: the kernel need not
+   `lnir.o` as the caller and the wrappers as the functions that may call, and stop the build if it refuses. `compile` and `check` can run compiled: the kernel need not
    evaluate them if the compiled Lean code is trusted, as it is for `lower`. Otherwise the build writes `compile k = some ..`
    and proves it by `decide +kernel`, as `Instances.lean` does.
 2. **Build options.** `--lto=thin` must be off for the wrapper: `check` reads its object, and bitcode is no object (a hybrid build from source takes `thin`

@@ -114,7 +114,7 @@ theorem two_holds : Holds twoWorld twoHeap footprint (view v₀) 0x3000#64 (memo
 
 /-! ## The call -/
 
-theorem program_ok : Program program entryName entryCode [callerObject] report := ⟨⟨_, _, entry_accepted⟩, program_accepted, rfl⟩
+theorem program_ok : Program program entryName entryCode [callerName] [callerObject] report := ⟨⟨_, _, entry_accepted⟩, program_accepted, rfl⟩
 
 theorem slot_two {w : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 40 w) : slot (isCall loaded (0 + 0x4000b8)) a = 0x3000#64 := by
   rw [is_call, slot, gpr]; show 0x3008#64 - 8#64 = 0x3000#64; decide

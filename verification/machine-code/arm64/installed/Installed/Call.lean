@@ -171,26 +171,27 @@ the place of a call `u` in the object `c` of a caller (`From`). There the model 
 set as by the instruction in this object: `bl` sets it to the next instruction, `b` (a tail call) keeps it. If the
 arguments are then in place, the model reaches a state after the kernel's return, with the result `k.denote xs`. The kernel
 returns to the link register that it was entered with, so after a `b` this is not the instruction after the branch. -/
-theorem object_call_correct {k : K} {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
-    (hc : compile k = some (bits code)) (hk : Image.check f name code callers = .ok r)
+theorem object_call_correct {k : K} {f name code : ByteArray} {allowed callers : List ByteArray} {r : Image.Report}
+    (hc : compile k = some (bits code)) (hk : Image.check f name code allowed callers = .ok r)
     (hv : r.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P f r.view b m)
     {xs : List Arg} (hi : k.inBounds xs = true) (prog : CpuProgram) {site : Nat} (hs : site ∈ r.sites) {s : St}
     (hr : s.status = .Running) (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Agree m s.mem) :
-    ∃ c ∈ callers, ∃ u, Image.From f name r.view c u site ∧
+    ∃ c ∈ callers, ∃ u, ∃ q ∈ r.calls, q.site = site ∧ Image.From f name allowed r.view c u q ∧
       let s' := arrive (Image.isCall .aarch64 fun i => u.byte c (u.call + i)) (BitVec.ofNat 64 (b + r.addr)) s
       Args (fun a => (s'.mem.perm a).r = true) (Buffer k xs s') (rg s') s'.mem.read8 0 k.params xs →
       (∀ a, Buffer k xs s' a → (s'.mem.perm a).r = true ∧ (s'.mem.perm a).w = true ∧ (s'.mem.perm a).x = false) →
       StepReaches prog (After k xs s') s := by
   have h := (Image.check_sound hk).2.2 hl
-  obtain ⟨c, hc', u, hu⟩ := (Image.callers_sound hk).2 site hs
-  refine ⟨c, hc', u, hu, ?_⟩
-  obtain ⟨a, ha, hcopy⟩ := hu.copied
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hs
+  obtain ⟨c, hc', u, hu⟩ := (Image.callers_sound hk).2 q hq
+  refine ⟨c, hc', u, q, hq, rfl, hu, ?_⟩
+  obtain ⟨a, ha, hcopy, _⟩ := hu.copied
   have hkind := (hcopy hl).kind
-  simp only [hv, ← Nat.add_assoc, show b + a + u.call = b + site by omega] at hkind
+  simp only [hv, ← Nat.add_assoc, show b + a + u.call = b + q.site by omega] at hkind
   rw [hv] at h
   rw [← hkind]
   refine fun ha hb => (reaches_step (h.calls _ (List.mem_map_of_mem hs)) hm hr hpc ⟨true⟩ ?_).model
-  obtain ⟨h1, h2, h3, _⟩ := arrive_facts (Image.isCall .aarch64 fun i => m.byte (b + site + i))
+  obtain ⟨h1, h2, h3, _⟩ := arrive_facts (Image.isCall .aarch64 fun i => m.byte (b + q.site + i))
     (BitVec.ofNat 64 (b + r.addr)) s
   have h0 : 0 < code.size := by
     obtain ⟨_, _, ⟨o, ho, _⟩, _⟩ := Image.check_ok hk
@@ -199,8 +200,8 @@ theorem object_call_correct {k : K} {f name code : ByteArray} {callers : List By
   exact .of_model (compile_correct hc hi prog ⟨h3.trans hr, by rw [h1]; exact g1, by rw [h1, h2]; exact g2, ha, hb⟩)
 
 /-- The same without the object: some direct branch, `bl` or `b`. `object_call_correct` says which. -/
-theorem call_correct {k : K} {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
-    (hc : compile k = some (bits code)) (hk : Image.check f name code callers = .ok r)
+theorem call_correct {k : K} {f name code : ByteArray} {allowed callers : List ByteArray} {r : Image.Report}
+    (hc : compile k = some (bits code)) (hk : Image.check f name code allowed callers = .ok r)
     (hv : r.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P f r.view b m)
     {xs : List Arg} (hi : k.inBounds xs = true) (prog : CpuProgram) {site : Nat} (hs : site ∈ r.sites) {s : St}
     (hr : s.status = .Running) (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Agree m s.mem) :
@@ -208,7 +209,7 @@ theorem call_correct {k : K} {f name code : ByteArray} {callers : List ByteArray
       Args (fun a => (s'.mem.perm a).r = true) (Buffer k xs s') (rg s') s'.mem.read8 0 k.params xs →
       (∀ a, Buffer k xs s' a → (s'.mem.perm a).r = true ∧ (s'.mem.perm a).w = true ∧ (s'.mem.perm a).x = false) →
       StepReaches prog (After k xs s') s :=
-  let ⟨_, _, _, _, h⟩ := object_call_correct hc hk hv hl hi prog hs hr hpc hm
+  let ⟨_, _, _, _, _, _, _, h⟩ := object_call_correct hc hk hv hl hi prog hs hr hpc hm
   ⟨_, h⟩
 
 end Installed

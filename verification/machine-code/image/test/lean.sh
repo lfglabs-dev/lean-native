@@ -10,6 +10,6 @@ for O in -O0 -O2 -O3; do
   for l in "" -no-pie; do
     leanc $l -Wl,-z,separate-loadable-segments "$o/main.o" "$o/stub.o" "$d/kernels.o" -o "$o/prog"
     [ "$("$o/prog")" = 30 ] || { echo "wrong result"; exit 1; }
-    $image check "$o/prog" sum_u64 "$d/sum_u64.bin" "$o/stub.o"
+    $image check "$o/prog" sum_u64 "$d/sum_u64.bin" lean_total "$o/stub.o"
   done
 done

@@ -199,7 +199,7 @@ Theorems:
 
 Not covered:
 
-- The theorem is inside the LCNF semantics (`LCNFEval`). There a constant has the value of its LCNF body. The rest of the program reads the constant that stock C computes when the module starts; that both are equal is assumed.
+- The theorem is inside the LCNF semantics (`LCNFEvalOn`, with any condition on the objects that are written). There a constant has the value of its LCNF body. The rest of the program reads the constant that stock C computes when the module starts; that both are equal is assumed.
 
 Tests: `LeanNative/Tests/ConstFoldTests.lean` (in CI).
 
@@ -1016,7 +1016,7 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-shim-agree"></a>shim-agree | [`ShimAgreeOn CtorObj`](runtime-laws.md#ShimAgreeOn): the runtime shims do what the LCNF semantics says for the primitive they stand for, and a store is asked of them for constructors only. Each law has a row in the register of runtime laws. | ingest |
 | <a id="law-oracle-agree"></a>oracle-agree | [`OracleAgree`](runtime-laws.md#OracleAgree): outside functions behave the same in the LCNF semantics and in the LNIR0 semantics. | ingest |
 | <a id="law-apply-agree"></a>apply-agree | [`ApplyAgree`](runtime-laws.md#ApplyAgree): what the source semantics says about the call of a closure with 1 to 16 arguments (`LProg.applyCall`), `lean_native_rt_apply_<n>` does in LNIR0. Assumed for every closure, also when its code is a function of the same program. With the default `LProg.applyCall`, which allows no call, the theorem says nothing about runs that call a closure. | ingest |
-| <a id="law-constant-body"></a>constant-body | A constant that is replaced has, in the run of the source, the value of its LCNF body (`srcExt`). The program reads the value that stock C computes when the module starts; that both are equal is assumed. | fold, ingest |
+| <a id="law-constant-body"></a>constant-body | A constant that is replaced has, in the run of the source, the value of its LCNF body (`srcExt`). The program reads the value that stock C computes when the module starts; that both are equal is assumed. Where the run is `LCNFEvalOn CtorObj`, it stores into constructors only; `fold_sound` is for any such condition. | fold, ingest |
 | <a id="law-ext-results"></a>ext-results | [`ExtResultsConform`](runtime-laws.md#ExtResultsConform): an outside function returns values, and leaves a heap, of the declared types. LCNFConform.lean says that this is not proved and not in TRUSTED.md. | ingest |
 | <a id="law-apply-results"></a>apply-results | [`ApplyResultsConform`](runtime-laws.md#ApplyResultsConform): when the source semantics allows the call of a closure with 1 to 16 objects, the result is an object, and the object fields of the heap it leaves are objects. It does not say that the call returns. | ingest |
 | <a id="law-obj-shims"></a>obj-shims | [`ShimOwn`](runtime-laws.md#ShimOwn), [`ShimBox64`](runtime-laws.md#ShimBox64), [`ShimProj`](runtime-laws.md#ShimProj), [`ShimSGet`](runtime-laws.md#ShimSGet), [`ShimBox32`](runtime-laws.md#ShimBox32), [`ShimAllocS`](runtime-laws.md#ShimAllocS), [`ShimCSet`](runtime-laws.md#ShimCSet), [`ShimSSet`](runtime-laws.md#ShimSSet): the runtime shims, as calls on bytes, do to memory what the heap model does to objects; the memory has room for the allocations. | heap |
@@ -1145,7 +1145,7 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 
 | Name | Statement | Edges |
 |---|---|---|
-| <a id="law-run"></a>run | Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not. | ingest, dataflow, opt, install, cone, par-install, lower, heap, print, mc-entry, mc-link, mc-call, mc-wrapper |
+| <a id="law-run"></a>run | Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not. A run of LCNF that stores into an object that is not a constructor is no `LCNFEvalOn CtorObj`: nothing is said about it either. | ingest, dataflow, opt, install, cone, par-install, lower, heap, print, mc-entry, mc-link, mc-call, mc-wrapper |
 | <a id="law-fuel"></a>fuel | The evaluator gets enough steps. A fixed bound; it says nothing about the machine. | front, ingest, lower, heap, print, object |
 | <a id="law-concrete"></a>concrete | Says which of the two cases the statement is about: a tagged word or a pointer. | heap |
 | <a id="law-arrays-mem"></a>arrays-mem | Fixes where the bytes of each array lie in memory. The theorem holds for every such choice. | par-install |

@@ -7477,7 +7477,7 @@
      "law": "mc-image-check",
      "name": "h",
      "in": "",
-     "type": "Image.check f name code callers = Except.ok r"
+     "type": "Image.check f name code allowed callers = Except.ok r"
     },
     {
      "law": "mc-loaded",
@@ -7488,7 +7488,7 @@
    ],
    "gives": "Image.view f = Except.ok r.view ∧ r.sites ≠ [] ∧ ∀ {P b : Nat} {m : Image.Memory}, Image.Loaded P f r.view b m → Image.Installed r.view.machine code m (b + r.addr) (List.map (fun x => b + x) r.sites)",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.",
-   "statement": "2487a896aa1dd66cf9cb051782fd3b66eb8a9268b65e7bad4b9515a848739f55"
+   "statement": "a53c157958cb97d34b9f31a50210d9fe675cc4c08c5936d50a0b606d11d52da3"
   },
   "image:Image.callers_sound": {
    "file": "verification/machine-code/image/Image/Proof.lean",
@@ -7498,7 +7498,7 @@
      "law": "mc-image-check",
      "name": "h",
      "in": "",
-     "type": "Image.check f name code callers = Except.ok r"
+     "type": "Image.check f name code allowed callers = Except.ok r"
     },
     {
      "law": "run",
@@ -7516,12 +7516,12 @@
      "law": "run",
      "name": "a",
      "in": "",
-     "type": "site ∈ r.sites"
+     "type": "q ∈ r.calls"
     }
    ],
-   "gives": "(∀ (c : ByteArray), c ∈ callers → ∃ us, Image.uses r.view.machine name c = Except.ok us ∧ ∀ (u : Image.Caller), u ∈ us → ∃ site, site ∈ r.sites ∧ Image.From f name r.view c u site) ∧ ∀ (site : Nat), site ∈ r.sites → ∃ c, c ∈ callers ∧ ∃ u, Image.From f name r.view c u site",
+   "gives": "(∀ (c : ByteArray), c ∈ callers → ∃ us, Image.uses r.view.machine name c = Except.ok us ∧ ∀ (u : Image.Caller), u ∈ us → ∃ q, q ∈ r.calls ∧ Image.From f name allowed r.view c u q) ∧ ∀ (q : Image.Call), q ∈ r.calls → ∃ c, c ∈ callers ∧ ∃ u, Image.From f name allowed r.view c u q",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.",
-   "statement": "a45c2ee8ec6a9559f97bd300040688c34cd5fc10d996fd6520b590cebeba7442"
+   "statement": "c145d5d651330f89a5f4273bcd85814df8b8bf186ca5bd02ef796513231d912a"
   },
   "image:Image.loaded_exists": {
    "file": "verification/machine-code/image/Image/Proof.lean",
@@ -7730,12 +7730,12 @@
      "law": "mc-arm-program-check",
      "name": "h",
      "in": "",
-     "type": "(Entry.receipt name accept file code callers).accepted = true"
+     "type": "(Entry.receipt name accept file code allowed callers).accepted = true"
     }
    ],
-   "gives": "accept (Installed.bits code) = true ∧ ∃ rep, Image.check file name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name accept file code callers).image = Except.ok (rep.addr, rep.sites)",
+   "gives": "accept (Installed.bits code) = true ∧ ∃ rep, Image.check file name.toUTF8 code allowed callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name accept file code allowed callers).image = Except.ok (rep.addr, rep.sites)",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "2a310b3282b56d554ea10224dc62f622a02ccd5e55908f6b4a56067a7c890d9b"
+   "statement": "9a18355e1b0cccdeb8f775cf2d4900bdac692eb89f9ffc3fe09750fc52f773e7"
   },
   "arm64:Entry.receipt_fits": {
    "file": "verification/machine-code/arm64/entry/Entry/Receipt.lean",
@@ -7751,20 +7751,20 @@
      "law": "mc-arm-program-check",
      "name": "h",
      "in": "",
-     "type": "(Entry.receipt name (Entry.check r.toPlan f g) file code callers).accepted = true"
+     "type": "(Entry.receipt name (Entry.check r.toPlan f g) file code allowed callers).accepted = true"
     }
    ],
-   "gives": "Entry.Fits r.task (Installed.bits code) ∧ ∃ rep, Image.check file name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name (Entry.check r.toPlan f g) file code callers).image = Except.ok (rep.addr, rep.sites)",
+   "gives": "Entry.Fits r.task (Installed.bits code) ∧ ∃ rep, Image.check file name.toUTF8 code allowed callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name (Entry.check r.toPlan f g) file code allowed callers).image = Except.ok (rep.addr, rep.sites)",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "73fcbcafc34d596bed896e6081011c877e49cf4defbc0d6c4e9e381ccbb2e30e"
+   "statement": "63cd422f752f387868cd88b5f921a7d4b3f1788341ebb8f4d883614da3efb075"
   },
   "arm64:Entry.program_accepted": {
    "file": "verification/machine-code/arm64/entry/Entry/Example.lean",
    "package": "arm64",
    "premises": [],
-   "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerObject] = Except.ok Entry.report",
+   "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerName] [Entry.callerObject] = Except.ok Entry.report",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "e33148699e6bfa21e5d85052051e7072ed5a757d4f31f2546b56a329c94f01e5"
+   "statement": "eeaf253b65ae89652407620c3aa4036b0c15406c337d48f649280ccb128c33cb"
   },
   "arm64:Entry.call_correct": {
    "file": "verification/machine-code/arm64/entry/Entry/Call.lean",
@@ -7780,7 +7780,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-arm-image-check",
@@ -7821,7 +7821,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu prog (Entry.Returned T xs s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "b3366811031b808b1117924a511b1725fb91cf35e26590f06c247a2588d1d507"
+   "statement": "1fb736db673affdf079ff37a0db51b3ce26de5ebbeeb1eeea938fa4eae98317d"
   },
   "arm64:Entry.object_call_correct": {
    "file": "verification/machine-code/arm64/entry/Entry/Call.lean",
@@ -7837,7 +7837,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-arm-image-check",
@@ -7906,6 +7906,12 @@
      "type": "rep.view.machine = Image.Machine.x86_64"
     },
     {
+     "law": "run",
+     "name": "a",
+     "in": "Image.From",
+     "type": "n ∈ u.holders"
+    },
+    {
      "law": "mc-caller",
      "name": "a",
      "in": "",
@@ -7924,9 +7930,9 @@
      "type": "Entry.Called cpu T xs s"
     }
    ],
-   "gives": "∃ c, c ∈ callers ∧ ∃ u, Image.From file name rep.view c u site ∧ ∀ {cpu : ArmLower.Cpu} {xs : List LeanNative.Loop.Arg} {s : Feas.St}, s.pc Unit Unit = BitVec.ofNat 64 (b + site) → Installed.Agree m (s.mem Unit Unit) → Entry.Called cpu T xs s → ArmLower.Reaches cpu prog (Entry.Returned T xs s (if (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
+   "gives": "∃ c, c ∈ callers ∧ ∃ u q, q ∈ rep.calls ∧ q.site = site ∧ Image.From file name allowed rep.view c u q ∧ ∀ {cpu : ArmLower.Cpu} {xs : List LeanNative.Loop.Arg} {s : Feas.St}, s.pc Unit Unit = BitVec.ofNat 64 (b + site) → Installed.Agree m (s.mem Unit Unit) → Entry.Called cpu T xs s → ArmLower.Reaches cpu prog (Entry.Returned T xs s (if (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "7936d322029ac6a1f7803241886497ee14241b3b8636dbdd674d353b2a38725c"
+   "statement": "f3e16eb0cb50962470bfbdf519098ab2a752b9afcfb9ead3e6506a45a4846469"
   },
   "arm64:Installed.call_correct": {
    "file": "verification/machine-code/arm64/installed/Installed/Call.lean",
@@ -7942,7 +7948,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check f name code callers = Except.ok r"
+     "type": "Image.check f name code allowed callers = Except.ok r"
     },
     {
      "law": "mc-arm-image-check",
@@ -8001,7 +8007,7 @@
    ],
    "gives": "∃ call, have s' := Installed.arrive call (BitVec.ofNat 64 (b + r.addr)) s; LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs → (∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false) → Arm64.StepReaches prog (ArmLower.After k xs s') s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "3940115d91ba40a4f105f393a588f20bae82efe64c8438fafc305828af1b73aa"
+   "statement": "d4508f749a0306b770cc617808c6cfa5dcd77a2dea523d68b13adfb7ea349f68"
   },
   "arm64:Installed.object_call_correct": {
    "file": "verification/machine-code/arm64/installed/Installed/Call.lean",
@@ -8017,7 +8023,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check f name code callers = Except.ok r"
+     "type": "Image.check f name code allowed callers = Except.ok r"
     },
     {
      "law": "mc-arm-image-check",
@@ -8110,6 +8116,12 @@
      "type": "r.view.machine = Image.Machine.x86_64"
     },
     {
+     "law": "run",
+     "name": "a",
+     "in": "Image.From",
+     "type": "n ∈ u.holders"
+    },
+    {
      "law": "mc-caller",
      "name": "a",
      "in": "",
@@ -8122,9 +8134,9 @@
      "type": "∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false"
     }
    ],
-   "gives": "∃ c, c ∈ callers ∧ ∃ u, Image.From f name r.view c u site ∧ have s' := Installed.arrive (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) (BitVec.ofNat 64 (b + r.addr)) s; LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs → (∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false) → Arm64.StepReaches prog (ArmLower.After k xs s') s",
+   "gives": "∃ c, c ∈ callers ∧ ∃ u q, q ∈ r.calls ∧ q.site = site ∧ Image.From f name allowed r.view c u q ∧ have s' := Installed.arrive (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) (BitVec.ofNat 64 (b + r.addr)) s; LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs → (∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false) → Arm64.StepReaches prog (ArmLower.After k xs s') s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "59b7d70f1428767fcd207c4a334c753c500814c52d17b0c3f6c161cb5dfd1b83"
+   "statement": "a4e095df050519753804297c4a245898b23a8714d48b648d001a074fc8648d7b"
   },
   "arm64:Entry.multiplesOf3_correct": {
    "file": "verification/machine-code/arm64/entry/Entry/User.lean",
@@ -8140,7 +8152,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-arm-image-check",
@@ -8181,7 +8193,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu prog (fun u => Entry.Answer xs s u ∧ Entry.Returned Entry.filterPlan.task [LeanNative.Loop.Arg.bytes (Entry.flat xs)] s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5) u) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "e058c83cf0bafa613eadaee8d93abe6606b3f5cb2ee89975e833a0cbdfc65569"
+   "statement": "83d05b03326a18aad6f74178110f20279c94fb67d09144ffa0ae0add64523c61"
   },
   "x86:X86Lower.compile_correct": {
    "file": "verification/machine-code/x86-64/lower/X86Lower/Search.lean",
@@ -8385,20 +8397,20 @@
      "law": "mc-program-check",
      "name": "a",
      "in": "",
-     "type": "(Entry.receipt p f g file code callers).accepted = true"
+     "type": "(Entry.receipt p f g file code allowed callers).accepted = true"
     }
    ],
-   "gives": "Entry.check p f g (Installed.bits code) = true ∧ ∃ rep, Image.check file p.name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.x86_64 ∧ (Entry.receipt p f g file code callers).image = Except.ok (rep.addr, rep.sites)",
+   "gives": "Entry.check p f g (Installed.bits code) = true ∧ ∃ rep, Image.check file p.name.toUTF8 code allowed callers = Except.ok rep ∧ rep.view.machine = Image.Machine.x86_64 ∧ (Entry.receipt p f g file code allowed callers).image = Except.ok (rep.addr, rep.sites)",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "5e8da9a95c3f6239fb795e1718e6b94f0549ed33d3d604687b21ed5eac13161b"
+   "statement": "4cd29de42eea4348d4a81160ce0b9e39dd3d0c195b7f3e5980dd7790c9a9d6e0"
   },
   "x86:Entry.program_accepted": {
    "file": "verification/machine-code/x86-64/entry/Entry/Example.lean",
    "package": "x86",
    "premises": [],
-   "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerObject] = Except.ok Entry.report",
+   "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerName] [Entry.callerObject] = Except.ok Entry.report",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "e33148699e6bfa21e5d85052051e7072ed5a757d4f31f2546b56a329c94f01e5"
+   "statement": "eeaf253b65ae89652407620c3aa4036b0c15406c337d48f649280ccb128c33cb"
   },
   "x86:Entry.cpuWord_true": {
    "file": "verification/machine-code/x86-64/entry/Entry/CpuWordProof.lean",
@@ -8504,7 +8516,7 @@
      "law": "mc-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-image-check",
@@ -8545,7 +8557,7 @@
    ],
    "gives": "Kernels.Vec.Reaches cfg fp v (Entry.Done r.toPlan (r.post xs) xs v (Installed.isCall m (b + site)) (b + site) back (r.moved a) mem) a mem",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "f8352d8ff419a5a696893ee7ed03f0cec4d5dea0d2e7b791c0201251f016c2ff"
+   "statement": "2170f0afa7c224afd7fcdcfa08bdd9c1e58f4b6094331ea994e5ae886aff855a"
   },
   "x86:Entry.call_total": {
    "file": "verification/machine-code/x86-64/entry/Entry/Call.lean",
@@ -8567,7 +8579,7 @@
      "law": "mc-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-image-check",
@@ -8650,7 +8662,7 @@
    ],
    "gives": "X86.User.Total X86.x86Isa X.config X.scope.linux (X86.User.World.reliableOutput 1#64) { machine := s, world := (), trace := [] } fun x => (X86.Demo.goal X.text).post",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "a0854d7bc01522beb3430c968fec01aebac6f4359e1d90b89faa494065f40020"
+   "statement": "78ce0b49e8fb5450541f770c884eefe169b5da65cd0cd774e6eaf3b0c68e87f4"
   },
   "x86:Entry.multiplesOf3_correct": {
    "file": "verification/machine-code/x86-64/entry/Entry/User.lean",
@@ -8666,7 +8678,7 @@
      "law": "mc-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-image-check",
@@ -8707,7 +8719,7 @@
    ],
    "gives": "Kernels.Vec.Reaches h fp v (Entry.Answer v (Installed.isCall m (n + site)) (n + site) back xs (Entry.multiplesOf3 xs) a mem) a mem",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "7330ccda558df6d77c2578a07c512052e0359da8de9a1910dbbdeb3c7848969f"
+   "statement": "4b019315753861e0fd6d99707f2580e0fe986cd5480cf5d7725445685eb79209"
   },
   "x86:Entry.program_correct": {
    "file": "verification/machine-code/x86-64/entry/Entry/User.lean",
@@ -8729,7 +8741,7 @@
      "law": "mc-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-image-check",
@@ -8770,7 +8782,7 @@
    ],
    "gives": "Kernels.Vec.Reaches h fp v (Entry.Answer v (Installed.isCall m (n + site)) (n + site) back xs (prog xs) a mem) a mem",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "0ce59da62576a0dccc08dd42f01e65a64776efeaaf2c6b6b4206df6af7af4065"
+   "statement": "fe05faba701ee3081925767f89a5e3552440d0096b5adcfce327244ca0eae4e5"
   },
   "x86:Entry.wrapper_on_machine": {
    "file": "verification/machine-code/x86-64/entry/Entry/Joined.lean",
@@ -8786,7 +8798,7 @@
      "law": "mc-program-check",
      "name": "p",
      "in": "",
-     "type": "Entry.Program file name code callers rep"
+     "type": "Entry.Program file name code allowed callers rep"
     },
     {
      "law": "kernel-there",
@@ -8839,7 +8851,7 @@
    ],
    "gives": "LeanNative.Replace.Computes P w.name w.owned Entry.multiplesOf3",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "bed624378e4f53a1ea33273adb264f14bf92b56a9c7e8cc6b95917f8e6375831"
+   "statement": "2f8ddf04a2ff49c2e4ae4ae13fca64d1d3ec9ca3ea971c79abb3dff0d49e8770"
   },
   "x86:Entry.machine_entry": {
    "file": "verification/machine-code/x86-64/entry/Entry/Joined.lean",
@@ -8855,7 +8867,7 @@
      "law": "mc-program-check",
      "name": "p",
      "in": "",
-     "type": "Entry.Program file name code callers rep"
+     "type": "Entry.Program file name code allowed callers rep"
     },
     {
      "law": "mc-heap",
@@ -8902,7 +8914,7 @@
    ],
    "gives": "Entry.machineCall cfg W file code rep [LeanNative.Semantics.Val.ptr src, LeanNative.Replace.sizeWord (8 * xs.size), LeanNative.Semantics.Val.ptr out, n', LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.usize z] h Q",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "6791e935d7fff195ffb731bff8135aab457b022506b434bd86f66d7c9e13f4c2"
+   "statement": "959bd8ad980d8776086d7a868690a81fd39c398b2d08a07048274a2aff4f360d"
   },
   "arm64-plans:Entry.emit_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/EmitUser.lean",
@@ -8930,7 +8942,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file fn code callers = Except.ok rep"
+     "type": "Image.check file fn code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-arm-image-check",
@@ -8971,7 +8983,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.ObjectAnswer xs (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "c8e222372b15fcdaac0c8e656c3549dd88e61c53feb76954ab741e6eb70ab62d"
+   "statement": "bdd7dde455dafeb926924494c6a7b6b114bc0a31264e3ff2851b28fc5d050ebe"
   },
   "arm64-plans:Entry.mixed_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/GatherUser.lean",
@@ -9011,7 +9023,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file fn code callers = Except.ok rep"
+     "type": "Image.check file fn code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-arm-image-check",
@@ -9052,7 +9064,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.WordAnswer (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "fa086402606c10e3d2e304956a3747617e3336729687216e5a953b813c0ce90f"
+   "statement": "dcaf56c730ffaa0b6f314516e695efb15d2907409c0c33ecd8cfca18765db9ee"
   },
   "arm64-plans:Entry.Files.answer_checked": {
    "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
@@ -9062,12 +9074,12 @@
      "law": "mc-arm-answer",
      "name": "h",
      "in": "",
-     "type": "Entry.Files.answer file callers name = Except.ok a"
+     "type": "Entry.Files.answer file allowed callers name = Except.ok a"
     }
    ],
-   "gives": "Entry.Files.planFor name = some (a.code.moves, a.code.plan) ∧ Entry.checkMoved a.code.moves (Entry.check a.code.plan a.code.base a.code.sve) (Installed.bits a.code.bytes) = true ∧ ∃ rep, Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ a.address = rep.addr ∧ a.calls = rep.sites",
+   "gives": "Entry.Files.planFor name = some (a.code.moves, a.code.plan) ∧ Entry.checkMoved a.code.moves (Entry.check a.code.plan a.code.base a.code.sve) (Installed.bits a.code.bytes) = true ∧ ∃ rep, Image.check file name.toUTF8 a.code.bytes allowed callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ a.address = rep.addr ∧ a.calls = rep.sites",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "8303e72f6b362813d6a6f4848b7056498a808ecf556e711f51136fbd33b46ef4"
+   "statement": "a1f69a50eedb7a35069315d421b2b8c5d30d6d05575888a5f8ac9a045d011584"
   },
   "arm64-plans:Entry.Files.answer_emit_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
@@ -9089,13 +9101,13 @@
      "law": "mc-arm-answer",
      "name": "h",
      "in": "",
-     "type": "Entry.Files.answer file callers name = Except.ok a"
+     "type": "Entry.Files.answer file allowed callers name = Except.ok a"
     },
     {
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep"
+     "type": "Image.check file name.toUTF8 a.code.bytes allowed callers = Except.ok rep"
     },
     {
      "law": "mc-loaded",
@@ -9130,7 +9142,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.ObjectAnswer xs (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "15ee0ea687d2f70880148922b6a90238e69650a97a65afb7b8d441ee6da4118a"
+   "statement": "a91f7694a195688686cad5ed07b2a45c8b5d44db5a14de3856293339fabec0db"
   },
   "arm64-plans:Entry.Files.answer_total_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
@@ -9164,13 +9176,13 @@
      "law": "mc-arm-answer",
      "name": "h",
      "in": "",
-     "type": "Entry.Files.answer file callers name = Except.ok a"
+     "type": "Entry.Files.answer file allowed callers name = Except.ok a"
     },
     {
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep"
+     "type": "Image.check file name.toUTF8 a.code.bytes allowed callers = Except.ok rep"
     },
     {
      "law": "mc-loaded",
@@ -9205,7 +9217,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.WordAnswer (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "3693292da11c4db6d137c7222ae132c9322bd2c79008796edeaa3a3adcb490ec"
+   "statement": "8c62e9870114eb4a25dc9f9640b7af3d47c357627942df7a47cd5ffc5aafad2b"
   },
   "arm64-plans:Entry.Files.answer_joined_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
@@ -9239,13 +9251,13 @@
      "law": "mc-arm-answer",
      "name": "h",
      "in": "",
-     "type": "Entry.Files.answer file callers name = Except.ok a"
+     "type": "Entry.Files.answer file allowed callers name = Except.ok a"
     },
     {
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep"
+     "type": "Image.check file name.toUTF8 a.code.bytes allowed callers = Except.ok rep"
     },
     {
      "law": "mc-loaded",
@@ -9280,7 +9292,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.WordAnswer (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "ad9bef836a077092d95458090b5870a111f7159a2d0ee3a0c4ce96b8d18cde07"
+   "statement": "3d107e9aa3a9c2d5e5c52b1c65817f67546bf41d1ec8fa8b8b5b326bb73d6898"
   },
   "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom": {
    "file": "LeanNative/Proofs/Passes/PipelineUp.lean",
@@ -12417,7 +12429,7 @@
   "image:Image.From": {
    "says": "The branch comes from this function of this object file.",
    "package": "image",
-   "is": "∀ {f name : ByteArray} {v : Image.View} {c : ByteArray} {u : Image.Caller} {site : Nat}, (∃ us, Image.uses v.machine name c = Except.ok us ∧ u ∈ us) → (∃ a, site = a + u.call ∧ ∀ {P b : Nat} {m : Image.Memory}, Image.Loaded P f v b m → Image.Copied v.machine u c m (b + a)) → Image.From f name v c u site"
+   "is": "∀ {f name : ByteArray} {allowed : List ByteArray} {v : Image.View} {c : ByteArray} {u : Image.Caller} {q : Image.Call}, (∃ us, Image.uses v.machine name c = Except.ok us ∧ u ∈ us) → (∃ a, q.site = a + u.call ∧ (∀ {P b : Nat} {m : Image.Memory}, Image.Loaded P f v b m → Image.Copied v.machine u c m (b + a)) ∧ ∃ h syms s, Image.header f = Except.ok h ∧ Image.symtab f h.secs = Except.ok syms ∧ Image.function f syms u.name = Except.ok s ∧ s.value = a ∧ s.size = u.size) → q.caller = u.name → (∀ (n : ByteArray), n ∈ u.holders → n ∈ allowed) → Image.From f name allowed v c u q"
   },
   "arm64:ArmLower.After": {
    "says": "State after the kernel: result, unchanged memory, saved registers.",

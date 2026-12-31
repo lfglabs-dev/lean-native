@@ -281,8 +281,8 @@ theorem answer_of {xs : Array UInt32} {site : Nat} (s : ArrayCall h fp v call ba
 as its function `name`, and `code` is accepted by the checker of the entry. The file is loaded, and the CPU is at one of the
 call sites with an array and a second object as `ArrayCall` says. Then every execution returns to the caller, with the array
 `multiplesOf3 xs` in the second object, or with status 0. -/
-theorem multiplesOf3_correct {f g : Found} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : check filterPlan f g (bits code) = true) (hk : Image.check file name code callers = .ok rep)
+theorem multiplesOf3_correct {f g : Found} {file name code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (hc : check filterPlan f g (bits code) = true) (hk : Image.check file name code allowed callers = .ok rep)
     (hv : rep.view.machine = .x86_64) {P n : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view n m)
     {site : Nat} (hs : site ∈ rep.sites) (hm : Agree (Used (n + rep.addr) code.size (n + site)) m fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (n + site)) {xs : Array UInt32}
@@ -292,8 +292,8 @@ theorem multiplesOf3_correct {f g : Found} {file name code : ByteArray} {callers
 
 /-- **The same for a function `prog` of a program**, from a proof that it is this filter. -/
 theorem program_correct {prog : Array UInt32 → Array UInt32} (e : prog = multiplesOf3)
-    {f g : Found} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : check filterPlan f g (bits code) = true) (hk : Image.check file name code callers = .ok rep)
+    {f g : Found} {file name code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (hc : check filterPlan f g (bits code) = true) (hk : Image.check file name code allowed callers = .ok rep)
     (hv : rep.view.machine = .x86_64) {P n : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view n m)
     {site : Nat} (hs : site ∈ rep.sites) (hm : Agree (Used (n + rep.addr) code.size (n + site)) m fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (n + site)) {xs : Array UInt32}
