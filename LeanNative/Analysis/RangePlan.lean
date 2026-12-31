@@ -23,15 +23,7 @@ structure Scan where
   joins  : List (JoinPointId × List Param) := []
   /-- `(d, x, i)`: `d` is field `i` of `x`. -/
   projs  : List (VarId × VarId × Nat) := []
-  /-- `(d, x)`: `d` is a copy of `x`. An inner copy comes before the one it copies. -/
-  copies : List (VarId × VarId) := []
-  /-- Results that can be much smaller than an operand after one step: of `/`, `%` and `shrinks`, not of `-`. -/
-  drops  : List VarId := []
   deriving Inhabited
-
-/-- Other shims on `Nat` with a result that can be much smaller than an operand. -/
-def shrinks : List String :=
-  ["shiftr", "land", "lxor", "gcd", "log2"].map ("lean_native_rt_nat_" ++ ·)
 
 def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List VarId) : Scan :=
   if (arith? f).isSome || (cmp? f).isSome then
@@ -39,14 +31,11 @@ def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List V
       nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats
       subs := match arith? f, args with | some .sub, [a, b] => (b, a) :: s.subs | _, _ => s.subs
       cmps := if (cmp? f).isSome then args ++ s.cmps else s.cmps
-      drops := match arith? f with | some .div | some .mod => d :: s.drops | _ => s.drops
       divs := match arith? f, args with | some .mod, [_, b] | some .div, [_, b] => b :: s.divs | _, _ => s.divs }
   else if (ofNat.lookup f).isSome then
     { s with nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats }
   else if (toNat.lookup f).isSome || (sizes.lookup f).isSome then s
-  else { s with
-    opaq := if ty == .obj then d :: s.opaq else s.opaq
-    drops := if shrinks.contains f then d :: s.drops else s.drops }
+  else { s with opaq := if ty == .obj then d :: s.opaq else s.opaq }
 
 mutual
 def scan (fn : String) (s : Scan) : Code → Scan
@@ -54,8 +43,7 @@ def scan (fn : String) (s : Scan) : Code → Scan
   | .letOp d ty op args k =>
     scan fn { s with
       opaq := if ty == .obj then d :: s.opaq else s.opaq
-      projs := match op, args with | .projObj i, [x] => (d, x, i) :: s.projs | _, _ => s.projs
-      copies := match op, args with | .copy, [x] => (d, x) :: s.copies | _, _ => s.copies } k
+      projs := match op, args with | .projObj i, [x] => (d, x, i) :: s.projs | _, _ => s.projs } k
   | .call d ty f args k =>
     if f == fn && isRet d k then { s with tails := args :: s.tails } else scan fn (s.call d ty f args) k
   | .cases _ as df => scanOpt fn (scanAlts fn s as) df
@@ -212,9 +200,8 @@ end
 
 /-- Does a path come back to the start of the loop (either a self-tail-call or a cyclic `.jp` latch), does such a path
     call a closure (`applies`) or allocate/reuse a constructor (`allocs`), how many costly calls does the longest one
-    make, and does one load or store an element (`store`)? `self` and `work` look only at paths to a self-tail-call that do not go
-    round an inner loop: is there one, and does one allocate or make a call that is not `cheap`? Allocating rounds still
-    admit register-only (`Fact.fld`-free) plans because `RangeSpec.tr` clears heap field facts via `calm` across
+    make, and does one load or store an element (`store`)? Allocating rounds still admit register-only (`Fact.fld`-free)
+    plans because `RangeSpec.tr` clears heap field facts via `calm` across
     `.alloc`/`.reuse`. -/
 structure Round where
   back    : Bool := false
@@ -222,34 +209,23 @@ structure Round where
   allocs  : Bool := false
   calls   : Nat := 0
   store   : Bool := false
-  self    : Bool := false
-  work    : Bool := false
   deriving Repr, Inhabited
 
-/-- Arithmetic or a comparison on numbers that are not `Float`, a conversion between them, a size, or the read of a constant. -/
-def cheap (f : String) : Bool :=
-  (["nat_", "int_", "int32_", "int64_", "uint8_", "uint16_", "uint32_", "uint64_", "usize_"].any fun s =>
-    f.startsWith ("lean_native_rt_" ++ s)) ||
-  (sizes.lookup f).isSome || f == "lean_native_rt_array_size" || f == "lean_native_rt_sarray_size" ||
-  f == "lean_native_rt_string_length" || f.startsWith "__lnir_const_"
-
 def Round.or (a b : Round) : Round :=
-  ⟨a.back || b.back, a.applies || b.applies, a.allocs || b.allocs, max a.calls b.calls, a.store || b.store,
-    a.self || b.self, a.work || b.work⟩
-def Round.payApply (r : Round) : Round := { r with applies := r.applies || r.back, work := r.work || r.self }
-def Round.payAlloc (r : Round) : Round := { r with allocs := r.allocs || r.back, work := r.work || r.self }
+  ⟨a.back || b.back, a.applies || b.applies, a.allocs || b.allocs, max a.calls b.calls, a.store || b.store⟩
+def Round.payApply (r : Round) : Round := { r with applies := r.applies || r.back }
+def Round.payAlloc (r : Round) : Round := { r with allocs := r.allocs || r.back }
 def Round.spend (r : Round) (f : String) : Round :=
   if !r.back then r else { r with
     calls := if costly f then r.calls + 1 else r.calls
-    store := r.store || stores f
-    work := r.work || (r.self && !cheap f) }
+    store := r.store || stores f }
 
 mutual
 def round (fn : String) (js : List (JoinPointId × Round)) : Code → Round
   | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => round fn js k
   | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => (round fn js k).payAlloc
   | .call d _ f _ k =>
-    if f == fn && isRet d k then { back := true, self := true }
+    if f == fn && isRet d k then { back := true }
     else if f.startsWith "lean_native_rt_apply" then (round fn js k).payApply else (round fn js k).spend f
   | .cases _ as df => (roundAlts fn js as).or (roundOpt fn js df)
   | .jp i _ b k =>
@@ -271,22 +247,6 @@ def roundOpt (fn : String) (js : List (JoinPointId × Round)) : Option Code → 
   | some c => round fn js c
 end
 
-/-- Is it of use to test again after a round `r` of the slow arm? Yes if there is a path to a self-tail-call past
-    all inner loops and no such path does other work than `cheap` calls: often LLVM then finds a closed form for the fast loop,
-    so that even a countdown from above `2 ^ 63` ends once it gets there. With other
-    work `2 ^ 63` rounds mostly do not end in either form, and it is of use only if a parameter gets a value that can have
-    become small at once, by `/`, `%` or one of `shrinks`, also through copies and join points. Other ways to a small value
-    are not looked at: more arithmetic after these, a constant, another parameter, results of other functions and values read
-    from memory. The way back to the tests is not free: it puts the fast loop into an outer loop, and on x86-64 `lower_bound`,
-    `matmul` and `max_subarray` were slower with it. -/
-def Scan.again (s : Scan) (r : Round) (ps : List Param) : Bool :=
-  -- Until nothing new is found, each turn finds the argument for one more parameter, so this many follow a value through any chain.
-  let turns := s.joins.foldl (fun n (_, ps) => n + ps.length) (ps.length + 1)
-  let turn (w : List VarId) :=
-    s.copies.foldl (fun w (d, x) => if w.contains d && !w.contains x then x :: w else w) (flow s ps w)
-  (r.self && !r.work) || (!s.drops.isEmpty &&
-    s.drops.any (Nat.repeat turn turns (ps.filterMap fun p => if p.ty == .obj then some p.id else none)).contains)
-
 /-- Each list of tests inside the loop that is tried has at most this many: `plans` cuts it in `start`, through which
     every list goes. Without a limit the time to plan grows with the cube of their number. -/
 def maxOps : Nat := 6
@@ -299,11 +259,17 @@ def perCall (r : Round) : Nat := if r.store then 3 else 8
 /-- A test inside the loop goes if leaving it out saves at least this many instructions for each operation lost. -/
 def perOp : Nat := 60
 
-/-- Instructions the plan adds and operations it removes from the path where all tests hold. One instruction is not counted
-    if the plan makes a loop: the head of the slow loop or of the loop around the tests, which only leads to code counted already. -/
+/-- Instructions the plan adds and operations it removes from the path where all tests hold. Not counted are the head
+    of the slow loop and, with a way back to the tests, that of the shared fast loop and the second copy of the tests: they
+    only lead to code counted already. -/
 def effect (before : Size) (p : Plan) (d : Decl) : Nat × Nat :=
   match trDecl p d with
-  | .ok c => ((measure none {} c).size - before.size - (if p.cfg.loop.isSome then 1 else 0), before.ops - (measure (some (2 * p.cfg.M)) {} c).ops)
+  | .ok c =>
+    let heads := match p.cfg.loop, c with
+      | none, _ => 0
+      | some _, .jp .. => (measure none {} (branch p.cfg.M p.tests .unreachable .unreachable)).size + 1
+      | some _, _ => 1
+    ((measure none {} c).size - before.size - heads, before.ops - (measure (some (2 * p.cfg.M)) {} c).ops)
   | .error _ => (0, 0)
 
 /-- Leave out groups of tests inside the loop, one group after the other. A group goes if it costs more code than it
@@ -446,7 +412,6 @@ def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
   let group (held : List (VarId × VarId × Nat)) : List Plan :=
     let flds := (held.map fun (_, x, i) => Fact.fld x i small).eraseDups
     let hints := ((opaq.filter fun y => !held.any (·.1 == y)).take maxOps).map (·, small)
-    let again := s.again r d.params
     let startWith (bounds : List Nat) (hints : List (VarId × Nat)) : Option Plan :=
       let xs := d.params.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
       let pGuess := xs.flatMap (fun x => .nat x :: bounds.map (.rng x 0 ·) ++
@@ -454,7 +419,7 @@ def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
         s.subs.eraseDups.filterMap fun (a, b) => if a != b && xs.contains a && xs.contains b then some (.le a b 0) else none
       let cert := flds ++ pGuess
       let loop : Loop := { fn := d.name, id := d.body.maxJp + 1, params := d.params, cert }
-      (settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert, again }).filter fun p =>
+      (settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert }).filter fun p =>
         flds.all fun f => p.cfg.loop.any (·.cert.contains f)
     let start := startWith [small, 2 ^ 32, 2 ^ 40, wide, 2 ^ 63 - 1]
     let carried (p : Plan) := match p.cfg.loop with

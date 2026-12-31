@@ -68,44 +68,47 @@ theorem gate_ok (S : Shims t) {cfg : Cfg} {split : Bool} {ds : List VarId} {go :
 
 /-! ## Join points in scope -/
 
+/-- The body of a loop header and the join points in scope where it was bound. -/
+abbrev Head := Code × JPEnv
+
 /-- The loop header at the bottom of the rewritten program's join points. Below it may be those of an outer loop. -/
-def Base (cfg : Cfg) (J : Code) (ks : JPEnv) : Prop :=
+def Base (cfg : Cfg) (J : Head) (ks : JPEnv) : Prop :=
   match cfg.loop with
   | none => ks = []
-  | some L => ∃ co cj below, ks = .mk L.id (keptParams L ++ wordParams cfg.M L.cert) co cj J :: below
+  | some L => ∃ co below, ks = .mk L.id (keptParams L ++ wordParams cfg.M L.cert) co J.2 J.1 :: below
 
 mutual
 /-- A join point and its translation. It was bound under the heap `h₀`, perhaps not the present one. -/
-def Entry (cfg : Cfg) (J : Code) : JPEntry → JPEntry → Header → Prop
+def Entry (cfg : Cfg) (J : Head) : JPEntry → JPEntry → Header → Prop
   | .mk i ps ce cj body, k, H => ∃ co ck body' split Δc Γc h₀,
       k = .mk i (ps ++ wordParams cfg.M H.cert) co ck body' ∧ H.id = i ∧ H.params = ps ∧
       certOk cfg.M ps H.cert = true ∧ loopIs cfg i = false ∧ Inv cfg.M Γc ce co h₀ ∧ Stack cfg J cj ck Δc ∧
       gate cfg split (H.cert ++ (ps.map (·.id)).foldl kill (calm Γc)) (objs ps)
         (fun s Γ => tr cfg s (pushHeader H Δc) Γ body) = .ok body'
-def Stack (cfg : Cfg) (J : Code) : List JPEntry → List JPEntry → List Header → Prop
+def Stack (cfg : Cfg) (J : Head) : List JPEntry → List JPEntry → List Header → Prop
   | [], ks, Δ => Δ = [] ∧ Base cfg J ks
   | j :: js, ks, Δ => ∃ k ks' H Δ', ks = k :: ks' ∧ Δ = H :: Δ' ∧ Entry cfg J j k H ∧ Stack cfg J js ks' Δ'
 end
 
-theorem Entry.ids {cfg : Cfg} {J : Code} : ∀ {j k : JPEntry} {H : Header}, Entry cfg J j k H →
+theorem Entry.ids {cfg : Cfg} {J : Head} : ∀ {j k : JPEntry} {H : Header}, Entry cfg J j k H →
     k.id = j.id ∧ H.id = j.id ∧ loopIs cfg j.id = false
   | .mk .., _, _, h => by
     unfold Entry at h
     obtain ⟨_, _, _, _, _, _, _, rfl, h1, _, _, h2, _⟩ := h
     exact ⟨rfl, h1, h2⟩
 
-theorem Base.filter {cfg : Cfg} {J : Code} {i : JoinPointId} (hb : Base cfg J ks) (hi : loopIs cfg i = false) :
+theorem Base.filter {cfg : Cfg} {J : Head} {i : JoinPointId} (hb : Base cfg J ks) (hi : loopIs cfg i = false) :
     Base cfg J (ks.filter (fun e => e.id != i)) := by
   unfold Base at hb ⊢; unfold loopIs at hi
   split at hb
   · subst hb; rfl
   · rename_i L hL
-    obtain ⟨co, cj, below, rfl⟩ := hb
+    obtain ⟨co, below, rfl⟩ := hb
     rw [hL] at hi
     have : (L.id != i) = true := by simpa using hi
-    exact ⟨co, cj, below.filter (fun e => e.id != i), List.filter_cons_of_pos (by simpa [JPEntry.id] using this)⟩
+    exact ⟨co, below.filter (fun e => e.id != i), List.filter_cons_of_pos (by simpa [JPEntry.id] using this)⟩
 
-theorem Stack.filter {cfg : Cfg} {J : Code} {i : JoinPointId} (hi : loopIs cfg i = false) :
+theorem Stack.filter {cfg : Cfg} {J : Head} {i : JoinPointId} (hi : loopIs cfg i = false) :
     ∀ {js ks : List JPEntry} {Δ : List Header}, Stack cfg J js ks Δ →
       Stack cfg J (js.filter (fun e => e.id != i)) (ks.filter (fun e => e.id != i)) (Δ.filter (·.id != i))
   | [], ks, Δ, h => by
@@ -122,7 +125,7 @@ theorem Stack.filter {cfg : Cfg} {J : Code} {i : JoinPointId} (hi : loopIs cfg i
     · unfold Stack; exact ⟨_, _, _, _, rfl, rfl, hE, ih⟩
     · exact ih
 
-theorem Stack.find {cfg : Cfg} {J : Code} {i : JoinPointId} {j : JPEntry} :
+theorem Stack.find {cfg : Cfg} {J : Head} {i : JoinPointId} {j : JPEntry} :
     ∀ {js ks : List JPEntry} {Δ : List Header}, Stack cfg J js ks Δ → js.find? (fun e => e.id == i) = some j →
       ∃ k H, ks.find? (fun e => e.id == i) = some k ∧ Δ.find? (·.id == i) = some H ∧ Entry cfg J j k H
   | [], _, _, _, hf => by cases hf
@@ -135,20 +138,20 @@ theorem Stack.find {cfg : Cfg} {J : Code} {i : JoinPointId} {j : JPEntry} :
     · cases hf; exact ⟨k, H, rfl, rfl, hE⟩
     · exact Stack.find hS hf
 
-theorem Stack.loop {cfg : Cfg} {J : Code} {L : Loop} (hL : cfg.loop = some L) :
+theorem Stack.loop {cfg : Cfg} {J : Head} {L : Loop} (hL : cfg.loop = some L) :
     ∀ {js ks : List JPEntry} {Δ : List Header}, Stack cfg J js ks Δ →
-      ∃ co cj, ks.find? (fun e => e.id == L.id) = some (.mk L.id (keptParams L ++ wordParams cfg.M L.cert) co cj J)
+      ∃ co, ks.find? (fun e => e.id == L.id) = some (.mk L.id (keptParams L ++ wordParams cfg.M L.cert) co J.2 J.1)
   | [], ks, _, h => by
     unfold Stack Base at h
     rw [hL] at h
-    obtain ⟨-, co, cj, below, rfl⟩ := h
-    exact ⟨co, cj, by simp [JPEntry.id]⟩
+    obtain ⟨-, co, below, rfl⟩ := h
+    exact ⟨co, by simp [JPEntry.id]⟩
   | j :: js, ks, Δ, h => by
     unfold Stack at h
     obtain ⟨k, ks', H, Δ', rfl, rfl, hE, hS⟩ := h
     obtain ⟨h1, -, h3⟩ := hE.ids
-    obtain ⟨co, cj, hco⟩ := Stack.loop hL hS
-    refine ⟨co, cj, ?_⟩
+    obtain ⟨co, hco⟩ := Stack.loop hL hS
+    refine ⟨co, ?_⟩
     have : (k.id == L.id) = false := by
       unfold loopIs at h3; rw [hL] at h3; rw [h1]
       simp only [beq_eq_false_iff_ne] at h3 ⊢; exact Ne.symm h3
@@ -161,18 +164,22 @@ def TestsOk (M : Nat) (ts : List Test) (d : Decl) : Prop :=
     | .field x i _ => (heads d.body).contains (x, i)
     | _ => true) = true
 
-/-- `J` is the body of the loop `L` around `d`: the translated body, or the tests on entry with both arms. -/
-def LoopBody (cfg : Cfg) (L : Loop) (d : Decl) (J : Code) : Prop :=
-  (∃ s, tr cfg s [] L.cert d.body = .ok J) ∨
-  ∃ (c : Cfg) (F : Loop) (ts : List Test) (fast slow : Code), L = F.outer ∧ cfg = c.slow F ∧ F.fn = d.name ∧ F.params = d.params ∧
-    certOk c.M d.params F.cert = true ∧ TestsOk c.M ts d ∧ loopOf c true F (testFacts ts) d = .ok fast ∧
-    tr cfg false [] [] d.body = .ok slow ∧ J = branch c.M ts fast slow
+/-- `J` is the body of the loop `L` around `d`: the translated body, or the tests on entry before a jump to the shared fast
+    loop, which is in scope, and the slow arm. -/
+def LoopBody (cfg : Cfg) (L : Loop) (d : Decl) (J : Head) : Prop :=
+  (∃ s, tr cfg s [] L.cert d.body = .ok J.1) ∨
+  ∃ (c : Cfg) (F : Loop) (ts : List Test) (fast enter slow : Code), L = F.outer ∧ cfg = c.slow F ∧ F.fn = d.name ∧ F.params = d.params ∧
+    certOk c.M d.params F.cert = true ∧ TestsOk c.M ts d ∧ loopOf c true F F.cert d = .ok fast ∧
+    jumpLoop c.M (testFacts ts) F.shared (d.params.map (·.id)) = .ok enter ∧
+    tr cfg false [] [] d.body = .ok slow ∧ J.1 = branch c.M ts enter slow ∧
+    ∃ co cj, J.2.find? (fun e => e.id == F.shared.id) =
+      some (.mk F.shared.id (keptParams F.shared ++ wordParams c.M F.cert) co cj fast)
 
 /-- The loop of a configuration is a declaration of the module, and `J` its body. -/
-def LoopOk (m : Module) (cfg : Cfg) (J : Code) : Prop :=
+def LoopOk (m : Module) (cfg : Cfg) (J : Head) : Prop :=
   ∀ L, cfg.loop = some L → ∃ d, m.decls.find? (·.name == L.fn) = some d ∧ d.params = L.params ∧
     certOk cfg.M L.params L.cert = true ∧ LoopBody cfg L d J ∧
-    (L.dropped.all fun x => (natsOf L.cert).contains x && !J.usesVar x) = true
+    (L.dropped.all fun x => (natsOf L.cert).contains x && !J.1.usesVar x) = true
 
 /-! ## Agreement of the remaining reads -/
 
@@ -392,7 +399,7 @@ theorem HeadsOk.letOp {op : PrimOp} {args : List VarId} {vs : List Val} (ha : ar
 structure Sim (ext : ExtOracle) (m m' : Module) (e : VarEnv) (js : JPEnv) (h : Heap) (c : Code) (Q : Val → Heap → Prop) : Prop where
   run : OmniEval (progOf ext m') e js h c Q
   heads : HeadsOk e h c
-  sim : ∀ (cfg : Cfg) (J : Code) (split : Bool) (Δ : List Header) (Γ : Facts) (c' : Code) (o : VarEnv) (ks : JPEnv),
+  sim : ∀ (cfg : Cfg) (J : Head) (split : Bool) (Δ : List Header) (Γ : Facts) (c' : Code) (o : VarEnv) (ks : JPEnv),
     LoopOk m cfg J → tr cfg split Δ Γ c = .ok c' → Inv cfg.M Γ e o h → Stack cfg J js ks Δ →
     OmniEval (progOf ext m') o ks h c' Q
 
@@ -440,6 +447,50 @@ theorem certOk_nil {ps : List Param} {C : Facts} (h : certOk M ps C = true) : ce
   simp only [certOk, Bool.and_eq_true] at h ⊢
   exact ⟨⟨h.1.1, rfl⟩, rfl⟩
 
+theorem find_filter {α : Type} {p q : α → Bool} (hpq : ∀ a, q a = true → p a = true) : ∀ l : List α, (l.filter p).find? q = l.find? q
+  | [] => rfl
+  | a :: l => by
+    have ih := find_filter hpq l
+    cases hq : q a <;> cases hp : p a <;> simp_all
+
+theorem lookup_filter {p : VarId → Bool} (hx : p x = true) (e : VarEnv) :
+    VarEnv.lookup? (e.filter fun u => p u.1) x = e.lookup? x := by
+  unfold VarEnv.lookup?
+  rw [find_filter fun u hu => by rw [eq_of_beq hu]; exact hx]
+
+/-- A jump from the parameters of `d` to a loop around `d`, whose header was bound where the variables that are no
+    parameters had the same values. -/
+theorem enterLoop_ok {d : Decl} (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v) {L : Loop} {c : Code} {co : VarEnv}
+    (hps : L.params = d.params) (hC : certOk M d.params L.cert = true)
+    (hj : jumpLoop M Γ L (d.params.map (·.id)) = .ok c) (i : Inv M Γ e o h)
+    (hco : ∀ x, x < M → x ∉ d.params.map (·.id) → ∀ v, e.lookup? x = some v → co.lookup? x = some v) :
+    ∃ args' ws o_kept o_full, c = .jmp L.id args' ∧ args'.mapM o.lookup? = some ws ∧
+      bindParamList (keptParams L ++ wordParams M L.cert) ws co = some o_kept ∧
+      OmniEvalUnused.EnvEqExcept L.dropped o_full o_kept ∧ Inv M L.cert e o_full h := by
+  let own (y : VarId) : Bool := !(d.params.map (·.id)).contains y
+  obtain ⟨vs, hvs⟩ := mapM_bound hv
+  obtain ⟨e', he'⟩ := bind_total (ps := d.params) (vs := vs) (e.filter fun u => own u.1) (by simpa using mapM_length hvs)
+  have old {x : VarId} (hx : x ∉ d.params.map (·.id)) : VarEnv.lookup? (e.filter fun u => own u.1) x = e.lookup? x :=
+    lookup_filter (p := own) (by simpa [own] using hx) e
+  have ic : Inv M [] (e.filter fun u => own u.1) co h := ⟨fun x hx v hl => by
+    by_cases hp : x ∈ d.params.map (·.id)
+    · obtain ⟨u, hu, -⟩ := Option.map_eq_some_iff.mp hl
+      have h1 := (List.mem_filter.mp (List.mem_of_find?_eq_some hu)).2
+      have h2 := List.find?_some hu
+      rw [beq_iff_eq] at h2
+      have h3 : own x = true := h2 ▸ h1
+      simp only [own, List.contains_iff_mem.mpr hp, Bool.not_true, Bool.false_eq_true] at h3
+    · exact hco x hx hp v (by rw [← old hp]; exact hl), all_nil⟩
+  obtain ⟨args', ws, o_kept, o_full, rfl, h1, h2, hEk, i2⟩ := jumpLoop_ok i ic (hps ▸ hC) hj hvs (hps ▸ he')
+  have hsame : ∀ x, e'.lookup? x = e.lookup? x := fun x => by
+    by_cases hx : x ∈ d.params.map (·.id)
+    · simp only [certOk, Bool.and_eq_true] at hC
+      rw [(params_new hvs he' hC.1.1.1 hx).1, pick_self]
+    · rw [params_old he' hx, old hx]
+  refine ⟨args', ws, o_kept, o_full, rfl, h1, h2, hEk, fun x hx v hv => i2.agree x hx v (by rw [hsame, hv]), fun f hf => ?_⟩
+  have := i2.facts f (List.mem_append_left _ hf)
+  cases f <;> simpa only [Holds, at?, hsame] using this
+
 /-- A declaration as a loop does what its body does, for every certificate that `Γ` establishes. -/
 theorem loopOf_ok {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
     (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v)
@@ -455,31 +506,19 @@ theorem loopOf_ok {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
   rw [Bool.not_eq_true, Bool.not_eq_false'] at hdrop
   obtain ⟨en, hen, hb⟩ := ok_bind hb
   cases hb
-  obtain ⟨vs, hvs⟩ := mapM_bound hv
-  obtain ⟨e', he'⟩ := bind_total (ps := d.params) (vs := vs) e (by simpa using mapM_length hvs)
-  obtain ⟨args', ws, o_kept, o_full, rfl, h1, h2, hEk, i2⟩ := jumpLoop_ok (Γc := []) (ce := e) (co := o) i
-    (i.weaken (by simp)) (hps ▸ hC) hen hvs (hps ▸ he')
-  have hsame : ∀ x, e'.lookup? x = e.lookup? x := fun x => by
-    by_cases hx : x ∈ d.params.map (·.id)
-    · simp only [certOk, Bool.and_eq_true] at hC
-      rw [(params_new hvs he' hC.1.1.1 hx).1, pick_self]
-    · exact params_old he' hx
-  have i3 : Inv cfg.M L.cert e o_full h := by
-    refine ⟨fun x hx v hv => i2.agree x hx v (by rw [hsame, hv]), fun f hf => ?_⟩
-    have := i2.facts f (List.mem_append_left _ hf)
-    cases f <;> simpa only [Holds, at?, hsame] using this
+  obtain ⟨args', ws, o_kept, o_full, rfl, h1, h2, hEk, i3⟩ := enterLoop_ok hv hps hC hen i fun x hx _ => i.agree x hx
   let cfgL : Cfg := { cfg with loop := some L, boxRet := split && d.retTy == .obj }
-  have ok : LoopOk m cfgL J := fun L' hL' => by
+  have ok : LoopOk m cfgL (J, ks) := fun L' hL' => by
     cases hL'
     exact ⟨d, by rw [hfn]; exact hd, hps.symm, hps ▸ hC, .inl ⟨split, hJ⟩, hdrop⟩
-  have base : ∀ below, Stack cfgL J [] (.mk L.id (keptParams L ++ wordParams cfg.M L.cert) o ks J :: below) [] := fun below => by
-    unfold Stack Base; exact ⟨rfl, o, ks, below, rfl⟩
+  have base : ∀ below, Stack cfgL (J, ks) [] (.mk L.id (keptParams L ++ wordParams cfg.M L.cert) o ks J :: below) [] := fun below => by
+    unfold Stack Base; exact ⟨rfl, o, below, rfl⟩
   have hu : ∀ x ∈ L.dropped, J.usesVar x = false := fun x hx => by
     have := List.all_eq_true.mp hdrop x hx
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
     exact this.2
   exact .jp (.jmp h1 (by simp [JPEntry.id]) h2
-    (OmniEvalUnused.omniEval_drop_list_unused hEk hu (H.sim cfgL J _ _ _ _ _ _ ok hJ i3 (base _))))
+    (OmniEvalUnused.omniEval_drop_list_unused hEk hu (H.sim cfgL (J, ks) _ _ _ _ _ _ ok hJ i3 (base _))))
 
 /-- What a test on entry reads is there. -/
 theorem TestsOk.ready {d : Decl} {ts : List Test} (hts : TestsOk M ts d) (ho : Objs (objParams d.params) e) (hh : HeadsOk e h d.body) :
@@ -490,17 +529,44 @@ theorem TestsOk.ready {d : Decl} {ts : List Test} (hts : TestsOk M ts d) (ho : O
   | field => exact hh _ _ (List.contains_iff_mem.mp this)
   | _ => trivial
 
-/-- One round of a loop does what the body of the declaration does. -/
+/-- The jump to the shared fast loop does what the body of the declaration does. -/
+theorem shared_ok {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
+    (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v)
+    (H : Sim ext m (runModule plan m) e [] h d.body Q) {cfg : Cfg} {L : Loop} {fast enter : Code} {co : VarEnv} {cj : JPEnv}
+    (hfn : L.fn = d.name) (hps : L.params = d.params) (hC : certOk cfg.M d.params L.cert = true)
+    (hf : loopOf cfg true L L.cert d = .ok fast) (he : jumpLoop cfg.M Γ L.shared (d.params.map (·.id)) = .ok enter)
+    (hk : ks.find? (fun e => e.id == L.shared.id) =
+      some (.mk L.shared.id (keptParams L.shared ++ wordParams cfg.M L.cert) co cj fast))
+    (hco : ∀ x, x < cfg.M → x ∉ d.params.map (·.id) → ∀ v, e.lookup? x = some v → co.lookup? x = some v)
+    (i : Inv cfg.M Γ e o h) : OmniEval (progOf ext (runModule plan m)) o ks h enter Q := by
+  obtain ⟨args', ws, o_kept, o_full, rfl, h1, h2, hEk, j⟩ := enterLoop_ok (L := L.shared) hv hps hC he i hco
+  exact .jmp h1 hk h2 (OmniEvalUnused.omniEval_drop_list_unused hEk (fun x hx => by cases hx)
+    (loopOf_ok hd hv H hfn hps hC hf j))
+
+/-- One round of a loop does what the body of the declaration does. `hco`: the variables that are no parameters had the
+    same values where the shared fast loop was bound. -/
 theorem loopBody_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
     (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v) (ho : Objs (objParams d.params) e)
-    (H : Sim ext m (runModule plan m) e [] h d.body Q) {cfg : Cfg} {L : Loop} {J : Code} (hL : LoopOk m cfg J)
-    (hJ : LoopBody cfg L d J) (i : Inv cfg.M L.cert e o h) (base : Stack cfg J [] ks []) :
-    OmniEval (progOf ext (runModule plan m)) o ks h J Q := by
-  rcases hJ with ⟨s, hJ⟩ | ⟨c, F, ts, fast, slow, rfl, rfl, hfn, hps, hC, hts, hf, hs, rfl⟩
+    (H : Sim ext m (runModule plan m) e [] h d.body Q) {cfg : Cfg} {L : Loop} {J : Head} (hloop : cfg.loop = some L)
+    (hL : LoopOk m cfg J) (hJ : LoopBody cfg L d J) (i : Inv cfg.M L.cert e o h) {cl : VarEnv}
+    (hco : ∀ i ps co cj b, J.2.find? (fun e => e.id == i) = some (.mk i ps co cj b) →
+      ∀ x, x < cfg.M → x ∉ d.params.map (·.id) → ∀ v, e.lookup? x = some v → co.lookup? x = some v) :
+    OmniEval (progOf ext (runModule plan m)) o
+      (.mk L.id (keptParams L ++ wordParams cfg.M L.cert) cl J.2 J.1 :: J.2.filter (fun e => e.id != L.id)) h J.1 Q := by
+  have base : Stack cfg J [] (.mk L.id (keptParams L ++ wordParams cfg.M L.cert) cl J.2 J.1 :: J.2.filter (fun e => e.id != L.id)) [] := by
+    unfold Stack Base; rw [hloop]; exact ⟨rfl, _, _, rfl⟩
+  rcases hJ with ⟨s, hJ⟩ | ⟨c, F, ts, fast, enter, slow, rfl, rfl, hfn, hps, hC, hts, hf, hen, hs, hJ, co, cj, hk⟩
   · exact H.sim cfg J _ _ _ _ _ _ hL hJ i base
-  · exact branch_ok S i hts.1 (hts.ready ho H.heads)
-      (fun o' i => loopOf_ok hd hv H hfn hps hC hf (by simpa [Loop.outer] using i))
-      (fun o' i => H.sim _ _ _ _ _ _ _ _ hL hs i base)
+  · have hne : ∀ e : JPEntry, (e.id == F.shared.id) = true → (e.id != F.outer.id) = true := fun e he => by
+      rw [eq_of_beq he]; simp [Loop.shared, Loop.outer]
+    rw [hJ] at base ⊢
+    have hk' : (JPEntry.mk F.outer.id (keptParams F.outer ++ wordParams (c.slow F).M F.outer.cert) cl J.2 (branch c.M ts enter slow) ::
+        J.2.filter (fun e => e.id != F.outer.id)).find? (fun e => e.id == F.shared.id) =
+          some (.mk F.shared.id (keptParams F.shared ++ wordParams c.M F.cert) co cj fast) := by
+      rw [List.find?_cons_of_neg (by simp [JPEntry.id, Loop.shared, Loop.outer]), find_filter hne, hk]
+    exact branch_ok S i hts.1 (hts.ready ho H.heads)
+      (fun o' i => shared_ok hd hv H hfn hps hC hf hen hk' (hco _ _ _ _ _ hk) (by simpa [Loop.outer] using i))
+      (fun o' i => H.sim _ _ _ _ _ _ _ _ hL hs i (hJ ▸ base))
 
 /-- A rewritten declaration does what the original does, given the simulation for its body. -/
 theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
@@ -529,8 +595,8 @@ theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.
     | _ => trivial
   split at hb
   · rename_i hL
-    have base : Stack p.cfg .unreachable [] [] [] := by unfold Stack Base; rw [hL]; exact ⟨rfl, rfl⟩
-    have ok : LoopOk m p.cfg .unreachable := fun L h => by rw [hL] at h; cases h
+    have base : Stack p.cfg (.unreachable, []) [] [] [] := by unfold Stack Base; rw [hL]; exact ⟨rfl, rfl⟩
+    have ok : LoopOk m p.cfg (.unreachable, []) := fun L h => by rw [hL] at h; cases h
     obtain ⟨fast, hf, hb⟩ := ok_bind hb
     split at hb
     · rename_i hemp
@@ -546,34 +612,39 @@ theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.
     rename_i hc
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
     obtain ⟨⟨hfn, hps⟩, hC⟩ := hc
-    obtain ⟨fast, hf, hb⟩ := ok_bind hb
     split at hb
-    · obtain ⟨slow, hs, hb⟩ := ok_bind hb
+    · obtain ⟨fast, hf, hb⟩ := ok_bind hb
+      obtain ⟨slow, hs, hb⟩ := ok_bind hb
       cases hb
       exact branch_ok S .empty hts.1 hvt
         (fun o' i => loopOf_ok hd hv ⟨A, C, B⟩ hfn hps hC hf (by simpa using i))
         (fun o' i => loopOf_ok (L := { L with cert := [], dropped := [] }) hd hv ⟨A, C, B⟩ hfn hps (certOk_nil hC) hs i)
-    obtain ⟨slow, hs, hb⟩ := ok_bind hb
+    obtain ⟨fast, hf, hb⟩ := ok_bind hb
     obtain ⟨en, hen, hb⟩ := ok_bind hb
+    obtain ⟨slow, hs, hb⟩ := ok_bind hb
+    obtain ⟨start, hst, hb⟩ := ok_bind hb
     cases hb
-    have hJ : LoopBody (p.cfg.slow L) L.outer d (branch p.cfg.M p.tests fast slow) :=
-      .inr ⟨p.cfg, L, p.tests, fast, slow, rfl, rfl, hfn, hps, hC, ⟨hts.1, List.all_eq_true.mpr hts.2⟩, hf, hs, rfl⟩
-    have ok : LoopOk m (p.cfg.slow L) (branch p.cfg.M p.tests fast slow) := fun L' hL' => by
+    let K : JPEnv := [.mk L.shared.id (keptParams L.shared ++ wordParams p.cfg.M L.cert) e [] fast]
+    have hK : K.find? (fun e => e.id == L.shared.id) = some (.mk L.shared.id (keptParams L.shared ++ wordParams p.cfg.M L.cert) e [] fast) := by
+      simp [K, JPEntry.id]
+    have hco : ∀ i ps co cj b, K.find? (fun e => e.id == i) = some (.mk i ps co cj b) →
+        ∀ x, x < p.cfg.M → x ∉ d.params.map (·.id) → ∀ v, e.lookup? x = some v → co.lookup? x = some v := by
+      intro i ps co cj b hf x _ _ v hv
+      have := List.mem_of_find?_eq_some hf
+      cases List.mem_singleton.mp this
+      exact hv
+    let J : Head := (branch p.cfg.M p.tests en slow, K)
+    have hJ : LoopBody (p.cfg.slow L) L.outer d J :=
+      .inr ⟨p.cfg, L, p.tests, fast, en, slow, rfl, rfl, hfn, hps, hC, ⟨hts.1, List.all_eq_true.mpr hts.2⟩, hf, hen, hs, rfl, _, _, hK⟩
+    have ok : LoopOk m (p.cfg.slow L) J := fun L' hL' => by
       cases hL'
       exact ⟨d, by rw [show L.outer.fn = d.name from hfn]; exact hd, hps.symm, by rw [show L.outer.params = d.params from hps]; exact certOk_nil hC, hJ, rfl⟩
-    obtain ⟨vs, hvs⟩ := mapM_bound hv
-    obtain ⟨e', he'⟩ := bind_total (ps := d.params) (vs := vs) e (by simpa using mapM_length hvs)
-    obtain ⟨args', ws, o_kept, o_full, rfl, h1, h2, hEk, i2⟩ := jumpLoop_ok (L := L.outer) (Γc := []) (ce := e) (co := e) (h := h) (h₀ := h) .empty
-      .empty (by rw [show L.outer.params = d.params from hps]; exact certOk_nil hC) hen hvs (by rw [show L.outer.params = d.params from hps]; exact he')
-    have hsame : ∀ x, e'.lookup? x = e.lookup? x := fun x => by
-      by_cases hx : x ∈ d.params.map (·.id)
-      · simp only [certOk, Bool.and_eq_true] at hC
-        rw [(params_new hvs he' hC.1.1.1 hx).1, pick_self]
-      · exact params_old he' hx
-    have i3 : Inv (p.cfg.slow L).M L.outer.cert e o_full h := ⟨fun x hx v hv => i2.agree x hx v (by rw [hsame, hv]), all_nil⟩
+    refine .jp (branch_ok S .empty hts.1 hvt
+      (fun o' i => shared_ok hd hv ⟨A, C, B⟩ hfn hps hC hf hen hK (hco _ _ _ _ _ hK) (by simpa using i)) fun o' i => ?_)
+    obtain ⟨args', ws, o_kept, o_full, rfl, h1, h2, hEk, j⟩ := enterLoop_ok (L := L.outer) hv hps (certOk_nil hC) hst i fun x hx _ => i.agree x hx
     exact .jp (.jmp h1 (List.find?_cons_of_pos (by simp [JPEntry.id])) h2
       (OmniEvalUnused.omniEval_drop_list_unused hEk (fun x hx => by cases hx)
-        (loopBody_ok S hd hv ho ⟨A, C, B⟩ ok hJ i3 (by unfold Stack Base; exact ⟨rfl, e, [], [], rfl⟩))))
+        (loopBody_ok S hd hv ho ⟨A, C, B⟩ rfl ok hJ j hco)))
 
 theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m && typed m) = true) :
     Rules (progOf ext m) (Sim ext m (runModule plan m)) := by
@@ -714,7 +785,7 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
       cases hD'
       have hp0 := hp
       rw [hpar] at hp
-      obtain ⟨co, cj, hco⟩ := Stack.loop hLoop hS
+      obtain ⟨co, hco⟩ := Stack.loop hLoop hS
       obtain ⟨args', ws, o_kept, o_full, rfl, h1, h2, hEk, j⟩ := jumpLoop_ok (Γc := []) (h₀ := h)
         (co := co) i
         ⟨(fun _ _ _ h => by cases h), all_nil⟩ hC (Option.some.inj hT) ha hp
@@ -725,15 +796,16 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
         cases k <;> simp only [isRet, Bool.false_eq_true, beq_iff_eq] at hr
         cases this with
         | ret hx _ hq => rw [hr, hit] at hx; cases hx; exact hq
-      have base : ∀ below, Stack cfg J [] (.mk L.id (keptParams L ++ wordParams cfg.M L.cert) co cj J :: below) [] := fun below => by
-        unfold Stack Base; rw [hLoop]; exact ⟨rfl, _, _, _, rfl⟩
-      have hu : ∀ x ∈ L.dropped, J.usesVar x = false := fun x hx => by
+      have own : ∀ x, x ∉ D.params.map (·.id) → ∀ v, ce.lookup? x = some v → False := fun x hx v hl => by
+        rw [params_old hp0 hx] at hl; cases hl
+      have hu : ∀ x ∈ L.dropped, J.1.usesVar x = false := fun x hx => by
         have := List.all_eq_true.mp hdrop x hx
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
         exact this.2
       exact OmniEval.mono (.jmp h1 hco h2
         (OmniEvalUnused.omniEval_drop_list_unused hEk hu
-          (loopBody_ok S hf' (params_bound hp0) hce ihb hL hJ (j.weaken fun f hf => List.mem_append_left _ hf) (base _)))) hret
+          (loopBody_ok S hf' (params_bound hp0) hce ihb hLoop hL hJ (j.weaken fun f hf => List.mem_append_left _ hf)
+            fun _ _ _ _ _ _ x _ hx v hl => (own x hx v hl).elim))) hret
     · split at ht
       · cases ht
       · exact plain' ht
