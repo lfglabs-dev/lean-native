@@ -292,6 +292,15 @@
       "symbol": "define?"
      },
      "note": "the same for one pass over a table instead of one pass per bucket; the kernel also checks the theorems of `BucketLaws` in the environment of the program"
+    },
+    {
+     "file": "LeanNative/Driver/TreeWalk.lean",
+     "symbol": "rewrite",
+     "called_from": {
+      "file": "LeanNative/Driver/SourceRewrite.lean",
+      "symbol": "define?"
+     },
+     "note": "the same for one walk over a tree instead of one per round; the proof is an induction over the tree, and the kernel also checks the theorems of `WalkLaws` in the environment of the program"
     }
    ],
    "checkers": [
@@ -345,6 +354,11 @@
     {
      "file": "LeanNative/Tests/BucketTableTests.lean",
      "what": "which pairs of loops become a table, which must stay, and equal results of both",
+     "ci": true
+    },
+    {
+     "file": "LeanNative/Tests/TreeWalkTests.lean",
+     "what": "which rounds over a tree become one walk, which must stay, and equal results of both",
      "ci": true
     },
     {

@@ -346,7 +346,7 @@ the runtime.
 
 ### Rewrites of definitions
 
-`LeanNative/Driver/Silent.lean`, 565 lines
+`LeanNative/Driver/Silent.lean`, 673 lines
 
 - **Does:** `build-exe --backend=hybrid` may give later code a function `f._fused` for the program's function `f`;
   `--no-rewrites` turns this off. Lean's kernel checks `f = f._fused`, with no axiom besides
@@ -367,6 +367,16 @@ the runtime.
   together they stand for the loop over the buckets; what a bucket starts with is counted. On the shortest way this loop has no round by the
   count, but a table has 128 buckets or more, so there the functions of the library are not compared if there is a table. `Array.set` counts
   as a small step, although it copies an array that is shared.
+  A walk (`TreeWalk`) is not compared inside of `f._fused`. For the checks above, each loop that it replaces is a function of its own in
+  `f._fused`, and the walk is compared with this function alone (`Silent.longer?`), where no other call that goes away can hide one: for each constructor
+  of the tree alone, by the name of each called function, also the small ones, on the longest way and in all branches together. In both, what the
+  function of a round gets is a variable, so Lean cannot leave out a step in one of them only. If Lean makes a copy of this function for a function or an instance that it gets, the two are
+  compared with that one too. At a node the walk may start 10 loops of `Nat.fold` for the data, each with one comparison and one subtraction per round, and make 10 values
+  per round. Its calls of the old function on a node without subterms count for one node. The installed walk gets the same variables, with only the functions and instances in their place, and Lean makes no
+  copy of it for certain arguments (`nospecialize`). How a constructor falls apart into fields is decided with all of them as variables.
+  And `f`, compiled once more with each such loop as a function of its own, has to do the same
+  as before (`Silent.sameApart`): the same steps between the same tests of the same values, in all functions that Lean's compiler makes for it (`Silent.shapeOf`). Else Lean uses something at the loop that it
+  cannot know in the walk, and may leave out work, or do it in one branch only.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
   - A C function for which `isPureC` holds has no effect, does not panic and ends, but for memory that runs out (read from the calls in the runtime library of Lean 4.37.1). So does the toolchain's code under a
@@ -387,7 +397,7 @@ the runtime.
     Lean copies into its callers or their loops: by an attribute, or because an instance goes in or out.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
-    `LeanNative/Driver/BucketTable.lean` all code of the loops that it replaces. Both keep work that is done once before a loop out
+    `LeanNative/Driver/BucketTable.lean` and `LeanNative/Driver/TreeWalk.lean` all code of the loops that they replace. All keep work that is done once before a loop out
     of it. If Lean's compiler moves it into the loop, `Silent.repeated` and `Silent.shallowest` refuse
     `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` has to call as well, and not in fewer loops of the library.
     Beside a table it has to be one loop more, because the loop over the buckets is gone. A test that could decide without the
