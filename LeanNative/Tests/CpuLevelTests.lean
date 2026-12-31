@@ -117,7 +117,13 @@ run_cmd withHarness fun h => do
   unless stock.1 == 0 do throw <| IO.userError s!"stock: {stock}"
   let best := (← resolved native).isa?.elim 0 (·.2)
   let levels := (valuesOn host).filter (· != baseline)
-  for lto in ← ltoModes do
+  let all := h
+  -- both at once, so each with a directory and caches of its own
+  forEach (← ltoModes) fun lto => do
+    let dir := all.dir / lto
+    let h := { all with dir, env := all.env.filter (·.1 != "LEAN_NATIVE_CACHE_DIR") |>.push ("LEAN_NATIVE_CACHE_DIR", some (dir / "cache").toString) }
+    IO.FS.createDirAll dir
+    IO.FS.writeFile (h.path "Cli.lean") (← IO.FS.readFile (all.path "Cli.lean"))
     let build (h : Harness) (flags : List String) : IO (ByteArray × Json × Json × String) := do
       let r ← h.build ([src, s!"--lto={lto}", "--backend-receipt", h.path "r.json", "--receipt-out", h.path "s.json"] ++ flags) "exe" false
       unless r.exitCode == 0 do throw <| IO.userError s!"{lto} {flags}: {r.stderr.take 900}"
