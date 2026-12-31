@@ -306,19 +306,20 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
     -- an instance is like a function: Lean can make a copy of `pass` for it, or not, also if it is a variable. What Lean noted for this parameter
     -- counts too: the type of the argument can be another name of the class
     let own := match copied[i]? with | none | some .other | some .fixedNeutral => false | _ => true
-    return (ofType || (← isTypeFormer a), own || (← whnf type).isForall || (← isClass? type).isSome)
-  let given := kinds.any fun (known, isFunction) => !known && isFunction
-  let places (functions : Bool) := (Array.range args.size).filter fun i => let (known, isFunction) := kinds[i]!; !known && (functions || !isFunction)
-  let hidden (functions : Bool) := (places functions).map (args[·]!)
-  let within {α : Type} [Inhabited α] (functions : Bool) (k : Array Expr → Expr → MetaM α) : MetaM α := do
-    let places := places functions
+    let known := ofType || (← isTypeFormer a)
+    return (known, !known && own, !known && (own || (← whnf type).isForall || (← isClass? type).isSome))
+  -- which arguments are in their place: none, those that Lean makes a copy for, or all functions and instances, as in the installed walk
+  let (none', byLean, inWalk) := (kinds.map fun _ => false, kinds.map (·.2.1), kinds.map (·.2.2))
+  let places (kept : Array Bool) := (Array.range args.size).filter fun i => !kinds[i]!.1 && !kept[i]!
+  let within {α : Type} [Inhabited α] (kept : Array Bool) (k : Array Expr → Expr → MetaM α) : MetaM α := do
+    let places := places kept
     withLocalDeclsD (places.map fun i => (`g, fun _ => pure types[i]!)) fun gs => do
       let general := mkAppN fn.getAppFn ((Array.range args.size).map fun i => match places.idxOf? i with | some j => gs[j]! | none => args[i]!)
       unless ← isTypeCorrect general do throwError "the type of an argument depends on another one"
       k gs general
   let mut whole? := []
   for c in s.info.ctors do
-    match ← within true fun _ general => slots? s general c with
+    match ← within none' fun _ general => slots? s general c with
     | .error why => return ← refuse why
     | .ok a =>
       let moves := (a.getD #[]).zipIdx.any fun | (.sub j, i) => i != j | _ => false
@@ -339,26 +340,28 @@ def walk? (mode : Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (O
   let first ← match law with
     | none => mkEqRefl e
     | some l => pure (mkAppN (.const l [← getDecLevel s.type]) #[s.type, f, n, t])
-  -- a walk alone against the loop alone; and with the functions in their place, as it is installed, if Lean makes a copy of `pass` for them. Then the
+  -- a walk alone against the loop alone; and with functions and instances in their place, if Lean makes a copy of `pass` for them. Then the
   -- environment and the numbers of new variables are as before
   let (core, types) := (← getThe Core.State, ← getThe Meta.State)
-  let compare (functions : Bool) : MetaM (Option String) := within functions fun _ general => do
+  let compare (kept : Array Bool) : MetaM (Option String) := within kept fun _ general => do
     match ← slotsOf general with
     | .error why => return some why
     | .ok slots => withLocalDeclD `n (mkConst ``Nat) fun m => withLocalDeclD `t s.type fun x => do
       let m := if count.isSome then rounds else m
       let old ← alone (← fresh (fn.getAppFn.constName! ++ `_loop)) (← mkLambdaFVars #[x] (← repeated general m x))
       let (walk, _) ← define s general m slots
-      Silent.longer? old.getAppFn.constName! walk.getAppFn.constName! s.info.ctors (functions || !given)
-  let why ← match ← compare true with
-    | none => if given then compare false else pure none
-    | why => pure why
+      Silent.longer? old.getAppFn.constName! walk.getAppFn.constName! s.info.ctors (kept == none')
+  -- An argument for which Lean makes no copy stays a variable in the second one: what goes away with its value could hide a step that is there twice
+  let mut longer ← compare none'
+  if longer.isNone && byLean != none' then longer ← compare byLean
+  if longer.isNone && inWalk != byLean then longer ← compare inWalk
   set core; set types
-  if let some why := why then return ← refuse why
-  let make (m : Expr) := within false fun gs general => do
+  if let some why := longer then return ← refuse why
+  let make (m : Expr) := within inWalk fun gs general => do
     let .ok slots ← slotsOf general | throwError "it is another function now"
     let (walk, thm) ← define s general m slots
-    return (walk.replaceFVars gs (hidden false), thm.replaceFVars gs (hidden false))
+    let hidden := (places inWalk).map (args[·]!)
+    return (walk.replaceFVars gs hidden, thm.replaceFVars gs hidden)
   let (new, proof) ← if count.isSome then do
       let (walk, thm) ← make rounds
       pure (mkApp walk t, mkApp thm t)
