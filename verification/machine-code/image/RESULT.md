@@ -23,8 +23,8 @@ CPU model) and `../arm64/installed` (joins it with `compile_correct`). `vendor/`
   "Which uses, of which objects".
 - **`uses_apart`** `Image/Complete.lean`: two of these relocations in the same section of the same object have branches as far from each other in the final file as in
   the object, and the calling functions of any other two do not overlap there. So two calling functions of the objects are not taken for one, and two of these relocations at
-  different places have two different branches. Two entries for the same place, which no compiler writes, count as one branch.
-- **`caller_defined_once`** `Image/Complete.lean`: the given objects define each calling function once, also if a second definition has no use of the kernel.
+  different places have two different branches.
+- **`caller_defined_once`** `Image/Complete.lean`: the given objects define each calling function once. A second definition is found also if it has no use of the kernel, and if its name has a version (`total@@V1`).
 - **`calls_allowed`** `Image/Complete.lean`: every one of the `calls` lies in the range of a function of the final file that has the reported
   name, and this name is `allowed`. `kernel_undefined`: no caller object defines the kernel. `kernel_named_once`: no symbol of another name
   in the final file has an address in the kernel, except undefined ones, those of sections, files and thread-local variables, and on AArch64 local marks
@@ -60,8 +60,8 @@ The three counts of programs and checks above are from before the last rules (fi
 without AVX-512, GNU ld for AArch64 and musl: 220 programs of `accept.sh` accepted, none of them run; 67362 checks of `tamper.py`, 0 wrong answers. The AArch64 programs of
 `link.sh` ran under qemu, 23 cases each, 0 failures.
 
-With the rules on calling functions that are there twice, on distances and on names with `$` (this version, clang and lld 18.1.3, GNU ld for x86-64 only): `tamper.py` with `OLD` 67600 checks, 0 wrong answers. The checker
-before these rules accepts a calling function that is there twice with its calls in the other order, and one whose second copy has no use, on both machines. The case with exchanged names is accepted by the version before the rule on distances.
+With the rules on calling functions that are there twice, on distances and on names with `$` (this version, clang and lld 18.1.3, GNU ld for x86-64 only): `tamper.py` with `OLD` 67614 checks, 0 wrong answers. The checker
+before these rules accepts a calling function that is there twice with its calls in the other order, and one whose second copy has no use, on both machines. The version 3437188c accepts the case with exchanged names, the second copy with a version, and on AArch64 the weak function with `$`.
 
 `accept.sh` does not run the musl programs and those of `test/rewrite.c`, which only make the linkers rewrite instructions.
 The checks of `tamper.py` are mostly changed programs; some are unchanged ones and valid links that must be accepted. It changes every kernel byte, every bit of
@@ -177,7 +177,7 @@ The gaps that this closes, each with a test in `test/tamper.py` that the checker
 - **A calling function that is in the file twice.** Two objects define `total`, and the linker may keep both (`--allow-multiple-definition`): the symbol is the first one, but
   the code of the second one stays and has its own call. The checker before reported the first call two times and said nothing of the second. It is not enough that the calls
   differ: if the two functions call the kernel and a helper in the opposite order, and in the first copy both calls reach the kernel, then each object has a call at the place where it wants
-  one, and the second copy is still not seen. So now calls from one section of one object must keep their distances, all other calling functions may not overlap in the final file, and no two symbols of the objects may define the name of one.
+  one, and the second copy is still not seen. So now calls from one section of one object must keep their distances, all other calling functions may not overlap in the final file, and no two symbols of the objects may define the name of one, with or without a version: the linker can leave the version out in the final file.
 - **Exchanged names.** `total`, `decoy` and `anchor` are in one section, and in the final file `total` and `decoy` have each other's name. If the jump of `decoy` is made to reach the kernel, the
   checker before finds the call of `total` there and does not see the real one. Now the distance to the call in `anchor` is wrong. Without a second call in the section nothing shows the exchange: see the next paragraph.
 - **`sh_link` was not read.** The checker took all symbols from the one `.symtab`. In the test the relocations name a section that is a copy of it with another symbol
@@ -186,7 +186,7 @@ The gaps that this closes, each with a test in `test/tamper.py` that the checker
 
 Not covered by the theorem: objects that nobody gave to `check`, so also a second copy of a calling function that comes from such an object; an address of the kernel that is computed without its symbol; a second name for the *calling* function
 in the final file; symbols that the command line of the linker makes (`--defsym`), as far as `.symtab` does not show them (those that it shows are refused, `kernel_named_once`; the marks
-of AArch64 that it leaves out start with `$`, and an object with an undefined symbol of such a name is refused, on both machines and also if the symbol has nothing to do with the kernel). **A use is found by its name.** An object that is written for it can reach the kernel
+of AArch64 that it leaves out start with `$`, and an AArch64 object with a symbol of such a name that is not local is refused, also if the symbol has nothing to do with the kernel). **A use is found by its name.** An object that is written for it can reach the kernel
 without the name: it holds an empty section `.text.sum_u64`, which the linkers join with the one of the kernel, and calls the start of this section. Both linkers link that, and `check` accepts it without
 a word. The same holds for each address outside its own section. No compiler writes such a call, but `check` does not protect against an object that was made to deceive it.
 `SHT_LLVM_ADDRSIG` lists symbol numbers; it is no relocation and nothing loads it.
@@ -217,7 +217,8 @@ A prefix `66` before the branch is refused, also when it is in the object and wh
 - x86-64: the theorem of this package ends at `Installed`. `../x86-64/installed` joins it with the processor model and the proved lowering
   (`x86-64/lower`). The x86-64 bytes tested here are those of the sum and of one proved compaction step of 16 words
   (`Kernels.Compact.code`); the loop around the step is C test code. These tests need AVX-512 to run.
-- Refused although harmless: stripped files, `--emit-relocs`, a calling function that the objects define twice, also if the linker keeps only one of them (COMDAT groups), two
+- Refused although harmless: stripped files, `--emit-relocs`, a calling function that the objects define twice, also if the linker keeps only one of them (COMDAT groups, `--gc-sections`), if the second
+  symbol is a variable or `static`, or if the two are versions of one name, two entries of a relocation table for one place, on AArch64 a symbol that is not local and whose name starts with `$`, two
   calling functions that the linker made one (`--icf`), an object with a use that is given twice, a kernel called through a table (`gcc -fno-plt`), other code models
   than small (x86-64), calling functions with a branch to a linker's veneer in place of an instruction (errata of Cortex-A53). LTO callers cannot be checked.
 - A hidden weak kernel symbol becomes local when linked and is then accepted; the final file shows no difference.

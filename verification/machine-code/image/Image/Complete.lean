@@ -73,17 +73,29 @@ theorem symbol_read {m : Machine} {name c : ByteArray} {hc : Header} {cs : List 
   cases only q (List.mem_of_getElem? hq) this
   exact (symbol_iff hh hq (.inl this) hs).1 hy
 
+/-- `detour` and `named` find every name that can stand for `name`. -/
+theorem names_found {c name : ByteArray} {q : Sym} {y : Symbol} (hy : q.Is c y) (hn : Names name y.name) :
+    (named c name q || detour c name q) = true := by
+  simp only [detour, Bool.or_eq_true]
+  rcases hn with h | ⟨v, h⟩ | h
+  · exact .inl (named_of_Str (h ▸ hy.name))
+  · refine .inr (.inl (sameBytes_iff.2 fun i x hx => (hy.name.1 i x ?_).2))
+    rw [h, ByteArray.data_append, Array.getElem?_append_left (Array.getElem?_eq_some_iff.1 hx).1, hx]
+  · exact .inr (.inr (named_of_Str (h ▸ hy.name)))
+
 /-- A symbol whose name can stand for the kernel has the name of the kernel, and is not defined in the object. -/
 theorem symbol_plain {c name : ByteArray} {cs : List Sym} (h1 : ∀ s ∈ cs, named c name s = true → s.info = 0x10 ∧ s.sec = 0)
     (h2 : ∀ s ∈ cs, detour c name s = false) {j : Nat} {q : Sym} {y : Symbol} (hq : cs[j]? = some q) (hy : q.Is c y)
     (hn : Names name y.name) : y.name = name ∧ y.info = 0x10 ∧ y.shndx = 0 ∧ named c name q = true := by
   have hm := List.mem_of_getElem? hq
   have hd := h2 q hm
+  have hf := names_found hy hn
+  rw [hd, Bool.or_false] at hf
+  obtain ⟨a, b⟩ := h1 q hm hf
+  refine ⟨?_, hy.info ▸ a, hy.sec ▸ b, hf⟩
   simp only [detour, Bool.or_eq_false_iff] at hd
   rcases hn with h | ⟨v, h⟩ | h
-  · have hn := named_of_Str (h ▸ hy.name)
-    obtain ⟨a, b⟩ := h1 q hm hn
-    exact ⟨h, hy.info ▸ a, hy.sec ▸ b, hn⟩
+  · exact h
   · refine absurd (sameBytes_iff.2 fun i x hx => (hy.name.1 i x ?_).2) (Bool.eq_false_iff.1 hd.1)
     rw [h, ByteArray.data_append, Array.getElem?_append_left (Array.getElem?_eq_some_iff.1 hx).1, hx]
   · exact absurd (named_of_Str (h ▸ hy.name)) (Bool.eq_false_iff.1 hd.2)
@@ -245,8 +257,7 @@ open Classical in
 /-- **Each calling function has a copy of its own.** The report gives each use of the kernel in the objects a call, as in
 `check_complete`: `site` is the branch, and the function around it takes `size` bytes from `start` in the final file. Two uses in the same
 section of the same object are as far from each other in the final file as in the object. The functions of all other uses do not overlap there.
-So two functions of the objects are never taken for one, and two uses with the same site are at the same place of the same object. (Two entries
-of a table for one place are one branch.) `start` is where the final file has the name of the function: that the linker put the code of the
+So two functions of the objects are never taken for one, and two uses with the same site are at the same place of the same object. `start` is where the final file has the name of the function: that the linker put the code of the
 object there is not proved. -/
 theorem uses_apart {f name code : ByteArray} {allowed callers : List ByteArray} {rep : Report}
     (h : check f name code allowed callers = .ok rep) : ∃ site start size : Nat → Nat → Nat → Spec.Reloc → Nat,
@@ -317,15 +328,16 @@ theorem uses_apart {f name code : ByteArray} {allowed callers : List ByteArray} 
       exact ⟨same.1, same.2, by omega⟩
     · omega
 
-/-- **The objects define a calling function once.** Two symbols of the objects given to `check` that are defined and have the name of a
-calling function are the same entry of the symbol table of the same object. This holds also for an object without a use. -/
+/-- **The objects define a calling function once.** Two symbols of the objects given to `check` that are defined and whose
+names can stand for a calling function, so also `total@@V` for `total`, are the same entry of the symbol table of the same object. This
+holds also for an object without a use. -/
 theorem caller_defined_once {f name code : ByteArray} {allowed callers : List ByteArray} {rep : Report}
     (h : check f name code allowed callers = .ok rep) {q : Call} (hq : q ∈ rep.calls) {a a' l l' j j' : Nat} {c c' : ByteArray}
-    {y y' : Symbol} (hc : callers[a]? = some c) (hy : IsSymbol c l j y) (hd : y.shndx ≠ 0) (hn : y.name = q.caller)
-    (hc' : callers[a']? = some c') (hy' : IsSymbol c' l' j' y') (hd' : y'.shndx ≠ 0) (hn' : y'.name = q.caller) :
+    {y y' : Symbol} (hc : callers[a]? = some c) (hy : IsSymbol c l j y) (hd : y.shndx ≠ 0) (hn : Names q.caller y.name)
+    (hc' : callers[a']? = some c') (hy' : IsSymbol c' l' j' y') (hd' : y'.shndx ≠ 0) (hn' : Names q.caller y'.name) :
     a = a' ∧ j = j' := by
   obtain ⟨_, tables, _, every, _, _, ht, once⟩ := check_found h
-  have mem : ∀ {a l j c y}, callers[a]? = some c → IsSymbol c l j y → y.shndx ≠ 0 → y.name = q.caller →
+  have mem : ∀ {a l j c y}, callers[a]? = some c → IsSymbol c l j y → y.shndx ≠ 0 → Names q.caller y.name →
       (a, j) ∈ definers callers tables q.caller := by
     intro a l j c y hc hy hd hn
     obtain ⟨us, hu, _⟩ := every hc
@@ -339,7 +351,7 @@ theorem caller_defined_once {f name code : ByteArray} {allowed callers : List By
       ⟨List.mk_mem_zipIdx_iff_getElem?.2 hs, ?_⟩, rfl⟩⟩
     · exact List.getElem?_zip_eq_some.2 ⟨hc, hta⟩
     · simp only [Bool.and_eq_true, decide_eq_true_eq]
-      exact ⟨is.sec ▸ hd, named_of_Str (hn ▸ is.name)⟩
+      exact ⟨is.sec ▸ hd, names_found is hn⟩
   have := once q hq _ (mem hc hy hd hn) _ (mem hc' hy' hd' hn')
   exact ⟨congrArg (·.1) this, congrArg (·.2) this⟩
 

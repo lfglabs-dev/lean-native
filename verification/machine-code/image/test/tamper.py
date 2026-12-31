@@ -608,6 +608,12 @@ def objects(arch, second, CALL, REST, pie, kernels, visible):
     for v in 0, get(u.b, 'I', u.section('.symtab')[0] + 40), len(u.sh), 2 ** 32 - 1:
         gap(f'{arch}: wrong sh_link', 'names no symbol table', out, 'sum_u64', code, changed(('I', t + 40, v)))
         gap(f'{arch}: wrong sh_link without a use', 'names no symbol table', out, 'sum_u64', code, changed(('I', s + 40, v)))
+    # two entries for one place
+    e = new()
+    entry = [bytes(e.b[r:r + 24]) for r in range(to, to + tn, 24) if get(e.b, 'I', r + 12) == kernel][0]
+    e.add(bytes(e.b[to:to + tn]) + entry, t)
+    struct.pack_into('<I', e.b, e.table('total')[0] + 4, 0)
+    expect(f'{arch}: two entries for one place', 'the calling function was changed', out, 'sum_u64', code, fake(e))
     # sh_info
     sneak = 'I', o + 12, kernel
     gap(f'{arch}: sh_info names a section that is not loaded', 'in a section that is not loaded', out, 'sum_u64', code,
@@ -774,11 +780,26 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
     out = linked(arch, 'a second name with $', 'starts with $' if arch == 'aarch64' else 'has a second symbol', dollar, pie + ['-Wl,--defsym=$second=sum_u64+0', f'-Wl,--version-script={local}'], kernels)
     if arch == 'aarch64':
         gap(f'{arch}: a second name with $', 'starts with $', out.read_bytes(), 'sum_u64', d / 'sum_u64.bin', [dollar])
+    # the same with a definition in the object, which the command line replaces because it is weak
+    weakly = compiled(arch, CALL + TOTAL + REST + '__attribute__((weak, noinline)) unsigned long second(const void *p, unsigned long n) __asm__("$second");\n'
+                      '__attribute__((weak, noinline)) unsigned long second(const void *p, unsigned long n) { return 0; }\n'
+                      'unsigned long sneak(const void *p, unsigned long n) { return second(p, n) + 2; }\n')
+    out = linked(arch, 'a weak function with $ replaced', 'starts with $' if arch == 'aarch64' else 'has a second symbol', weakly, pie + ['-Wl,--defsym=$second=sum_u64+0', f'-Wl,--version-script={local}'], kernels)
+    if arch == 'aarch64':
+        gap(f'{arch}: a weak function with $ replaced', 'starts with $', out.read_bytes(), 'sum_u64', d / 'sum_u64.bin', [weakly])
+    linked(arch, 'a name with $ that has nothing to do with the kernel', 'starts with $' if arch == 'aarch64' else None, weakly, pie, kernels)
     # the second `total` does not call the kernel at all
     quiet = compiled(arch, 'unsigned long total(const void *p, unsigned long n) { return n + 1; }')
     out = linked(arch, 'a calling function twice, the other one without a use', 'define a calling function twice', user,
                  pie + ['-Wl,--allow-multiple-definition'], kernels, [quiet], callers=[user, quiet])
     gap(f'{arch}: a calling function twice, the other one without a use', 'define a calling function twice', out.read_bytes(), 'sum_u64', d / 'sum_u64.bin', [user, quiet])
+    # the second one has a version, which the linker leaves out: then the name in the file can be the one of either
+    versions = TMP / f'versions-{arch}.map'
+    versions.write_text('V1 { global: *; };')
+    version = compiled(arch, 'unsigned long total_v1(const void *p, unsigned long n) { return n + 1; }\n__asm__(".symver total_v1, total@@V1");')
+    flags = pie + ['-Wl,--allow-multiple-definition', f'-Wl,--version-script={versions}']
+    out = linked(arch, 'a calling function twice, the other one with a version', 'define a calling function twice', user, flags, kernels, [version], callers=[user, version])
+    gap(f'{arch}: a calling function twice, the other one with a version', 'define a calling function twice', out.read_bytes(), 'sum_u64', d / 'sum_u64.bin', [user, version])
     both = compiled(arch, CALL + 'unsigned long total(const void *p, unsigned long n) { return sum_u64(p, n) + 3 * sum_u64(p, n + 1); }\n' + REST)
     linked(arch, 'two calls in one function', None, both, pie, kernels)
     wrap = compiled(arch, 'unsigned long __wrap_sum_u64(void) { return 7; }')

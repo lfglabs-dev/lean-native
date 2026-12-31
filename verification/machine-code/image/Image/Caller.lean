@@ -302,7 +302,8 @@ def uses (m : Machine) (name c : ByteArray) : Read (List Caller) := do
   let cs ← symtab c hc.secs
   need ((cs.filter (named c name)).all fun s => s.info = 0x10 && s.sec = 0) "the caller has its own symbol for the kernel"
   need (cs.all (!detour c name ·)) "the caller has a second name for the kernel, with a version or for --wrap"
-  need (cs.all fun s => s.sec ≠ 0 || byteAt c s.name ≠ some 0x24) "the caller needs a function whose name starts with $"
+  need (m = .x86_64 || cs.all fun s => (s.sec ≠ 0 && s.info < 16) || byteAt c s.name ≠ some 0x24)
+    "the caller has a symbol that is not local and whose name starts with $"
   return (← hc.secs.mapM (usesIn m name c hc.secs cs)).flatten
 
 end Image

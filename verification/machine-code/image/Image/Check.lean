@@ -86,10 +86,11 @@ def ownCopy (x y : Call × Origin) : Bool :=
   if x.2.object = y.2.object ∧ x.2.sec = y.2.sec then x.2.place + y.1.site = y.2.place + x.1.site
   else x.2.start + x.2.size ≤ y.2.start || y.2.start + y.2.size ≤ x.2.start
 
-/-- The symbols of the objects that define `name`: number of the object, number of the symbol. `tables` are their symbols. -/
+/-- The symbols of the objects that define `name`, also with a version (`name@@V`: a linker can leave the version out in the final file) or
+as `__real_name`: number of the object, number of the symbol. `tables` are their symbols. -/
 def definers (callers : List ByteArray) (tables : List (List Sym)) (name : ByteArray) : List (Nat × Nat) :=
   (callers.zip tables).zipIdx.flatMap fun ((c, t), a) =>
-    (t.zipIdx.filter fun (s, _) => s.sec ≠ 0 && named c name s).map fun (_, j) => (a, j)
+    (t.zipIdx.filter fun (s, _) => s.sec ≠ 0 && (named c name s || detour c name s)).map fun (_, j) => (a, j)
 
 /-- Every use of `name` in the object `c`, number `a`, in the final file. Refused: a use that is no direct call, and a call in a function
 that is not `allowed`. All symbols of the object count whose range holds the call. -/
