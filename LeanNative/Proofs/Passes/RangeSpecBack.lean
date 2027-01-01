@@ -31,7 +31,7 @@ open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind mapM_cons_some)
 
 /-! ## The form of accepted code -/
 
-/-- The slow arm has no way back to the tests only where `stay` shows that it would be of no use. -/
+/-- The slow arm has no way back to the tests only where `stay` accepts the body. -/
 theorem trDecl_back {p : Plan} {d : Decl} {L : Loop} {c : Code} (hL : p.cfg.loop = some L) (hc : trDecl p d = .ok c) :
     (stay d.name d.params p.tests (d.params.map fun q => (q.id, q.id, true)) d.body = true ∧
       ∃ fast slow, c = branch p.cfg.M p.tests fast slow) ∨

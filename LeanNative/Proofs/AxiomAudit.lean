@@ -4302,7 +4302,6 @@ def pureKernelTheoremsF2Products : List Name :=
   [ ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_products
   ]
 
-/-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
 /-- The part of `pureKernelTheorems` on the way back to the fast arm of `RangeSpec`. -/
 def pureKernelTheoremsWayBack : List Name :=
   [ ``LeanNative.Proofs.Passes.RangeSpecRules.find_filter
@@ -4314,6 +4313,7 @@ def pureKernelTheoremsWayBack : List Name :=
   , ``LeanNative.Proofs.Passes.RangeSpecBack.reach_runs
   , ``LeanNative.Proofs.Passes.RangeSpecBack.Later.passes
   , ``LeanNative.Proofs.Passes.RangeSpecBack.stay_ok
+  , ``LeanNative.Proofs.Continuity.Joint.joint_sum
   ]
 
 /-- The part of `pureKernelTheorems` on the slow part of a range loop as a function of its own. -/
@@ -4335,7 +4335,6 @@ def pureKernelTheoremsSlowFunction : List Name :=
   ]
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-
 def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12 ++ pureKernelTheoremsJoint ++ pureKernelTheoremsF2Products ++ pureKernelTheoremsWayBack ++ pureKernelTheoremsSlowFunction
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only

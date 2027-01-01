@@ -495,7 +495,7 @@ end
 
 /-- Rewrite a declaration by a plan: test the parameters, then enter the loop with the certificate or the slow arm. That
     runs the original code, where each call of itself that is returned at once is a jump to a second copy of the tests, so
-    the fast loop starts once all of them hold. Only where `stay` shows that they never will is the slow arm a loop of its own.
+    the fast loop starts once all of them hold. Only where `stay` accepts the body is the slow arm a loop of its own.
     A call of itself can be left where it is not returned at once, and in the fast arm where the certificate may
     not hold for the next round. -/
 def trDecl (p : Plan) (d : Decl) : Out Code :=
