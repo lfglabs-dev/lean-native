@@ -66,7 +66,7 @@ Short names of final theorems: `build_emit_llvm_rt_from` is the strongest theore
 | `ExternDet` | 15 | `lcnf_pipeline_emit_llvm_sim_fn` | `UnpackOwn.model2_det` | With the two outcomes of a push and any word of `unbox`: both are "for all outcomes", so the law holds. |
 | `ExternSerial` | 2 | `installPar_*` | - | With `ShimAgreeOn.del`, see there |
 | `ExtOwnSig` | 14 | `lcnf_pipeline_emit_llvm_sim_fn` | `UnpackOwn.loop_own`, table without rows | see `ShimAgreeOn.del` |
-| `RowLaw` | 1 | `extOwnSig_tableSig` | `OwnTable.rowLaw_const`, a model that returns the word 0 and leaves the heap alone. The law speaks of one row, so a table without rows says nothing about it | see `ShimAgreeOn.del` |
+| `RowLaw` | 1 | `extOwnSig_tableSig` | `OwnTable.rowLaw_const`, a model that returns the immediate number 0 and leaves the heap alone. The law speaks of one row, so a table without rows says nothing about it | see `ShimAgreeOn.del` |
 
 ## What the joint model meets
 
@@ -87,7 +87,7 @@ What holds only in a weak form, or is not shown:
 - No final theorem that starts from LCNF (`lcnf_*`) is applied. Only their premises about the runtime are met together with the others.
 - Closure calls have no meaning in the source program, so `ApplyAgree` and `ApplyResultsConform` hold without a call.
 - `ExtOwnSig` is shown for the ownership table without rows, where it holds for every oracle.
-- The array functions take and give only immediate numbers. A push and a write with a `usize` index answer only if all elements are
+- The elements that the array functions store or return are immediate numbers. A push and a write with a `usize` index answer only if all elements are
   immediate numbers; a read and a write with a `Nat` index only need it of the element in question, and the size needs nothing of the elements.
   A push or a write answers only for an array with one reference.
 - In `program_counts` a call may stop if the memory of the model is full, and the bounds leave out the loop function `go`.
