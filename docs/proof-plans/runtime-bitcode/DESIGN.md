@@ -75,7 +75,7 @@ report the texts if they were committed; the row must be written by hand. A new 
 
 ## 5. What fails safely
 
-Every case gives one line on stderr, the reason in the receipt (`runtime_bitcode`), and today's link with today's bytes and policy digest.
+Every case but the damaged cache gives one line on stderr, the reason in the receipt (`runtime_bitcode`), and today's link with today's bytes and policy digest.
 
 | Case | Noticed by |
 |---|---|

@@ -56,6 +56,13 @@ def compileFlags (triple : String) : Array String :=
   #["--driver-mode=g++", s!"--target={triple}", "-O3", "-std=c++20", "-fPIE", "-ftls-model=local-exec", "-ffp-contract=off",
     "-fno-strict-aliasing", "-w"] ++ fatLtoFlags
 
+/-- Flags of the link that has the objects. LLVM inlines a function only where the caller has all its target features. On ARM64 clang
+gives these two to all C and C++ code, but the functions of `lnir.o`, which come from LLVM text, name none: with what the linker assumes
+of them the allocator would be inlined into no function of native code. Every ARM64 processor has the first; the second calls a
+function that asks the processor, as all C code of the program does. -/
+def linkFlags (triple : String) : Array String :=
+  if triple.startsWith "aarch64-" then #["-Xlinker", "-mllvm", "-Xlinker", "-mattr=+v8a,+outline-atomics"] else #[]
+
 /-- Where a build looks. -/
 structure Place where
   sysroot : System.FilePath
@@ -186,7 +193,7 @@ def Outcome.json : Outcome → Lean.Json
 
 /-- The policy digest of a build. One that was linked as without the option keeps the digest of such a build. -/
 def Outcome.policy (policy : String) : Outcome → String
-  | .used objects => ArtifactCache.blake3Str s!"{policy}|runtime-bitcode{String.join (objects.map fun (n, sha) => s!"|{n}:{sha}")}"
+  | .used objects => ArtifactCache.blake3Str s!"{policy}|runtime-bitcode{linkFlags TargetArch.hostDefault.triple}{String.join (objects.map fun (n, sha) => s!"|{n}:{sha}")}"
   | .notUsed _ => policy
 
 /-- What is wrong with a link, by LLD's `--trace`, which names each file it links: every object must be there, and no member of
@@ -206,7 +213,7 @@ def linkWith (prepared : IO (Except String (List (String × ByteArray)))) (outco
       let file := (dir / s!"runtime-{name}.o").toString
       IO.FS.writeBinFile file bytes
       return (name, file)
-    let all := args ++ (files.map (·.2)).toArray
+    let all := args ++ (files.map (·.2)).toArray ++ linkFlags TargetArch.hostDefault.triple
     if let some why := wrongLink? (← link (all.push "-Wl,--trace")) (files.map (·.2)) (files.map (·.1 ++ ".cpp.o")) then
       return .error why
     return .ok (all, .used (← files.mapM fun (name, file) => return (name, ← Par.sha256Of file)))

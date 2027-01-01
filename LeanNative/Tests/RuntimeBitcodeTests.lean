@@ -280,6 +280,39 @@ run_cmd withReal "programs with the bitcode" fun dir h => do
       unless fallback == plain && (outcome? r).any (fun o => !o.1 && has o.2 "is not the text that this version knows") do
         h.fail s!"a damaged text: {r.compress}"
 
+/- The purpose of the option: the allocator is inlined into native code. LLVM refuses that without a word when the two have other target
+features, and the program is right all the same. So the linker's own remarks are read; without `linkFlags` they must show the refusal. -/
+run_cmd withReal "the allocator is inlined into native code" fun _ h => do
+  let src := h.path "P.lean"
+  IO.FS.writeFile src "
+inductive Chain where | stop | link (n : UInt64) (rest : Chain)
+def extend (k : UInt64) : Chain → Chain
+  | .stop => .link k .stop
+  | .link n rest => .link (n + k) (extend k rest)
+def total : Chain → UInt64 | .stop => 0 | .link n rest => n + total rest
+def main : IO Unit := IO.println (total (extend 3 (extend 2 (extend 1 .stop))))
+"
+  let (mod, receipt, stockC) ← classifyAndEmitSource src .hybrid host (strict := true)
+  unless mod.decls.any (·.name == "l_extend") do h.fail s!"l_extend is not native: {mod.decls.map (·.name)}"
+  let objects ← IO.ofExcept (← prepare (← here))
+  let remarks (flags : Bool) : IO String := do
+    let dir := h.dir / s!"remarks-{flags}"
+    IO.FS.createDir dir
+    let ask := #[s!"-Wl,--opt-remarks-filename,{dir / "r.yaml"}", "-Wl,--opt-remarks-passes,inline"]
+    let drop := linkFlags host.triple
+    let outcome ← IO.mkRef none
+    let _ ← buildExecutableFromClassified mod receipt stockC (h.path "exe") host (ltoMode := "thin")
+      (linkWith := fun d link args => linkWith (return .ok objects) outcome d
+        (fun all => link ((if flags then all else all.filter (!drop.contains ·)) ++ ask)) args)
+    unless (← outcome.get) matches some (.used _) do h.fail s!"{flags}: not used"
+    return String.join (← (← dir.readDir).toList.mapM fun f => IO.FS.readFile f.path)
+  let about (remarks kind : String) : Bool := (remarks.splitOn "\n--- ").any fun r =>
+    has r s!"!{kind}" && has r "lean_alloc_small_object_core" && has r "l_extend"
+  let (used, without) := (← remarks true, ← remarks false)
+  unless about used "Passed" && !has used "conflicting target features" do h.fail s!"not inlined: {used.take 2000}"
+  if host.triple.startsWith "aarch64-" && !(about without "Missed" && has without "conflicting") then
+    h.fail s!"linkFlags are not needed any more, or this test sees nothing: {without.take 2000}"
+
 /- The comparison of symbols with the real text: one function under another name is found, in both directions. And `LEAN_USE_GMP` can not be lost
 without a word: the functions for big numbers would be missing. -/
 run_cmd withReal "the symbols of a changed text" fun dir h => do
