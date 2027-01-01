@@ -167,6 +167,60 @@ private def loadThresholdCountdown (withLoad : Bool) : LNIR0.Decl :=
 #guard (RangePlan.plan (loadThresholdCountdown true)).isSome
 #guard backToTests (loadThresholdCountdown true) == some true
 
+-- The same with a `ByteArray` where one belongs: `f n acc bs = if n == 0 then acc else let _ := 0 < 1; let _ := bs[0]; g acc; f (n - 1) (acc >>> 1) bs`.
+private def loadedCountdown (withLoad : Bool) : LNIR0.Decl :=
+  { name := "f", params := [⟨0, "n", .obj, false⟩, ⟨1, "acc", .scalar .i64, false⟩, ⟨20, "bs", .obj, false⟩]
+    retTy := .scalar .i64, recursive := true
+    body :=
+      .letLit 2 .obj (.imm 0) <| .call 3 (.scalar .i8) "lean_native_rt_nat_dec_eq" [0, 2] <|
+      .cases 3 [.litAlt (.word .i8 1) (.ret 1), .litAlt (.word .i8 0) <|
+        .letLit 4 .obj (.imm 1) <| .call 10 (.scalar .i8) "lean_native_rt_nat_dec_lt" [2, 0] <|
+        (if withLoad then .call 11 (.scalar .i8) "lean_native_rt_byte_array_fget" [20, 2] else id) <|
+        .call 12 (.scalar .i64) "g" [1] <|
+        .call 5 .obj "lean_native_rt_nat_sub" [0, 4] <| .letLit 6 (.scalar .i64) (.word .i64 1) <|
+        .letOp 7 (.scalar .i64) (.lshr .i64) [1, 6] <|
+        .call 9 (.scalar .i64) "f" [5, 7, 20] (.ret 9)] none }
+#guard (RangePlan.plan (loadedCountdown false)).isNone
+#guard backToTests (loadedCountdown true) == some true
+
+-- Loops with element loads from source, with the plan and the way back that the compiler gives them. `loadedCountdown` counts
+-- down and loads in the last round only. In `scanBytes` the parameter `prev` can be big in the first round and is a loaded byte
+-- in all later ones. `scanTo` counts up and passes its other numbers on, so what is too big stays too big, and a way back would only cost code.
+run_cmd do
+  let src := "
+@[noinline] def mixByte (w : UInt64) (b : UInt8) : UInt64 := w ^^^ b.toUInt64
+@[noinline] def loadedCountdown (a : ByteArray) (ha : 0 < a.size) (n : Nat) (w : UInt64) : UInt64 :=
+  if n = 0 then w
+  else if n = 1 then loadedCountdown a ha (n - 1) (mixByte w a[0])
+  else loadedCountdown a ha (n - 1) w
+termination_by n
+@[noinline] def crc8 : Nat → UInt32 → UInt32
+  | 0, crc => crc
+  | k + 1, crc => crc8 k (if (crc &&& 1) == 1 then (crc >>> 1) ^^^ 0x82F63B78 else crc >>> 1)
+@[noinline] def scanBytes (bs : ByteArray) (i prev : Nat) (crc : UInt32) : UInt32 :=
+  if i < bs.size then
+    let b := bs.get! i
+    scanBytes bs (i + 1) b.toNat (if prev == b.toNat then crc else crc8 8 (crc ^^^ b.toUInt32))
+  else crc
+termination_by bs.size - i
+@[noinline] def scanTo (bs : ByteArray) (stop skip i : Nat) (crc : UInt32) : UInt32 :=
+  if i < stop then scanTo bs stop skip (i + 1) (if i == skip then crc else crc8 8 (crc ^^^ (bs.get! i).toUInt32)) else crc
+termination_by stop - i
+"
+  let dir ← IO.FS.createTempDir
+  try
+    let file := dir / "LoadProbe.lean"
+    IO.FS.writeFile file src
+    withElaboratedFile file.toString `LoadProbe do
+      let (m, _) ← IngestValidate.ingestValidatedModule (loops := ← acceptedCopies)
+      let m := (defaultPasses.takeWhile (·.name != "range-spec")).foldl (fun m p => p.runModule m) (unpackLoops m)
+      for (f, back) in [("l_loadedCountdown", true), ("l_scanBytes", true), ("l_scanTo", false)] do
+        let ds := m.decls.filter fun d => f.isPrefixOf d.name && (RangePlan.round d.name [] d.body).back
+        unless ds.length == 1 && ds.all (fun d => backToTests d == some back && (RangePlan.round d.name [] d.body).store) do
+          throwError s!"{f}: expected one loop with a load, a plan and way back = {back}, got {ds.map fun d => (d.name, backToTests d)}"
+  finally
+    IO.FS.removeDirAll dir
+
 -- 2b. Negative pin: closure-calling rounds (`lean_native_rt_apply_1`) remain refused with `.round`.
 private def applyLoopDecl : LNIR0.Decl :=
   { allocLoopDecl with

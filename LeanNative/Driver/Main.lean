@@ -135,8 +135,9 @@ private def runNatCountdown (workDir : System.FilePath) : IO Bool := do
   return true
 
 /-- Loops that start above `2^63` and get small by counting down, or at once by what a conversion, `Int.natAbs`, another
-parameter, a size or a loaded element says. `bytes` loads an element in each round; the others allocate, or in `load` load an
-element and call a loop, on a path back that is not taken. `2^61` or more rounds are left, so a loop ends in time only if it
+parameter, a size or a loaded element says. In `replaced` the counter is small and another value is big in the first round only;
+then it is a loaded byte. `bytes` and `replaced` load an element in each round, `final` in the last one. All but `bytes` and `final`
+also allocate, or call a loop (`load` and `replaced`), on a path back that is not taken. `2^61` or more rounds are left, so a loop ends in time only if it
 goes back to the entry tests and LLVM reduces the fast loop to a closed form. LLVM does that for all of them with the default
 options of `build-exe` where these optimize `stock.o` too (`canFatLto`), and only for the first three cases without LTO. -/
 private def runWayBack (workDir : System.FilePath) : IO Bool := do
@@ -163,6 +164,14 @@ private def runWayBack (workDir : System.FilePath) : IO Bool := do
     "  | k + 1, acc => mix k ((acc ^^^ k.toUInt64) * 1099511628211 + acc / 7)\n" ++
     "@[noinline] def load (save : Bool) (xs : ByteArray) : Nat → UInt64 → UInt64\n  | 0, acc => acc\n" ++
     "  | n + 1, acc => load save xs n (if save then mix (xs.get! n).toNat acc else acc + n.toUInt64)\n" ++
+    "@[noinline] def replaced (save : Bool) (xs : ByteArray) : Nat → Nat → UInt64 → UInt64\n  | 0, _, acc => acc\n" ++
+    "  | n + 1, prev, acc =>\n" ++
+    "    replaced save xs n (xs.get! 1).toNat (if save then mix prev acc else acc + n.toUInt64 + prev.toUInt64)\n" ++
+    "@[noinline] def mixByte (w : UInt64) (b : UInt8) : UInt64 := w ^^^ b.toUInt64\n" ++
+    "@[noinline] def final (a : ByteArray) (ha : 0 < a.size) (m : Nat) (start : Bool) (n : Nat) (w : UInt64) : UInt64 :=\n" ++
+    "  if n = 0 then w else if start then final a ha m false m w\n" ++
+    "  else if n = 1 then final a ha m false (n - 1) (mixByte w a[0]) else final a ha m false (n - 1) w\n" ++
+    "termination_by (start.toNat, n)\ndecreasing_by all_goals (simp_all [Prod.lex_def]) <;> omega\n" ++
     "def main : List String → IO Unit\n" ++
     "  | [f, a, b] => do\n" ++
     "    let n := a.toNat!\n" ++
@@ -175,6 +184,8 @@ private def runWayBack (workDir : System.FilePath) : IO Bool := do
     "      | \"element\" => s!\"{element false #[m] true n 0 []}\"\n" ++
     "      | \"bytes\" => s!\"[{bytes ⟨#[3, 5]⟩ n 0}]\"\n" ++
     "      | \"load\" => s!\"[{load false ⟨#[3, 5]⟩ n 0}]\"\n" ++
+    "      | \"replaced\" => s!\"[{replaced false ⟨#[3, 5]⟩ m n 0}]\"\n" ++
+    "      | \"final\" => s!\"[{final ⟨#[5]⟩ (by decide) m true n 9}]\"\n" ++
     "      | _ => s!\"{size false #[1, 2] true n 0 []}\"\n" ++
     "  | _ => pure ()\n"
   let (mod, recp, stockC) ← classifyAndEmitSource src .hybrid TargetArch.hostDefault (pure "off")
@@ -184,7 +195,8 @@ private def runWayBack (workDir : System.FilePath) : IO Bool := do
   let m := 2 ^ 61
   let cases := [("count", 2 ^ 63 + 1, sum (2 ^ 63 + 1)), ("bytes", 2 ^ 63 + 1, 5 * (2 ^ 63 + 1)), ("load", 2 ^ 63 + 1, sum (2 ^ 63 + 1)),
     ("wrap", 2 ^ 64 + m, sum m), ("absolute", 2 ^ 65, 2 ^ 65 - 1 + sum m), ("other", 2 ^ 65, 2 ^ 65 - 1 + sum m),
-    ("size", 2 ^ 65, 2 ^ 65 - 1 + sum m), ("element", 2 ^ 65, 2 ^ 65 - 1 + sum m)]
+    ("size", 2 ^ 65, 2 ^ 65 - 1 + sum m), ("element", 2 ^ 65, 2 ^ 65 - 1 + sum m),
+    ("replaced", 2 ^ 65, sum m + 2 ^ 65 + 5 * (m - 1)), ("final", 2 ^ 65, 9 ^^^ 5)]
   let cases := if ltoMode == "thin" then cases else cases.take 3
   let mut ok := true
   for (f, n, result) in cases do
