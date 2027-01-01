@@ -1,0 +1,26 @@
+# Probe (b). Not part of the product. CLONE is replaced by `run.sh`.
+name = "probe-b"
+defaultTargets = ["merge", "gate", "base-gate"]
+
+[[require]]
+name = "x86-plans"
+path = "CLONE/verification/machine-code/x86-64/plans"
+
+[[lean_lib]]
+name = "ImageGate"
+
+[[lean_exe]]
+name = "merge"
+root = "Merge"
+
+[[lean_exe]]
+name = "gate"
+root = "GateMain"
+
+[[lean_exe]]
+name = "base-gate"
+root = "BaseMain"
+
+[[lean_exe]]
+name = "files"
+root = "Files"

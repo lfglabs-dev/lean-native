@@ -1,0 +1,132 @@
+== keep, form same
+keep: text of the ordinary function 22 lines; of the declining arm 22 lines; equal but for the name: true
+other functions of the module: 18, with the same text: 14; changed: [l_main___boxed, l_keep___boxed, l_twice, l_twice___boxed]
+Image.check probe_entry: accepted, address 993280, calls in [l_keep]
+Image.check probe_word: accepted, address 993296, calls in [l_keep]
+exit 0
+n=0: 0 0 0 0
+n=3: 1 0 1 3
+n=10: 4 18 4 10
+n=1000: 334 166833 334 1000
+== keep, form own
+keep: text of the ordinary function 22 lines; of the declining arm 22 lines; equal but for the name: true
+other functions of the module: 18, with the same text: 14; changed: [l_main___boxed, l_keep___boxed, l_twice, l_twice___boxed]
+Image.check probe_entry: accepted, address 994928, calls in [l_keep]
+Image.check probe_word: accepted, address 994944, calls in [l_keep]
+exit 0
+n=0: 0 0 0 0
+n=3: 1 0 1 3
+n=10: 4 18 4 10
+n=1000: 334 166833 334 1000
+== keep, form same-inline
+keep: text of the ordinary function 22 lines; of the declining arm 22 lines; equal but for the name: true
+other functions of the module: 18, with the same text: 14; changed: [l_main___boxed, l_keep___boxed, l_twice, l_twice___boxed]
+Image.check probe_entry: refused: l_main___boxed may not call the kernel
+Image.check probe_word: refused: l_main___boxed may not call the kernel
+exit 0
+n=0: 0 0 0 0
+n=3: 1 0 1 3
+n=10: 4 18 4 10
+n=1000: 334 166833 334 1000
+== keep, form own-inline
+keep: text of the ordinary function 22 lines; of the declining arm 22 lines; equal but for the name: true
+other functions of the module: 18, with the same text: 14; changed: [l_main___boxed, l_keep___boxed, l_twice, l_twice___boxed]
+Image.check probe_entry: accepted, address 996208, calls in [l_keep]
+Image.check probe_word: accepted, address 996224, calls in [l_keep]
+exit 0
+n=0: 0 0 0 0
+n=3: 1 0 1 3
+n=10: 4 18 4 10
+n=1000: 334 166833 334 1000
+== scale, form same
+scale: text of the ordinary function 7 lines; of the declining arm 7 lines; equal but for the name: true
+other functions of the module: 11, with the same text: 10; changed: [l_main___boxed]
+Image.check probe_entry: accepted, address 990992, calls in [l_scale]
+Image.check probe_word: accepted, address 991008, calls in [l_scale]
+exit 0
+n=0: 0 0
+n=3: 3 36
+n=10: 10 295
+n=1000: 1000 2504500
+== scale, form own
+scale: text of the ordinary function 7 lines; of the declining arm 7 lines; equal but for the name: true
+other functions of the module: 11, with the same text: 10; changed: [l_main___boxed]
+Image.check probe_entry: accepted, address 992624, calls in [l_scale]
+Image.check probe_word: accepted, address 992640, calls in [l_scale]
+exit 0
+n=0: 0 0
+n=3: 3 36
+n=10: 10 295
+n=1000: 1000 2504500
+== scale, form same-inline
+scale: text of the ordinary function 7 lines; of the declining arm 7 lines; equal but for the name: true
+other functions of the module: 11, with the same text: 10; changed: [l_main___boxed]
+Image.check probe_entry: refused: l_main___boxed may not call the kernel
+Image.check probe_word: refused: l_main___boxed may not call the kernel
+exit 0
+n=0: 0 0
+n=3: 3 36
+n=10: 10 295
+n=1000: 1000 2504500
+== scale, form own-inline
+scale: text of the ordinary function 7 lines; of the declining arm 7 lines; equal but for the name: true
+other functions of the module: 11, with the same text: 10; changed: [l_main___boxed]
+Image.check probe_entry: accepted, address 993952, calls in [l_scale]
+Image.check probe_word: accepted, address 993968, calls in [l_scale]
+exit 0
+n=0: 0 0
+n=3: 3 36
+n=10: 10 295
+n=1000: 1000 2504500
+== chain, form same
+chain: text of the ordinary function 31 lines; of the declining arm 31 lines; equal but for the name: true
+other functions of the module: 15, with the same text: 14; changed: [l_main___boxed]
+Image.check probe_entry: accepted, address 992432, calls in [l_chain]
+Image.check probe_word: accepted, address 992448, calls in [l_chain]
+exit 0
+n=0: 0 0
+n=3: 1 13
+n=10: 3 82
+n=1000: 333 833167
+== chain, form own
+chain: text of the ordinary function 31 lines; of the declining arm 31 lines; equal but for the name: true
+other functions of the module: 15, with the same text: 14; changed: [l_main___boxed]
+Image.check probe_entry: accepted, address 994080, calls in [l_chain]
+Image.check probe_word: accepted, address 994096, calls in [l_chain]
+exit 0
+n=0: 0 0
+n=3: 1 13
+n=10: 3 82
+n=1000: 333 833167
+== chain, form same-inline
+chain: text of the ordinary function 31 lines; of the declining arm 31 lines; equal but for the name: true
+other functions of the module: 15, with the same text: 14; changed: [l_main___boxed]
+Image.check probe_entry: refused: l_main___boxed may not call the kernel
+Image.check probe_word: refused: l_main___boxed may not call the kernel
+exit 0
+n=0: 0 0
+n=3: 1 13
+n=10: 3 82
+n=1000: 333 833167
+== chain, form own-inline
+chain: text of the ordinary function 31 lines; of the declining arm 31 lines; equal but for the name: true
+other functions of the module: 15, with the same text: 14; changed: [l_main___boxed]
+Image.check probe_entry: accepted, address 995952, calls in [l_chain]
+Image.check probe_word: accepted, address 995968, calls in [l_chain]
+exit 0
+n=0: 0 0
+n=3: 1 13
+n=10: 3 82
+n=1000: 333 833167
+== stock, form same
+stock: compiled by stock (Float/Float32 C-ABI delegated to stock backend): this form does not apply
+exit 0
+== stock, form own
+stock: compiled by stock (Float/Float32 C-ABI delegated to stock backend): this form does not apply
+exit 0
+== stock, form same-inline
+stock: compiled by stock (Float/Float32 C-ABI delegated to stock backend): this form does not apply
+exit 0
+== stock, form own-inline
+stock: compiled by stock (Float/Float32 C-ABI delegated to stock backend): this form does not apply
+exit 0
