@@ -629,10 +629,6 @@
       {
        "file": "LeanNative/IR/LCNFIngest.lean",
        "symbol": "refusedUnsafe"
-      },
-      {
-       "file": "LeanNative/IR/LCNFIngest.lean",
-       "symbol": "isForgedRec"
       }
      ]
     },

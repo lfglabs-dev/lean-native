@@ -47,8 +47,8 @@ private def byMacro : String :=
 private def metaRec : String :=
   "import Lean\nopen Lean\nnoncomputable def f : Nat → Nat | 0 => 1 | n+1 => f n\n" ++
   "run_cmd Elab.Command.liftCoreM do\n  let N := mkConst ``Nat\n  let r := `f._unsafe_rec\n" ++
-  "  addDecl (.mutualDefnDecl [{ name := r, levelParams := [], type := mkForall `x .default N N, hints := .opaque,\n" ++
-  "    value := mkLambda `x .default N (mkNatLit 99), safety := .partial, all := [r] }])\n  compileDecls #[`f]\n" ++
+  "  addDecl (.mutualDefnDecl [{ name := r, levelParams := [], type := mkForall `x .default N N, hints := .opaque, " ++
+  "value := mkLambda `x .default N (mkNatLit 99), safety := .partial, all := [r] }])\n  compileDecls #[`f]\n" ++
   "@[implemented_by f] def h (n : Nat) : Nat := f n\ntheorem says : h 0 = 1 := by simp [h, f]\n" ++ print "{h 0}"
 
 /-- The marks of the macro stand before `_boxed`, which the compiler appends. -/
