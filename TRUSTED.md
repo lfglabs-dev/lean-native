@@ -296,8 +296,9 @@ the runtime.
   take for another: one of which `isForgedRec` holds, or one with a name that the compiler gives to a part of an existing
   constant or knows from another module (`LCNFIngest.UserCode.rivals`), if the two are of one package or some file outside the
   toolchain can mean both by that name (`LCNFIngest.UserCode.clash`). A name that a library of another package hides from a
-  file is therefore ignored there, unless code or an `implemented_by` that the file can see names it. A proof passes, however
-  it is declared, unless it is `extern` or `export`. The build also stops if the code of a library cannot be read.
+  file is therefore ignored there, unless code or an `implemented_by` that the file can see names it. A proof passes this test
+  by names, however it is declared, unless it is `extern` or `export`; for `isForgedRec` see below. The build also stops if the
+  code of a library cannot be read.
   The check goes by names; it does not establish what Lean generated. `isForgedRec` accepts a `partial`-marked `f._unsafe_rec`
   only beside an `f` of the same module and type that is neither `unsafe` nor marked `partial`. Then it relies on a record: if
   `Lean.Elab.Structural.eqnInfoExt`, `Lean.Elab.WF.eqnInfoExt` or `Lean.Elab.PartialFixpoint.eqnInfoExt` has an entry for `f`,
