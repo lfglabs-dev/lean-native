@@ -139,7 +139,7 @@ python3 -I verification/continuity/ownership.py --write          # after a chang
 ```
 
 [`runtime-laws.json`](runtime-laws.json) has one row for each known statement about code outside the module that a theorem of the package `main` in the map takes as a
-premise, and for the laws of `NatShimSpec`, which no theorem of the map takes. The premises of the other packages (`image`, `arm64`, `x86`, `arm64-plans`; `UNSCANNED`) are not read, and some speak about outside
+premise, and for the laws of `NatShimSpec` and `SumLaw`, which no theorem of the map takes. The premises of the other packages (`image`, `arm64`, `x86`, `arm64-plans`; `UNSCANNED`) are not read, and some speak about outside
 functions, such as `Entry.Others` in `x86`. `STRUCTURES` and `DEFINITIONS` in [`runtime_laws.py`](runtime_laws.py) list the laws; the page is
 [`docs/runtime-laws.md`](../../docs/runtime-laws.md). **Each row is an assumption.** Change a law and its row together.
 
