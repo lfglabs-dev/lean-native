@@ -56,8 +56,62 @@ and refuses a map whose list is not the one in `REQUIRED`.
 python3 -I verification/continuity/proof_map.py --check            # no compiler; also in test_report.py
 python3 -I verification/continuity/proof_map.py --check-premises   # needs `lake build LeanNativeProofs`; also reads the axioms
 python3 -I verification/continuity/proof_map.py --check-premises --package x86   # also `arm64`, `arm64-plans`, `image`: build that package first
-python3 -I verification/continuity/proof_map.py --write            # after a change of map.json
+python3 -I verification/continuity/proof_map.py --write            # after a change of map.json or levels.json
 ```
+
+### What the checks of the map say
+
+- `--check` (Python only): each function of the call path exists and its caller names it; each theorem exists once, and is in
+  `AxiomAudit` or has a written reason why not (the packages outside the main one, and single steps); the class of an edge
+  agrees with the premises of its theorems; the page is what the data gives.
+- `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the
+  definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.
+  Where a theorem asks for a structure of `BUNDLES` (`RuntimeLawsFrom`, `RtLawsOn`), each field of it is read as a premise of its own.
+- The table of transformations has no premises of its own. Each theorem that it names must be registered in `theorems` and stand at the edge of
+  the row, so the two checks above and the check of `AxiomAudit` apply to it; the page shows its open premises from there. For the passes of the edge `opt`,
+  `--check` also asks that what the theorem gives names the function that the pipeline runs. A pass may be called proved only if the theorem gives
+  `PassSound ext Adm (fun _ => True)` of that function, with no premise besides those of the definition (`SOUND` and `ONLY` in `levels.py`).
+- A premise that is called closed (given by `step` or `run`) must have, letter by letter, one of the texts in `CLOSED_FORMS` in `proof_map.py`.
+  So a law of the runtime or a condition on the program cannot be called closed by a change of this data alone.
+- Tables in `proof_map.py` fix what the premise check looks into: `RESULT_SHAPES`, the definitions that describe a
+  result and are not entered; `PACKAGES`, where Lean runs, what it imports, where the sources stand and which modules count as ours;
+  `DATA_TYPES`, the types that an argument may have without being listed as a premise; `CARRIERS`, the types of data that hold a
+  condition, so that an argument of such a type is a premise; `OUTSIDE`, the names in what a theorem gives that are not looked into. The name of a
+  theorem gives its package, and its file must be a source of that package. So a condition cannot be hidden in one of these ways by a
+  change of this data alone.
+- **No check finds a false sentence.** What a person wrote in `map.json` is published as it stands: `says` of an executable, `statement`, `input`,
+  `seen`, `stock` and `theorem` of a violation, the notes of a pass, `not_covered`, the trust table. Change one to a falsehood, run `--write`, and
+  the page has it and `--check` passes. What is checked of such a row is that the files, functions, tests, edges and laws that it names exist, and that
+  a text quoted from another place stands there. The digest `TREE` in `report.py` says that the data changed, not that it is right, and whoever changes
+  the data can update it. So a change of a sentence needs a reader who opens the code that it names.
+- No check: whether the sentence for a premise is a good description of its Lean text, which of the open laws it belongs to,
+  whether a theorem speaks about the function that production runs, and which theorems of an edge are its general ones. Only the
+  premises of the general ones are listed as open. These were done by reading. `report.py` pins this data, so a change is seen.
+  An edge may be called proved only with the general theorems that `PROVED` in `proof_map.py` names.
+- No check in the map: what a definition inside a premise or an equation means. When `validateDecl` accepts more, the text of the
+  theorems stays the same. Such a change is in the sources, whose digests `report.py` compares: `TREE` for the main package and
+  `MACHINE_TREE` for the packages in `verification/machine-code`. The CPU models that `fetch.sh` loads are fixed by the manifests
+  there. A changed digest says that somebody must look, not what changed in meaning.
+
+### The five tables of the coverage
+
+[`levels.py`](levels.py) makes the parts "Coverage at five levels", "Known violations" and "Unsupported, by edge" of the page.
+The sentences and the list of passes, routes and violations are in `map.json`, written by hand (see above for what no check finds); the numbers are in [`levels.json`](levels.json), one row for
+each function of each program. [`MeasureLevels.lean`](MeasureLevels.lean) finds which pass changes what, which functions `main` reaches,
+and which functions are on a cycle of calls; `Measure.lean` and `MeasureRuntimeCalls.lean` decide the conditions of the theorems;
+`MeasureIngestBlockers.lean` finds the constructs that keep functions out of `ingest`.
+
+```sh
+lake build LeanNativeProofs
+python3 -I verification/continuity/levels.py --measure              # what is missing, or everything again; one program at a time
+python3 -I verification/continuity/levels.py --measure bit_count    # one program again
+python3 -I verification/continuity/proof_map.py --write
+```
+
+`levels.json` has the commit, the date and a digest for each group of files on which the numbers depend. When one of them changes,
+`--check` prints a warning that says which; it does not fail. The page has only what the measure gave, and `--check` compares all of it. The next `--measure` then starts from nothing; if only
+`MeasureIngestBlockers.lean` changed, it runs that script alone. To add a violation,
+add a row to `violations` in `map.json`: link to the register if it tells the case, and name a test or write "no test".
 
 When `--check-premises` says that the map forgets a premise, add it to the theorem in `map.json` with its law. Do not
 change the theorem to fit the map. A premise can be called closed only when its text is, letter by letter, in
@@ -85,7 +139,7 @@ python3 -I verification/continuity/ownership.py --write          # after a chang
 ```
 
 [`runtime-laws.json`](runtime-laws.json) has one row for each known statement about code outside the module that a theorem of the package `main` in the map takes as a
-premise, and for the laws of `NatShimSpec`, which no theorem of the map takes. The premises of the other packages (`image`, `arm64`, `x86`, `arm64-plans`; `UNSCANNED`) are not read, and some speak about outside
+premise, and for the laws of `NatShimSpec` and `SumLaw`, which no theorem of the map takes. The premises of the other packages (`image`, `arm64`, `x86`, `arm64-plans`; `UNSCANNED`) are not read, and some speak about outside
 functions, such as `Entry.Others` in `x86`. `STRUCTURES` and `DEFINITIONS` in [`runtime_laws.py`](runtime_laws.py) list the laws; the page is
 [`docs/runtime-laws.md`](../../docs/runtime-laws.md). **Each row is an assumption.** Change a law and its row together.
 

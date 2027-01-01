@@ -8,8 +8,10 @@
 
 `--check-premises` reads the hypotheses out of the compiled theorems and compares them with the map, both ways. It also
 looks at the axioms of each theorem: `AxiomAudit` cannot see the packages outside the main one.
-`report.py` takes its theorem lists from the same file. The register of runtime laws, `runtime_laws.py`, has no command of its own:
-these check and write it too."""
+`report.py` takes its theorem lists from the same file. The register of runtime laws, `runtime_laws.py`, and the categories,
+`levels.py`, have no command of their own: these check and write them too. The numbers of the coverage tables are in `levels.json`,
+which `levels.py --measure` writes with Lean. `--check` warns, and does not fail, when files changed on which they depend.
+No command checks whether a sentence of `map.json` is true. `--write` publishes what stands there."""
 from __future__ import annotations
 
 import argparse
@@ -27,7 +29,6 @@ ROOT = Path(__file__).resolve().parents[2]
 MAP = Path(__file__).resolve().with_name('map.json')
 PAGE = 'docs/proof-continuity-map.md'
 SCHEMA = 'continuity.map.v1'
-CLASSES = ('proved', 'conditionally proved', 'validated', 'tested', 'trusted')
 # Who gives a premise. The first four are open assumptions of a theorem; the last two are not.
 GIVERS = {
     'runtime law': 'a statement about the runtime or other outside code; nothing proves it of the linked code',
@@ -42,6 +43,11 @@ CLOSED = ('step', 'run')
 # premise closed then needs a change of this file too. A pattern would not do, since `A ∧ B` fits a pattern that ends with
 # "anything". `gives`: only inside a definition of `result_shapes`, or behind the state that a result speaks about.
 CLOSED_FORMS = {
+    'chosen': {
+        '(fun x => True) m',
+        'Adm fn d.params roots env h',
+        'WF m',
+    },
     'run': {
         '(LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? name = none',
         "(d, d') ∈ m.decls.zip ds",
@@ -204,6 +210,10 @@ CLOSED_FORMS = {
         'st.globals = gl',
         'st.mem = μ',
         '∀ (p : Image.Patch), p ∈ ps → i < p.start ∨ p.stop ≤ i',
+        'LeanNative.Analysis.ObjTypes.outside (LeanNative.Transform.RangeSpec.runModule plan m).externSigs f = some s',
+        'LeanNative.Proofs.Passes.ObjTypes.Fit s.fst vs',
+        'LeanNative.Proofs.Ingest.HeapConf h',
+        'ext f vs h Q',
     },
 }
 # Bounds on the steps of the evaluator that do not follow the size of a module. They are enough for one given run only.
@@ -253,6 +263,7 @@ DATA_TYPES = {
     'LeanNative.Backend.LLVMAst.LLVMFn',
     'LeanNative.Backend.LLVMAst.LLVMModule',
     'LeanNative.Backend.LLVMAst.LLVMVal',
+    'LeanNative.Analysis.ObjTypes.Sig',
     'LeanNative.Backend.TargetIR.ByteMem',
     ('LeanNative.Backend.TargetIR.GlobalSym → List LeanNative.Backend.LLVMAst.LLVMVal → '
      'LeanNative.Backend.TargetIR.ByteMem → Option LeanNative.Backend.LLVMAst.ExtResult'),
@@ -261,6 +272,7 @@ DATA_TYPES = {
     'LeanNative.IR.Addr → Prop',
     'LeanNative.IR.LNIR0.Code',
     'LeanNative.IR.LNIR0.Decl',
+    'LeanNative.IR.LNIR0.Decl → Option LeanNative.Transform.RangeSpec.Plan',
     'LeanNative.IR.LNIR0.Module',
     'LeanNative.IR.LNIR0.Module → LeanNative.Transform.UnpackLoops.Plan',
     'LeanNative.IR.TargetArch',
@@ -327,6 +339,9 @@ DATA_TYPES = {
     'String → Bool',
     'ThreadRules.Fold',
     'ThreadRules.LL.Oracle',
+    # An argument with a default: the user of the theorem may give another.
+    'optParam (LeanNative.IR.LNIR0.Module → Prop) fun x => True',
+    'optParam LeanNative.Proofs.Passes.ModRefines.DeclAdmitted fun x x_1 x_2 x_3 x_4 => True',
     'ThreadRules.Loop',
     'ThreadRules.Oracle',
     'ThreadRules.Plan',
@@ -351,7 +366,7 @@ DATA_TYPES = {
 OUTSIDE = {
     'Arm64.StepReaches', 'ArmLower.Reaches', 'Eq', 'Kernels.Vec.Reaches',
     'LE.le', 'LeanNative.Semantics.LCNFImpure.LCNFEvalOn', 'LeanNative.Semantics.OmniEval', 'List.Nodup',
-    'Membership.mem', 'Ne', 'Not', 'X86.User.Total',
+    'Membership.mem', 'Ne', 'Not', 'True', 'X86.User.Total',
 }
 # What decides what `--check-premises` can see is fixed here, not in `map.json`: a condition could otherwise be hidden by a change
 # of the data alone. RESULT_SHAPES: the definitions that the walk through a theorem does not enter. PACKAGES: where Lean runs, what
@@ -436,7 +451,13 @@ PACKAGES = {
 # Structures that hold the premises of a theorem together. Where a theorem asks for one, each field is read as a premise of its own.
 BUNDLES = ('LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom', 'LeanNative.Proofs.Lowering.RtSim.RtLawsOn')
 # A closed text that is closed only where it stands: elsewhere the same words would be an assumption about the heap.
-ONLY_IN = {('run', 'LeanNative.Proofs.Passes.Own.persAt h a = false'): 'LeanNative.Proofs.Passes.Own.RcInv',
+# `chosen`: a condition that the theorem leaves free is closed only where it is one of the theorem; with another premise about it that premise is open.
+ONLY_IN = {('chosen', 'Adm fn d.params roots env h'): 'LeanNative.Semantics.RefinesOn',
+           ('chosen', 'WF m'): 'LeanNative.Proofs.Passes.RelPassContract',
+           **{('gives', t): 'LeanNative.Proofs.Passes.ObjTypes.ObjExt' for t in (
+               'LeanNative.Analysis.ObjTypes.outside (LeanNative.Transform.RangeSpec.runModule plan m).externSigs f = some s',
+               'LeanNative.Proofs.Passes.ObjTypes.Fit s.fst vs', 'LeanNative.Proofs.Ingest.HeapConf h', 'ext f vs h Q')},
+           ('run', 'LeanNative.Proofs.Passes.Own.persAt h a = false'): 'LeanNative.Proofs.Passes.Own.RcInv',
            ('run', 'n ∈ u.holders'): 'Image.From'}
 # The edges that may be called proved, each with its general theorems. The roles stand in `map.json`, and only the premises of a
 # general theorem count: with another role an open premise would no longer stop the word.
@@ -663,6 +684,10 @@ def runtime_laws_module():
     return module_beside('runtime_laws')
 
 
+levels = module_beside('levels')
+CLASSES = tuple(levels.CATEGORIES)
+
+
 def ownership_errors(root: Path) -> list[str]:
     """The table that the law `ext-own-sig` names (`ownership.py --check`)."""
     module = ownership_module()
@@ -684,7 +709,8 @@ def runtime_laws_errors(root: Path, data: dict) -> list[str]:
     return [f'runtime laws: {e}' for e in errors]
 
 
-def check(root: Path, data: dict) -> list[str]:
+def check(root: Path, data: dict, measured: dict | None = None) -> list[str]:
+    measured = levels.load() if measured is None else measured
     errors: list[str] = []
     listed = audited(root)
     for name in sorted(RESULT_SHAPES ^ data['result_shapes'].keys()):
@@ -773,38 +799,45 @@ def check(root: Path, data: dict) -> list[str]:
                if e['class'] in ('trusted', 'tested') and e['id'] not in with_rows]
     errors += ownership_errors(root)
     errors += runtime_laws_errors(root, data)
+    errors += levels.check(root, data, runtime_laws_module().load()['rows'], Source, measured)
     if not errors:
         page = root / PAGE
-        if not page.is_file() or page.read_text(encoding='utf-8') != render(data):
-            errors.append(f'{PAGE} is not what map.json gives; run proof_map.py --write')
+        if not page.is_file() or page.read_text(encoding='utf-8') != render(data, measured):
+            errors.append(f'{PAGE} is not what map.json gives with levels.json; run proof_map.py --write')
     return errors
 
 
 # ---- the page
 
-def cell(text: str) -> str:
-    return text.replace('|', '\\|').replace('\n', ' ')
+table = levels.table
+PROOFS = 'LeanNative/Proofs/'
+# Said once for the page, not at each theorem.
+ELSEWHERE = '`AxiomAudit` covers the main package only; `--check-premises --package {}` looks at its axioms.'
 
 
-def table(head: list[str], rows: list[list[str]]) -> list[str]:
-    return ['| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)] + \
-        ['| ' + ' | '.join(cell(c) for c in r) + ' |' for r in rows] + ['']
+def difference(has: list[str], before: dict[str, list[str]], shown) -> str:
+    """The open premises of a theorem: all, or what it has more and less than an earlier one, if that is shorter."""
+    best = ', '.join(map(shown, has))
+    short, text = len(has), f'Open premises: {best}.'
+    for name, old in before.items():
+        more, less = [x for x in has if x not in old], [x for x in old if x not in has]
+        if len(more) + len(less) + 3 < short:
+            short = len(more) + len(less) + 3
+            text = f'Open premises: those of `{name}`' + (', and ' + ', '.join(map(shown, more)) if more else '') + \
+                (', without ' + ', '.join(less) if less else '') + '.'
+    return text
 
 
-def render(data: dict) -> str:
+def render(data: dict, measured: dict) -> str:
     laws, theorems = data['laws'], data['theorems']
     out = ['# Map of proof continuity', '',
-           '<!-- Made by verification/continuity/proof_map.py --write from verification/continuity/map.json. -->', '',
+           '<!-- Made by verification/continuity/proof_map.py --write from map.json and levels.json. -->', '',
            'From a Lean declaration to the bytes that run. This page is generated: change '
            '`verification/continuity/map.json`, then run `python3 -I verification/continuity/proof_map.py --write`.', '']
     out += [line for line in data['intro']] + ['']
-    out += ['## Classes', '',
-            '- **proved**: a theorem for all inputs; no premise is open.',
-            '- **conditionally proved**: a theorem, and premises that are open or an assumption beside it. Each is named below.',
-            '- **validated**: a checker looks at each program or build.',
-            '- **tested**: only tests.',
-            '- **trusted**: assumed.', '',
-            'Who gives a premise:', '']
+    register = {runtime_laws_module().short(r['law']).split('.')[0] for r in runtime_laws_module().load()['rows']}
+    out += levels.categories() + levels.coverage(data, measured, {e['id']: open_premises(data, e) for e in data['edges']}) + levels.violations(data) + levels.unsupported(data)
+    out += ['## Who gives a premise', '']
     out += [f'- **{k}**: {v}.' for k, v in GIVERS.items()] + ['']
     out += ['## Routes', '']
     out += table(['Route', 'How to get it', 'CI', 'Edges in order'],
@@ -821,10 +854,12 @@ def render(data: dict) -> str:
                                ['none; one assumption beside the theorems'] * bool(e['class'] == 'conditionally proved' and e.get('assumes')))
                      or '-'])
     out += table(['Edge', 'From → to', 'Class', 'Open premises of its general theorems'], rows)
+    out += [f'Below, a path of a theorem without a folder of the repository at its front starts at `{PROOFS}`. Each theorem has the names of its open '
+            'premises, also as a difference to another one of the edge; `map.json` has their text. Tests run in CI unless the page says otherwise. `AxiomAudit` covers the main package only: a theorem in a file of '
+            '`verification/` is not in it, and `--check-premises --package` looks at its axioms.', '']
     for e in data['edges']:
-        out += [f"### {e['id']}", '', f"{e['from']} → {e['to']}. **{e['class']}**. Routes: "
-                + ', '.join(f'`{r}`' for r in e['routes']) + '.', '']
-        out += ['Done by:', '']
+        out += [f"### {e['id']}", '', f"{e['from']} → {e['to']}. **{e['class']}**. Routes: {', '.join(f'`{r}`' for r in e['routes'])}.", '']
+        out += ['Done by:']
         for s in e['steps']:
             by = s.get('called_from')
             out.append(f"- `{s['symbol']}` in `{s['file']}`" + (f", called from `{by['symbol']}`" if by else '')
@@ -833,25 +868,30 @@ def render(data: dict) -> str:
         if e.get('assumes'):
             out += [f"Assumed: {e['assumes']}", '']
         if e.get('checkers'):
-            out += ['Checked by:', '']
+            out += ['Checked by:']
             out += [f"- `{c['symbol']}` in `{c['file']}`, {c['when']}. Checker proved: {c['proved']}" for c in e['checkers']]
             out.append('')
         if e.get('theorems'):
-            out += ['Theorems:', '']
+            out += ['Theorems:']
             groups: dict[tuple, list[str]] = {}
+            met: set[str] = set()
+            before: dict[str, list[str]] = {}
             for r in e['theorems']:
                 t = theorems[r['name']]
                 has = [x for x in dict.fromkeys(p['law'] for p in t['premises']) if laws[x]['by'] not in CLOSED]
-                tail = ' Open premises: ' + ', '.join(f'[{x}](#law-{x})' for x in has) + '.' if has else ' No open premise.'
-                tail += f" Not in AxiomAudit: {t['not_audited']}" if t.get('not_audited') else ''
+                # A name is a link where the edge has it first.
+                tail = ' ' + difference(has, before, lambda x: x if x in met else f'[{x}](#law-{x})') if has else ' No open premise.'
+                met |= set(has)
+                before[r['name'].split('.')[-1]] = has
+                tail += f" Not in AxiomAudit: {t['not_audited']}" if t.get('not_audited', usual := ELSEWHERE.format(t['package'])) != usual else ''
                 groups.setdefault((r['role'], t['file'], r.get('note', ''), tail), []).append(r['name'].split('.')[-1])
             for (role, file, note, tail), names in groups.items():
-                out.append(f"- {role}, `{file}`: " + ', '.join(f'`{n}`' for n in names) + '.' + (f' {note}' if note else '') + tail)
+                out.append(f"- {role}, `{file.removeprefix(PROOFS)}`: " + ', '.join(f'`{n}`' for n in names) + '.' + (f' {note}' if note else '') + tail)
             out.append('')
         if e.get('not_covered'):
-            out += ['Not covered:', ''] + [f'- {x}' for x in e['not_covered']] + ['']
+            out += ['Not covered:'] + [f'- {x}' for x in e['not_covered']] + ['']
         if e.get('tests'):
-            out += ['Tests: ' + '; '.join(f"`{t['file']}` ({'in CI' if t['ci'] else 'not in CI'})" +
+            out += ['Tests: ' + '; '.join(f"`{t['file']}`" + ('' if t['ci'] else ' (not in CI)') +
                                           (f" {t['what']}" if t.get('what') else '') for t in e['tests']) + '.', '']
     out += ['## Premises', '',
             'Every hypothesis of every theorem above belongs to one of these. The exact Lean text of each is in '
@@ -879,13 +919,12 @@ def render(data: dict) -> str:
                 'new theorem or checker over existing definitions, L needs a new semantics or a new proof of outside code. '
                 'These are sizes, not times.', '']
         out += table(['Assumption', 'Where used', 'If false', 'Support today', 'Cheapest next step', 'Effort'],
-                     [[f"**{r['id']}**: {r['statement']}", r['where'], r['if_false'], r['today'], r['close'], r['effort']]
+                     [[f"<a id=\"trust-{r['id']}\"></a>**{r['id']}**: {r['statement']}", r['where'], r['if_false'], r['today'], r['close'], r['effort']]
                       for r in data['trust']])
-    if data.get('measure'):
-        out += ['## A measure per program', ''] + data['measure'] + ['']
     out += ['## Where a document says something else than the code', '']
     out += table(['Document', 'It says', 'The code or theorem gives'],
                  [[f"`{r['where']}`", r['says'], r['gives']] for r in data['overclaims']])
+    out += [''] + levels.appendix(data, measured)
     return '\n'.join(out).rstrip('\n') + '\n'
 
 
@@ -1281,12 +1320,15 @@ def main(argv: list[str] | None = None) -> int:
                 for r in register['rows']:
                     r.update(found.get(r['law'], {}))
                 laws.TABLE.write_text(laws.dump(register), encoding='utf-8')
-            (ROOT / PAGE).write_text(render(data), encoding='utf-8')
+            (ROOT / PAGE).write_text(render(data, levels.load()), encoding='utf-8')
             (ROOT / laws.PAGE).write_text(laws.page(register), encoding='utf-8')
             print(f'wrote {PAGE} and {laws.PAGE}')
             return 0
         if args.check:
-            errors = check(ROOT, data)
+            measured = levels.load()
+            errors = check(ROOT, data, measured)
+            if (old := levels.changed_since(ROOT, measured)):
+                print(f"proof map: warning: changed since levels.json was measured: {', '.join(old)}", file=sys.stderr)
             done = f"{len(data['edges'])} edges, {len(data['theorems'])} theorems"
         else:
             errors, count = [], 0

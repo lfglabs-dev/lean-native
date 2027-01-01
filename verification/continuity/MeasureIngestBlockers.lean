@@ -191,7 +191,7 @@ def main (args : List String) : IO UInt32 := do
   if args.isEmpty then IO.eprintln "MeasureIngestBlockers.lean FILE.lean ..."; return 2
   let mut rows := []
   for file in args do
-    rows := rows ++ (← Driver.BuildExe.withElaboratedFile file `Main (ofFile file))
+    rows := rows ++ (← Driver.BuildExe.withElaboratedFile file `Main (ofFile file) (rewrites := some (← IO.mkRef [])))
   for r in rows do IO.println (toJson r).compress
   for l in summary rows do IO.println l
   return 0

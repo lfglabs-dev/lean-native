@@ -138,12 +138,25 @@ structure Row where
   boundIfFree : Option Nat
   /-- `readsOK` for the function and what it reaches: then `ExtTags` is assumed for the declared functions. -/
   reads : Bool
+  /-- `countsOK` and `readsOK` for the same `grow` and the same `W`, as `pipeline_emit_llvm_rt_counts` asks: `grow` is `readBounds`, `W`
+  is what `findBounds` finds with it, and `W` has a bound for the function. Then `ExtRaises` and `ExtTags` are assumed for `readBounds`. -/
+  countsAndReads : Bool
   deriving ToJson
 
 /-- The bound of `f` that `countsOK` accepts, if there is one. -/
 def boundOf (m : Module) (grow : Bounds) (T : List String) (f : String) : Option Nat :=
   let W := findBounds m grow T
   if countsOK m grow W then W.lookup f else none
+
+/-- The premises `hc` and `hf` of `pipeline_emit_llvm_rt_counts` for `readBounds` and one `W`, and its condition on `W` for `f`. -/
+def countsAndReadsOK (m : Module) (T : List String) (f : String) : Bool :=
+  let W := findBounds m readBounds T
+  countsOK m readBounds W && readsOK m readBounds W && (W.lookup f).isSome
+
+example {m : Module} {T : List String} {f : String} (h : countsAndReadsOK m T f = true) :
+    ∃ W w, countsOK m readBounds W = true ∧ readsOK m readBounds W = true ∧ W.lookup f = some w := by
+  simp only [countsAndReadsOK, Bool.and_eq_true, Option.isSome_iff_exists] at h
+  exact ⟨_, h.2.choose, h.1.1, h.1.2, h.2.choose_spec⟩
 
 def ofFile (file : String) : CoreM (List Row) := do
   let loops ← Driver.BuildExe.acceptedCopies
@@ -193,7 +206,8 @@ def ofFile (file : String) : CoreM (List Row) := do
       boundAlone := boundOf opt [] T f
       boundRead := boundOf opt readBounds T f
       boundIfFree := boundOf opt ((sig.map (·.1)).eraseDups.map (·, 0)) T f
-      reads := readsOK opt ((sig.map (·.1)).eraseDups.map (·, 0)) (T.map (·, 0)) }
+      reads := readsOK opt ((sig.map (·.1)).eraseDups.map (·, 0)) (T.map (·, 0))
+      countsAndReads := countsAndReadsOK opt T f }
 
 /-- The entries of `xs`, most frequent first. -/
 def ranked (xs : List String) : Json :=
@@ -214,8 +228,7 @@ def summary (rows : List Row) (way : String) : Json :=
     ("rtEmitOK and countsOK", count fun r => r.ok && r.boundAlone.isSome),
     ("rtEmitOK and countsOK with readBounds", count fun r => r.ok && r.boundRead.isSome),
     ("rtEmitOK and readsOK", count fun r => r.ok && r.reads),
-    ("rtEmitOK, countsOK and readsOK", count fun r => r.ok && r.boundAlone.isSome && r.reads),
-    ("rtEmitOK, countsOK with readBounds and readsOK", count fun r => r.ok && r.boundRead.isSome && r.reads),
+    ("rtEmitOK, and countsOK and readsOK with readBounds and the same W", count fun r => r.ok && r.countsAndReads),
     ("bound search fails when declared calls cost zero", count (·.boundIfFree.isNone)),
     ("rtEmitOK, and bound search fails when declared calls cost zero", count fun r => r.ok && r.boundIfFree.isNone),
     ("declared functions without a bound", ranked (rows.flatMap fun r => r.declared.filter fun f => (List.lookup f readBounds).isNone)),
@@ -227,7 +240,7 @@ def main (args : List String) : IO UInt32 := do
   if args.isEmpty then IO.eprintln "MeasureRuntimeCalls.lean FILE.lean ..."; return 2
   let mut rows := []
   for file in args do
-    rows := rows ++ (← Driver.BuildExe.withElaboratedFile file `Main (ofFile file))
+    rows := rows ++ (← Driver.BuildExe.withElaboratedFile file `Main (ofFile file) (rewrites := some (← IO.mkRef [])))
   for r in rows do IO.println (toJson r).compress
   for way in ["native", "source", "raw", "optimized"] do IO.println (summary rows way).pretty
   return 0

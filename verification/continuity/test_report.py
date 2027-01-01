@@ -1,6 +1,8 @@
+import contextlib
 import copy
 import hashlib
 import importlib.util
+import io
 from pathlib import Path
 import json
 import os
@@ -502,8 +504,11 @@ class ProofMapTests(unittest.TestCase):
             self.assertTrue(found)
             for premise in found:
                 self.assertEqual(premise['in'], inside)
-                premise['in'] = ''
-                self.expect(f'is closed only inside {inside}')
+                # `gives` is refused outside every definition by a rule of its own, which comes first.
+                for other, says in (('', 'is not part of a result' if law == 'gives' else f'is closed only inside {inside}'),
+                                    ('LeanNative.Other', f'is closed only inside {inside}')):
+                    premise['in'] = other
+                    self.expect(says)
                 premise['in'] = inside
 
     def test_steps_of_one_run_do_not_close_a_general_theorem(self):
@@ -604,6 +609,363 @@ class ProofMapTests(unittest.TestCase):
     def test_page_must_follow_the_data(self):
         self.edge('lcnf')['assumes'] += ' Changed.'
         self.expect('is not what map.json gives')
+
+    def violation(self, key):
+        return next(v for v in self.data['violations'] if v['id'] == key)
+
+    def test_violation_names_what_exists(self):
+        v = self.violation('reserved-unsafe-rec')
+        for field, old in (('edges', v['edges']), ('laws', v['laws'])):
+            v[field] = old + ['no-such']
+            self.expect(f'violation reserved-unsafe-rec: unknown {field[:-1]} no-such')
+            v[field] = old
+        v['outcome'] = 'fine'
+        self.expect('violation reserved-unsafe-rec: unknown outcome fine')
+
+    def test_violation_has_a_test_or_says_that_it_has_none(self):
+        v = self.violation('reserved-unsafe-rec')
+        for tests in ([], '', 'none yet', None):
+            v['tests'] = tests
+            self.expect('violation reserved-unsafe-rec: has no test and does not say "no test"')
+        v['tests'] = [{'file': 'LeanNative/Tests/RuntimeLawTests.lean', 'symbol': 'noSuchTest', 'what': 'x'}]
+        self.expect('violation reserved-unsafe-rec: test: 0 definitions of noSuchTest')
+
+    def test_violation_told_elsewhere_is_told_there(self):
+        for key, field in (('stream-address', 'outside'), ('write-to-persistent', 'text'), ('musttail-riscv', 'text')):
+            ref = self.violation(key)['told'][0]
+            old, ref[field] = ref[field], 'no such words'
+            self.expect('no such words')
+            ref[field] = old
+        self.violation('stream-address')['told'][0]['law'] = 'NoSuchLaw'
+        self.expect('violation stream-address: 0 rows NoSuchLaw in the register')
+        self.violation('musttail-riscv')['statement'] = 'told a second time'
+        self.expect('violation musttail-riscv: needs either statement, input and what was seen')
+
+    def row(self, name):
+        return next(r for r in self.data['coverage']['passes'] if r['pass'] == name)
+
+    def test_row_of_a_pass_names_what_exists(self):
+        r = self.row('fold-scalar-init')
+        for field, text in (('class', 'unknown category no-such'), ('edge', 'unknown edge no-such'), ('runs', 'the pipeline runs')):
+            kept, r[field] = r[field], 'no-such'
+            self.expect(f'pass fold-scalar-init: {text}')
+            r[field] = kept
+        r['theorems'] = ['LeanNative.noSuchTheorem']
+        self.expect('pass fold-scalar-init: LeanNative.noSuchTheorem is not among the theorems of the edge opt, so no check reads its premises')
+
+    def test_rows_of_the_passes_are_the_pipeline(self):
+        rows = self.data['coverage']['passes']
+        rows[3], rows[4] = rows[4], rows[3]
+        self.expect('passes: the rows are not the passes of the build in their order')
+        del rows[5]
+        self.expect('passes: the rows are not the passes of the build in their order')
+
+    def test_stages_are_ordered_pairs_with_repetitions(self):
+        text, kept = 'coverage: stages is not the list of names and functions of defaultPasses', self.data['coverage']['stages']
+        second = [i for i, (n, _) in enumerate(kept) if n == 'copy-forward'][1]
+        for change in (lambda s: s.pop(), lambda s: s.pop(second), lambda s: s.insert(second, s[second]), lambda s: s.reverse(),
+                       lambda s: s[second].__setitem__(1, 'FoldScalarInit.runModule')):
+            self.data['coverage']['stages'] = copy.deepcopy(kept)
+            change(self.data['coverage']['stages'])
+            self.expect(text)
+
+    def test_second_run_of_a_pass_has_the_same_function(self):
+        levels = proof_map.levels
+        stages = levels.pipeline(report.ROOT, proof_map.Source)
+        second = [i for i, (n, _) in enumerate(stages) if n == 'copy-forward'][1]
+        stages[second] = ('copy-forward', 'Other.runModule')
+        with mock.patch.object(levels, 'pipeline', lambda *_: stages):
+            self.expect(f'pass copy-forward: the pipeline runs Other.runModule at stage {second + 1}')
+            self.expect('coverage: stages is not the list')
+
+    def registered(self, name):
+        """The entry in `theorems` for the theorem of a pass."""
+        return self.data['theorems'][self.row(name)['theorems'][0]]
+
+    NOT_PROVED = 'called proved, but no theorem of it is `PassSound` for every `ext` and `Adm` without another premise'
+
+    def test_theorem_of_a_pass_is_registered_at_its_edge(self):
+        """So the checks of the axioms and of the premises apply to it."""
+        for r in self.data['coverage']['passes']:
+            edge = self.edge(r['edge'])
+            for name in r['theorems']:
+                says = f"pass {r['pass']}: {name} is not among the theorems of the edge {r['edge']}, so no check reads its premises"
+                kept, edge['theorems'] = edge['theorems'], [t for t in edge['theorems'] if t['name'] != name]
+                self.expect(says)
+                edge['theorems'] = kept
+                entry = self.data['theorems'].pop(name)
+                self.assertIn(says, proof_map.levels.pass_errors(report.ROOT, self.data, proof_map.Source))
+                self.data['theorems'][name] = entry
+
+    def test_row_of_a_pass_has_no_premises_of_its_own(self):
+        for key in ('laws', 'entry', 'asks', 'observes'):
+            r = self.row('copy-forward')
+            r[key] = []
+            self.expect(f'pass copy-forward: has {key} of its own; the premises are those that Lean reads of its theorems')
+            del r[key]
+
+    def test_category_of_a_pass_follows_from_its_theorem(self):
+        for r in self.data['coverage']['passes']:
+            if r['edge'] == 'opt' and r['class'] == 'conditionally proved':
+                r['class'] = 'proved'
+                self.expect(f"pass {r['pass']}: {self.NOT_PROVED}")
+                r['class'] = 'conditionally proved'
+        r = self.row('copy-forward')
+        r['class'] = 'conditionally proved'
+        self.expect('pass copy-forward: called conditionally proved, but its theorem has no premise of its own')
+        r['class'], r['theorems'] = 'proved', []
+        self.expect('pass copy-forward: called proved, with 0 theorems')
+        self.row('const-fold')['class'] = 'proved'
+        self.expect('pass const-fold: called proved, but its edge fold is conditionally proved')
+
+    def test_proved_pass_has_a_theorem_for_all_ext_and_adm_and_every_module(self):
+        t = self.registered('copy-forward')
+        gives, premises = t['gives'], copy.deepcopy(t['premises'])
+        for old, new in (('(fun x => True)', 'NamesNodup'), ('(fun x => True)', '(fun m => m.decls = [])'), (' Adm ', ' perceusAdm '),
+                         (' ext ', ' never '), ('.PassSound ', '.PassContract '), ('.PassSound ', '.PassContractUp ')):
+            self.assertIn(old, gives)
+            t['gives'] = gives.replace(old, new, 1)
+            self.expect(f'pass copy-forward: {self.NOT_PROVED}')
+        t['gives'] = gives
+        self.assertEqual(premises[0]['type'], '(fun x => True) m')
+        for change in (lambda p: p[0].update(type='NamesNodup m'), lambda p: p.pop(), lambda p: p[2].update(type='perceusAdm fn d.params roots env h'),
+                       lambda p: p.insert(0, {'law': 'chosen', 'name': 'h', 'in': '', 'type': 'ext = ext'})):
+            t['premises'] = copy.deepcopy(premises)
+            change(t['premises'])
+            self.expect(f'pass copy-forward: {self.NOT_PROVED}')
+
+    def test_theorem_of_a_pass_speaks_about_the_function_that_runs(self):
+        for r in self.data['coverage']['passes']:
+            if r['edge'] != 'opt':
+                continue
+            function = proof_map.levels.runs(report.ROOT, proof_map.Source, r['runs'])
+            t = self.data['theorems'][r['theorems'][0]]
+            gives = t['gives']
+            self.assertIn(function, gives)
+            for other in ('LeanNative.Transform.Other.runModule', function + "'", function + '.go', 'My' + function, 'x.' + function):
+                t['gives'] = gives.replace(function, other)
+                self.expect(f"pass {r['pass']}: what {r['theorems'][0]} gives does not name {function}, which the build runs")
+            t['gives'] = gives
+
+    def test_rows_of_the_passes_show_the_open_premises_of_their_theorems(self):
+        def line(name):
+            return next(x for x in proof_map.render(self.data, proof_map.levels.load()).splitlines() if x.startswith(f'| {name} '))
+        self.assertIn('[constant-body](#law-constant-body)', line('const-fold'))
+        for law in ('names-nodup', 'roundtrip-ok'):
+            self.assertIn(f'[{law}](#law-{law})', line('closeNativeCone'))
+        self.data['theorems']['LeanNative.Proofs.Ingest.ConstFoldSound.fold_sound']['premises'][0]['law'] = 'names-nodup'
+        self.assertIn('[names-nodup](#law-names-nodup)', line('const-fold'))
+        for name in ('unbox-scalar-tuple', 'unbox-scalar-array', 'bitpack-array'):
+            for part in ('[ext-rename-from](#law-ext-rename-from)', '(`startsFrom N unboxAdm`)', '[obs-closed](#law-obs-closed)'):
+                self.assertIn(part, line(name))
+        for part in ('[ext-dead-from](#law-ext-dead-from)', '(`startsFrom n₀ perceusAdm`)', '[obs-up](#law-obs-up)'):
+            self.assertIn(part, line('perceus-reuse'))
+        # `obs-up` is narrower than the contract, so only `obs-closed` is marked as a part of it. A pass called proved has nothing else.
+        self.assertNotIn('of the contract', line('perceus-reuse'))
+        called = [r['pass'] for r in self.data['coverage']['passes'] if r['edge'] == 'opt' and r['class'] == 'proved']
+        self.assertTrue(called)
+        for name in called:
+            self.assertEqual(line(name).split(' | ')[4], '[obs-closed](#law-obs-closed) (of the contract)')
+        for part in ('obj-setter', 'calls-in', 'ext-rename', 'adm-start'):
+            self.assertIn(f'[{part}](#law-{part})', line('unpack-loops'))
+        self.registered('fold-scalar-init')['premises'][0]['law'] = 'range-shim'
+        self.assertIn('[range-shim](#law-range-shim)', line('fold-scalar-init'))
+        self.row('const-fold')['theorems'] = ['LeanNative.Proofs.Ingest.ConstFoldSound.fold_sound', 'LeanNative.Proofs.Passes.CopyForwardProofs.noSuch']
+        self.expect('pass const-fold: LeanNative.Proofs.Passes.CopyForwardProofs.noSuch is not among the theorems of the edge fold')
+
+    @unittest.skipUnless((report.ROOT / '.lake/build/lib/lean/LeanNativeProofs.olean').is_file(), 'needs `lake build LeanNativeProofs`')
+    def test_theorems_of_the_passes_are_what_lean_reads(self):
+        names = sorted({n for r in self.data['coverage']['passes'] for n in r['theorems']})
+        rows = proof_map.read_premises(report.ROOT, proof_map.PACKAGES['main'], [proof_map.lean_name(n) for n in names], [])
+        def errors(data):
+            return [e for e in proof_map.compare(data, 'main', rows) if any(n in e for n in names)]
+        self.assertEqual(errors(self.data), [])
+        for r in self.data['coverage']['passes']:
+            for name in r['theorems']:
+                for change in (lambda t: t.update(gives=t['gives'] + ' '), lambda t: t['premises'].pop(0), lambda t: t.update(statement='0' * 64),
+                               lambda t: t['premises'][0].update(type='NamesNodup m')):
+                    data = copy.deepcopy(self.data)
+                    change(data['theorems'][name])
+                    self.assertTrue(any(name in e for e in errors(data)), name)
+
+    def test_row_of_a_route_says_what_is_checked_and_by_what(self):
+        rows = self.data['coverage']['executables']
+        r = next(r for r in rows if 'kernel' in r['routes'])
+        r['receipt']['by'][0]['symbol'] = 'noSuchCheck'
+        self.expect('executables, kernel, receipt: 0 definitions of noSuchCheck')
+        r['receipt']['by'] = []
+        self.expect('executables, kernel, receipt: needs what is checked and by what')
+        r['routes'] = ['no-such']
+        self.expect('executables: unknown route no-such')
+        self.expect('executables: route kernel stands 0 times, not once')
+
+    def measured(self, change, text):
+        """An error for a change of levels.json. The files count as those of the measure: the test is about the data."""
+        data = proof_map.levels.load()
+        data['inputs'] = proof_map.levels.inputs(report.ROOT)
+        change(data)
+        found = proof_map.check(report.ROOT, self.data, data)
+        self.assertTrue(any(text in e for e in found), found)
+
+    def test_rows_say_what_is_assumed_and_what_the_module_fails(self):
+        """Made data: a row with a condition of the module is 0 when the module fails it, and copies of a helper are counted once."""
+        levels = proof_map.levels
+        data = levels.load()
+        test = {says: t for _, says, t in levels.CONDITIONS}
+        strict = test['one of these two, `apply_*` and `l_*` refused']
+        owned = test['`pipeOwnOK`, rows of `ownership.json`, and `callsLawful` for the module']
+        p = data['programs']['bit_count']
+        f = next(f for f in p['functions'] if levels.WORDS(p, f))
+        f['holds'] = [*f['holds'], 'ownership']
+        self.assertFalse(strict(p, f) or owned(p, f))
+        p['fails_for_module'].update(opt_from_strict=[], opt=[])
+        self.assertTrue(strict(p, f) and owned(p, f))
+        before = levels.distinct_words(data)
+        self.assertIn('12 functions are 2 distinct helpers', before)
+        f['size'] += 1
+        self.assertIn('12 functions are 3 distinct helpers', levels.distinct_words(data))
+        for key in 'hij':
+            held = next(f for p in data['programs'].values() for f in levels.BLOCKS[key][2](p) or [])
+            held['holds'] = [*held['holds'], 'words']
+            self.assertFalse(any(held is f for p in data['programs'].values() for f in levels.BLOCKS[key][2](p) or []))
+
+    def test_measured_row_names_what_exists(self):
+        name = 'bit_count'
+        first = lambda d: d['programs'][name]['functions'][0]
+        self.measured(lambda d: first(d)['holds'].append('no-such'), 'unknown condition no-such')
+        self.measured(lambda d: first(d)['main'].append('no-such'), 'main reaches it in no-such, which is no column')
+        self.measured(lambda d: d['programs'][name]['fails_for_module'].pop('opt'), f'levels.json, {name}: unknown condition opt of a module')
+        self.measured(lambda d: d['programs'][name]['passes'].pop(), f'levels.json, {name}: the passes are not those of')
+        self.measured(lambda d: d['programs'].update(nosuch=d['programs'][name]), 'levels.json: no program nosuch')
+        self.measured(lambda d: d['programs'].pop(name), f'levels.json: program {name} is not measured')
+        self.measured(lambda d: first(d).pop('own'), f'levels.json, {name}: made by an older script')
+
+    def test_blockers_are_those_of_the_functions_outside_ingest(self):
+        levels, text = proof_map.levels, 'the blockers are not those of the native functions outside `ingest`'
+        name, p = next((n, p) for n, p in levels.load()['programs'].items() if p['blockers'])
+        first = next(iter(p['blockers']))
+        self.measured(lambda d: d['programs'][name]['blockers'].pop(first), f'levels.json, {name}: {text}')
+        self.measured(lambda d: d['programs'][name].pop('blockers'), f'levels.json, {name}: {text}')
+        self.measured(lambda d: d['programs'][name]['blockers'][first].update(body=[], needs=[], other=[]), f'{first}: nothing blocks it')
+        self.measured(lambda d: d['programs'][name]['blockers'][first].update(needs=['no-such']), f'{first}: nothing blocks it, or an unknown construct')
+        with mock.patch.object(levels, 'CONSTRUCTS', levels.CONSTRUCTS[1:]):
+            self.expect('levels.py: CONSTRUCTS is not the list of MeasureIngestBlockers.lean')
+        page = proof_map.render(self.data, levels.load())
+        for c in levels.CONSTRUCTS:
+            self.assertIn(f'\n| {c} | ', page)
+
+    def test_blockers_must_agree_with_the_conditions(self):
+        levels = proof_map.levels
+        p = {'functions': [{'name': 'f', 'size': 3, 'holds': ['native', 'ingest']}, {'name': 'g', 'size': 4, 'holds': ['native']}, {'name': 'h', 'size': 5, 'holds': []}]}
+        row = lambda n, size, covered: {'name': n, 'size': size, 'covered': covered, 'body': [], 'needs': ['del'], 'other': []}
+        self.assertEqual(levels.blocked_by('x', p, [row('f', 3, True), row('g', 4, False)]), {'g': {'body': [], 'needs': ['del'], 'other': []}})
+        for rows in ([row('f', 3, True)], [row('f', 3, False), row('g', 4, False)], [row('f', 3, True), row('g', 5, False)]):
+            with self.assertRaises(SystemExit):
+                levels.blocked_by('x', p, rows)
+
+    def test_change_of_a_script_repeats_only_what_depends_on_it(self):
+        levels, old = proof_map.levels, proof_map.levels.load()
+        now, stamp = levels.inputs(report.ROOT), {'commit': '0' * 40, 'date': '2000-01-01'}
+        old['inputs'] = dict(now)
+        self.assertEqual(levels.start_from(old, now, stamp), old)
+        for group in now:
+            new = levels.start_from(old, {**now, group: '0' * 64}, stamp)
+            if group != levels.BLOCKERS_GROUP:
+                self.assertEqual(new['programs'], {})
+                continue
+            self.assertEqual((new['commit'], new['blockers']), (old['commit'], stamp))
+            self.assertEqual(new['programs'], {n: {k: v for k, v in p.items() if k != 'blockers'} for n, p in old['programs'].items()})
+
+    def test_page_names_the_functions_with_both_sides_that_main_reaches(self):
+        levels, data = proof_map.levels, proof_map.levels.load()
+        f = next(f for p in data['programs'].values() for f in p['functions'] if 'ingest' in f['holds'] and levels.WORDS(p, f))
+        for reached in (False, True):
+            f['main'] = [w for w in f['main'] if w != 'optimized'] + ['optimized'] * reached
+            self.assertEqual(f"`{f['name']}`" in levels.reached_by_main(data).split('; ')[0], reached)
+
+    def test_page_is_what_the_measured_rows_give(self):
+        self.measured(lambda d: d['programs']['bit_count']['functions'].pop(), 'is not what map.json gives with levels.json')
+        self.measured(lambda d: d.update(commit='0' * 40), 'is not what map.json gives with levels.json')
+        kept = self.data['violations'].pop()
+        self.expect('is not what map.json gives with levels.json')
+        self.data['violations'].append(kept)
+        self.data['unsupported'][-1]['items'][0]['what'] += ' Changed.'
+        self.expect('is not what map.json gives with levels.json')
+
+    def test_old_measure_is_said_and_does_not_fail(self):
+        levels, data = proof_map.levels, proof_map.levels.load()
+        data['inputs'] = levels.inputs(report.ROOT)
+        self.assertEqual(levels.changed_since(report.ROOT, data), [])
+        for group in data['inputs']:
+            old = copy.deepcopy(data)
+            old['inputs'][group] = '0' * 64
+            self.assertEqual(levels.changed_since(report.ROOT, old), [group])
+            self.assertEqual(proof_map.check(report.ROOT, self.data, old), [])
+            said = io.StringIO()
+            with mock.patch.object(levels, 'load', lambda: old), contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(proof_map.main(['--check']), 0)
+            self.assertIn(f'changed since levels.json was measured: {group}\n', said.getvalue())
+
+    def test_no_line_of_the_page_is_free(self):
+        """Any other text on the page is refused, also a claim about the age of the numbers."""
+        page = (report.ROOT / proof_map.PAGE).read_text(encoding='utf-8')
+        read = Path.read_text
+        claims = ('Files on which the numbers depend: not changed since.', 'Files on which the numbers depend: **changed since: the programs.**',
+                  'Files on which the numbers depend: every function is proved.', 'Every function is proved.')
+        for claim in claims:
+            for text in (page + claim + '\n', page.replace('\n### Transformations\n', f'\n{claim}\n\n### Transformations\n')):
+                self.assertNotEqual(text, page)
+                with mock.patch.object(Path, 'read_text', lambda p, *a, **k: text if p == report.ROOT / proof_map.PAGE else read(p, *a, **k)):
+                    self.expect('is not what map.json gives with levels.json')
+        self.assertFalse(any(c in page for c in claims))
+
+    def test_no_number_joins_ingestion_and_the_later_edges_unsaid(self):
+        """A row with conditions of both sides begins with the words that say so."""
+        for edges, says, _ in proof_map.levels.CONDITIONS:
+            both = 'ingest' in edges.split() and len(edges.split()) > 1
+            self.assertEqual(both, says.startswith('**both sides**'), says)
+            if both:
+                for name in ('ingest_sound_closed_world', 'pipeline_emit_llvm_sim_fn_from', 'pipeline_emit_llvm_rt_counts'):
+                    self.assertIn(f'`{name}`', says)
+
+    def test_row_of_the_counts_needs_both_checks_with_the_same_bounds(self):
+        levels = proof_map.levels
+        p = {'fails_for_module': {'opt_from': []}}
+        apart = {'holds': ['native', 'rtEmitOK', 'countsOK with bounds read in C', 'readsOK']}
+        self.assertFalse(levels.CALLS(p, apart))
+        self.assertTrue(levels.CALLS(p, {'holds': [*apart['holds'], levels.JOINT]}))
+
+    def test_refused_names_are_those_of_the_scripts(self):
+        self.data['coverage']['refused_names']['Measure'].pop()
+        self.expect('coverage: refused_names of Measure is not its list looksAtAddresses')
+
+    def test_law_called_false_needs_a_violation(self):
+        law = next(k for k in self.data['laws'] if not any(k in v['laws'] for v in self.data['violations']))
+        self.data['laws'][law]['states'] += ' The register names a function for which it is false.'
+        self.expect(f'law {law}: called false for some input')
+
+    def test_unsupported_names_what_exists_once_per_edge(self):
+        item = self.data['unsupported'][0]['items'][0]
+        item['then'] = 'ignored'
+        self.expect('unknown outcome ignored')
+        item['where'] = [{'file': 'LeanNative/Driver/BuildExe.lean', 'symbol': 'noSuchGuard'}]
+        self.expect('0 definitions of noSuchGuard in LeanNative/Driver/BuildExe.lean')
+        item['where'] = []
+        self.expect('does not say where the code decides it')
+        row = self.data['unsupported'][1]
+        kept, row['items'] = row['items'], []
+        self.expect(f"unsupported: edge {row['edge']} has no item")
+        row['items'] = kept
+        gone = self.data['unsupported'].pop()['edge']
+        self.expect(f'unsupported: edge {gone} stands 0 times, not once')
+        self.data['nothing_refused']['edges'] += [gone, gone, 'no-such']
+        self.expect(f'unsupported: edge {gone} stands 2 times, not once')
+        self.expect('unsupported: unknown edge no-such')
+
+    def test_category_of_an_edge_is_one_of_the_five(self):
+        for name in ('unsupported fragment', 'known contract violation', 'nearly proved'):
+            self.edge('lcnf')['class'] = name
+            self.expect(name)
 
     def test_call_path_is_the_one_in_the_code(self):
         for step, symbol in enumerate(('unpackLoops', 'optimizeWith')):

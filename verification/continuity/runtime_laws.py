@@ -48,6 +48,7 @@ DEFINITIONS = {
     'LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom': 'LeanNative/Proofs/Passes/DeadPass.lean',
     'LeanNative.Proofs.Passes.DeadRel.ExtDeadOn': 'LeanNative/Proofs/Passes/DeadPass.lean',
     'LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom': 'LeanNative/Proofs/Passes/DeadPass.lean',
+    'LeanNative.Proofs.Passes.DeadRel.ExtDeadFrom': 'LeanNative/Proofs/Passes/DeadSim.lean',
     'LeanNative.Proofs.Passes.ValNorm.ExtNorm': 'LeanNative/Proofs/Passes/ValNormPost.lean',
     'LeanNative.Proofs.Passes.ObjTypes.ObjExt': 'LeanNative/Proofs/Passes/ObjTypesProofs.lean',
     'LeanNative.Semantics.ExternDet': 'LeanNative/Semantics/Equiv.lean',
@@ -135,6 +136,8 @@ NO_ROW = {
     'LeanNative.Replace.Computes': 'what a function of the program computes',
     'LeanNative.Proofs.Passes.Own.ExtOwnSig.a': 'the call that the law `ExtOwnSig` speaks about',
     'LeanNative.Proofs.Passes.Own.RowLaw.a': 'the call that the law `RowLaw` speaks about',
+    'LeanNative.Proofs.Passes.ObjTypes.ObjExt.a': 'the call that the law `ObjExt` speaks about',
+    'LeanNative.Semantics.RefinesOn.a': 'a condition `Adm` at the start of a function that the theorem leaves free; it only has the form of outside functions',
     'LeanNative.Proofs.Ingest.ConstFoldSound.ofNatExt': 'outside functions of the source, in which `IntN.ofNat` is the function of Lean; every other call is one of `ext`',
     'LeanNative.Proofs.Ingest.ConstFoldSound.constExt': 'the same, and a constant without arguments runs its body, at most `n` of them one inside another',
     'LeanNative.Proofs.Ingest.ConstFoldSound.srcExt': '`constExt` for a constant of the table without arguments, and `ext` for every other call; `fold_sound` takes a run with it',
@@ -548,7 +551,8 @@ def page(register: dict) -> str:
            '**Each row is an assumption. No row is proved of the linked C code.** The theorems of the package `main` in the [map](proof-continuity-map.md) take '
            'statements about the C runtime, and about other code outside the module, as premises. This page has one row for each of these that is known. Of a structure of laws each field '
            f'that is an assumption has its own row, and the map points to it. {len(DATA)} fields are no assumption, but what the others speak about, and have no row: {fields}. The {spare} rows of '
-           f'`NatShimSpec` are laws that no theorem of the map takes: they belong to a pass that the pipeline does not run.', '',
+           f'`NatShimSpec` are laws that no theorem of the map takes: they belong to a pass that the pipeline does not run. No theorem of the map takes `SumLaw` either: '
+           'it is a premise of `RangeSpecBack.stay_ok`, which has no entry there.', '',
            '**Whether a statement is missing here is checked only by a search by the form of types, which can miss a premise.** What counts are the hypotheses of the theorem itself: '
            '`map.json` lists them, also those inside the definitions that the statement unfolds, and `--check-premises` compares each, and a hash of the whole statement, with the compiled theorem. '
            'That comparison does not use this search.', '',
