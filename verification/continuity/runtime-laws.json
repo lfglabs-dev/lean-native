@@ -2430,7 +2430,8 @@
      "file": "LeanNative/Tests/RuntimeLawTests.lean",
      "symbol": "faults",
      "what": "`Sum`, over small and big numbers; the planted `nat_add`, which cuts off large sums, must break this law and no other"
-    }
+    },
+        {"file": "LeanNative/Tests/RuntimeLawTests.lean", "symbol": "judge", "what": "its case `.sum`: on Linux, in the runs of the linked `nat_add`, an immediate result below 2^63 must not be below any operand that is a `Nat`; single runs, no proof"}
    ],
    "since": [
     554

@@ -1166,6 +1166,7 @@ If an addition has a result and this is an immediate below 2^63, each operand is
 - **Final theorems:** none in the map.
 - **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `faults` in `LeanNative/Tests/RuntimeLawTests.lean`: `Sum`, over small and big numbers; the planted `nat_add`, which cuts off large sums, must break this law and no other.
+- **Test:** `judge` in `LeanNative/Tests/RuntimeLawTests.lean`: its case `.sum`: on Linux, in the runs of the linked `nat_add`, an immediate result below 2^63 must not be below any operand that is a `Nat`; single runs, no proof.
 - **Since:** #554.
 - **How to remove or narrow it:** Verify `lean_nat_add` with its path for big numbers. No final theorem uses the law: it serves `stay_ok`, which says when a way back is of no use. If it were false, a loop could stay slow; its result would be right.
 

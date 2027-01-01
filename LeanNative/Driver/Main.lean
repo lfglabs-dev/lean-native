@@ -100,7 +100,8 @@ private def runBounded (cmd : String) (args : Array String) : IO (Option (UInt32
 
 /-- Sum predecessors modulo 2^64. The large input takes two boxed steps before
 re-entering the scalar loop, which LLVM can reduce to a closed form. `last` does the same and allocates after
-its last round, which must not keep it from re-entering. -/
+its last round, which must not keep it from re-entering. The literal in `eight` makes `count` a loop in two
+functions, so the large input also runs a cut loop. -/
 private def runNatCountdown (workDir : System.FilePath) : IO Bool := do
   let src := (workDir / "Countdown.lean").toString
   let bin := (workDir / "countdown").toString
@@ -111,7 +112,9 @@ private def runNatCountdown (workDir : System.FilePath) : IO Bool := do
      "@[noinline] def last : Nat → UInt64 → Option UInt64\n" ++
      "  | 0, acc => some acc\n" ++
      "  | n + 1, acc => last n (acc + n.toUInt64)\n" ++
+     "@[noinline] def eight (acc : UInt64) : UInt64 := count 8 acc\n" ++
      "def main (args : List String) : IO Unit := do\n" ++
+     "  IO.println (eight args.length.toUInt64)\n" ++
      "  for arg in args do\n" ++
      "    IO.println (count arg.toNat! 9)\n" ++
      "    IO.println (last arg.toNat! 9)\n")
@@ -121,9 +124,13 @@ private def runNatCountdown (workDir : System.FilePath) : IO Bool := do
   unless guarded "l_count" && guarded "l_last" do
     IO.eprintln "[self-test] FAIL: Nat countdown was not specialized natively"
     return false
+  unless mod.decls.any (·.name == "l_count._slow") do
+    IO.eprintln "[self-test] FAIL: the Nat countdown loop was not cut in two functions"
+    return false
   let _ ← buildExecutableFromClassified mod recp stockC bin TargetArch.hostDefault "-O2" "off"
   let inputs : Array Nat := #[17, 2^63 + 1]
-  let expected := String.join (inputs.toList.map fun n =>
+  -- `eight 2` is 2 + 0 + 1 + ... + 7.
+  let expected := "30\n" ++ String.join (inputs.toList.map fun n =>
     let sum := (9 + n * (n - 1) / 2).toUInt64
     s!"{sum}\n(some {sum})\n")
   let some (code, out) ← runBounded bin (inputs.map toString)
