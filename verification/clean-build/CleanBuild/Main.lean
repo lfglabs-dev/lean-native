@@ -1,7 +1,8 @@
 import CleanBuild.Base
 import CleanBuild.Clean
 
-/-! `clean-build <Main.olean> <out> [name of the source]`: the name is only a label in the module. Writes `stock.c`, `module.json`, `fallbacks.json` and `order`, or refuses. -/
+/-! `clean-build <Main.olean> <out> [name of the source]`: the name is only a label in the module. Writes `stock.c`, `module.json`, `fallbacks.json`, `order` and
+`claimed`, the names of the functions that the claim at the head of `Clean.lean` is about, or refuses. -/
 
 namespace CleanBuild
 open Lean LeanNative LeanNative.Driver LeanNative.Replace.Gate LeanNative.IR
@@ -48,7 +49,7 @@ unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
     tags := claims.tags.foldl (fun m (n, t) => m.insert n ((m.find? n).getD #[] |>.push t)) {}
     instances := toMap claims.instances, implementedBy := toMap claims.implementedBy }
   let act : CoreM St := do
-    let (_, s) ← ((everything.run ctx).run {}).run'
+    let (names, s) ← (((do everything; claimed).run ctx).run {}).run'
     time' start "compiled"
     IO.FS.createDirAll out
     write (out / "stock.c") (← Compiler.LCNF.emitC `Main)
@@ -58,6 +59,7 @@ unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
     write (out / "fallbacks.json") (toJson fallbacks).compress
     let order := (Compiler.LCNF.declOrderExt.getState (← getEnv)).1.reverse.map (toString ·)
     write (out / "order") ("\n".intercalate order)
+    write (out / "claimed") (toJson (names.map (·.toString))).compress
     return s
   let coreCtx : Core.Context := { fileName := "", fileMap := "".toFileMap }
   match ← (act.toIO coreCtx { env := base.setMainModule `Main }).toBaseIO with

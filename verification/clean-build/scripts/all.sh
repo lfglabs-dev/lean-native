@@ -25,6 +25,7 @@ part features "$D/features/expected.txt" "$D/scripts/programs.sh" "$W/features" 
 part everyday "$D/programs/everyday/expected.txt" "$D/scripts/programs.sh" "$W/everyday" "$D"/programs/everyday/*.lean
 part recursion "$D/programs/recursion/expected.txt" "$D/scripts/programs.sh" "$W/recursion" "$D"/programs/recursion/*.lean
 part kernel "$D/programs/kernel/expected.txt" env ARGS="40 2" LEAN_NATIVE="$N" "$D/scripts/programs.sh" "$W/kernel" "$D"/programs/kernel/*.lean
+part claimed "$D/programs/claimed/expected.txt" "$D/scripts/claimed.sh" "$B" "$W/claimed" "$D"/programs/claimed/*.lean
 part open "$D/programs/open.expected.txt" env ARGS="40 2" "$D/scripts/programs.sh" "$W/open" $open
 if [ -n "$NB" ]; then
   mkdir "$W/native-src"

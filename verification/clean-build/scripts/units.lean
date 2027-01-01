@@ -123,17 +123,9 @@ run_cmd do
   let sorted (ns : List Name) := (ns.toArray.qsort Name.lt).toList
   unless sorted argument.toList == sorted (shows ++ marks ++ pointers) do throwError "other functions give their argument: {argument}"
   -- a function of `Init` or `Std` does not reach one of `shows` by a replacement alone: `shown?` reads terms
-  let reach (start : Name) : Bool := Id.run do
-    let mut seen : NameSet := {}
-    let mut todo := #[start]
-    while h : todo.size > 0 do
-      let n := todo.back
-      todo := todo.pop
-      if seen.contains n then continue
-      seen := seen.insert n
-      if shows.contains n then return true
-      if let some i := env.find? n then unless i matches .thmInfo _ do todo := todo ++ LeanNative.Replace.Gate.mentions i
-    return false
+  let reach (start : Name) : Bool := (walk #[start] fun n => if shows.contains n then .error n else match env.find? n with
+    | none | some (.thmInfo _) => .ok #[]
+    | some i => .ok (LeanNative.Replace.Gate.mentions i)).isSome
   let mut pairs : Array (Name × Name) := (Compiler.CSimp.ext.getState env).map.toList.toArray.map fun (f, e) => (f, e.toDeclName)
   for (n, _) in env.constants.map₁.toArray do
     if let some g := Compiler.getImplementedBy? env n then pairs := pairs.push (n, g)
@@ -153,3 +145,35 @@ run_cmd do
           count := count + 1
           unless recursion env consts g.value do throwError "{f} is not seen as a recursion"
   logInfo m!"{count} recursive functions"
+
+/-! What a claimed function may not reach, for what no source and no file of the corpus gets so far with: raw constants, and the two entries of the list. -/
+def raw (n : Name) (v : Expr) (s : DefinitionSafety := .safe) : ConstantInfo :=
+  .defnInfo { name := n, levelParams := [], type := mkConst ``UInt64, value := v, hints := .abbrev, safety := s, all := [n] }
+def with' (env : Environment) (is : List ConstantInfo) : Environment := .ofKernelEnv (is.foldl (hidden% Lean.Environment Lean.Kernel.Environment.add) env.toKernelEnv)
+run_cmd do
+  let env := with' (← getEnv) [raw `good (mkConst ``UInt64.add), raw `unsafe_ (mkConst ``UInt64.add) .unsafe, raw `partial_ (mkConst ``UInt64.add) .partial,
+    raw `rec_ (mkConst ``UInt64.add), raw (Compiler.mkUnsafeRecName `rec_) (mkConst ``Task.spawn) .partial,
+    raw `fine (mkConst ``UInt64.add), raw (Compiler.mkUnsafeRecName `fine) (mkConst (Compiler.mkUnsafeRecName `fine)) .partial,
+    .axiomInfo { name := `ax, levelParams := [], type := mkConst ``UInt64, isUnsafe := false }]
+  for (n, want) in ([(`good, none), (`unsafe_, some `unsafe_), (`partial_, some `partial_), (`rec_, some ``Task.spawn), (`fine, none), (`ax, some `ax), (`nowhere, some `nowhere),
+      (``Option.some, some ``Option), (``Option.rec, some ``Option), (``Nat.rec, none), (``Nat.succ, none), (``Inhabited.mk, none), (``Eq.rec, none), (``rfl, none),
+      (``Nat.zero_add, none), (``Quot.mk, some ``Quot.mk), (``withPtrEq, some ``withPtrEq), (``dbgTrace, some ``dbgTrace), (``Nat.repr, some ``Nat.repr), (``Nat.add, none)] : List (Name × Option Name)) do
+    unless beyond? env n == want do throwError "{n} leads to {beyond? env n}"
+  if isExtern env ``Nat.repr || (Compiler.getImplementedBy? env ``Nat.repr).isNone then throwError "`Nat.repr` has no longer only another body"
+-- a proof that rests on an axiom, and a name that its text does not give back
+run_meta do
+  let word := mkConst ``UInt64
+  let false' := mkConst ``False
+  let fn (m : Name) (body : Expr) : ConstantInfo := .defnInfo {
+    name := m, levelParams := [], type := .forallE `n word word .default, value := .lam `n word body .default,
+    hints := .abbrev, safety := .safe, all := [m] }
+  let odd := `f ++ .str .anonymous "a»b"
+  let consts := [fn `f (.bvar 0), fn odd (.bvar 0), fn `onSorry (mkApp2 (mkConst ``False.elim [1]) word (mkConst `no)),
+    .thmInfo { name := `no, levelParams := [], type := false', value := mkApp2 (mkConst ``sorryAx [0]) false' (mkConst ``true), all := [`no] }]
+  let env := with' (← getEnv) consts
+  let names := consts.map (·.name)
+  let ctx : Ctx := {
+    base := env, consts := names.zip consts |>.foldl (fun m (n, c) => m.insert n c) {}, claims := {}, compiled := names.foldl (·.insert ·) {}, inline := {}, reducibility := {},
+    specialize := {}, tags := {}, instances := {}, implementedBy := {} }
+  let (got, st) ← withEnv env ((claimed.run ctx).run {})
+  unless got == #[`f] && st.notes.toList == [("not claimed, a proof in it rests on an axiom", `onSorry)] do throwError "claimed: {got}, {st.notes.map (·.1)}"

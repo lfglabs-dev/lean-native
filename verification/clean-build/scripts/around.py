@@ -3,7 +3,7 @@
 # each and fails if one is not as it has to be. Not covered: LD_PRELOAD and the like, which act before the first line of any program.
 import os,pathlib,random,shutil,signal,subprocess,sys,threading,time
 exe,V,W=(pathlib.Path(a).resolve() for a in sys.argv[1:]); W.mkdir(); F=V/'forged'
-names=['stock.c','module.json','fallbacks.json','order']; n=0; failed=[]
+names=['stock.c','module.json','fallbacks.json','order','claimed']; n=0; failed=[]
 clean={'PATH':'/usr/bin:/bin','LEAN_NUM_THREADS':'4','LEAN_ABORT_ON_PANIC':'1','HOME':str(W)}
 def out(): 
     global n; n+=1; return W/f'out{n}'
@@ -38,7 +38,7 @@ around('all of them',hostile,fake)
 
 v,got=go(honest,gone=['LEAN_ABORT_ON_PANIC']); row('LEAN_ABORT_ON_PANIC not set',v.startswith('REFUSED USAGE') and not any(got),v)
 v,got=go(F/'panic_name/Main.olean'); row('panic',v=='rc=-6' and not any(got),f'{v}, files written: {sum(x is not None for x in got)}')
-o=out(); o.mkdir(); (o/'order').symlink_to('/dev/full'); v,_=go(honest,o=o); row('last file cannot be written',v.startswith('REFUSED'),v)
+o=out(); o.mkdir(); (o/'claimed').symlink_to('/dev/full'); v,_=go(honest,o=o); row('last file cannot be written',v.startswith('REFUSED'),v)
 
 random.seed(1); t=time.time(); go(honest); whole=time.time()-t; ends={}; bad=0
 for s in [signal.SIGKILL,signal.SIGTERM]*40:

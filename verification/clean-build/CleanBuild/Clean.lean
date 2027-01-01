@@ -10,9 +10,15 @@ import Lean.Util.CollectAxioms
 Every constant of the file goes through Lean's kernel. The constructions whose names the compiler treats in a special way
 (`casesOn`, `noConfusion`, `ctorIdx`, projections, `match` functions) are made or marked by Lean here and compared with the file.
 A recursive function is compiled from `f._unsafe_rec`, about which the kernel says nothing, so the equation between both is
-proved here. An equation is about values, for runs that end: it does not see effects that are no part of a value, so a program with
-such an equation that can reach one of `shows` is refused. Whether a run ends, and when it panics, is not claimed. The claims that are
-used, and the reason, are at each use. Everything else is refused or left out. -/
+proved here.
+
+What is claimed, and only this: for a run that ends, a function that is listed in `claimed` returns the value of its kernel term, for arguments that
+are values of their types. About the rest of the program, and about who calls such a function, nothing is claimed beyond what stock Lean gives. Time and
+effects are not claimed either, nor that a run ends: a panic can end it if `LEAN_ABORT_ON_PANIC` is set, and a shared object that should not be shared if
+`LEAN_ABORT_ON_NONLINEAR` is. `beyond?` is the list of what a claimed function may reach.
+
+The whole program is compiled here all the same, and every check is asked of the whole file. That is a refusal and no claim. The entries of the
+file that are used, and the reason, are at each use. Everything else is refused or left out. -/
 
 namespace CleanBuild
 open Lean Meta LeanNative LeanNative.Driver LeanNative.Replace.Gate
@@ -405,21 +411,27 @@ def addConst (c : ConstantInfo) : M Unit := do
 function: it changes time only. -/
 def shows : List Name := [``dbgTrace, ``dbgTraceIfShared, ``dbgStackTrace]
 
-/-- One of `shows` that the program can reach, if it has an equation of its own, from a `csimp` pair or an `f._unsafe_rec`. It is asked of the whole program, in
-both of its representations and down to the toolchain: a function that is given to another one can bring the effect with it. -/
-def shown? (c : Ctx) : Option Name := Id.run do
-  if c.claims.csimp.isEmpty && !c.consts.toList.any (fun (n, _) => (Compiler.isUnsafeRecName? n).isSome) then return none
+/-- All that `start` leads to by `next`, until one is stopped at: that one. -/
+def walk (start : Array Name) (next : Name → Except Name (Array Name)) : Option Name := Id.run do
   let mut seen : NameSet := {}
-  -- of a theorem nothing runs, but a `csimp` pair can bring in a function of the toolchain that only the theorem names
-  let mut todo := c.consts.toArray.map (·.1) ++ c.claims.csimp.map (·.2.1)
+  let mut todo := start
   while h : todo.size > 0 do
     let n := todo.back
     todo := todo.pop
     if seen.contains n then continue
     seen := seen.insert n
-    if shows.contains n then return some n
-    if let some i := c.consts[n]? <|> c.base.find? n then unless i matches .thmInfo _ do todo := todo ++ mentions i
+    match next n with | .ok more => todo := todo ++ more | .error m => return some m
   return none
+
+/-- One of `shows` that the program can reach, if it has an equation of its own, from a `csimp` pair or an `f._unsafe_rec`. It is asked of the whole program, in
+both of its representations and down to the toolchain: a function that is given to another one can bring the effect with it. -/
+def shown? (c : Ctx) : Option Name :=
+  if c.claims.csimp.isEmpty && !c.consts.toList.any (fun (n, _) => (Compiler.isUnsafeRecName? n).isSome) then none else
+  -- of a theorem nothing runs, but a `csimp` pair can bring in a function of the toolchain that only the theorem names
+  walk (c.consts.toArray.map (·.1) ++ c.claims.csimp.map (·.2.1)) fun n =>
+    if shows.contains n then .error n else match c.consts[n]? <|> c.base.find? n with
+      | none | some (.thmInfo _) => .ok #[]
+      | some i => .ok (mentions i)
 
 /-- A function: its name, and `f._unsafe_rec`. -/
 abbrev Group := List (Name × DefinitionVal)
@@ -575,6 +587,42 @@ partial def code (info : ConstantInfo) : M Unit := do
     if c.compiled.contains n then compile n #[n]
 
 end
+
+/-- The functions of the runtime that code of a claimed function may call, each for the definition beside it: those of the gate, and three that today's kernels reach. -/
+def runtime (n : Name) : Bool := quiet n || [``Nat.decLe, ``Nat.pow, ``UInt64.toBitVec].contains n
+
+/-- The types whose values it may use, beside propositions and classes: what today's kernels reach. The last three hold proofs and instances. -/
+def plain : List Name := [``UInt64, ``Nat, ``Fin, ``BitVec, ``Bool, ``Ordering, ``PUnit, ``PProd, ``Std.Packages.PreorderOfLEArgs,
+  ``Std.Packages.LinearPreorderOfLEArgs, ``Std.Packages.LinearOrderOfLEArgs]
+
+/-- The first constant that `start` reaches, in its term or in its code and down to the toolchain, and that a claimed function may not. Allowed are `runtime`, safe definitions without other
+code, types as said at `plain`, and theorems, which do not run. All else is not: `ST`, `IO`, cells and tasks stand on types or functions that are not listed. -/
+def beyond? (env : Environment) (start : Name) : Option Name := walk #[start] fun n => do
+  if runtime n then return #[]
+  -- `withPtrEq` has no mark, and the compiler itself puts a comparison of addresses in its place: the only such definition (`checkComputable` in `LCNF/ToLCNF.lean`)
+  if (getExternAttrData? env n).isSome || (Compiler.getImplementedBy? env n).isSome || n == ``withPtrEq then throw n
+  match env.find? n with
+  | some (.defnInfo d) =>
+    unless d.safety == .safe || (Compiler.isUnsafeRecName? n).isSome do throw n
+    return d.value.getUsedConstants ++ ((Compiler.CSimp.ext.getState env).map.find? n).toArray.map (·.toDeclName) ++
+      #[Compiler.mkUnsafeRecName n].filter env.contains
+  | some (.inductInfo v) => if plain.contains n || isClass env n || v.type.getForallBody.isProp then return #[] else throw n
+  | some (.ctorInfo v) => return #[v.induct]
+  | some (.recInfo v) => return v.all.toArray
+  | some (.thmInfo _) => return #[]
+  | _ => throw n
+
+/-- The functions that the claim is about: from words to a word, `beyond?` finds nothing, and no proof in them rests on another axiom. -/
+def claimed : M (Array Name) := do
+  let c ← read
+  (c.consts.toArray.map (·.1)).qsort Name.lt |>.filterM fun n => do
+    unless c.compiled.contains n && (Compiler.isUnsafeRecName? n).isNone do return false
+    let words : Bool ← show MetaM Bool from do forallTelescopeReducing (← getConstInfo n).type fun xs r => do
+      return !xs.isEmpty && (← ((← xs.mapM inferType).push r).allM fun t => return (← whnfR t).isConstOf ``UInt64)
+    unless words && n.toString.toName == n do return false -- the list is a text
+    if let some m := beyond? (← getEnv) n then note s!"not claimed, it reaches {m}" n; return false
+    unless (← collectAxioms n).all allowedAxioms.contains do note "not claimed, a proof in it rests on an axiom" n; return false
+    return true
 
 /-- Everything of the file, in the order of the source text as far as the file tells it. -/
 def everything : M Unit := do

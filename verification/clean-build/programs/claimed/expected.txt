@@ -1,0 +1,23 @@
+# claimed.sh on programs/claimed/*.lean: each function of the file from words to a word, and whether the clean process claims it
+byAbbrev | claimed # another name for the type of a word
+byClass | claimed # a class of the file
+byProof | claimed # a proposition of the file
+even | claimed # the equality of words, by instances of the toolchain
+helper | claimed # a helper with recursion, in both of its bodies
+loop | claimed # the shape for which a kernel is offered today
+«two words» | claimed # a name that needs marks
+asAction | not claimed, it reaches IO.Error # an action as an argument, never run
+asTask | not claimed, it reaches Task.spawn # a task
+asThunk | not claimed, it reaches Thunk.mk # a thunk
+fast | not claimed, it reaches UInt32.ofNat # `dbgSleep` changes time, and is not on the list
+hidden | not claimed, it reaches hidden # opaque
+list | not claimed, it reaches List # a type that no kernel of today needs
+pair | not claimed, it reaches Pair # a structure of the file
+panics | not claimed, it reaches UInt64.ofNatLT # the literal of a panic; it is refused before the panic is looked at
+pointer | not claimed, it reaches withPtrEq # compares addresses; no mark in Lean tells it
+replaced | not claimed, it reaches UInt32.ofNat # the replacement of a csimp pair
+sleeps | not claimed, it reaches UInt32.ofNat # `dbgSleep`
+slow | not claimed, it reaches UInt32.ofNat # replaced by `fast`
+state | not claimed, it reaches ST.Prim.Ref.get # a cell, and no trace of it in the type
+useHidden | not claimed, it reaches hidden # calls an opaque function
+viaState | not claimed, it reaches ST.Prim.Ref.get # the same, one call away

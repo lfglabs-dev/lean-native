@@ -32,6 +32,10 @@ for f in "$@"; do
         then clean="$clean, module the same up to the order of parameters"; else clean="$clean, other module"; fi
       c=$(run "$o/clean"); a=$(run "$o/ordinary")
       cmp -s "$o/ordinary/printed" "$o/clean/printed" && clean="$clean, runs the same" || clean="$clean, prints $c"
+      # the function that the kernel of today replaces has to be one that the claim is about
+      [ -z "$LEAN_NATIVE" ] || clean="$clean, the replaced function is $(python3 -I -c 'import json, sys
+r, c = (json.load(open(f)) for f in sys.argv[1:])
+print("claimed" if r["kernel"].get("decl") in ["l_" + n.replace("_", "__").replace(".", "_") for n in c] else "NOT CLAIMED")' "$o/receipt.json" "$o/clean/claimed")"
     else clean="$(grep -m1 '^REFUSED' "$o/clean/log" || echo "rc=$rc")"; a=$(run "$o/ordinary"); fi
   fi
   echo "$p | $today${a:-no program} | $clean" | tr '\n' ' ' | cut -c1-400; a=
