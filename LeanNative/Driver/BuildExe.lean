@@ -1161,16 +1161,20 @@ def machineSymbols (clang obj : String) (fatLto : Bool) (isDarwin : Bool) : IO (
     throw <| IO.userError s!"[lean-native] nm verification failed: no defined symbol in {obj}"
   return syms
 
-/-- Link `args` (options, objects and `-o`) with the Lean runtime. `leanc` links it from the static
+/-- The `leanc` that `linkWithLeanRuntime` links with, if any. -/
+def staticLink? (sysroot : System.FilePath) (clangBin : String) (arch : TargetArch) (static : Bool) : IO (Option System.FilePath) :=
+  if static && !arch.isDarwin && clangBin == (sysroot / "bin" / "clang").toString then staticLeanc? sysroot else pure none
+
+/-- Link `args` (options, objects and `-o`) with the Lean runtime, and return what the linker prints. `leanc` links it from the static
     libraries, as Lake does for stock programs. `static` is false for a program whose import closure has
     a toolchain module outside `Init` and `Std`, or one of unknown origin: it keeps the shared library, where compiled code of
     `Lean` is found by symbol name (the static link drops it). So do macOS and a toolchain without the
     bundled `clang` or static libraries. -/
 def linkWithLeanRuntime (sysroot : System.FilePath) (clangBin : String) (arch : TargetArch) (static : Bool)
-    (args : Array String) : IO Unit := do
+    (args : Array String) : IO String := do
   let libDir := sysroot / "lib" / "lean"
   let bundled := clangBin == (sysroot / "bin" / "clang").toString
-  let leanc? ← if static && !arch.isDarwin && bundled then staticLeanc? sysroot else pure none
+  let leanc? ← staticLink? sysroot clangBin arch static
   -- `libleanshared` does not hold `Lake`.
   let lake := if !arch.isDarwin && (← present (libDir / "libLake_shared.so")) then
     #["-Wl,--as-needed", "-lLake_shared", "-Wl,--no-as-needed"] else #[]
@@ -1185,6 +1189,7 @@ def linkWithLeanRuntime (sysroot : System.FilePath) (clangBin : String) (arch : 
   let out ← IO.Process.output spawn
   if out.exitCode != 0 then
     throw <| IO.userError s!"[lean-native] command failed ({spawn.cmd} {spawn.args.toList}): {out.stderr}"
+  return out.stdout
 
 /-- Zero-EmitC `--backend=lnir` process entry (`driver_main.c`). Initializes the Lean runtime
     directly (`lean_initialize_runtime_module` + `initialize_Init(1)` — no `initialize_Main` from a
@@ -1298,13 +1303,16 @@ def compileGenerated (clangBin optFlag : String) (rtSrc : System.FilePath) (ltoF
 
 /-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`. With `cpu?`
     all of it, the runtime included, is compiled for that processor. With `remarksOut` clang runs
-    again for its remarks, after the program is linked and after `linked`. -/
+    again for its remarks, after the program is linked and after `linked`. `linkWith` gets the folder of the objects, the link and its
+    arguments, does the link and returns the arguments it used (`RuntimeBitcode.linkWith`). -/
 def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendReceipt)
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
     (optFlag : String := "-O3") (ltoMode : String := "off")
     (preEmittedLLVM? : Option String := none)
     (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) (cpu? : Option CpuLevel.Cpu := none)
-    (remarksOut : Option OptFacts.Sink := none) (linked : IO Unit := pure ()) :
+    (remarksOut : Option OptFacts.Sink := none) (linked : IO Unit := pure ())
+    (linkWith : System.FilePath → (Array String → IO String) → Array String → IO (Array String) :=
+      fun _ link args => do let _ ← link args; return args) :
     IO (LNIR0.Module × String × BackendReceipt) := do
   if ltoMode != "off" && ltoMode != "thin" then
     throw <| IO.userError s!"[lean-native] invalid --lto value '{ltoMode}' (expected 'off' or 'thin')"
@@ -1478,14 +1486,13 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     let cpuLinkFlags := cpu?.elim #[] (·.linkFlags (ltoMode == "thin"))
     let fatFlags := if fatLto then #["-Wl,--fat-lto-objects"] else #[]
     let link := linkWithLeanRuntime sysroot clangBin arch receipt.staticRuntime
-    let linkArgs := #[optFlag] ++ cpuLinkFlags ++ ltoFlags ++ fatFlags ++ linkInputs ++ #["-o", outBin]
-    link linkArgs
+    let linkArgs ← linkWith workDir link (#[optFlag] ++ cpuLinkFlags ++ ltoFlags ++ fatFlags ++ linkInputs ++ #["-o", outBin])
     remarksOut.forM fun sink => do
       linked
       let mut remarks ← compiles.flatMapM (ClangRemarks.collect (fun args => discard <| runCheckedCmd clangBin args) · false)
       -- with ThinLTO the loops are vectorized in the link. Without `fatLto` only `lnir.o` is bitcode, and with no native
       -- function there is none: then the link has nothing to say, and `compiles` has all
-      if ltoMode == "thin" && (fatLto || !nativeMod.decls.isEmpty) then remarks := remarks ++ (← ClangRemarks.collect link linkArgs true)
+      if ltoMode == "thin" && (fatLto || !nativeMod.decls.isEmpty) then remarks := remarks ++ (← ClangRemarks.collect (discard <| link ·) linkArgs true)
       let lean := overriddenNames ++ (stockC.splitOn "\n").filterMap extractExportedDefSym?
       sink.text.set (ClangRemarks.text receipt.moduleName ltoMode lean remarks)
     return (nativeMod, llOutPath, receipt)

@@ -1097,7 +1097,7 @@ def execute (h : Harness) (fs : Array Fn) : IO (Array (List Outcome)) := do
     unless r.exitCode != 0 && (r.stderr.splitOn says).length > 1 do h.fail s!"a function with another type compiles: {says}"
   let sources := [("driver", h.path "driver.c"), ("planted", h.path "planted.c"), ("runtime", runtime.toString)]
   for (o, c) in sources do discard <| runCheckedCmd clang (#["-c"] ++ flags ++ #[c, "-o", h.path s!"{o}.o"])
-  linkWithLeanRuntime sysroot clang LeanNative.IR.TargetArch.hostDefault true
+  discard <| linkWithLeanRuntime sysroot clang LeanNative.IR.TargetArch.hostDefault true
     ((sources.map fun s => h.path s!"{s.1}.o").toArray ++
       #["mi_malloc", "mi_free", "mi_free_size", "lean_alloc_small_object_core"].map ("-Wl,--wrap=" ++ ·) ++
       #["-o", h.path "laws"])

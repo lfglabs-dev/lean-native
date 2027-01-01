@@ -56,7 +56,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     IO.FS.writeFile (path "caller.c") caller
     discard <| runCheckedCmd clang (#["-c", "-O3"] ++ flags ++ #[path "caller.c", "-o", path "caller.o"])
     let run (name : String) : IO String := do
-      linkWithLeanRuntime sysroot clang LeanNative.IR.TargetArch.hostDefault true
+      discard <| linkWithLeanRuntime sysroot clang LeanNative.IR.TargetArch.hostDefault true
         #[path s!"{name}.o", path "caller.o", "-o", path name]
       runCheckedCmd (path name) #[]
     discard <| compileGenerated clang "-O3" runtime #[] flags #[] dir (path "overlap.ll") (path "bytes.o")

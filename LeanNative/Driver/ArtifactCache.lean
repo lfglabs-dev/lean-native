@@ -1147,7 +1147,7 @@ def emitStage4Receipt (targetBlake3 policyBlake3 : String) (backendRec : Backend
     (stats : DeclCacheStats) (receiptOutPath : String := "")
     (cacheDirOverride? : Option System.FilePath := none)
     (useRemoteCas : Bool := cacheDirOverride?.isNone) (kernel : List (String × Json) := [])
-    (cpu? : Option Json := none) : IO Stage4Receipt := do
+    (cpu? runtime? : Option Json := none) : IO Stage4Receipt := do
   let key := stage4ReceiptKey compilerCacheVersion targetBlake3 policyBlake3
   let tsStr := ((← IO.getEnv "LEAN_NATIVE_RECEIPT_TIMESTAMP").getD "0").trimAscii.toString
   let createdAt := tsStr.toNat?.getD 0
@@ -1155,7 +1155,7 @@ def emitStage4Receipt (targetBlake3 policyBlake3 : String) (backendRec : Backend
     s!"\{\"backend_receipt\":{backendRec.toJson}," ++
     s!"\"decl_cache_hits\":{stats.declHits},\"decl_cache_misses\":{stats.declMisses}," ++
     s!"\"tampered_cache_fallbacks\":{stats.tamperedFallbacks}" ++
-    (cpu?.elim "" fun c => s!",\"cpu\":{c.compress}") ++
+    (cpu?.elim "" fun c => s!",\"cpu\":{c.compress}") ++ (runtime?.elim "" fun r => s!",\"runtime_bitcode\":{r.compress}") ++
     (if kernel.isEmpty then "}" else s!",\"kernel\":{(Json.mkObj kernel).compress}}")
   let base : Stage4Receipt := {
     receiptKey := key
