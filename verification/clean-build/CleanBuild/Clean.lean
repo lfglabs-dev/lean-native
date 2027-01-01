@@ -432,14 +432,13 @@ def apart (group : Group) : Option (Name × Name) :=
     if group.length ≤ 1 then none else (group.find? fun (g, _) => !reached.any (·.1 == g)).map fun (g, _) => (f, g)
 
 /-- Is the value of `e` that of a recursion? The fixed points of Lean's constructions: `T.brecOn`, which only a recursive type has, and those of well-founded
-recursion and `partial_fixpoint`. It has to be what the term gives, and not somewhere in it: a part of a tuple, or through a definition of the file that
+recursion, `partial_fixpoint` and the predicates of `inductive_fixpoint` and `coinductive_fixpoint`. It has to be what the term gives, and not somewhere in it: a part of a tuple, or through a definition of the file that
 has no recursion in code of its own, as `f._unary`. -/
 partial def recursion (env : Environment) (consts : Std.HashMap Name ConstantInfo) (e : Expr) : Bool := match e.getAppFn with
   | .const n _ =>
-    if [``WellFounded.fix, ``WellFounded.Nat.fix, ``Lean.Order.fix].contains n || isBRecOnRecursor env n then true
-    else if [``PProd.fst, ``PProd.snd].contains n then (e.getAppArgs[2]?.map (recursion env consts)).getD false
+    if [``WellFounded.fix, ``WellFounded.Nat.fix, ``Lean.Order.fix, ``Lean.Order.lfp_monotone].contains n || isBRecOnRecursor env n then true
     else !consts.contains (Compiler.mkUnsafeRecName n) && ((consts[n]?.bind (·.value?)).map (recursion env consts)).getD false
-  | .lam _ _ b _ | .letE _ _ _ b _ | .mdata _ b | .proj _ _ b => recursion env consts b
+  | .lam _ _ b _ | .proj _ _ b => recursion env consts b
   | _ => false
 
 def finish (n : Name) : M Unit := modify fun s => { s with done := s.done.insert n }

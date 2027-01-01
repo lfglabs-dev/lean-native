@@ -103,3 +103,16 @@ run_cmd do
     if env.contains (Compiler.mkUnsafeRecName n) then pairs := pairs.push (n, Compiler.mkUnsafeRecName n)
   for (f, g) in pairs do if ours f && reach g && !reach f then throwError "{f} reaches what shows something only by {g}"
   logInfo m!"{pairs.size} replacements in this Lean"
+
+/-! Every recursive function of this Lean that has a value and code of its own is seen as a recursion. A `partial def` is opaque, and refused. -/
+run_cmd do
+  let env ← getEnv
+  let consts : Std.HashMap Name ConstantInfo := env.constants.fold (fun m n i => m.insert n i) {}
+  let mut count := (0 : Nat)
+  for (u, i) in consts do
+    if let (some f, .defnInfo d) := (Compiler.isUnsafeRecName? u, i) then
+      if let some (.defnInfo g) := consts[f]? then
+        if d.value.getUsedConstants.any d.all.contains then
+          count := count + 1
+          unless recursion env consts g.value do throwError "{f} is not seen as a recursion"
+  logInfo m!"{count} recursive functions"

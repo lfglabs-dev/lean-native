@@ -68,8 +68,8 @@ unsafe def main (args : List String) : IO Unit := do
   -- lists and trees of names that do not say the same
   let d := (← readModuleData ((src : System.FilePath) / "Taken.olean")).1
   for (name, d) in [
-    ("names_other", { d with constNames := d.constNames.map fun n => if n == `victim then `other else n }),
-    ("names_fewer", { d with constNames := d.constNames.pop }),
+    ("names_other", trees { d with constNames := d.constNames.map fun n => if n == `victim then `other else n }),
+    ("names_fewer", trees { d with constNames := d.constNames.pop }),
     ("names_tree", { d with constTrie? := some (.ofArrays d.constNames d.constants.reverse) }),
     ("names_tree_fewer", { d with constTrie? := some (.ofArrays d.constNames.pop d.constants.pop) }),
     ("names_extra_tree", { d with extraConstTrie? := some (.ofNames (d.extraConstNames.push `victim)) }),

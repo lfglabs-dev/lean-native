@@ -27,7 +27,7 @@ def vote3(work): return listed([str(D/'scripts/forged.sh'),'vote3',str(exe),work
 def gaps(work): return listed([str(D/'scripts/forged.sh'),'gaps',str(exe),work],work,60)
 def claims(work): return listed([str(D/'scripts/forged.sh'),'claims',str(exe),work],work,35)
 def effects(work): return listed([str(D/'scripts/forged.sh'),'effects',str(exe),work],work,70)
-def recursion(work): return listed(['bash','-c','\"$0\"/scripts/programs.sh \"$1\" \"$0\"/programs/recursion/*.lean > \"$1\".rows; python3 -I \"$0\"/scripts/expect.py \"$1\".rows \"$0\"/programs/recursion/expected.txt',str(D),work],work,36)
+def recursion(work): return listed(['bash','-c','\"$0\"/scripts/programs.sh \"$1\" \"$0\"/programs/recursion/*.lean > \"$1\".rows; python3 -I \"$0\"/scripts/expect.py \"$1\".rows \"$0\"/programs/recursion/expected.txt',str(D),work],work,38)
 def reasons(work): return listed(['bash','-c','bash "$0"/scripts/forge.sh "$1" > "$1".rows; python3 -I "$0"/scripts/expect.py "$1".rows "$0"/attacks/victim.expected.txt',str(D),work],work,60)
 def source(work):
     one=work+'.expected'; pathlib.Path(one).write_text(''.join(l for l in open(D/'attacks/expected.txt') if l.startswith('src_macro_attr ')))
@@ -155,7 +155,7 @@ gate='../../../LeanNative/Driver/ReplaceGate.lean'
 run('effects, as it is',[],effects)
 need('point 3, a group whose functions do not call each other',(CL,'if let some (f, g) := apart group then','if let some (f, g) := (none : Option (Name × Name)) then'),reasons)
 need('point 10, `Init` not asked for',('Base.lean','unless imports.any (·.module == `Init) do','unless true || imports.any (·.module == `Init) do'),effects)
-need('the equation of a recursion not proved',(CL,'| .error why => stop "REC" m!"no proof','| .error why => if true then pure () else stop "REC" m!"no proof'),vote3)
+need('the equation of a recursion not proved',(CL,'| .error why => stop "REC" m!"no proof','| .error why => if true then pure () else stop "REC" m!"no proof'),reasons)
 small='if let some n := shown? c then stop "EFFECT"'
 need('point 2, effects beside an equation: not looked for',(CL,small,'if let some n := (none : Option Name) then stop "EFFECT"'),effects)
 need('point 2, a pair of csimp is no equation',(CL,'if c.claims.csimp.isEmpty && !c.consts','if !c.consts'),effects)
@@ -169,8 +169,8 @@ asked='unless (i.value?.map (recursion (← getEnv) c.consts)).getD false do'
 need('point 3, recursion that the term does not have',(CL,asked,'unless true || (i.value?.map (recursion (← getEnv) c.consts)).getD false do'),effects)
 need('point 3, every recursor is a recursion',(CL,'|| isBRecOnRecursor env n then true','|| isBRecOnRecursor env n || (env.find? n matches some (.recInfo _)) then true'),effects)
 need('point 3, a helper that is recursive itself',(CL,'else !consts.contains (Compiler.mkUnsafeRecName n) && (','else ('),effects)
-for n,a,b in [('WellFounded.fix','[``WellFounded.fix, ','['),('WellFounded.Nat.fix','``WellFounded.Nat.fix, ',''),('Lean.Order.fix',', ``Lean.Order.fix]',']'),('brecOn',' || isBRecOnRecursor env n then',' then'),
-    ('a part of a tuple','else if [``PProd.fst, ``PProd.snd].contains n then','else if false then'),('let','.lam _ _ b _ | .letE _ _ _ b _ |','.lam _ _ b _ |'),('mdata','| .mdata _ b |','|'),('proj','| .proj _ _ b =>','=>')]:
+for n,a,b in [('WellFounded.fix','[``WellFounded.fix, ','['),('WellFounded.Nat.fix','``WellFounded.Nat.fix, ',''),('Lean.Order.fix','``Lean.Order.fix, ',''),('Lean.Order.lfp_monotone',', ``Lean.Order.lfp_monotone]',']'),('brecOn',' || isBRecOnRecursor env n then',' then'),
+('proj','.lam _ _ b _ | .proj _ _ b =>','.lam _ _ b _ =>')]:
     need(f'point 3, a recursion that Lean makes is not seen: {n}',(CL,a,b),recursion)
 run('around, as it is',[],around)
 run('around, sha256sum from PATH',[(gate,'cmd := "/usr/bin/sha256sum", args := #["--"] ++ part, inheritEnv := false','cmd := "sha256sum", args := #["--"] ++ part')],around)
