@@ -477,6 +477,7 @@ def packages : List (String × String) :=
   , ("CTaken", "module\nprelude\npublic import Init.Prelude\npublic def g (n : Nat) : Nat := n\npublic def g._redArg (n : Nat) : Nat := n.add 1\n")
   , ("COverTaken", over ["CTaken"] "public def overTaken (n : Nat) : Nat := n\n")
   , ("COverAll", over ["AOverHelper", "BOverHelper", "COverTaken"] "public def overAll (n : Nat) : Nat := n\n")
+  , ("COverOver", over ["COverTaken"] "public def overOver (n : Nat) : Nat := n\n")
   , ("COverBoth", over ["AOverHelper", "BOverHelper"] "public def overBoth (n : Nat) : Nat := n\n")
   , ("COwnTaken", over ["AOverHelper", "BOverHelper"] "public def k (n : Nat) : Nat := n\npublic def k._redArg (n : Nat) : Nat := n.add 1\n")
   , ("CHelper", over ["AImplemented"] "@[noinline] public def helper (n : Nat) : Nat := n.add 80\n")
@@ -484,7 +485,7 @@ def packages : List (String × String) :=
   , ("CPart", over ["AOverHelper"] "public def helper._redArg (n : Nat) : Nat := n.add 1\n")
   , ("COwnHelper", over ["AOverHelper"] "@[noinline] public def helper (n : Nat) : Nat := n.add 1\n")
   , ("CSeesPart", over ["AHelper"] "public def helper._redArg (n : Nat) : Nat := n.add 1\n")
-  , ("COverPart", over ["AOverHelper", "CPart"] "public def overPart (n : Nat) : Nat := n\n")
+  , ("COverPart", over ["AOverHelper", "CPart"] "public def overPart (n : Nat) : Nat := n\n"), ("CPlain", "prelude\nimport COverPart\n")
   -- code that names the `helper` of its own package, and code that names a hidden one and is hidden
   , ("DHelper", helper 90)
   , ("DCode", "module\nprelude\npublic import DHelper\npublic def short (n : Nat) : Nat := helper n\n@[expose] public def code (n : Nat) : Nat := short n\n")
@@ -576,11 +577,14 @@ public def good (n : Nat) : Nat := n + 1" [`usesRec, `good] []
       let check : Lean.CoreM Unit := match taken with | some (start, why) => takenIs start why | none => nothingTaken
       try discard <| check.toIO { fileName := "program", fileMap := default } { env }
       catch e => Lean.logError m!"{imports}, {text}: {e.toMessageData}"
-    -- a compiled program is the one module that is imported, all of it (`BuildExe.withImportedOlean`)
-    for (main, taken) in [(`CPart, none), (`COwnHelper, none), (`CSeesPart, some "'helper._redArg' of module 'CSeesPart'")] do
+    -- a compiled program is the one module that is imported, all of it (`importCompiled`)
+    for (main, taken) in [(`CPart, none), (`COwnHelper, none), (`CSeesPart, some ("'helper._redArg' of module 'CSeesPart'", "parts that it makes of 'helper'")),
+        -- a `module` is checked with what its libraries hide, and another file sees it
+        (`COverOver, some ("'g._redArg' of module 'CTaken'", "parts that it makes of 'g'")), (`CPlain, some ("'helper._redArg' of module 'CPart'", "parts that it makes of 'helper'"))] do
       discard <| elaborated own "run_cmd unsafe Lean.enableInitializersExecution"
-      let env := (← Lean.importModules #[{ module := main, importAll := true }] {} (loadExts := true) (level := .exported)).setMainModule main
-      let check : Lean.CoreM Unit := match taken with | some start => takenIs start "parts that it makes of 'helper'" | none => nothingTaken
+      let env := (← importCompiled main).setMainModule main
+      if env.header.isModule then throwError "{main}: `emitC` takes it for a `module`"
+      let check : Lean.CoreM Unit := match taken with | some (start, why) => takenIs start why | none => nothingTaken
       discard <| check.toIO { fileName := "program", fileMap := default } { env }
       unless !(← UserCode.read env).refuseAll do throwError "{main}: all refused"
     -- the modules that `readFor` finds for a module are those that Lean reads when it compiles it

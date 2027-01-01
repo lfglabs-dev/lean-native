@@ -1039,6 +1039,8 @@ structure UserCode where
       the file is a `module`, libraries hide code from it: then its environment counts only for its own definitions, and a second one,
       which hides nothing, for the imported ones. If there is no such environment, see `libraryViews`. -/
   views : List (Environment × Array (Option Bool))
+  /-- Whether the file is a `module`. -/
+  isModule : Bool
   /-- For `f` the right sides of all constants with a type `f = g`: an attribute `csimp` can have been in force for a part of the
       file. The toolchain counts as one definition, with the name `.anonymous`, which no definition has. -/
   equations : NameMap (Array Name) := {}
@@ -1135,9 +1137,16 @@ partial def readFor (dataOf : Name → Option ModuleData) (how : Nat) (imports :
       if let some data := dataOf i.module then readFor dataOf next data.imports
 
 /-- The environment of a file with these imports, into which `read` has the modules that are read already. -/
-def environmentOf (read : ImportState) (imports : Array Import) (level := OLeanLevel.private) : IO Environment := do
+def environmentOf (read : ImportState) (imports : Array Import) (level := OLeanLevel.private) (loadExts := false)
+    (isModule := level != .private) : IO Environment := do
   let (_, all) ← (importModulesCore imports level).run read
-  finalizeImport all imports {} (leakEnv := false) (loadExts := false) (level := level)
+  finalizeImport all imports {} (leakEnv := false) (loadExts := loadExts) (level := level) (isModule := isModule)
+
+/-- The environment of a module `m` that is compiled already, with what Lean showed it then: to a `module`, not what libraries hide. It
+    does not count as a `module` itself: `emitC` would write other initializers than `BuildExe.rewriteSelfInitInEmitC` corrects. -/
+def importCompiled (m : Name) : IO Environment := do
+  let level := if (← readModuleData (← findOLean m)).1.isModule then .exported else .private
+  withImporting <| environmentOf default #[{ module := m, importAll := true }] level (loadExts := true) (isModule := false)
 
 /-- Whether the compiler can take the constant `fn` of one file for what another file has under this name, or makes of its own. `none`
     is the file of the program, any other a module. It can if both are one file or of one package, whose symbols have one prefix, or
@@ -1154,7 +1163,7 @@ partial def UserCode.clash (user : UserCode) (read : ImportState) (fn : Name) (o
   let rec means (file home : Option Name) : StateT (Std.HashMap (Option Name × Option Name) Bool) IO Bool := do
     if file == home then return true
     if let some known := (← get)[(file, home)]? then return known
-    let (isModule, imports) := (file.bind dataOf).elim (program.header.isModule, program.header.imports) fun d => (d.isModule, d.imports)
+    let (isModule, imports) := (file.bind dataOf).elim (user.isModule, program.header.imports) fun d => (d.isModule, d.imports)
     let (_, reads) := (readFor dataOf (if isModule then 1 else 2) imports).run {}
     -- if Lean reads for the file what `m` does not show, then also what `m` imports
     let found ← pure (home.any reads.contains) <||> naming.anyM fun m => pure (reads.contains m) <&&> means m home <&&>
@@ -1202,18 +1211,19 @@ def UserCode.read (env : Environment) : IO UserCode := do
   let env := env.setExporting false
   let names := env.header.moduleNames
   let own ← names.mapM (isToolchainModule ·)
-  let mut user : UserCode := { views := [(env, own.map some)] }
-  let mut (_, read) ← (importModulesCore #[]).run
-  -- `BuildExe.withImportedOlean` imports the program's own module, and it alone. The libraries can hide constants with its names.
+  -- `importCompiled` imports the program's own module, and it alone. The libraries can hide constants with its names.
   let compiled := env.header.imports.size == 1 && env.header.imports.all fun i => i.importAll && i.module == env.mainModule
+  let program? := if compiled then (env.getModuleIdx? env.mainModule).map (env.header.moduleData[·]!) else none
+  let (isModule, imports) := program?.elim (env.header.isModule, env.header.imports) fun d => (d.isModule, d.imports)
+  let mut user : UserCode := { views := [(env, own.map some)], isModule }
+  let mut (_, read) ← (importModulesCore #[]).run
   let mine := names.map fun m => if compiled && m == env.mainModule then some false else none
-  if env.header.isModule && (own.zip mine).any (· == (false, none)) then
-    let imports := if compiled then (env.getModuleIdx? env.mainModule).elim #[] (env.header.moduleData[·]!.imports) else env.header.imports
+  if isModule && (own.zip mine).any (· == (false, none)) then
     -- once for all environments, since each time takes as much memory as its files have
     (_, read) ← (importModulesCore ((names.zip own).filterMap fun (m, toolchain) => if toolchain then some { module := m } else none)).run
     try -- fails also if two libraries hide constants with one name
       let full ← environmentOf read imports
-      user := { views := [(env, mine), (full, ← full.header.moduleNames.mapM (some <$> isToolchainModule ·))] }
+      user := { user with views := [(env, mine), (full, ← full.header.moduleNames.mapM (some <$> isToolchainModule ·))] }
     catch _ =>
       user := { user with refuseAll := true }
       try

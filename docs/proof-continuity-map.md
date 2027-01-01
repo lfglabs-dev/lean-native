@@ -382,6 +382,7 @@ compiled module (.olean) → environment and impure LCNF. **trusted**. Routes: `
 Done by:
 - `ingestFromOleanRaw` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`
 - `withImportedOlean` in `LeanNative/Driver/BuildExe.lean`, called from `ingestFromOleanRaw`
+- `importCompiled` in `LeanNative/IR/LCNFIngest.lean`, called from `withImportedOlean`: imports the program's module alone; for a `module`, without what its libraries hide
 - `hydrateImpureFromMono` in `LeanNative/Driver/BuildExe.lean`, called from `withImportedOlean`: runs the last LCNF passes again on the stored mono phase
 - `rewriteSelfInitInEmitC` in `LeanNative/Driver/BuildExe.lean`, called from `ingestFromOleanRaw`: edits the stock C text
 

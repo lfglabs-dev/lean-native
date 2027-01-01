@@ -166,7 +166,7 @@ private def hasOleanMagic (p : System.FilePath) : IO Bool := do
   catch _ =>
     return false
 
-/-- The `<Mod>.olean` path `Lean.importModules` reads under `withImportedOlean`'s search path
+/-- The `<Mod>.olean` path that Lean reads under `withImportedOlean`'s search path
     (`Lean.initSearchPath sysroot (← oleanSearchDirs)`). Lean takes the first entry that holds the
     module's root package (a `<Pkg>` directory or `<Pkg>.olean`) and looks no further, whether or
     not the module file exists there (`Lean.SearchPath.findWithExt`, as `Lean.findOLean` does). -/
@@ -207,7 +207,7 @@ def findFreshOlean? (modName : Lean.Name) (srcPath? : Option String := none) :
   catch _ => pure ()
   return none
 
-/-- Rewrite `EmitC`'s self-initializer call when `env` was constructed via `Lean.importModules #[modName]`
+/-- Rewrite `EmitC`'s self-initializer call when `env` was constructed via `LCNFIngest.importCompiled modName`
     so `initialize_<Mod>` invokes each direct dependency's `initialize_<Dep>` instead of itself. -/
 def rewriteSelfInitInEmitC (env : Lean.Environment) (modName : Lean.Name)
     (pkg? : Option Lean.PkgId) (directImports : Array Lean.Import) (cOut : String) : String := Id.run do
@@ -263,7 +263,7 @@ def readUserCode (validationStarted : IO.Ref Bool) : Lean.CoreM LCNFIngest.UserC
   IngestValidate.refuseTakenName user
   return user
 
-/-- Load pre-elaborated `<modName>.olean` via `Lean.importModules`, run `before`, hydrate impure LCNF directly
+/-- Load pre-elaborated `<modName>.olean` via `LCNFIngest.importCompiled`, run `before`, hydrate impure LCNF directly
     from persisted `monoExt` / `postponedCompileDeclsExt` without re-running `Lean.Elab.runFrontend`,
     and run `act` with `(pkgSymbolPrefix, modulePackage?, directImports)`. -/
 def withImportedOlean {α : Type} (modName : Lean.Name)
@@ -275,10 +275,7 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
   Lean.initSearchPath sysroot extra
   unsafe Lean.enableInitializersExecution
   let opts : Lean.Options := {}
-  -- what Lean showed the module when it compiled it: a `module` does not see what the libraries hide
-  let isModule := (← Lean.readModuleData (← Lean.findOLean modName)).1.isModule
-  let env ← keepingFolder <| Lean.importModules #[{ module := modName, importAll := true }] opts
-    (loadExts := true) (level := if isModule then .exported else .private)
+  let env ← keepingFolder <| LCNFIngest.importCompiled modName
   let some modIdx := env.getModuleIdx? modName
     | throw <| IO.userError s!"[lean-native] imported module '{modName}' missing from environment index"
   let some modData := env.header.moduleData[modIdx.toNat]?

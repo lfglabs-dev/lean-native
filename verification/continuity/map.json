@@ -1432,6 +1432,15 @@
      }
     },
     {
+     "file": "LeanNative/IR/LCNFIngest.lean",
+     "symbol": "importCompiled",
+     "called_from": {
+      "file": "LeanNative/Driver/BuildExe.lean",
+      "symbol": "withImportedOlean"
+     },
+     "note": "imports the program's module alone; for a `module`, without what its libraries hide"
+    },
+    {
      "file": "LeanNative/Driver/BuildExe.lean",
      "symbol": "hydrateImpureFromMono",
      "called_from": {
