@@ -218,7 +218,7 @@ A prefix `66` before the branch is refused, also when it is in the object and wh
 
 ## Limits
 - x86-64: the theorem of this package ends at `Installed`. `../x86-64/installed` joins it with the processor model and the proved lowering
-  (`x86-64/lower`). The x86-64 bytes tested here are those of the sum and of one proved compaction step of 16 words
+  (`../x86-64/lower`). The x86-64 bytes tested here are those of the sum and of one proved compaction step of 16 words
   (`Kernels.Compact.code`); the loop around the step is C test code. These tests need AVX-512 to run.
 - Refused although harmless: stripped files, `--emit-relocs`, a calling function that the objects define twice, also if the linker keeps only one of them (COMDAT groups, `--gc-sections`), if the second
   symbol is a variable or `static`, or if the two are versions of one name, two entries of a relocation table for one place, on AArch64 a symbol that is not local and whose name starts with `$`, two

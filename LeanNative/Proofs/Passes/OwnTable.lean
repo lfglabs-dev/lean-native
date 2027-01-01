@@ -66,7 +66,7 @@ theorem rowLaw_of_tableSig {ext : ExtOracle} {t : List OwnRow}
 theorem extOwnSig_empty (ext : ExtOracle) : ExtOwnSig (tableSig []) ext :=
   extOwnSig_tableSig fun _ hr => absurd hr List.not_mem_nil
 
-/-- A runtime that obeys every row: it returns the word 0 and leaves the heap alone. -/
+/-- A runtime that obeys every row: it returns the immediate number 0 and leaves the heap alone. -/
 theorem rowLaw_const (r : OwnRow) : RowLaw extConst r := fun args h Q R hx hC =>
   extOwnSig_const (fun _ _ => r.2) r.1 args h Q R hx hC
 

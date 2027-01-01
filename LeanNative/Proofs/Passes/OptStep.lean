@@ -27,7 +27,6 @@ open LeanNative.Proofs.Passes.ObsUp
 open LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.PipelineUp
-open LeanNative.Proofs.Passes.NatCountdownSpecProofs (NatShimSpec)
 open LeanNative.Proofs.Passes.ObjTypes (ObjExt)
 open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec)
 

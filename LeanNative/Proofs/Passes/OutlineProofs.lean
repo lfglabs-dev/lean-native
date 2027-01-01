@@ -316,6 +316,7 @@ theorem run_modRefines (ext : ExtOracle) (Adm : DeclAdmitted) (ds : List (Decl �
   split
   case isFalse => exact ModRefines.refl _ _ _
   rename_i hu
+  simp only [List.map_map, List.filterMap_map, Function.comp_def]
   simp only [unused, Bool.and_eq_true, List.all_eq_true, List.mem_map, forall_exists_index, and_imp,
     forall_apply_eq_imp_iff₂, Bool.not_eq_true'] at hu
   have cold : ∀ d ∈ ds, isCold d.1.name = false := fun d hd => (hu.1 d hd).1
@@ -375,13 +376,8 @@ theorem run_externSigs (ds : List (Decl × Option JoinPointId)) (m : Module) : (
 
 /-- Nothing is cut where no join point is named. -/
 theorem run_idle (ds : List Decl) (m : Module) : run (ds.map (·, none)) m = { m with decls := ds } := by
-  have h1 : (ds.map (·, (none : Option JoinPointId))).map (·.1) = ds := by simp [Function.comp_def]
-  have h2 : (ds.map (·, (none : Option JoinPointId))).map (parts · |>.1) = ds := by simp [Function.comp_def, parts]
-  have h3 : (ds.map (·, (none : Option JoinPointId))).filterMap (parts · |>.2) = [] := by
-    simp [List.filterMap_eq_nil_iff, parts]
   unfold run
-  rw [h1, h2, h3, List.append_nil]
   dsimp only
-  split <;> rfl
+  split <;> simp [Function.comp_def, parts, List.filterMap_map, List.filterMap_eq_nil_iff]
 
 end LeanNative.Proofs.Passes.OutlineProofs

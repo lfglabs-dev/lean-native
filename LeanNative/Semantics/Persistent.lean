@@ -10,10 +10,11 @@ gets the mark, with 2 as its unused count, and its fields go on the list.
 `Heap.PersClosed`: what a marked cell points to is marked too. It is an invariant of runs, not a part of
 `Heap.lookup?`. A heap without marks has it. `Proofs/Persistent` proves that marking keeps it, and that no operation
 breaks it on a heap whose marked cells lie below `nextAddr` (`PersBelow`), if the declared functions leave marked cells alone.
-Marking does not repair a heap that lacks it: like C, it skips the children of an object that already has the mark.
+Marking need not repair a heap that lacks it: like C, it skips the children of an object that already has the mark.
 
-Neither definition is used by the rules of `OmniEval` or `LCNFEval`: compiled code never calls
-`lean_mark_persistent` itself, the initializer of a module does (`EmitC`, `emitMarkPersistent`).
+Neither definition is used by the rules of `OmniEval` or `LCNFEval`: the code `EmitC` writes for a function never calls
+`lean_mark_persistent` itself. The initializer of a module does (`emitMarkPersistent`), and the runtime at the first read
+of a constant through `lean_obj_once`.
 -/
 
 namespace LeanNative.Semantics

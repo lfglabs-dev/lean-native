@@ -49,7 +49,7 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
   (scalar boxing/unboxing, reference-count `lean_inc`/`lean_dec`, tagged-scalar-safe exclusivity probe
   `lean_native_rt_is_exclusive_obj`, constructor allocation, Perceus in-place conditional slot reuse
   `lean_native_rt_reuse_or_alloc_ctor`, `uint8`/`uint16`/`uint32`/`uint64` field getters/setters,
-  closures, shallow constructor cell deletion `lean_native_rt_del_object`, array linearity propagation
+  closures, shallow cell deletion `lean_native_rt_del_object`, array linearity propagation
   `lean_native_rt_array_propagate_mark`, and `Nat`/`Int`/`String`/`Array`/`ByteArray`/`ST.Ref`/`IO`
   primitives) so `LLVMAst`
   modules emitted by `LeanNative.Backend.LLVMLower` link cleanly against Lean's runtime ABI. It
@@ -126,9 +126,11 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     heap `m_rc` branches), and `ctor_get_uint64`/`ctor_set_uint64` bodies are proved in
     `RuntimeShimLLVMProofs`. `ParsedObjRuntime` models the 8-byte `HeapMemS` header (unconstrained
     `m_cs_sz`), fresh allocation and single-threaded RC fast path. Heap stays L2: C forwarders
-    delegate to the linked Lean runtime; linked allocation, shallow constructor cell deletion
-    `lean_del_object` (`ShimAgree.del`: no-op on tagged scalars, `lean_free_object` on exclusive
-    constructor cells without decrementing fields), and recursive `lean_dec` / `lean_dec_ref` remain trusted.
+    delegate to the linked Lean runtime; linked allocation, shallow cell deletion
+    `lean_del_object` (field `del` of `ShimAgreeOn`: where `heapDelShallow` has a result, that is for a
+    tagged scalar, which stays, and for a live cell of any kind and count that is not marked persistent,
+    which is freed without decrementing its fields; the C frees every object that is no tagged scalar and tests
+    none of this), and recursive `lean_dec` / `lean_dec_ref` remain trusted.
 - **Not tested:** Concurrent multi-threaded `m_rc < 0` (`MT`) atomic reference-count transitions
   inside `OmniEval`, which models single-threaded positive reference counts (`rc ≥ 1`).
 

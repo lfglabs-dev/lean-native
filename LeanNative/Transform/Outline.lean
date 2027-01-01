@@ -51,6 +51,9 @@ def parts (d : Decl × Option JoinPointId) : Decl × Option Decl :=
 /-- `m` with the functions `ds`, each cut at the join point next to it. The new functions come last. -/
 def run (ds : List (Decl × Option JoinPointId)) (m : Module) : Module :=
   let m := { m with decls := ds.map (·.1) }
-  if unused m then { m with decls := ds.map (parts · |>.1) ++ ds.filterMap (parts · |>.2) } else m
+  if unused m then
+    let ps := ds.map parts
+    { m with decls := ps.map (·.1) ++ ps.filterMap (·.2) }
+  else m
 
 end LeanNative.Transform.Outline

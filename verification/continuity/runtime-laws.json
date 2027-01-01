@@ -468,9 +468,8 @@
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
     "LeanNative.Proofs.Ingest.IngestScalarWitness": ["LeanNative.Proofs.Ingest.ScalarWitness.shimAgree_strict"],
-    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp", "LeanNative.Proofs.Ingest.simH_oset", "LeanNative.Proofs.Ingest.simH_setTag", "LeanNative.Proofs.Ingest.simH_sset", "LeanNative.Proofs.Ingest.simH_uset"],
-    "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
-    "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_oset", "LeanNative.Proofs.Ingest.simHP_setTag", "LeanNative.Proofs.Ingest.simHP_sset", "LeanNative.Proofs.Ingest.simHP_uset"]
+    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp"],
+    "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"]
    },
    "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.ParLLVMCheck", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.FoldScalarInit", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
@@ -516,9 +515,8 @@
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt_shim"],
-    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp", "LeanNative.Proofs.Ingest.simH_oset"],
+    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
-    "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_oset"],
     "LeanNative.Proofs.Ingest.StoreWitness": ["LeanNative.Proofs.Ingest.StoreWitness.arrayC_not_shimAgree"]
    },
    "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.UnpackLoops"],
@@ -563,9 +561,8 @@
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt_shim"],
-    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp", "LeanNative.Proofs.Ingest.simH_uset"],
-    "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
-    "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_uset"]
+    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp"],
+    "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"]
    },
    "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
@@ -609,9 +606,8 @@
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt_shim"],
-    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp", "LeanNative.Proofs.Ingest.simH_sset"],
-    "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
-    "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_sset"]
+    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp"],
+    "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"]
    },
    "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.ParLLVMCheck", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.FoldScalarInit", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
@@ -655,9 +651,8 @@
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
     "LeanNative.Proofs.Ingest.IngestPartWorldWitness": ["LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt_shim"],
-    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp", "LeanNative.Proofs.Ingest.simH_setTag"],
-    "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"],
-    "LeanNative.Proofs.Ingest.IngestUnfoldHeapP": ["LeanNative.Proofs.Ingest.simHP_setTag"]
+    "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp"],
+    "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"]
    },
    "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
@@ -2435,7 +2430,8 @@
      "file": "LeanNative/Tests/RuntimeLawTests.lean",
      "symbol": "faults",
      "what": "`Sum`, over small and big numbers; the planted `nat_add`, which cuts off large sums, must break this law and no other"
-    }
+    },
+        {"file": "LeanNative/Tests/RuntimeLawTests.lean", "symbol": "judge", "what": "its case `.sum`: on Linux, in the runs of the linked `nat_add`, an immediate result below 2^63 must not be below any operand that is a `Nat`; single runs, no proof"}
    ],
    "since": [
     554

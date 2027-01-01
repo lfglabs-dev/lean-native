@@ -10,9 +10,9 @@ import LeanNative.Proofs.Passes.PipelineUp
 Exercises `RelPassContract` (`PassContract` & `PassContractUp`) across four genuinely distinct applications:
 1. Heterogeneous `PerceusReuse` (`LocalUnique (SinkBoxDrop.runModule m) → True`, `FusionFree → True`,
    `perceus_upFrom_contract` under `ModRefinesUp`, and two-sided rejection on `heapAliasModule`).
-2. Fifteen-stage `PipelineRefines` (`postInline_contract`, `afterCountdown_contract`, `optimizeModule_refines`).
-3. Fifteen-stage `PipelineUp` (`guardForward_up_contract`, `postForward_upFrom_contract`, `optimizeModule_refinesUp`).
-4. Cross-subsystem composition of the fifteen-stage `LNIR0` pipeline with `DagLand.landDagModule`
+2. Sixteen-stage `PipelineRefines` (`postInline_contract`, `afterCountdown_contract`, `optimizeModule_refines`).
+3. Sixteen-stage `PipelineUp` (`guardForward_up_contract`, `postForward_upFrom_contract`, `optimizeModule_refinesUp`).
+4. Cross-subsystem composition of the sixteen-stage `LNIR0` pipeline with `DagLand.landDagModule`
    (`optimizeThenLandDag_refines` and `optimizeThenLandDag_refinesUp`), verified on a straight-line
    `i64` cone where both passes fire strictly.
 -/

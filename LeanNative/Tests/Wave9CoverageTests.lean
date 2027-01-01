@@ -148,6 +148,12 @@ private def onMiss (b : Code) : LNIR0.Decl :=
     heads.map (fun l => ((l.splitOn "@f._slow(").length, l.endsWith ") cold {")) == [(1, false), (1, false), (2, true)] &&
     (Backend.LLVMAst.parseModule t).map Backend.LLVMAst.PP.ppModule == some t
   | none => false
+-- The printer goes by the name alone: a user's function with such a name is marked too, and the parser reads it.
+#guard match Backend.LLVMLower.emitModuleLLVM? { counted with decls := [{ RangeSpecWitness.countdown id with name := "g._slow", body := .ret 1 }] } with
+  | some t =>
+    (t.splitOn "\n").any (fun l => l.startsWith "define " && (l.splitOn "@g._slow(").length == 2 && l.endsWith ") cold {") &&
+    (Backend.LLVMAst.parseModule t).map Backend.LLVMAst.PP.ppModule == some t
+  | none => false
 -- Where the name is taken, by a function or by a call, the loop stays in one piece.
 #guard (ranged { counted with decls := counted.decls ++ [{ RangeSpecWitness.countdown id with name := "f._slow", body := .ret 1 }] }).map
   (fun d => (d.name, loops d.body)) == [("f", 2), ("g", 0), ("f._slow", 0)]

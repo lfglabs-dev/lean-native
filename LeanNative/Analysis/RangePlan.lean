@@ -253,8 +253,9 @@ def maxOps : Nat := 6
 def maxSize : Nat := 256
 /-- Instructions a plan may add for each `Nat` operation it removes from the path where all tests hold. -/
 def maxGrowth : Nat := 40
-/-- Operations a copy must remove for each costly call of a round. A round that loads or stores an element (`stores`)
-    feeds or updates an inner per-element call, so its operations are the entry to the inner loop; any other round only passes the call on. -/
+/-- Operations a copy must remove for each costly call of a round. A rule of thumb that nothing checks: a round that loads or
+    stores an element (`stores`) is taken to feed or update an inner per-element call, so that its operations are the entry to
+    the inner loop, and any other round to only pass the call on. -/
 def perCall (r : Round) : Nat := if r.store then 3 else 8
 /-- A test inside the loop goes if leaving it out saves at least this many instructions for each operation lost. -/
 def perOp : Nat := 60
