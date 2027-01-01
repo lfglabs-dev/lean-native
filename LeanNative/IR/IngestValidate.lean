@@ -25,9 +25,11 @@ The `LCNF (.impure) -> LNIR0` translation validator run by the compiler driver. 
   replaces no stock body, turns that off. On every backend it refuses a
   `toolchainSymbolCollision?`.
 * On every backend the build stops on a constant outside the toolchain that the compiler can take
-  for one of its own (`LCNFIngest.UserCode.takenAs?`): a `_unsafe_rec` that Lean did not make, or,
-  unless it is a theorem, a name that the compiler knows from another module or gives to a part that
-  it makes of an existing constant. `ingestValidatedModule` and `BuildExe` call `refuseTakenName`.
+  for another (`LCNFIngest.UserCode.takenAs?`): a `f._unsafe_rec` that can give other values than `f`
+  (`LCNFIngest.isForgedRec`), or, unless it is a proof, a name that the compiler knows from another
+  module or gives to a part that it makes of an existing constant. It also stops if a library cannot be
+  read for this. This does not show that Lean generated a constant. `ingestValidatedModule` and the
+  drivers, which do so before `emitC`, call `refuseTakenName`.
 
 Validation is `false` outside the supported subset (see `IngestCert`).
 
@@ -535,8 +537,8 @@ def partsOfStockLoops (callees : List (Name × CalleeInfo)) (refused : Name → 
   let stock := parts.filter fun n => refused n && (n == copyOfPart n || n == copyOfPart n ++ `_redArg)
   parts.filter fun n => stock.any (copyOfPart · == copyOfPart n)
 
-/-- Stops on a constant outside the toolchain that the compiler can take for one of its own: code that it makes could then run
-    something else than the kernel's terms say. -/
+/-- Stops on a constant outside the toolchain that the compiler can take for another, since code could then run something else than
+    the kernel's terms say, and if a library cannot be read for such constants. -/
 def refuseTakenName (user : UserCode) : CoreM Unit := do
   if let some (_, why) := user.taken then throwError "[lean-native] fail-closed: {why}"
 
