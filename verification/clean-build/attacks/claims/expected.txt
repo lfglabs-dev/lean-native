@@ -36,4 +36,5 @@ scoped | ATTR a pair of csimp with a scope # the pair would hold in the whole pr
 spec | CLEAN NAME List.mapTR.loop._at_.List.zipWithAll._at_.Lean.Omega.IntList.sub.spec_0.spec_0 has code in the toolchain # WRONG PROGRAM WITHOUT THIS: the copy for a function of the file has the name of a function of the toolchain
 taken | KERNEL List.lengthTR._redArg is a name of the toolchain # WRONG VALUE BEFORE: printed 1, the theorem says 666; the compiler looks for a name in the toolchain first
 taken_boxed | KERNEL Nat.add._boxed is a name of the toolchain # WRONG PROGRAM BEFORE: crashed; the same with a name that only the last phase knows
+unsafe_source | CLEAN REC corrupt is unsafe # WRONG VALUE WITHOUT THIS, from source text alone: stock Lean prints 666, the theorem says 42
 world | CLEAN WORLD  # WRONG VALUE BEFORE: printed false, a theorem says true; the old world is given back after an action

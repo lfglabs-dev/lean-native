@@ -38,6 +38,7 @@ unsafe def main (args : List String) : IO Unit := do
     ("Spec", "spec", id),
     ("World", "world", id),
     ("RecName", "rec_name", id),
+    ("Unsafe", "unsafe_source", id),
     ("Every", "honest_every", id),
     ("Every", "projection_foreign", entries projectionFnInfoExt.name (·.push (unsafeCast (`two, ({ ctorName := `Nat.succ, numParams := 0, i := 0, fromClass := false } : ProjectionFunctionInfo))))),
     ("Every", "projection_nowhere", entries projectionFnInfoExt.name (·.push (unsafeCast (`two, ({ ctorName := `no.such, numParams := 0, i := 0, fromClass := false } : ProjectionFunctionInfo))))),
