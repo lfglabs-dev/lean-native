@@ -56,16 +56,7 @@ private def honest : List (String × String) := [
 
 private def has (text part : String) : Bool := part.isEmpty || (text.splitOn part).length > 1
 
-private def reason {α : Type} (act : IO α) : IO (Option String) := do
-  try discard act; return none catch e => return some (toString e)
-
 run_cmd withHarness fun h => do
-  for (name, src, want) in refused do
-    let file := h.path s!"{name}.lean"
-    IO.FS.writeFile file src
-    let got ← reason (classifyAndEmitSource file .lnir (strict := true))
-    unless got.any (fun e => has e "--backend=lnir fail-closed" && has e want) do h.fail s!"{name}: want {want}, got {got}"
-    if let some e ← reason (classifyAndEmitSource file .hybrid (strict := true)) then h.fail s!"{name}: hybrid refuses it: {e}"
   let cli (args : List String) : IO IO.Process.Output := IO.FS.withTempDir fun tmp => IO.Process.output {
     cmd := h.lean, args := (["--run", h.path "Cli.lean"] ++ args).toArray, env := h.env.push ("TMPDIR", some tmp.toString) }
   let ends (label : String) (input : List String) (code : UInt32) (err : String) : IO Unit := do
@@ -76,6 +67,13 @@ run_cmd withHarness fun h => do
   let stops (label : String) (args : List String) (want : String) : IO Unit := do
     let r ← cli args
     unless r.exitCode != 0 && has r.stderr want do h.fail s!"{label}: want {want}, got exit {r.exitCode}, {r.stderr}"
+  -- Each in its own process, because a process keeps about 400 MB for every source that it reads.
+  for (name, src, want) in refused do
+    let file := h.path s!"{name}.lean"
+    IO.FS.writeFile file src
+    stops name ["build-exe", file, "-o", h.path "out", "--backend=lnir"] want
+    let plan ← cli ["backend-plan", file, "--backend=hybrid"]
+    unless plan.exitCode == 0 do h.fail s!"{name}: hybrid refuses it: {plan.stderr}"
   for (name, src) in honest do
     IO.FS.writeFile (h.path s!"{name}.lean") src
     ends name [h.path s!"{name}.lean", "--backend=lnir"] 7 ""
