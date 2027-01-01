@@ -2,9 +2,12 @@ import LeanNative.Tests.StockCodegenPrograms
 
 /-! # The machine code of the 4-bit shift-XOR loop, for each target
 
-`SimdLoopSpecialize.buildF2ShiftXor4Loop` emits one form for all targets. That it is good on all of them depends on `clang`:
-the loop must stay in general registers and must not have a chain of selects. This file checks both in the code of each level of
-`--cpu` and of AArch64. Two other forms with the same value show that the check sees the difference. -/
+`SimdLoopSpecialize.buildF2ShiftXor4Loop` emits one form for all targets. What `clang` makes of it can differ for each CPU. This
+file checks for the pinned `clang` and the CPUs in `targets` that the loop stays in general registers, has no multiplication and
+no chain of three or more selects. Two other forms with the same value are refused, each for the expected reason.
+Programs are linked for the `--cpu` levels of the host's architecture, and their code is read with `objdump`, which
+`CpuLevelTests` needs too. Their output is compared only at the levels that this machine can run.
+Nothing here measures time. -/
 namespace LeanNative.Tests.F2LoopForm
 open Lean Elab Command LeanNative.IR LeanNative.Driver LeanNative.Driver.BuildExe LeanNative.Driver.CpuLevel
 open LeanNative.Transform LeanNative.Backend LeanNative.Tests.StockCodegen
@@ -114,16 +117,24 @@ private def selectChain (loop : List Insn) : Nat := Id.run do
   fun (w, r) => register? w == some r
 #guard ["wzr", "$3", "eq", ".LBB0_1", "#1"].all fun w => (register? w).isNone
 
-/-- What is wrong with the loop for 4 bits; one of those with at least 4 XORs must be good. `clang` unrolls the loop for the
-remainder, so that one can have a chain of selects. -/
-private def wrong? (code : Array Insn) : Option String :=
-  let loops := innerLoops code
-  let faults := loops.filter (count · ["xor", "eor"] ≥ 4) |>.map fun l =>
-    if l.any inVector then "vector registers"
-    else if selectChain l ≥ 3 then "a chain of selects"
-    else if count l ["mul", "imul", "madd"] > 0 then "a multiplication"
-    else ""
-  if faults.contains "" then none else some s!"no good loop for 4 bits in {code.size} instructions: {loops.length} loops, with {faults}"
+/-- A shift to the right by 4. Only the loop for 4 bits has one: the loop for the remainder shifts by 1, also if `clang` unrolls it. -/
+private def shiftsBy4 (i : Insn) : Bool :=
+  i.words.any (fun w => ["shr", "lsr", "ushr", "psrl", "vpsrl"].any (w.startsWith ·)) && i.words.any ["$4", "$0x4", "#4", "#0x4"].contains
+
+private inductive Fault where
+  | noCode | noLoop | vector | selects | product
+  deriving BEq, Repr
+
+/-- What is wrong with the loop for 4 bits. If there is more than one, each must be good. -/
+private def fault? (code : Array Insn) : Option Fault :=
+  if code.isEmpty then some .noCode
+  else match (innerLoops code).filter (·.any shiftsBy4) with
+    | [] => some .noLoop
+    | loops => loops.findSome? fun l =>
+      if l.any inVector then some .vector
+      else if selectChain l ≥ 3 then some .selects
+      else if count l ["mul", "imul", "madd"] > 0 then some .product
+      else none
 
 /-! ## The text for all targets -/
 
@@ -146,13 +157,15 @@ run_cmd liftTermElabM do
       let (m, _) := Decision.optimizeWith true raw
       for (arch, cpus) in targets do
         let some ll := ExtAttrs.emitModuleLLVMExtAttr? m arch | throwError "{arch.triple}: no text"
-        for (f, ty) in [("l_crc", "i32"), ("l_lfsr", "i64")] do
+        let fns := [("l_crc", "i32"), ("l_lfsr", "i64")]
+        for (f, ty) in fns do
           let body := (((ll.splitOn "\ndefine ").find? fun d => (d.splitOn s!"@{f}(").length > 1 && (d.takeWhile (· != '(')).toString.endsWith s!"@{f}").getD "")
           unless (body.splitOn s!" = mul {ty} ").length == 5 do
             throwError "{arch.triple} {f}: not four products\n{body}"
-          for cpu in cpus do
-            if let some e := wrong? (readCode (← assemble #[s!"--target={arch.triple}", cpu] "ir" ll) f false) then
-              throwError "{arch.triple} {cpu} {f}: {e}"
+        for cpu in cpus do
+          let asm ← assemble #[s!"--target={arch.triple}", cpu] "ir" ll
+          for (f, _) in fns do
+            if let some e := fault? (readCode asm f false) then throwError "{arch.triple} {cpu} {f}: {repr e}"
   finally IO.FS.removeDirAll dir
 
 /-- The same step with the terms `t` and the sum `sum`. -/
@@ -164,16 +177,18 @@ u f(u s, unsigned long n) \{
   return s;
 }"
 
--- The check refuses a chain of selects and packed masks.
+-- The check refuses a chain of selects and packed masks, each for its own reason.
 run_cmd do
   let chain := other "h = b0 ? h ^ c0 : h; h = b1 ? h ^ c1 : h; h = b2 ? h ^ c2 : h;" "b3 ? h ^ c3 : h"
   let masks := other "" "h ^ (((-b0 & c0) ^ (-b1 & c1)) ^ ((-b2 & c2) ^ (-b3 & c3)))"
   for (triple, cpu) in [("x86_64-unknown-linux-gnu", "-march=x86-64-v3"), ("aarch64-unknown-linux-gnu", "-mcpu=neoverse-v2")] do
-    for (name, text) in [("chain", chain), ("masks", masks)] do
-      if (wrong? (readCode (← assemble #[s!"--target={triple}", cpu] "c" text) "f" false)).isNone then
-        throwError "{triple} {cpu}: the check accepts the {name}"
+    for (text, want) in [(chain, Fault.selects), (masks, .vector)] do
+      let got := fault? (readCode (← assemble #[s!"--target={triple}", cpu] "c" text) "f" false)
+      unless got == some want do throwError "{triple} {cpu}: {repr got} in place of {repr want}"
 
-/-! ## Linked programs at each level of this machine -/
+#guard fault? #[] == some .noCode
+
+/-! ## Linked programs at the levels of this architecture -/
 
 run_cmd withHarness fun h => do
   let host := TargetArch.hostDefault
@@ -191,11 +206,11 @@ run_cmd withHarness fun h => do
           "-o", h.path "loop"] ++ (level.elim #[] fun l => #[s!"--cpu={l}"]) }
       unless r.exitCode == 0 do h.fail s!"{name}: {(r.stdout ++ r.stderr).take 2000}"; continue
       let out ← IO.Process.output { cmd := h.path "loop", args := #["70"] }
-      -- the loader refuses a level that this machine lacks
+      -- the loader refuses a level that this machine lacks; the code is read all the same
       unless out.exitCode == 0 && out.stdout == want.stdout || (out.stderr.splitOn "CPU ISA level is lower than required").length > 1 do
         h.fail s!"{name}: {out.exitCode} {(out.stdout ++ out.stderr).take 400}"
       let asm ← runCheckedCmd "objdump" #["-d", "--no-show-raw-insn", h.path "loop"]
       for f in ["l_crc", "l_lfsr"] do
-        if let some e := wrong? (readCode asm f true) then h.fail s!"{name} {f}: {e}"
+        if let some e := fault? (readCode asm f true) then h.fail s!"{name} {f}: {repr e}"
 
 end LeanNative.Tests.F2LoopForm

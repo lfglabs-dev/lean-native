@@ -1017,12 +1017,12 @@ def validF2Cert (nv0 : VarId) (nj0 : JoinPointId) (cert : F2ShiftXorCert) : Bool
 /-- Emit the guarded do-while 4-bit parallel $\mathbb{F}_2$-basis shift-XOR loop around
 `rebuildF2ShiftXorLoop cert`, handing `< 4`-trip remainders directly to the original `.jp`.
 
-The next trip needs `sNext`, so the latency of one trip bounds the loop on every CPU. Hence the four terms do not depend
-on each other and the XORs form a tree. A term is the product of a bit and a constant. LLVM makes a select or a mask of
-it, no multiplication, and keeps the four terms in general registers at every `--cpu` level: the form needs no knowledge of
-the target. Two forms with the same value are worse. A chain of selects has four dependent pairs of operations per trip.
-Masks `(-b) & c` are equal lanes, which the SLP vectorizer of `clang` packs on AVX2, AVX-512 and NEON, and each trip then
-moves the state to a vector register and back. `Tests/F2LoopFormTests` checks the machine code for each target. -/
+The next trip needs `sNext`, so no trip can start before the one before it has its result. Hence the four terms do not depend
+on each other and the XORs form a tree. A term is the product of a bit and a constant. The pinned `clang` makes a select or a
+mask of it, no multiplication, and keeps the four terms in general registers; `Tests/F2LoopFormTests` checks this for the CPUs
+that it lists. In two other forms with the same value it does worse. A chain of selects has four dependent pairs of operations
+per trip. Masks `(-b) & c` are equal lanes, which `clang` packs on AVX2, AVX-512 and NEON, and each trip then moves the state to
+a vector register and back. -/
 def buildF2ShiftXor4Loop (nv0 : VarId) (nj0 : JoinPointId) (cert : F2ShiftXorCert) : Code :=
   let sTy := cert.sTy
   let poly := sTy.clamp cert.polyBits
