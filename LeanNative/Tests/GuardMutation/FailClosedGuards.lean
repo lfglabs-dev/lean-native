@@ -425,7 +425,8 @@ partial def climb (n : Nat) : Nat := if n > 100 then n else climb (n * 2 + 1)
 def packages : List (String × String) :=
   let helper (k : Nat) := s!"module\nprelude\npublic import Init.Prelude\n@[noinline] public def helper (n : Nat) : Nat := n.add {k}\n"
   let over (modules : List String) (text : String) := "module\nprelude\npublic import Init.Prelude\n" ++ String.join (modules.map (s!"import {·}\n")) ++ text
-  [ ("GuardHelper", helper 50), ("GuardOverHelper", over ["GuardHelper"] "public def overGuard (n : Nat) : Nat := n\n")
+  [ ("GuardKnown", "prelude\nimport Init.Prelude\nnoncomputable def List.lengthTR._redArg (n : Nat) : Nat := n\n")
+  , ("GuardHelper", helper 50), ("GuardOverHelper", over ["GuardHelper"] "public def overGuard (n : Nat) : Nat := n\n")
   , ("AHelper", helper 60), ("AOverHelper", over ["AHelper"] "public def overA (n : Nat) : Nat := n\n")
   , ("BHelper", helper 70), ("BOverHelper", over ["BHelper"] "public def overB (n : Nat) : Nat := n\n")
   -- the name that it hides stands in what it shows to the compiler
@@ -453,6 +454,7 @@ def imported : List (Lean.OLeanLevel × Array Lean.Name × String × Option (Str
   let part := "@[noinline] public def helper._redArg (n : Nat) : Nat := n.add 1"
   let known := some ("'helper' has", "already knows from module 'AHelper'")
   [ (.private, #[`GuardTaken], "", some ("'f._redArg' of module 'GuardTaken'", "parts that it makes of 'f'"))
+  , (.private, #[`GuardKnown], "", some ("'List.lengthTR._redArg' of module 'GuardKnown'", "already knows from module 'Init.Prelude'"))
   , (.private, #[`AxiomA, `AxiomB], "", none)
   -- Lean itself does not import two axioms with one name that are not proofs; here it does not see the other
   , (.exported, #[`GuardOverAxioms], "public axiom proof : True", none)
