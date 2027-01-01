@@ -49,8 +49,8 @@ theorem inc64_inFragment : DeclInFragment sampleImpureAddOneLCNF := by
   decide
 
 /-- Positive witness: `inc64 x` returns `x + 1` and leaves the heap unchanged, for every `x`. -/
-theorem inc64_lcnfEval (prog : LProg) (x : BitVec 64) (h : Heap) :
-    LCNFEval prog [(fvX, .word .i64 x)] [] h (inc64BodyWith ``UInt64.add)
+theorem inc64_lcnfEval {ok : HeapObj → Prop} (prog : LProg) (x : BitVec 64) (h : Heap) :
+    LCNFEvalOn ok prog [(fvX, .word .i64 x)] [] h (inc64BodyWith ``UInt64.add)
       (fun v h' => v = .word .i64 (x + 1#64) ∧ h' = h) :=
   .lit rfl rfl (.fapPrim rfl rfl rfl (.ret rfl rfl ⟨rfl, rfl⟩))
 
@@ -446,14 +446,14 @@ def pair32Decl : Decl .impure :=
 
 def pair32Prog : LProg := { decls := [pair32Decl] }
 
-/-- Non-vacuous `LCNFEval` witness on `Pair32` (`c.ssize = 8`, two `UInt32` fields at `off = 0` and `off = 4`):
+/-- Non-vacuous `LCNFEvalOn CtorObj` witness on `Pair32` (`c.ssize = 8`, two `UInt32` fields at `off = 0` and `off = 4`):
     `ctorAlloc -> sset 0 -> sset 4 -> sproj 0 -> sproj 4 -> UInt32.add` evaluates to `0x6688aacc`. -/
 theorem pair32_lcnfEval (prog : LProg) :
-    LCNFEval prog [(fvA32, .word .i32 0x11223344#64), (fvB32, .word .i32 0x55667788#64)] [] {} pair32Code
+    LCNFEvalOn CtorObj prog [(fvA32, .word .i32 0x11223344#64), (fvB32, .word .i32 0x55667788#64)] [] {} pair32Code
       (fun v _ => v = .word .i32 0x6688aacc#64) := by
   refine .ctorAlloc rfl rfl (by decide) rfl rfl (by rfl) ?_
-  refine .sset (s := .i32) rfl rfl rfl rfl (by rfl) ?_
-  refine .sset (s := .i32) rfl rfl rfl rfl (by rfl) ?_
+  refine .sset (s := .i32) rfl rfl rfl rfl (.of rfl (by decide)) (by rfl) ?_
+  refine .sset (s := .i32) rfl rfl rfl rfl (.of rfl (by decide)) (by rfl) ?_
   refine .sproj (s := .i32) rfl rfl rfl rfl (by rfl) ?_
   refine .sproj (s := .i32) rfl rfl rfl rfl (by rfl) ?_
   refine .fapPrim rfl rfl (by rfl) ?_

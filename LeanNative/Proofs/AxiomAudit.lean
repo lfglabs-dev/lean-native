@@ -200,6 +200,8 @@ import LeanNative.Proofs.Ingest.IngestPartWorldWitness
 import LeanNative.Proofs.Ingest.IngestApplyWitness
 import LeanNative.Proofs.Continuity.IngestPartEmit
 import LeanNative.Proofs.Ingest.IngestSoundWitness
+import LeanNative.Proofs.Ingest.StoreCondition
+import LeanNative.Proofs.Ingest.StoreWitness
 import LeanNative.Proofs.Ingest.IngestSimTyped
 import LeanNative.Proofs.Ingest.IngestUnfoldCexDefault
 import LeanNative.Proofs.Ingest.IngestUnfoldCases
@@ -1699,6 +1701,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from
   , ``LeanNative.Proofs.Continuity.build_emit_llvm_rt_from
   , ``LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from
+  , ``LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_on
+  , ``LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_any
   , ``LeanNative.Proofs.Continuity.unpackLoops_sipRound
   , ``LeanNative.Proofs.Passes.PipelineRefines.twoRounds_refines
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_fst
@@ -1818,6 +1822,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl_from
   , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from
   , ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from
+  , ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_on
+  , ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_any
   , ``LeanNative.Proofs.Passes.OwnHeldReject.isZero_rename
   , ``LeanNative.Proofs.Passes.OwnHeldReject.isZero_own
   , ``LeanNative.Proofs.Passes.OwnHeldReject.zero_ownClosed
@@ -2428,6 +2434,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.sipRoundV0_emitted_llvm_correct
   , ``LeanNative.Proofs.Continuity.sipRoundV1_emitted_llvm_correct
   , ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn
+  , ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on
+  , ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any
   , ``LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end
   , ``LeanNative.Proofs.Continuity.del_lcnf_accepted_both
   , ``LeanNative.Proofs.Continuity.strLit_lcnf_rejected_both
@@ -2561,7 +2569,22 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.verifyModuleRoundtrip_parse_pp
   , ``LeanNative.Proofs.Continuity.lnir_zero_emitc_dispatch_closed
   , ``LeanNative.Proofs.Continuity.lnir_rejects_any_fallback
-  , ``LeanNative.Semantics.LCNFImpure.LCNFEval.mono
+  , ``LeanNative.Semantics.LCNFImpure.LCNFEvalOn.mono
+  , ``LeanNative.Semantics.LCNFImpure.LCNFEvalOn.of_imp
+  , ``LeanNative.Semantics.LCNFImpure.LCNFEvalOn.toAny
+  , ``LeanNative.Semantics.LCNFImpure.LCNFEvalOn.iff_stores
+  , ``LeanNative.Semantics.LCNFImpure.LCNFEvalOn.oset_iff
+  , ``LeanNative.Semantics.LCNFImpure.LCNFEvalOn.uset_iff
+  , ``LeanNative.Semantics.LCNFImpure.LCNFEvalOn.sset_iff
+  , ``LeanNative.Semantics.LCNFImpure.LCNFEvalOn.setTag_iff
+  , ``LeanNative.Semantics.LCNFImpure.LCNFEvalOn.of_noStore
+  , ``LeanNative.Semantics.LCNFImpure.LCNFEvalOn.iff_noStore
+  , ``LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp
+  , ``LeanNative.Proofs.Ingest.StoreWitness.arrayC_shimAgree
+  , ``LeanNative.Proofs.Ingest.StoreWitness.arrayC_not_shimAgree
+  , ``LeanNative.Proofs.Ingest.StoreWitness.array_store_runs
+  , ``LeanNative.Proofs.Ingest.StoreWitness.array_store_stuck
+  , ``LeanNative.Proofs.Ingest.StoreWitness.ctor_store_runs
   , ``LeanNative.Semantics.LCNFImpure.DeclInFragment_iff
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.inc64_lcnfEval
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.inc64_inFragment
@@ -2602,6 +2625,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.ConstFoldSound.evalConst_sound
   , ``LeanNative.Proofs.Ingest.ConstFoldSound.fold_sound
   , ``LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded
+  , ``LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded_on
+  , ``LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded_any
   , ``LeanNative.Proofs.Lowering.LowerSim.wide_exec
   , ``LeanNative.Proofs.Lowering.LowerSim.sdiv_wide_step
   , ``LeanNative.Proofs.Lowering.LowerSim.srem_wide_step
@@ -2726,16 +2751,26 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.fapExtSim_holds
   , ``LeanNative.Proofs.Ingest.fapLocalSim_holds
   , ``LeanNative.Proofs.Ingest.ingest_sound_final_world
+  , ``LeanNative.Proofs.Ingest.ingest_sound_final_world_any
   , ``LeanNative.Proofs.Ingest.ingest_sound_final
+  , ``LeanNative.Proofs.Ingest.ingest_sound_final_any
   , ``LeanNative.Proofs.Ingest.lcnf_to_part
   , ``LeanNative.Proofs.Ingest.omni_of_part
   , ``LeanNative.Proofs.Ingest.shimAgree_part
   , ``LeanNative.Proofs.Ingest.loweredIn_ingest
   , ``LeanNative.Proofs.Ingest.partOKW_of_partOK
   , ``LeanNative.Proofs.Ingest.ingest_sound_part_world
+  , ``LeanNative.Proofs.Ingest.ingest_sound_part_world_on
+  , ``LeanNative.Proofs.Ingest.ingest_sound_part_world_any
   , ``LeanNative.Proofs.Ingest.ingest_sound_part
+  , ``LeanNative.Proofs.Ingest.ingest_sound_part_on
+  , ``LeanNative.Proofs.Ingest.ingest_sound_part_any
   , ``LeanNative.Proofs.Ingest.ingest_sound_closed_world
+  , ``LeanNative.Proofs.Ingest.ingest_sound_closed_world_on
+  , ``LeanNative.Proofs.Ingest.ingest_sound_closed_world_any
   , ``LeanNative.Proofs.Ingest.ingest_sound_closed
+  , ``LeanNative.Proofs.Ingest.ingest_sound_closed_on
+  , ``LeanNative.Proofs.Ingest.ingest_sound_closed_any
   , ``LeanNative.Proofs.Ingest.IngestPartWitness.whole_rejected
   , ``LeanNative.Proofs.Ingest.IngestPartWitness.part_ok
   , ``LeanNative.Proofs.Ingest.IngestPartWitness.part_sound_callInc
@@ -2770,7 +2805,11 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.IngestApplyWitness.word_oracle_not_conform
   , ``LeanNative.Proofs.Ingest.IngestApplyWitness.silent_oracle_not_agree
   , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world
+  , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on
+  , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any
   , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn
+  , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on
+  , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any
   , ``LeanNative.Proofs.Passes.Own.extOwnSig_tableSig
   , ``LeanNative.Proofs.Passes.Own.rowLaw_of_tableSig
   , ``LeanNative.Proofs.Passes.Own.extOwnSig_empty

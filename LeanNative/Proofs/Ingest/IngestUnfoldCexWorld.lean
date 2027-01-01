@@ -55,8 +55,8 @@ def shimNames : List String :=
    "lean_native_rt_ctor_set_uint8", "lean_native_rt_ctor_set_uint16", "lean_native_rt_ctor_set_uint32",
    "lean_native_rt_ctor_set_uint64"]
 
-theorem shimAgree_true (ds : List LNIR0.Decl) (hds : ∀ d ∈ ds, d.name ∉ shimNames) :
-    ShimAgree { decls := ds, extCall := fun _ _ _ _ => True } := by
+theorem shimAgree_true {ok : HeapObj → Prop} (ds : List LNIR0.Decl) (hds : ∀ d ∈ ds, d.name ∉ shimNames) :
+    ShimAgreeOn ok { decls := ds, extCall := fun _ _ _ _ => True } := by
   refine ⟨?_, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial⟩
   intro s hs
   have hpre : s ∈ shimNames := by
@@ -104,13 +104,13 @@ theorem w_progFrag : ProgInFragment lpW [] = true := by decide
 theorem w_progSimFrag_rejected : progSimFrag lpW [] = false := by decide
 
 /-- Every hypothesis of `ingest_sound_final` but `progSimFrag` holds, and its conclusion fails. -/
-theorem refutesParam :
+theorem refutesParam {ok : HeapObj → Prop} :
     ProgInFragment lpW [] = true ∧ ExtResultsConform [] lpW.extCall ∧
-    OracleAgree [] lpW.extCall progNW.extCall ∧ ShimAgree progNW ∧
+    OracleAgree [] lpW.extCall progNW.extCall ∧ ShimAgreeOn ok progNW ∧
     ingestDecls "" [] lpW.decls = .ok progNW.decls ∧ MangleInjective "" (lpW.decls.map (·.name)) [] = true ∧
     declW ∈ lpW.decls ∧ lowerImpureDecl declW "" 16384 [] = .ok dNW ∧ declW.value = .code codeW ∧
     InputsConform declW [.unit] {} ∧ bindL? declW.params.toList [.unit] [] = some [(ft, .unit)] ∧
-    LCNFEval lpW [(ft, .unit)] [] {} codeW (fun v _ => v = .imm 0) ∧
+    LCNFEvalOn ok lpW [(ft, .unit)] [] {} codeW (fun v _ => v = .imm 0) ∧
     progSimFrag lpW [] = false ∧
     ¬ ∃ envN, bindParamList dNW.params [.unit] [] = some envN ∧
       OmniEval progNW envN [] {} dNW.body (fun v _ => v = .imm 0) := by
@@ -186,13 +186,13 @@ theorem g_omni_stuck (env : VarEnv) (h : Heap) (Q : Val → Heap → Prop) (v : 
     `main`), and its conclusion fails; since round 7 `ProgInFragment` rejects the program itself (first conjunct),
     so the strengthened `argsFit` clause is necessary. (Before round 7 `ProgInFragment lpC [] = true`.) `MangleInjective "" [`f, `main] []` also holds (`"l_f"` vs `"_lean_main"`, by `#eval`) but is not
     kernel-decidable (`Name.mangleAux` is opaque), so it is left out of the conjunction; the failure does not use it. -/
-theorem refutesCall (h : Heap) :
+theorem refutesCall {ok : HeapObj → Prop} (h : Heap) :
     ProgInFragment lpC [] = false ∧ ExtResultsConform [] lpC.extCall ∧
-    OracleAgree [] lpC.extCall progNC.extCall ∧ ShimAgree progNC ∧
+    OracleAgree [] lpC.extCall progNC.extCall ∧ ShimAgreeOn ok progNC ∧
     ingestDecls "" [] lpC.decls = .ok progNC.decls ∧
     declG ∈ lpC.decls ∧ lowerImpureDecl declG "" 16384 [] = .ok dNG ∧ declG.value = .code codeG ∧
     InputsConform declG [.imm 7] {} ∧ bindL? declG.params.toList [.imm 7] [] = some [(fy, .imm 7)] ∧
-    LCNFEval lpC [(fy, .imm 7)] [] h codeG (fun v _ => v = .imm 7) ∧
+    LCNFEvalOn ok lpC [(fy, .imm 7)] [] h codeG (fun v _ => v = .imm 7) ∧
     progSimFrag lpC [] = false ∧
     ¬ ∃ envN, bindParamList dNG.params [.imm 7] [] = some envN ∧
       OmniEval progNC envN [] h dNG.body (fun v _ => v = .imm 7) := by

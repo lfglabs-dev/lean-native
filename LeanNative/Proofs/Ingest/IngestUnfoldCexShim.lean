@@ -87,10 +87,10 @@ theorem sset_ne {ty : Lean.Expr} {shim : String} {sw : ScalarTy} (hsh : ssetShim
 
 theorem shimNames_ne : ∀ s ∈ CexWorld.shimNames, s ≠ "lean_native_rt_nat_add" := by decide
 
-theorem s_shim : ShimAgree progNS := by
-  refine ⟨?_, fun _ _ _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)),
-    fun _ _ _ _ _ _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)), ?_,
-    fun _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)),
+theorem s_shim {ok : HeapObj → Prop} : ShimAgreeOn ok progNS := by
+  refine ⟨?_, fun _ _ _ _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)),
+    fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)), ?_,
+    fun _ _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)),
     fun _ _ _ _ _ _ => (fun he _ => absurd he (by decide))⟩
   · intro s hs
     have hpre : s ∈ CexWorld.shimNames := by
@@ -106,7 +106,7 @@ theorem s_shim : ShimAgree progNS := by
       simp only [progNS, List.mem_cons, List.mem_nil_iff, or_false] at hd
       rcases hd with rfl | rfl <;> decide +kernel
     exact hn ((beq_iff_eq.1 he) ▸ hpre)
-  · intro ty shim sw _ _ _ _ _ _ _ _ _ hsh _ _ _ _ _ _
+  · intro ty shim sw _ _ _ _ _ _ _ _ _ hsh _ _ _ _ _ _ _
     exact fun he _ => absurd he (shimNames_ne _ (sset_ne hsh))
 
 theorem m_omni_wrong (env : VarEnv) (h : Heap) (henv : env.lookup? 0 = some (.imm 7)) :
@@ -136,13 +136,13 @@ theorem m_omni_wrong (env : VarEnv) (h : Heap) (henv : env.lookup? 0 = some (.im
 /-- Every hypothesis of `ingest_sound_final` but `progSimFrag` holds for `main` (`MangleInjective` also holds
     but is not kernel-decidable, `Name.mangleAux` being opaque; the failure does not use it), and its
     conclusion fails. -/
-theorem refutes (h : Heap) :
+theorem refutes {ok : HeapObj → Prop} (h : Heap) :
     ProgInFragment lpS [] = true ∧ ExtResultsConform [] lpS.extCall ∧
-    OracleAgree [] lpS.extCall progNS.extCall ∧ ShimAgree progNS ∧
+    OracleAgree [] lpS.extCall progNS.extCall ∧ ShimAgreeOn ok progNS ∧
     ingestDecls "" [] lpS.decls = .ok progNS.decls ∧
     declM ∈ lpS.decls ∧ lowerImpureDecl declM "" 16384 [] = .ok dNM ∧ declM.value = .code codeM ∧
     InputsConform declM [.imm 7] {} ∧ bindL? declM.params.toList [.imm 7] [] = some [(fy, .imm 7)] ∧
-    LCNFEval lpS [(fy, .imm 7)] [] h codeM (fun v _ => v = .imm 7) ∧
+    LCNFEvalOn ok lpS [(fy, .imm 7)] [] h codeM (fun v _ => v = .imm 7) ∧
     progSimFrag lpS [] = false ∧
     ¬ ∃ envN, bindParamList dNM.params [.imm 7] [] = some envN ∧
       OmniEval progNS envN [] h dNM.body (fun v _ => v = .imm 7) := by

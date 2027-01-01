@@ -93,6 +93,8 @@ import LeanNative.Proofs.Ingest.IngestSoundness
 import LeanNative.Proofs.Ingest.IngestSimCallLocalSim
 import LeanNative.Proofs.Ingest.IngestSoundFinal
 import LeanNative.Proofs.Ingest.IngestSoundWitness
+import LeanNative.Proofs.Ingest.StoreCondition
+import LeanNative.Proofs.Ingest.StoreWitness
 import LeanNative.Proofs.Ingest.IngestPart
 import LeanNative.Proofs.Passes.OwnTable
 import LeanNative.Proofs.Ingest.IngestPartWitness

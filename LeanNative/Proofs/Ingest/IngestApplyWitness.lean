@@ -106,7 +106,7 @@ theorem applyToFirst_agree : ApplyAgree src.applyCall tgt.extCall := by
   rintro f vs h Q - - ⟨hf, a, b, rfl, hQ⟩
   exact .inr ⟨show s!"lean_native_rt_apply_{2}" = _ by decide, f, a, b, rfl, hf, hQ⟩
 
-theorem tgt_shim : ShimAgree tgt where
+theorem tgt_shim {ok : HeapObj → Prop} : ShimAgreeOn ok tgt where
   ext := by
     intro s hs
     rw [List.find?_eq_none]
@@ -121,16 +121,18 @@ theorem tgt_shim : ShimAgree tgt where
     · exact absurd hn (by decide)
     · exact absurd hn (by decide)
     · rcases sset_sym hsw with rfl | rfl | rfl | rfl <;> exact absurd hn (by decide)
-  oset := by intro h h' a i v Qm h1 h2 h3 h4; exact .inl (wit_shim.oset h h' a i v Qm h1 h2 h3 h4)
-  uset := by intro h h' a o i j b Qm h1 h2 h3 h4 h5; exact .inl (wit_shim.uset h h' a o i j b Qm h1 h2 h3 h4 h5)
-  sset := by intro ty shim sw s h h' a o i off b Qm h1 h2 h3 h4 h5 h6 h7
-             exact .inl (wit_shim.sset ty shim sw s h h' a o i off b Qm h1 h2 h3 h4 h5 h6 h7)
-  setTag := by intro h h' a c Qm h1 h2 h3; exact .inl (wit_shim.setTag h h' a c Qm h1 h2 h3)
-  del := by intro h h' v Qm h1 h2; exact .inl (wit_shim.del h h' v Qm h1 h2)
+  oset := by intro h h' a i v Qm h1 h2 h3 h4 h5; exact .inl ((wit_shim (ok := ok)).oset h h' a i v Qm h1 h2 h3 h4 h5)
+  uset := by
+    intro h h' a o i j b Qm h1 h2 h3 h4 h5 h6
+    exact .inl ((wit_shim (ok := ok)).uset h h' a o i j b Qm h1 h2 h3 h4 h5 h6)
+  sset := by intro ty shim sw s h h' a o i off b Qm h1 h2 h3 h4 h5 h6 h7 h8
+             exact .inl ((wit_shim (ok := ok)).sset ty shim sw s h h' a o i off b Qm h1 h2 h3 h4 h5 h6 h7 h8)
+  setTag := by intro h h' a c Qm h1 h2 h3 h4; exact .inl ((wit_shim (ok := ok)).setTag h h' a c Qm h1 h2 h3 h4)
+  del := by intro h h' v Qm h1 h2; exact .inl ((wit_shim (ok := ok)).del h h' v Qm h1 h2)
 
 /-- The source: `callIt f a` ends in `a`, with the heap unchanged. A returned pointer must be live. -/
-theorem run_call (f a : Val) (h : Heap) (hf : isClosureAt f h) (hw : valWellFormed h a = true) :
-    LCNFEval src [(fvA, a), (fvF, f)] [] h
+theorem run_call {ok : HeapObj → Prop} (f a : Val) (h : Heap) (hf : isClosureAt f h) (hw : valWellFormed h a = true) :
+    LCNFEvalOn ok src [(fvA, a), (fvF, f)] [] h
       (.let { fvarId := fvR, binderName := `r, type := tObj, value := .fvar fvF #[.fvar fvA, .erased] } (.return fvR))
       (fun v h' => v = a ∧ h' = h) :=
   .fvarApp (vf := f) (vs := [a, .imm 0]) (Qmid := fun v h' => v = a ∧ h' = h) rfl rfl rfl rfl

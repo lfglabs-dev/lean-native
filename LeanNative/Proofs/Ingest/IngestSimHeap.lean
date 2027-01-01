@@ -172,24 +172,26 @@ theorem simH_unboxWide {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h : Heap}
 /-! ## Field writes: `setTag`, `uset`, `sset`, `oset` (runtime shims through `extCall`)
 
 Ingest lowers each field write to a call of a `lean_native_rt_ctor_set*` C shim, so `LNIR0` runs it
-through `OmniEval.callExtern`. `ShimAgree` is the shims' contract stated with the semantics' own
-heap updates (what `lean_ctor_set*` do in `lean.h`); it is a hypothesis of the end-to-end theorem,
-like `OracleAgree`. The index arguments are the ingest literals *after* `evalLit` (clamped). Each clause
-is limited to the arguments for which the C function is defined: an index that fits `unsigned`, an aligned
-scalar offset, an object as the stored field, a constructor tag (`LeanMaxCtorTag` is 243). -/
+through `OmniEval.callExtern`. `ShimAgreeOn ok` is the shims' contract stated with the semantics' own
+heap updates. The final theorems assume `ShimAgreeOn CtorObj`, like `OracleAgree`: what `lean_ctor_set*` do in
+`lean.h` on a constructor. The index arguments are the ingest literals *after* `evalLit` (clamped). Where a clause has such an argument, it
+asks for an index that fits `unsigned`, an aligned scalar offset, an object as the stored field, or a new tag of a constructor
+(`LeanMaxCtorTag` is 243). Each of the four asks that the object that is written satisfies `ok`, as the rules of `LCNFEvalOn ok` do.
+Without that condition (`ShimAgree`) C breaks the contract: `StoreWitness.arrayC_not_shimAgree`. -/
 
 /-- The `lean_native_rt_ctor_set*` and `lean_native_rt_del_object` shims are external and implement
     the semantics' field writes and shallow constructor deletions. -/
-structure ShimAgree (progN : ProgEnv) : Prop where
+structure ShimAgreeOn (ok : HeapObj → Prop) (progN : ProgEnv) : Prop where
   ext : ∀ s, (s = "lean_native_rt_ctor_set" ∨ s = "lean_native_rt_ctor_set_usize" ∨
       s = "lean_native_rt_ctor_set_tag" ∨ s = "lean_native_rt_del_object" ∨
       ∃ ty sw, ssetShim? ty = .ok (s, sw)) →
     progN.decls.find? (·.name == s) = none
   oset : ∀ (h h' : Heap) (a : Addr) (i : Nat) (v : Val) (Qm : Val → Heap → Prop),
-    i < 2 ^ 32 → isObjVal v = true → heapObjSet h a i v = some h' → Qm .unit h' →
+    i < 2 ^ 32 → isObjVal v = true → StoreOk ok h a → heapObjSet h a i v = some h' → Qm .unit h' →
     progN.extCall "lean_native_rt_ctor_set" [.ptr a, .word .i32 (ScalarTy.i32.clamp (BitVec.ofNat 64 i)), v] h Qm
   uset : ∀ (h h' : Heap) (a : Addr) (o : HeapObj) (i j : Nat) (b : BitVec 64) (Qm : Val → Heap → Prop),
-    i < 2 ^ 32 → h.lookup? a = some o → fieldSlot? o (i * 8) .usize = some j → heapScalarSet h a j .usize b = some h' →
+    i < 2 ^ 32 → h.lookup? a = some o → fieldSlot? o (i * 8) .usize = some j →
+    StoreOk ok h a → heapScalarSet h a j .usize b = some h' →
     Qm .unit h' →
     progN.extCall "lean_native_rt_ctor_set_usize"
       [.ptr a, .word .i32 (ScalarTy.i32.clamp (BitVec.ofNat 64 i)), .word .usize b] h Qm
@@ -197,15 +199,30 @@ structure ShimAgree (progN : ProgEnv) : Prop where
       (i off : Nat) (b : BitVec 64) (Qm : Val → Heap → Prop),
     ssetShim? ty = .ok (shim, sw) → scalarOfType? ty = some s →
     8 * i + off < 2 ^ 32 → (8 * i + off) % s.byteSize = 0 →
-    h.lookup? a = some o → writeLcnfScalar? h a (i * 8 + off) s b = some h' →
+    h.lookup? a = some o → StoreOk ok h a → writeLcnfScalar? h a (i * 8 + off) s b = some h' →
     Qm .unit h' →
     progN.extCall shim [.ptr a, .word .i32 (ScalarTy.i32.clamp (BitVec.ofNat 64 (8 * i + off))), .word s b] h Qm
   setTag : ∀ (h h' : Heap) (a : Addr) (c : Nat) (Qm : Val → Heap → Prop),
-    c < 244 → heapTagSet h a c = some h' → Qm .unit h' →
+    c < 244 → StoreOk ok h a → heapTagSet h a c = some h' → Qm .unit h' →
     progN.extCall "lean_native_rt_ctor_set_tag" [.ptr a, .word .i8 (ScalarTy.i8.clamp (BitVec.ofNat 64 c))] h Qm
   del : ∀ (h h' : Heap) (v : Val) (Qm : Val → Heap → Prop),
     heapDelShallow h v = some h' → Qm .unit h' →
     progN.extCall "lean_native_rt_del_object" [v] h Qm
+
+/-- The contract without a condition on the object. C breaks it for a store into an array
+    (`StoreWitness.arrayC_not_shimAgree`); the final theorems ask for `ShimAgreeOn CtorObj`. -/
+abbrev ShimAgree : ProgEnv → Prop := ShimAgreeOn AnyObj
+
+/-- The laws for more objects give those for fewer. -/
+theorem ShimAgreeOn.of_imp {ok ok' : HeapObj → Prop} {progN : ProgEnv} (hS : ShimAgreeOn ok progN)
+    (hi : ∀ o, ok' o → ok o) : ShimAgreeOn ok' progN where
+  ext := hS.ext
+  oset := fun h h' a i v Q h1 h2 h3 => hS.oset h h' a i v Q h1 h2 (h3.imp hi)
+  uset := fun h h' a o i j b Q h1 h2 h3 h4 => hS.uset h h' a o i j b Q h1 h2 h3 (h4.imp hi)
+  sset := fun ty shim sw s h h' a o i off b Q h1 h2 h3 h4 h5 h6 =>
+    hS.sset ty shim sw s h h' a o i off b Q h1 h2 h3 h4 h5 (h6.imp hi)
+  setTag := fun h h' a c Q h1 h2 => hS.setTag h h' a c Q h1 (h2.imp hi)
+  del := hS.del
 
 /-- Binding a variable at or above `nextVar` (an ingest temporary) preserves agreement. -/
 theorem VarAgree.temp {ctx : IngestCtx} {ρ : LEnv} {env : VarEnv} (hA : VarAgree ctx ρ env) (hw : CtxWF ctx)
@@ -237,7 +254,7 @@ theorem simH_setTag {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap} {
     (hP : P ctx) (hA : VarAgree ctx ρ env) : OmniEval progN env jpsN h c Q := by
   obtain ⟨xId, xTy, k', hlx, hk, rfl⟩ := lower_setTag_inv hl
   refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ (hS.ext _ (by simp))
-    (hS.setTag _ _ _ _ _ hc ht ⟨rfl, rfl⟩) ?_)
+    (hS.setTag _ _ _ _ _ hc .any ht ⟨rfl, rfl⟩) ?_)
   · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_below hA hw hy hlx]
   · rintro v hm ⟨rfl, rfl⟩
     exact ih n _ _ _ _ hk (allocTemp_wf (allocTemp_wf hw))
@@ -254,7 +271,7 @@ theorem simH_uset {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap} {y 
     (hP : P ctx) (hA : VarAgree ctx ρ env) : OmniEval progN env jpsN h c Q := by
   obtain ⟨xId, xTy, yId, yTy, k', hlx, hly, hk, rfl⟩ := lower_uset_inv hl
   refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ (hS.ext _ (by simp))
-    (hS.uset _ _ _ _ _ _ _ _ hi ha hj hs ⟨rfl, rfl⟩) ?_)
+    (hS.uset _ _ _ _ _ _ _ _ hi ha hj .any hs ⟨rfl, rfl⟩) ?_)
   · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_below hA hw hy hlx,
       lookup_below hA hw hz hly]
   · rintro v hm ⟨rfl, rfl⟩
@@ -275,7 +292,7 @@ theorem simH_sset {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap} {y 
   obtain ⟨xId, xTy, yId, yTy, shim, sw, k', hlx, hly, hsh, hk, rfl⟩ := lower_sset_inv hl
   refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_
     (hS.ext _ (Or.inr (Or.inr (Or.inr (Or.inr ⟨ty, sw, hsh⟩)))))
-    (hS.sset _ _ _ _ _ _ _ _ _ _ _ _ hsh hst hi hal ha hs ⟨rfl, rfl⟩) ?_)
+    (hS.sset _ _ _ _ _ _ _ _ _ _ _ _ hsh hst hi hal ha .any hs ⟨rfl, rfl⟩) ?_)
   · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_below hA hw hy hlx,
       lookup_below hA hw hz hly]
   · rintro v hm ⟨rfl, rfl⟩
@@ -302,7 +319,7 @@ theorem simH_oset {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap} {y 
       obtain ⟨rfl, rfl, rfl⟩ := hr
       simp only [argVal] at hv
       refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ hext
-        (hS.oset _ _ _ _ _ _ hi hvo hs ⟨rfl, rfl⟩) ?_)
+        (hS.oset _ _ _ _ _ _ hi hvo .any hs ⟨rfl, rfl⟩) ?_)
       · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_below hA hw hy hlx,
           lookup_below hA hw hv hlf]
       · rintro w hm ⟨rfl, rfl⟩
@@ -318,7 +335,7 @@ theorem simH_oset {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap} {y 
     have hA1 : VarAgree ctx.allocTemp.2 ρ (env.bind ctx.nextVar (.imm 0)) :=
       hA.temp hw (Nat.le_refl _) _
     refine .letLit (.letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ hext
-      (hS.oset _ _ _ _ _ _ hi hvo hs ⟨rfl, rfl⟩) ?_))
+      (hS.oset _ _ _ _ _ _ hi hvo .any hs ⟨rfl, rfl⟩) ?_))
     · have e1 := lookup_below hA1 hw1 hy hlx (evalLit (.word .i32 (BitVec.ofNat 64 i)))
       simp only [IngestCtx.allocTemp, evalLit] at e1
       have e2 : ((env.bind ctx.nextVar (.imm 0)).bind (ctx.nextVar + 1)

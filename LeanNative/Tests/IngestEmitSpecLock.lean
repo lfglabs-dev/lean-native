@@ -10,8 +10,8 @@ import Lean
 
 SHA-256-locked by coordinator before OpenCode delegation (tightened after GLM-5.3 adversarial review).
 Verifies at compile time that:
-1. `lcnf_pipeline_emit_llvm_sim_fn` composes `.impure` `LCNFEval` (`ingest_sound_final`) directly
-   with `EmitContinuity.pipeline_emit_llvm_sim_fn`.
+1. `lcnf_pipeline_emit_llvm_sim_fn` composes `.impure` `LCNFEvalOn CtorObj` directly with
+   `EmitContinuity.pipeline_emit_llvm_sim_fn`; `lcnf_pipeline_emit_llvm_sim_fn_any` does it for `LCNFEval`.
 2. `inc64_lcnf_emitted_end_to_end` genuinely instantiates `lcnf_pipeline_emit_llvm_sim_fn` (verified
    on the compiled proof term via `getUsedConstantsAsSet`, with explicit `ingestDecls` and
    `emitModuleLLVMExtAttr? (selected ...)` bindings) across all `2^64` `BitVec 64` inputs.
@@ -33,6 +33,61 @@ open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
 open LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlOwn
 
 private def lock_lcnf_pipeline_emit :
+    ∀ {lp : LProg} {ext : ExtOracle} {extSig : Sig}
+      (pkgPfx filePath : String) (raw : Module)
+      (callees : List (Lean.Name × CalleeInfo))
+      (fb : List (String × String)) (S : List String) (fn : String) (arch : TargetArch),
+      ProgInFragment lp callees = true →
+      progSimFrag lp callees = true →
+      ExtResultsConform callees lp.extCall →
+      ApplyResultsConform lp.applyCall →
+      OracleAgree callees lp.extCall (progOf ext raw).extCall →
+      ApplyAgree lp.applyCall (progOf ext raw).extCall →
+      ShimAgreeOn CtorObj (progOf ext raw) →
+      ingestDecls pkgPfx callees lp.decls = .ok raw.decls →
+      MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true →
+      ∀ {A : String → Bool}, (∀ n₀, ExtRenameOn A ext n₀) → extCallsIn A raw = true →
+      (∀ m, ExtNorm (progOf ext m)) →
+      LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineGuard.runModule raw) →
+      ExtOwnSig extSig ext →
+      (∀ m, ExternDet (progOf ext m)) →
+      pipeEmitFnOK extSig filePath raw fb S fn arch = true →
+      arch ≠ .hostUnknown ∧
+      ∃ llText llSel llEmit,
+        emitModuleLLVMExtAttr? (selected filePath raw fb arch) arch = some llText ∧
+        lowerModuleChecked (selected filePath raw fb arch) arch = some llSel ∧
+        parseModule llText = some llEmit ∧
+        llEmit = annotateExtAttrs arch llSel ∧
+        ∀ (dL : Lean.Compiler.LCNF.Decl .impure) (d : LNIR0.Decl)
+          (code : Lean.Compiler.LCNF.Code .impure)
+          (roots : List VarId) (ρ : LEnv) (h : Heap) (Q : Val → Heap → Prop)
+          (vals : List Val) (args : List LLVMVal),
+          dL ∈ lp.decls →
+          lowerImpureDecl dL pkgPfx 16384 callees = .ok d →
+          raw.decls.find? (·.name == fn) = some d →
+          dL.value = .code code →
+          InputsConform dL vals h →
+          bindL? dL.params.toList vals [] = some ρ →
+          (∀ env, bindParamList d.params vals [] = some env → pipeOwnAdm fn d.params roots env h) →
+          ObsClosed roots Q →
+          ArgsLL d.params vals args →
+          ArgsNorm vals →
+          LCNFEvalOn CtorObj lp ρ [] h code Q →
+          ∃ d' fnEmit,
+            (selected filePath raw fb arch).findDecl? fn = some d' ∧
+            (optimizeModule raw).1.findDecl? fn = some d' ∧
+            d'.params = d.params ∧
+            llEmit.fns.find? (·.name == fn) = some fnEmit ∧
+            ∀ k, 4097 * (topoJ (subOf (optimizeModule raw).1
+                (closeOver fn (optimizeModule raw).1))).length + 4096 ≤ k →
+              ∃ lv v ty,
+                execFn llEmit fnEmit args (k + 1) = .returned (some lv) ∧
+                Q v h ∧ ValLL ty v lv ∧
+                llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy :=
+  @LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn
+
+/-- The statement before the condition on stores, word for word. -/
+private def lock_lcnf_pipeline_emit_any :
     ∀ {lp : LProg} {ext : ExtOracle} {extSig : Sig}
       (pkgPfx filePath : String) (raw : Module)
       (callees : List (Lean.Name × CalleeInfo))
@@ -84,7 +139,7 @@ private def lock_lcnf_pipeline_emit :
                 execFn llEmit fnEmit args (k + 1) = .returned (some lv) ∧
                 Q v h ∧ ValLL ty v lv ∧
                 llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy :=
-  @LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn
+  @LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any
 
 private def lock_positive_witness :
     ∃ (raw : Module) (llText : String) (llEmit : LLVMModule) (fnEmit : LLVMFn),
@@ -126,6 +181,7 @@ run_cmd do
   let req := [
     ``LeanNative.Proofs.Ingest.ingest_sound_final,
     ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn,
+    ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any,
     ``LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end,
     ``LeanNative.Proofs.Continuity.del_lcnf_accepted_both,
     ``LeanNative.Proofs.Continuity.strLit_lcnf_rejected_both

@@ -284,9 +284,9 @@ theorem OmniEval.keeps {I : Heap → Prop} (hI : OpClosed I) {prog : ProgEnv} (h
   | guardFalse a _ ih => exact .guardFalse a (ih H)
 
 /-- **The same for a run of impure LCNF**; closures are called through `applyCall`. -/
-theorem LCNFEval.keeps {I : Heap → Prop} (hI : OpClosed I) {prog : LProg} (hX : CallKeeps I prog.extCall)
-    (hA : CallKeeps I prog.applyCall) {ρ jps h c Q} (hr : LCNFEval prog ρ jps h c Q) (H : I h) :
-    LCNFEval prog ρ jps h c fun v h' => Q v h' ∧ I h' := by
+theorem LCNFEval.keeps {ok : HeapObj → Prop} {I : Heap → Prop} (hI : OpClosed I) {prog : LProg} (hX : CallKeeps I prog.extCall)
+    (hA : CallKeeps I prog.applyCall) {ρ jps h c Q} (hr : LCNFEvalOn ok prog ρ jps h c Q) (H : I h) :
+    LCNFEvalOn ok prog ρ jps h c fun v h' => Q v h' ∧ I h' := by
   have hR := hI.toRcClosed
   induction hr with
   | ret a b c => exact .ret a b ⟨c, H⟩
@@ -320,10 +320,10 @@ theorem LCNFEval.keeps {I : Heap → Prop} (hI : OpClosed I) {prog : LProg} (hX 
   | decPersistent a b _ ih => exact .decPersistent a b (ih H)
   | delPtr a b c _ ih => exact .delPtr a b c (ih (hR.erase H b c))
   | delScalar a _ ih => exact .delScalar a (ih H)
-  | oset a b c _ ih => exact .oset a b c (ih (objSet_keeps hR H c))
-  | uset a b c d e _ ih => exact .uset a b c d e (ih (scalarSet_keeps hR H e))
-  | sset a b c d e _ ih => exact .sset a b c d e (ih (writeScalar_keeps hR H e))
-  | setTag a b _ ih => exact .setTag a b (ih (tagSet_keeps hR H b))
+  | oset a b s c _ ih => exact .oset a b s c (ih (objSet_keeps hR H c))
+  | uset a b c d s e _ ih => exact .uset a b c d s e (ih (scalarSet_keeps hR H e))
+  | sset a b c d s e _ ih => exact .sset a b c d s e (ih (writeScalar_keeps hR H e))
+  | setTag a s b _ ih => exact .setTag a s b (ih (tagSet_keeps hR H b))
   | cases a b c _ ih => exact .cases a b c (ih H)
   | jp _ ih => exact .jp (ih H)
   | jmp a b c _ ih => exact .jmp a b c (ih H)

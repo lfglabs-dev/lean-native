@@ -54,7 +54,7 @@ CLOSED_FORMS = {
         'LeanNative.Proofs.Passes.Own.Reach R h c',
         'LeanNative.Proofs.Passes.Own.persAt h a = false',
         'LeanNative.Proofs.Passes.Own.extConst r.fst args h Q',
-        'LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q',
+        'LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q',
         'LeanNative.Semantics.LCNFImpure.bindL? d.params.toList args [] = some ρ',
         'LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ',
         'LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q',
@@ -285,6 +285,7 @@ DATA_TYPES = {
     'LeanNative.Replace.Fn k.params',
     'LeanNative.Replace.K',
     'LeanNative.Semantics.Heap',
+    'LeanNative.Semantics.HeapObj → Prop',
     'LeanNative.Semantics.JPEnv',
     'LeanNative.Semantics.LCNFImpure.LEnv',
     'LeanNative.Semantics.LCNFImpure.LProg',
@@ -349,7 +350,7 @@ DATA_TYPES = {
 # four that say what a run reaches, they are inductive.
 OUTSIDE = {
     'Arm64.StepReaches', 'ArmLower.Reaches', 'Eq', 'Kernels.Vec.Reaches',
-    'LE.le', 'LeanNative.Semantics.LCNFImpure.LCNFEval', 'LeanNative.Semantics.OmniEval', 'List.Nodup',
+    'LE.le', 'LeanNative.Semantics.LCNFImpure.LCNFEvalOn', 'LeanNative.Semantics.OmniEval', 'List.Nodup',
     'Membership.mem', 'Ne', 'Not', 'X86.User.Total',
 }
 # What decides what `--check-premises` can see is fixed here, not in `map.json`: a condition could otherwise be hidden by a change

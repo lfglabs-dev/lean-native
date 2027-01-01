@@ -863,15 +863,15 @@ theorem find_jp_filter {fid fid' : FVarId} (hne : (fid == fid') = false) :
 
 /-! ## The invariant -/
 
-theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
+theorem conform_main {ok : HeapObj → Prop} {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     (hP : ProgInFragment prog callees = true) (hX : ExtResultsConform callees prog.extCall)
     (hXA : ApplyResultsConform prog.applyCall)
     {ρ : LEnv} {jps : List LJPEntry} {h : Heap} {c : Code .impure} {Q : Val → Heap → Prop}
-    (hEval : LCNFEval prog ρ jps h c Q) :
+    (hEval : LCNFEvalOn ok prog ρ jps h c Q) :
     ∀ (Γ : TEnv) (J : List (FVarId × List TCls)) (r : TCls) (n m : Nat),
       typedAux n Γ J r c = true → callsAux prog.decls callees m Γ c = true →
       EnvConf ρ Γ → JpsGood prog.decls callees r J jps → HeapConf h →
-      LCNFEval prog ρ jps h c (fun v h' => Q v h' ∧ ValConf r v ∧ HeapConf h') := by
+      LCNFEvalOn ok prog ρ jps h c (fun v h' => Q v h' ∧ ValConf r v ∧ HeapConf h') := by
   induction hEval with
   | ret hx hwf hQ =>
     intro Γ J r n m hT hC hEnv hJ hH
@@ -1137,7 +1137,7 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     simp only [typedAux, Bool.and_eq_true] at hT
     simp only [callsAux] at hC
     exact .delScalar h1 (ih Γ J r n m hT.2 hC hEnv hJ hH)
-  | oset h1 h2 h3 hk ih =>
+  | oset h1 h2 h3 h4 hk ih =>
     intro Γ J r n m hT hC hEnv hJ hH
     cases n with
     | zero => simp [typedAux] at hT
@@ -1148,8 +1148,8 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     simp only [typedAux, Bool.and_eq_true, beq_iff_eq] at hT
     simp only [callsAux] at hC
     have hv : isObjVal _ = true := (isObj_iff _).2 (argVal_conf hEnv h2 hT.1.2)
-    exact .oset h1 h2 h3 (ih Γ J r n m hT.2 hC hEnv hJ (hH.objSet hv h3))
-  | uset h1 h2 h3 h4 h5 hk ih =>
+    exact .oset h1 h2 h3 h4 (ih Γ J r n m hT.2 hC hEnv hJ (hH.objSet hv h4))
+  | uset h1 h2 h3 h4 h5 h6 hk ih =>
     intro Γ J r n m hT hC hEnv hJ hH
     cases n with
     | zero => simp [typedAux] at hT
@@ -1159,8 +1159,8 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     | succ m =>
     simp only [typedAux, Bool.and_eq_true] at hT
     simp only [callsAux] at hC
-    exact .uset h1 h2 h3 h4 h5 (ih Γ J r n m hT.2 hC hEnv hJ (hH.scalarSet h5))
-  | sset h1 h2 h3 h4 h5 hk ih =>
+    exact .uset h1 h2 h3 h4 h5 h6 (ih Γ J r n m hT.2 hC hEnv hJ (hH.scalarSet h6))
+  | sset h1 h2 h3 h4 h5 h6 hk ih =>
     intro Γ J r n m hT hC hEnv hJ hH
     cases n with
     | zero => simp [typedAux] at hT
@@ -1170,8 +1170,8 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     | succ m =>
     simp only [typedAux, Bool.and_eq_true] at hT
     simp only [callsAux] at hC
-    exact .sset h1 h2 h3 h4 h5 (ih Γ J r n m hT.2 hC hEnv hJ (hH.writeLcnfScalar h5))
-  | setTag h1 h2 hk ih =>
+    exact .sset h1 h2 h3 h4 h5 h6 (ih Γ J r n m hT.2 hC hEnv hJ (hH.writeLcnfScalar h6))
+  | setTag h1 h2 h3 hk ih =>
     intro Γ J r n m hT hC hEnv hJ hH
     cases n with
     | zero => simp [typedAux] at hT
@@ -1181,7 +1181,7 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     | succ m =>
     simp only [typedAux, Bool.and_eq_true] at hT
     simp only [callsAux] at hC
-    exact .setTag h1 h2 (ih Γ J r n m hT.2 hC hEnv hJ (hH.tagSet h2))
+    exact .setTag h1 h2 h3 (ih Γ J r n m hT.2 hC hEnv hJ (hH.tagSet h3))
   | @cases ρ jps h tn rt x alts v t body Q h1 h2 h3 hb ih =>
     intro Γ J r n m hT hC hEnv hJ hH
     cases n with
@@ -1288,7 +1288,7 @@ theorem heapConformB_conf {h : Heap} (hc : heapConformB h = true) : HeapConf h :
     `InputsConform dd vs h`: every outcome of the body evaluation also satisfies the strengthening
     `valClsB v r = true ∧ HeapConf h'`, where `r` is the declared return class. This is what ingest's
     simulation consumes. -/
-theorem decl_conform {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
+theorem decl_conform {ok : HeapObj → Prop} {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     (hP : ProgInFragment prog callees = true) (hX : ExtResultsConform callees prog.extCall)
     (hXA : ApplyResultsConform prog.applyCall)
     {dd : Decl .impure} (hd : dd ∈ prog.decls) {body : Code .impure} (hv : dd.value = .code body)
@@ -1296,8 +1296,8 @@ theorem decl_conform {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     (hr : tclsOf? (retTypeExpr (dd.params.size + 4) dd.type) = some r)
     {vs : List Val} {ρ' : LEnv} {h : Heap} (hI : InputsConform dd vs h)
     (hb : bindL? dd.params.toList vs [] = some ρ')
-    {Q : Val → Heap → Prop} (hE : LCNFEval prog ρ' [] h body Q) :
-    LCNFEval prog ρ' [] h body (fun v h' => Q v h' ∧ valClsB v r = true ∧ HeapConf h') := by
+    {Q : Val → Heap → Prop} (hE : LCNFEvalOn ok prog ρ' [] h body Q) :
+    LCNFEvalOn ok prog ρ' [] h body (fun v h' => Q v h' ∧ valClsB v r = true ∧ HeapConf h') := by
   obtain ⟨hTb, hCb⟩ := decl_body hP hd hv hc hr
   have hEnv' := bindL_conf dd.params.toList hc (argsConformB_valsConf _ hI.1 hc) hb
     (show EnvConf [] [] from fun x c hc => by simp [TEnv.cls] at hc)
