@@ -163,7 +163,9 @@ structure Row where
   missing : List String
   /-- Why the ingestion theorem does not apply: conditions that this body alone fails. Empty when only a callee fails. -/
   body : List String
-  /-- Whether the optimized code of `main` reaches this function. -/
+  /-- The same conditions, where this body or that of a function that it reaches fails them. -/
+  reached : List String
+  /-- Whether `main` reaches this function by direct calls in the optimized module. -/
   reachedFromMain : Bool
   deriving ToJson
 
@@ -228,6 +230,7 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
   let emits := (Backend.ExtAttrs.emitModuleLLVMExtAttr? sel arch).isSome
   let fromMain := closeOver (mangleDeclName pkgPfx `main) opt
   let sig := tableSig table
+  let own := ds.map fun d => (d.name, ownFailures callees ds d)
   let functions := ds.filterMap fun d => match d.value with
     | .extern _ => none
     | .code c =>
@@ -240,7 +243,8 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
       some {
         name := sym
         size := c.size
-        body := ownFailures callees ds d
+        body := (own.lookup d.name).getD []
+        reached := (names.flatMap fun n => (own.lookup n).getD []).eraseDups
         reachedFromMain := fromMain.contains sym
         missing := failing [
           ("native", (sel.findDecl? sym).isSome), ("ingest", closedPartOKW pkgPfx callees ds names raw.decls), ("words", words),
@@ -290,6 +294,6 @@ def Answer.json (a : Answer) : Json :=
 def main (args : List String) : IO UInt32 := do
   let [file] := args | IO.eprintln "Measure.lean FILE.lean"; return 2
   let table ← IO.ofExcept (readTable (← IO.FS.readFile "verification/continuity/ownership.json"))
-  let a ← Driver.BuildExe.withElaboratedFile file `Main (ofFile table file "")
+  let a ← Driver.BuildExe.withElaboratedFile file `Main (ofFile table file "") (rewrites := some (← IO.mkRef []))
   IO.println a.json.pretty
   return 0
