@@ -270,6 +270,42 @@ def elaborated (env : Lean.Environment) (text : String) : IO Lean.Environment :=
 
 run_cmd for text in [unsafeProgram, projectionProgram, typesProgram, forgedProgram, recBesideTheorem] ++ forgedRecs.map forgedRecProgram do discard <| elaborated (← Lean.getEnv) text
 
+/-! ## `UserCode.read`: constants that the compiler can take for its own -/
+
+/-- What stops the build has `name` in front and `why` in its message. -/
+def takenIs (name why : String) : Lean.CoreM Unit := do
+  let got := ((← UserCode.read (← Lean.getEnv)).taken.map (·.2)).getD ""
+  unless got.startsWith s!"'{name}" && (got.splitOn why).length > 1 do throwError "taken: want {name}, {why}: {got}"
+
+def nothingTaken : Lean.CoreM Unit := do
+  if let some (_, why) := (← UserCode.read (← Lean.getEnv)).taken then throwError "taken: {why}"
+
+private def takenCheck (name why : String) := "
+run_cmd Lean.Elab.Command.liftCoreM <| LeanNative.Tests.GuardMutation.FailClosedGuards.takenIs " ++ s!"{name.quote} {why.quote}"
+
+/-- One constant for each reason, then names of the program's own: no constant stands in front of the made part, or it is a
+    theorem. -/
+def takenPrograms : List String :=
+  [ "def ghost.«_unsafe_rec» (n : Nat) : Nat := n + 2" ++ takenCheck "ghost._unsafe_rec" "puts the code of 'ghost'"
+  , "noncomputable def List.lengthTR.«_redArg» (_ : List Nat) : Nat := 666" ++
+      takenCheck "List.lengthTR._redArg" "already knows from module 'Init.Prelude'"
+  , "def f (n : Nat) : Nat := n
+def f.«_redArg» (n : Nat) : Nat := n + 1" ++ takenCheck "f._redArg" "gives to parts that it makes of 'f'"
+  -- the marks of the macro stand after the part
+  , "macro \"both\" : command => `(def g (n : Nat) : Nat := n
+  def g.«_boxed» (n : Nat) : Nat := n + 1)
+both" ++ takenCheck "g._boxed" "gives to parts that it makes of 'g"
+  , "def f (n : Nat) : Nat := n
+theorem f.«_redArg» : True := trivial
+def helpers.«_boxed» (n : Nat) : Nat := n
+def f.redArg (n : Nat) : Nat := n
+def half (n : Nat) : Nat := if h : n = 0 then 0 else half (n / 2) + 1
+termination_by n
+partial def climb (n : Nat) : Nat := if n > 100 then n else climb (n * 2 + 1)
+run_cmd Lean.Elab.Command.liftCoreM <| LeanNative.Tests.GuardMutation.FailClosedGuards.nothingTaken" ]
+
+run_cmd for text in takenPrograms do discard <| elaborated (← Lean.getEnv) text
+
 /-- A library of the module system. A file of the module system that imports it does not see `veiledImpl`, nor that it implements
     `veiled`, nor the body of `short`. -/
 def library := "module
@@ -287,7 +323,8 @@ run_cmd do
   let search ← Lean.searchPathRef.get
   let own ← Lean.getEnv
   try
-    for (name, text) in [("GuardLibrary", library), ("GuardOver", "module\nimport GuardLibrary\npublic def over (n : Nat) : Nat := n\n")] do
+    for (name, text) in [("GuardLibrary", library), ("GuardOver", "module\nimport GuardLibrary\npublic def over (n : Nat) : Nat := n\n"),
+        ("GuardTaken", "def f (n : Nat) : Nat := n\ndef f.«_redArg» (n : Nat) : Nat := n + 1\n")] do
       IO.FS.writeFile (dir / s!"{name}.lean") text
       let r ← IO.Process.output {
         cmd := (← IO.appPath).toString, args := #["-o", s!"{name}.olean", s!"{name}.lean"]
@@ -314,6 +351,9 @@ public def good (n : Nat) : Nat := n + 1" [`usesStarted] [`good]
 public def usesRec (x : Nat) : Nat := match unsafeIO.«_unsafe_rec» (pure (x + 10)) with | .ok n => n | .error _ => 0
 public def good (n : Nat) : Nat := n + 1" [`usesRec, `good] []
     check `Init "public def ghost.«_unsafe_rec» (x : Nat) : Nat := x + 1" [`ghost] []
+    let env ← Lean.importModules #[{ module := `Init }, { module := `GuardTaken }] {}
+    discard <| (takenIs "f._redArg' of module 'GuardTaken'" "parts that it makes of 'f'").toIO
+      { fileName := "program", fileMap := default } { env }
     IO.FS.removeFile (dir / "GuardLibrary.olean.private")
     check `GuardOver "public def good (n : Nat) : Nat := n + 1" [`good] []
   finally

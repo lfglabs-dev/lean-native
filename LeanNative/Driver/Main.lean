@@ -307,9 +307,14 @@ def withValidatedIngest {α β : Type} (srcPath : String) (fromOlean? : Option L
     (act : String → String → β → LNIR0.Module → List (String × String) → Lean.CoreM α) (refuse := true) :
     IO (Except (List String) α) := do
   let run (validationStarted : IO.Ref Bool) (label pkgPfx : String) (loops : List Lean.Name) : Lean.CoreM (Except (List String) α) := do
+    -- before `prep`: `emitC` panics on some of these names
+    let user ← LCNFIngest.UserCode.read (← Lean.getEnv)
+    if user.taken.isSome then validationStarted.set true
+    IngestValidate.refuseTakenName user
     let pre ← prep pkgPfx
     validationStarted.set true
-    let (m, fbs, rejected) ← IngestValidate.ingestValidatedModule (ingestName?.getD label) pkgPfx mutate refuse loops
+    let (m, fbs, rejected) ←
+      IngestValidate.ingestValidatedModule (ingestName?.getD label) pkgPfx mutate refuse loops (some user)
     unless rejected.isEmpty do return .error rejected
     return .ok (← act label pkgPfx pre m fbs)
   withIngestInput srcPath (some (fromOlean?.getD .anonymous))

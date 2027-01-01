@@ -908,9 +908,10 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     corrupts the ingest output before validation (negative tests only). `loops` are the copies of the `while` loop to let
     through: `acceptedCopies` on the source route, none on the route from a compiled module. -/
 def ingestValidatedForMode (filePath : String) (mode : BackendMode) (strict : Bool := false)
-    (mutate : LNIR0.Module → LNIR0.Module := id) (pkgPfx : String := "") (loops : List Lean.Name := []) :
-    CoreM (LNIR0.Module × List (String × String)) := do
-  let (rawMod, fallbacks, rejected) ← IngestValidate.ingestValidatedModule filePath pkgPfx mutate (mode != .lakeLlvm) loops
+    (mutate : LNIR0.Module → LNIR0.Module := id) (pkgPfx : String := "") (loops : List Lean.Name := [])
+    (read? : Option LCNFIngest.UserCode := none) : CoreM (LNIR0.Module × List (String × String)) := do
+  let (rawMod, fallbacks, rejected) ←
+    IngestValidate.ingestValidatedModule filePath pkgPfx mutate (mode != .lakeLlvm) loops read?
   if (strict || mode == .lnir) && !rejected.isEmpty then
     throwError s!"[lean-native] fail-closed: ingest validation rejected {rejected}"
   return (rawMod, fallbacks)
@@ -929,10 +930,14 @@ private def ingestFromOleanRaw (label : String) (modName : Lean.Name) (mode : Ba
   let emitStockC := mode != .lnir
   withImportedOlean modName fun pkgPfx pkg? directImports => do
     let env ← Lean.getEnv
+    -- before `emitC`, which panics on some of these names; a stop is a result of validation, so that no other input is tried
+    let user ← LCNFIngest.UserCode.read env
+    if user.taken.isSome then validationStarted.set true
+    IngestValidate.refuseTakenName user
     let rawC ← if emitStockC then Lean.Compiler.LCNF.emitC modName else pure ""
     let fixedC := if emitStockC then rewriteSelfInitInEmitC env modName pkg? directImports rawC else ""
     validationStarted.set true
-    let (rawMod, initFallbacks) ← ingestValidatedForMode label mode strict mutate pkgPfx
+    let (rawMod, initFallbacks) ← ingestValidatedForMode label mode strict mutate pkgPfx (read? := some user)
     let cands ← if enableDataflow then stockCandidates pkgPfx else pure []
     return (rawMod, initFallbacks, (directImports.map (·.module)).toList, fixedC, cands,
       ← onlyInitAndStd env.header.moduleNames)
@@ -999,13 +1004,17 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
       return (closedMod, { recp with staticRuntime }, cOut))
     fun effectiveSrcPath =>
       withElaboratedFile effectiveSrcPath `Main (rewrites := rewrites) do
+        -- before every other refusal, and before `emitC`, which panics on some of these names
+        let user ← LCNFIngest.UserCode.read (← Lean.getEnv)
+        IngestValidate.refuseTakenName user
         if mode == .lnir then
           let env ← Lean.getEnv
           if env.header.imports.any (fun imp => imp.module != `Init) then
             Lean.throwError "[lean-native] --backend=lnir standalone driver supports only Init imports"
         -- Zero-EmitC `--backend=lnir`: no `EmitC` stock C is generated at all (`stockC = ""`).
         let cOut ← if mode == .lnir then pure "" else Lean.Compiler.LCNF.emitC `Main
-        let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate "" (← acceptedCopies)
+        let (rawMod, initFallbacks) ←
+          ingestValidatedForMode effectiveSrcPath mode strict mutate "" (← acceptedCopies) (some user)
         inspect rawMod initFallbacks cOut
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch (← ltoMode)
