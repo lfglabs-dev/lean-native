@@ -126,6 +126,9 @@ private def honest : List (String × String × String) :=
       print "{helpers._redArg 0} {_boxed 0} {helpers._lam_0 0} {f 1 0} {f.redArg 0} {f._other 0}", "1 2 3 2 4 5\n")
   -- Lean makes the `let` a `have` in the type of `f` alone
   , ("LetInType", "def f (x : Nat) : (let a := Nat; a) := match x with | 0 => 7 | n+1 => f n\n" ++ print "{(f 3 : Nat)}", "7\n")
+  -- a proof has no parts, and the compiler puts the name of a function between `_at_` and `spec_0`
+  , ("ProofOwner", plainF ++ "theorem proof : True := trivial\ndef proof._redArg (x : Nat) : Nat := x + 7\n" ++
+      "def f._at_.spec_0 (x : Nat) : Nat := x + 8\n" ++ print "{f 1 0} {proof._redArg 0} {f._at_.spec_0 0}", "2 7 8\n")
   , ("ProofByDef", plainF ++ "set_option linter.defProp false in def f._lam_23 : True := trivial\n" ++ print "{f 1 0}", "2\n")
   , ("NearNames", plainF ++ "def f._boxedLunch (x : Nat) : Nat := x + 2\ndef f._lam_helper (x : Nat) : Nat := x + 3\n" ++
       "def f._closed_form (x : Nat) : Nat := x + 4\ndef f._redArgs (x : Nat) : Nat := x + 5\n" ++
@@ -194,11 +197,14 @@ def check : IO Unit := do
             "'_private.MainHiding.0.f._boxed' of module 'MainHiding'" (parts "_private.MainHiding.0.f")
           refused "from-olean, library" (← cli #["emit-llvm", "--from-olean", "MainOverHiding"])
             "'_private.HidingLib.0.f._boxed' of module 'HidingLib'" (parts "_private.HidingLib.0.f")
-          -- the same text as from the source: nothing that the compiler reads is missing
+          -- the same functions as from the source, with the same signatures. Their code can differ, also in a file without `module`:
+          -- from the source, `main` asks for a constant that Lean moved out of it, and from the olean it computes the value itself.
+          let signatures (o : IO.Process.Output) := o.stdout.splitOn "\n" |>.filter (·.startsWith "define ")
           for name in ["MainHelper", "MainPart"] do
             let olean ← cli #["emit-llvm", "--from-olean", name]
             let source ← cli #["emit-llvm", p s!"{name}.lean"]
-            unless olean.exitCode == 0 && source.exitCode == 0 && (olean.stdout.splitOn "define ").length > 1 do
+            unless olean.exitCode == 0 && source.exitCode == 0 && !(signatures olean).isEmpty &&
+                signatures olean == signatures source do
               throw <| IO.userError s!"from-olean {name}: {describe olean}; from source: {describe source}"
       , do
           for backend in ["hybrid", "lake-llvm"] do

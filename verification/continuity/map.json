@@ -549,7 +549,7 @@
      ]
     },
     {
-     "what": "A constant of the program or of a library that the compiler can take for one of its own or of another module, if both are of one package or some file can mean both by the name; no proof, unless it is `extern` or `export`. A library that cannot be read for such names",
+     "what": "A constant of the program or of a library that the compiler can take for one of its own or of another module, if both are of one package or some file can mean both by the name; no proof, unless it is `extern`, `export` or a forged `f._unsafe_rec`. A library that cannot be read for such names",
      "then": "the build stops",
      "where": [
       {
@@ -1641,7 +1641,7 @@
       "file": "LeanNative/IR/IngestValidate.lean",
       "symbol": "ingestValidatedModule"
      },
-     "note": "stops the build on a constant outside the toolchain that the compiler can take for another. First, a `f._unsafe_rec` (`isForgedRec`) that is not `partial`-marked, or not beside an `f` of the same module and type that is neither `unsafe` nor `partial`-marked, or whose type is no proposition and which is not the source that Lean keeps of `f`, up to proofs; if Lean keeps none, `f` must be `opaque` and the body name no other `partial`-marked definition than an `_unsafe_rec`. Second, a name that the compiler gives to a part of an existing constant or knows from another module (`UserCode.rivals`), if both are of one package or some file outside the toolchain can mean both by it (`UserCode.clash`): what another package hides from a file counts there only if code that the file can see names it. A proof passes the second test, unless it is `extern` or `export`. It stops also if a library cannot be read. It goes by names and by the record that Lean keeps of a source, and does not establish what Lean generated"
+     "note": "stops the build on a constant outside the toolchain that the compiler can take for another. First, a `f._unsafe_rec` (`isForgedRec`) that is not `partial`-marked, or not beside an `f` of the same module and type that is neither `unsafe` nor `partial`-marked, or whose type is no proposition and which is not the source that Lean keeps of `f`, up to proofs; if Lean keeps none, `f` must be `opaque` and the body name no other `partial`-marked definition than an `_unsafe_rec`. Second, a name that the compiler gives to a part of an existing constant or knows from another module (`UserCode.rivals`), if both are of one package or some file outside the toolchain can mean both by it (`UserCode.clash`): what another package hides from a file counts there only if code that the file can see names it. A proof passes the second test and has no parts, unless it is `extern` or `export`. It stops also if a library cannot be read. It goes by names and by the record that Lean keeps of a source, and does not establish what Lean generated"
     },
     {
      "file": "LeanNative/IR/LCNFIngest.lean",

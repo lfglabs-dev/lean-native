@@ -1015,14 +1015,24 @@ def isMadeName : Name → Bool
   | .num p _ => isMadeName p
   | .anonymous => false
 
+/-- Whether `type` is a proposition, so that what has this type is a proof. -/
+def isProposition (env : Environment) (type : Expr) : Bool :=
+  match Kernel.check env {} type >>= Kernel.whnf env {} with
+  | .ok (.sort u) => u.isAlwaysZero
+  | _ => false
+
+/-- Whether the constant is a proof for which the compiler makes no code. It makes some for what is `extern` or `export`. -/
+def isCodelessProof (env : Environment) (info : ConstantInfo) : Bool :=
+  isProposition env info.type && !isExtern env info.name && !isExport env info.name
+
 /-- The constant of which the compiler could make a part with the name `fn`. It appends `_boxed` and `_at_ … spec_N`, and puts
-    the other parts in front of the marks of a macro, if the name ends in them. A part can be made of a part, so that the
-    marks can stand before the last one. -/
+    the other parts in front of the marks of a macro, if the name ends in them. Between `_at_` and `spec_N` stands the name of a
+    function. A part can be made of a part, so that the marks can stand before the last one. -/
 partial def madeOwner? (env : Environment) (fn : Name) : Option Name :=
   let view := extractMacroScopes fn
   let owner? (p : Name) : Option Name :=
     let p := { view with name := p }.review
-    if env.contains p then some p else madeOwner? env p
+    if (env.find? p).any (!isCodelessProof env ·) then some p else madeOwner? env p
   let rec special : Name → Option Name
     | .str p s => (if s == "_at_" then owner? p else none) <|> special p
     | .num p _ => special p
@@ -1030,7 +1040,7 @@ partial def madeOwner? (env : Environment) (fn : Name) : Option Name :=
   match view.name with
   | .str p s =>
     if s == "_redArg" || s == "_boxed" || ["_lam_", "_elam_", "_closed_", "_boxed_const_"].any (isNumbered · s) then owner? p
-    else if isNumbered "spec_" s then special p else none
+    else if isNumbered "spec_" s then special (if p matches .str _ "_at_" then p.getPrefix else p) else none
   | _ => none
 
 /-- What the guard reads of the program and its libraries. -/
@@ -1064,12 +1074,6 @@ def UserCode.isToolchain (user : UserCode) (fn : Name) : Bool :=
 
 def isUnsafeInfo (env : Environment) (info : ConstantInfo) : Bool :=
   info.isUnsafe && !isCtorIdxImpl env info
-
-/-- Whether `type` is a proposition, so that what has this type is a proof and gives no code. -/
-def isProposition (env : Environment) (type : Expr) : Bool :=
-  match Kernel.check env {} type >>= Kernel.whnf env {} with
-  | .ok (.sort u) => u.isAlwaysZero
-  | _ => false
 
 /-- Whether `a` is `b`, where anything can stand in place of a theorem of `b` with its arguments, and a `let` of a `have`. If both
     have the same type, they differ only in proofs: Lean and its kernel refuse a theorem whose type is no proposition. The state
@@ -1112,12 +1116,20 @@ def isForgedRec (env : Environment) (info : ConstantInfo) : Bool := Option.isSom
     return d.value.getUsedConstants.all fun n => (Compiler.isUnsafeRecName? n).isSome || !(env.find? n).any (·.isPartial)
   guard !(good.getD false)
 
-/-- Whether the code names the constant `fn`. `Code.toExpr` would also write a constant `cases`, which the code does not name. -/
+/-- Whether the code names the constant `fn`. `toExpr` would also write constants that the code does not name: `cases`, and the
+    ones for a literal and for what is erased. -/
 def codeNames (fn : Name) (code : Lean.Compiler.LCNF.Code .pure) : Bool := Id.run <| (·.2) <$> StateT.run (s := false) do
   let names (e : Expr) := (e.find? fun | .const n _ | .proj n .. => n == fn | _ => false).isSome
+  let anyArg (args : Array (Lean.Compiler.LCNF.Arg .pure)) := args.any fun | .type e _ => names e | _ => false
   code.forM fun c => modify (· || match c with
-    | .let d _ => names d.type || names d.value.toExpr
+    | .let d _ => names d.type || match d.value with
+      | .const n _ args _ => n == fn || anyArg args
+      | .proj n .. => n == fn
+      | .fvar _ args => anyArg args
+      | _ => false
     | .fun d _ _ | .jp d _ => names d.type
+    | .jmp _ args => anyArg args
+    | .unreach type => names type
     | .cases c => c.typeName == fn || c.alts.any fun | .alt n ps _ _ => n == fn || ps.any (names ·.type) | _ => false
     | _ => false)
 
@@ -1184,7 +1196,7 @@ def UserCode.rivals (user : UserCode) (env : Environment) (home : Option Name) (
     let known := (fileOf fn).filter (some · != home) |>.map fun m =>
       (some m, s!"has a name that Lean's compiler already knows from module '{m}'{owner?.elim "" (s!", as a part of '{·}'")}")
     known.toList ++ owner?.toList.map fun f => (fileOf f, s!"has a name that Lean's compiler gives to parts that it makes of '{f}'")
-  if !found.isEmpty && isProposition env info.type && !isExtern env fn && !isExport env fn then [] else found
+  if !found.isEmpty && isCodelessProof env info then [] else found
 
 /-- A definition that is not found counts as `unsafe`. -/
 def UserCode.isUnsafe (user : UserCode) (fn : Name) : Bool :=
