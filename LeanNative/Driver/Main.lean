@@ -371,6 +371,7 @@ def planValidated (srcPath : String) (fromOlean? : Option Lean.Name) (modName : 
       let _ ← Lean.Compiler.LCNF.emitC modName
       Census.unsafePolicySyms pkgPfx)
     (refuse := mode != .lakeLlvm) (act := fun label _ unsafeSyms m fbs => do
+      refuseStartup mode
       let (_, recp) ← classifyFromIngested label m fbs mode TargetArch.hostDefault ltoMode
       return { (recp.withPolicy unsafeSyms) with moduleName := modName.toString })
 

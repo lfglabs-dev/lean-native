@@ -235,7 +235,7 @@ def find (m : IR.LNIR0.Module) (stockC : String) : CoreM (Except String Offer) :
   let env ← getEnv
   unless env.header.moduleNames.all fun n => [`Init, `Std].contains n.getRoot do return .error "imports"
   if env.header.isModule then return .error "module"
-  if Par.hasStartup env then return .error "startup"
+  if IR.LCNFIngest.hasStartup env then return .error "startup"
   let impure := (Compiler.LCNF.impureExt.getState env).toList.map (·.2.name)
   let ordered := (impure.map fun n => (Par.sourcePos env n, n)).toArray.qsort fun a b => Prod.lexLt a.1 b.1
   let mut found : Array (String × Offer) := #[]

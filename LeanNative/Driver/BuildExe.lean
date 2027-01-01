@@ -40,7 +40,8 @@ Implements `--backend=lnir|lake-llvm|hybrid` end-to-end compilation:
    validated `--lto=off|thin`), verifies exact symbol sets on the machine code of `stock.o` and `lnir.o`
    via `nm`, and links against Lean's runtime. `thin` is the default where `canFatLto`: `stock.o` then
    takes part in the link-time optimization (`defaultLtoMode`).
-4. In `--backend=lnir` (zero-`EmitC`), classification fails closed unless every declaration —
+4. In `--backend=lnir` (zero-`EmitC`), a module with start-up actions is refused (`refuseStartup`), and
+   classification fails closed unless every declaration —
    including the stock entry `_lean_main` — lowers natively with no `initFallbacks`,
    `isInitOrClosedSym` decls, or `constReads`; no `stock.c`/`stock.o` is emitted or compiled at all,
    `driver_main.c` initializes the Lean runtime directly (`initialize_Init(1)`, no
@@ -902,14 +903,22 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := dfStats.rewritten, dataflowFallback := dfStats.fallback }
     return (closedMod, recp)
 
+/-- `--backend=lnir` refuses a module with start-up actions: `lnirDriverMainC` does not run them. -/
+def refuseStartup (mode : BackendMode) : CoreM Unit := do
+  if mode != .lnir then return
+  if let (n, what) :: _ := startupActions (← Lean.getEnv) then
+    throwError "[lean-native] --backend=lnir fail-closed: '{n}' has the attribute [{what}], and a program built by this backend runs \
+      no start-up actions of its module; `--backend=hybrid` and `--backend=lake-llvm` start a program as stock Lean does"
+
 /-- Ingest the module in the current environment and run `IngestValidate.validateDecl` on every
     declaration. A rejected declaration leaves the module as an `ingest_validate_rejected` fallback,
-    so it is never proved or compiled; under `--backend=lnir` (or `strict`) it throws. `mutate`
+    so it is never proved or compiled; under `--backend=lnir` (or `strict`) it throws, and so does `refuseStartup` before. `mutate`
     corrupts the ingest output before validation (negative tests only). `loops` are the copies of the `while` loop to let
     through: `acceptedCopies` on the source route, none on the route from a compiled module. -/
 def ingestValidatedForMode (filePath : String) (mode : BackendMode) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (pkgPfx : String := "") (loops : List Lean.Name := []) :
     CoreM (LNIR0.Module × List (String × String)) := do
+  refuseStartup mode
   let (rawMod, fallbacks, rejected) ← IngestValidate.ingestValidatedModule filePath pkgPfx mutate (mode != .lakeLlvm) loops
   if (strict || mode == .lnir) && !rejected.isEmpty then
     throwError s!"[lean-native] fail-closed: ingest validation rejected {rejected}"
