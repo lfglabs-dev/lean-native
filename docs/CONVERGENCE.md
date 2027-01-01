@@ -74,18 +74,27 @@ For each step, on one commit, one machine and in one run: `main` with its defaul
 
 Of the 13 experimental gains, 3 are reached by a general rule on `main`. All three are on by default in a hybrid build and need no option.
 
-| Program | Rule | Without (µs) | With (µs) | Gain | Experimental (µs) | Part of the experimental gain | Gain on x86-64 |
-|---|---|---:|---:|---:|---:|---:|---:|
-| `pipeline` | fold fusion | 419 | 49.7 | 8.4 | 14.2 | 63 % | 8.1 |
-| `histogram` | table per bucket | 206 | 25.4 | 8.1 | 4.49 | 55 % | 11.4 |
-| `expr_trees` | one walk | 27.3 | 5.14 | 5.3 | 1.83 | 62 % | 5.4 |
+All three on one commit (`main` c04d2ba5), each binary built with the defaults and with `--no-rewrites`, in turns on one core, small input:
 
-ARM64 is one Cortex-X925 core, x86-64 one core of a Ryzen 9 9950X; medians of 11 interleaved rounds with the small input, each from the pull request of its rule. "Without" is the `main` of that time. `histogram` on ARM64 is the median over 8 random function orders (19.6 to 27.5 µs), because the place of the loop in memory matters there; on x86-64 it is one build.
+| Program | Rule | Machine | Without (µs) | With (µs) | Gain | Experimental (µs) | Part of the experimental gain | Gain, large input |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| `pipeline` | fold fusion | ARM64 | 422 | 49.6 | 8.5 | 14.2 | 63 % | 8.5 |
+| | | x86-64 | 427 | 53.5 | 8.0 | 4.05 | 45 % | 9.1 |
+| `histogram` | table per bucket | ARM64 | 206 | 19.5 | 10.3 | 4.50 | 62 % | 11.5 |
+| | | x86-64 | 256 | 21.8 | 11.7 | 2.39 | 53 % | 13.1 |
+| `expr_trees` | one walk | ARM64 | 27.3 | 5.13 | 5.3 | 1.82 | 62 % | 7.6 |
+| | | x86-64 | 30.4 | 5.64 | 5.4 | 0.78 | 46 % | 6.7 |
 
-"Part of the experimental gain" compares logarithms: with 63 %, a gain of 30 times becomes 30^0.63 = 8.5 times. The experimental times come from separate runs on the same machine, so the last digit means nothing. An earlier version of this table had 24.0 µs and 84 % for `pipeline`. That was too good: the freeing of the array, 26 µs, came after the end of the timed part.
+ARM64 is a Cortex-X925 core of a DGX Spark, x86-64 a core of a Ryzen 9 9950X in a virtual machine; medians of 15 interleaved rounds, equal answers ([ARM64](https://github.com/Th0rgal/native-benchmarks/blob/main/results/checks/spark-rewrites-on-off.json), [x86-64](https://github.com/Th0rgal/native-benchmarks/blob/main/results/checks/lean-ci-rewrites-on-off.json)). The other ten programs give the same file with and without the rules. Building takes 0.3 s longer. "Experimental" is `exp/int-16`, measured on the same machine with the same suite, but not in the same rounds.
+
+Each binary has one placement of the code in memory. It matters for `histogram` on ARM64: over 8 random function orders the median is 25.4 µs, which is 8.1 times and 55 %.
+
+"Part of the experimental gain" compares logarithms: with 63 %, a gain of 30 times becomes 30^0.63 = 8.5 times. An earlier version of this table had 24.0 µs and 84 % for `pipeline`. That was too good: the freeing of the array, 26 µs, came after the end of the timed part.
+
+Over all 13 programs, `main` keeps 21 % of the experimental gain against stock Lean on ARM64 and 18 % on x86-64 (the same logarithms, summed; 2.8 of 143 times and 3.0 of 434 times). More than half of the rest is in `divisor_sum`, `walsh_hadamard`, `max_subarray` and `life`, which no rule reaches yet.
 
 What is missing between the rules and the experimental code is the implementation: elements of 4 bytes and vectors for `pipeline`, several tables side by side for `histogram`, and nodes that are used again for `expr_trees`.
 
-Not measured yet: all three rules on one commit in one run, and each of them alone. The rules can not be turned off one by one; `--no-rewrites` turns off all.
+Not measured yet: each rule alone. The rules can not be turned off one by one; `--no-rewrites` turns off all. Each of the three programs uses only one of them, so for these programs the table is the same.
 
 Whether the rules help programs that nobody wrote for them is a question for held-out programs. Compiler developers do not see those before the evaluation of a frozen compiler is over.
