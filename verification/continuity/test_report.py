@@ -703,7 +703,7 @@ class ProofMapTests(unittest.TestCase):
         kept = self.data['violations'].pop()
         self.expect('is not what map.json gives with levels.json')
         self.data['violations'].append(kept)
-        self.data['unsupported'][-1]['what'] += ' Changed.'
+        self.data['unsupported'][-1]['items'][0]['what'] += ' Changed.'
         self.expect('is not what map.json gives with levels.json')
 
     def test_old_measure_is_said_and_does_not_fail(self):
