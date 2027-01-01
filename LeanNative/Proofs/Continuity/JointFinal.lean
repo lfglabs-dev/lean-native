@@ -1,7 +1,7 @@
 import LeanNative.Proofs.Continuity.JointWitness
 
 /-!
-# The final theorem for a module that every stage changes (`LeanNative.Proofs.Continuity.JointFinal`)
+# The final theorem for a module that three stages change (`LeanNative.Proofs.Continuity.JointFinal`)
 
 `program_emitted` is `build_emit_llvm_rt_from` for the module `program` and the model `joint`: every premise is proved, and no
 call may stop. `program_returns` turns it into a run of the emitted text that returns 19, for every large enough call depth.

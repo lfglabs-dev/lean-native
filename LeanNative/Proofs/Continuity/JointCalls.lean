@@ -10,8 +10,9 @@ laws of the stages name gets one call with a result here (`array_calls`, `store_
 `string_utf8_byte_size`: `joint` has no byte arrays and no strings, so `RangeShimSpec.size` asks nothing for these two.
 
 * `joint_det`, `joint_serial`: a call of the model has one meaning, and a call that answers has a result.
-* `isScalar_unit`: no runtime can tell the unit value from the number 0, so a model that answers differently for them
-  cannot meet `RtLaws` once `is_scalar` is declared.
+* `isScalar_unit`: the emitted code holds the unit value and the number 0 in the same pointer. If `is_scalar` is declared and the
+  model answers 1 for the number 0 and 0 for unit, it does not meet `RtLaws`, provided that `Rel` relates the heap to some
+  memory, `Safe` admits the heap, and the call may not stop there.
 -/
 
 namespace LeanNative.Proofs.Continuity.Joint
@@ -180,8 +181,9 @@ def SaysScalar (ext : ExtOracle) (h : Heap) (v : Val) (b : BitVec 64) : Prop :=
   ext "lean_native_rt_is_scalar" [v] h fun w h' => w = .word .i8 b ∧ h' = h
 
 open LeanNative.Proofs.Lowering.RtSim LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower in
-/-- **A model that answers 0 for the unit value cannot be the meaning of a declared `is_scalar`.** The emitted code holds the
-unit value and the number 0 in the same pointer, 1. So `joint` gives no answer for the unit value. -/
+/-- **A model that answers 1 for the number 0 and 0 for the unit value is not the meaning of a declared `is_scalar`**, if some memory
+is related to the heap (`hR`), the heap is safe (`hS`) and the call may not stop (`ht`). The emitted code holds both values in the
+same pointer, 1. `joint` gives no answer for the unit value. -/
 theorem isScalar_unit {oracle : LeanNative.Proofs.Lowering.ObjRel.Oracle} {Stops Safe Rel sig φ m} {ext : ExtOracle} {h : Heap}
     (L : RtLaws oracle Stops Safe Rel sig ext) (hd : sig "lean_native_rt_is_scalar" = some ([.ptr 0], .scalar .i8))
     (hR : Rel φ h m) (hS : Safe h) (ht : ¬ Stops "lean_native_rt_is_scalar" [.ptr 1#64] m)

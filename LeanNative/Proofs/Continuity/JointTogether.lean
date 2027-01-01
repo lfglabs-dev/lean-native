@@ -5,8 +5,8 @@ import LeanNative.Proofs.Passes.OwnTable
 # All runtime laws for one model (`LeanNative.Proofs.Continuity.JointTogether`)
 
 `joint_together` collects the laws that the final theorems for an optimized and emitted module take, for the one model
-`joint` and the module `program`, which each of the three stages changes. The laws of ingestion relate `joint` to the
-external functions of the source program. Here these are `source`: each function in the table of callees does what `joint` does at its symbol.
+`joint` and the module `program`, which `unpackLoops`, `UnboxScalarArray` and `RangeSpec` each change. The laws of
+ingestion relate `joint` to the external functions of the source program. Here these are `source`: each function in the table of callees does what `joint` does at its symbol.
 
 The theorem shows that the premises do not contradict each other. It does not show that the C code of the runtime obeys them.
 Two parts hold in a weak form: closure calls have no meaning in the source program (`fun _ _ _ _ => False`), and the ownership
@@ -67,9 +67,9 @@ theorem source_add : source adds `Nat.add [.imm 2, .imm 3] ⟨[], 0⟩ fun v h' 
 /-- **One model meets all runtime laws that the final theorems for an optimized and emitted module take.** In this order: the laws
 of the stages, and of the loop stage; the laws of the emitted code, once with no stop and once for the counts
 of C, with the two laws of the declared functions; the laws of stores in ingested code, for constructor objects and for all
-objects; for every table of callees the agreement with the source program; determinism, order independence and the
-ownership law for the empty table. `program` is changed by each of the three stages
-(`stages_change`). -/
+objects; for every table of callees the agreement with the source program; determinism, a result
+for every call that answers (`ExternSerial`), and the ownership law for the empty table. `unpackLoops`, `UnboxScalarArray` and
+`RangeSpec` each change `program` (`stages_change`). -/
 theorem joint_together :
     (RuntimeLawsFrom (fun _ => true) joint 0 (unpackLoops program) ∧ UnpackLawful (fun _ => true) joint program) ∧
     (RtLaws jointC Never Small (Holds 0) (rtTable table) joint ∧

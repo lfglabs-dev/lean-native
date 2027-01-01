@@ -4,11 +4,11 @@ import LeanNative.Proofs.Passes.UnpackWitness
 import LeanNative.Proofs.Passes.RangeSpecWitness
 
 /-!
-# A module that every stage changes, with a run under the joint model (`LeanNative.Proofs.Continuity.JointWitness`)
+# A module that three stages change, with a run under the joint model (`LeanNative.Proofs.Continuity.JointWitness`)
 
-`program` has a loop whose state is a boxed pair (`go`), a local array (`pair`), a counted loop on `Nat` (`f`), and functions
-that make, write, measure and read an array which stays one (`build`, `look`). `stages_change` decides that `unpackLoops`, the
-array stage and the range stage each change the module that they get. `stage_laws`, `program_ok`,
+`program` has a loop whose state is an object with one machine word (`go`), a local array (`pair`), a counted loop on `Nat` (`f`), and functions
+that make, write, measure and read an array which stays one (`build`, `look`). `stages_change` decides that `unpackLoops`,
+`UnboxScalarArray` and `RangeSpec` each change the module that they get. `stage_laws`, `program_ok`,
 `program_run` and `optimized_run` are the premises of the final theorem for it: `main 3` is 19. `JointFinal` applies the theorem.
 
 The external functions are those of the model. Nothing here says that the C code of the runtime behaves like the model.
@@ -68,7 +68,7 @@ def program : Module :=
   { moduleName := "joint",
     decls := loopModule.decls ++ [pairDecl, buildDecl, lookDecl, RangeSpecWitness.count, mainDecl] }
 
-/-! ## Each stage changes it -/
+/-! ## Three stages change it -/
 
 /-- The module that the pass with number `n` of `optimizeModuleCore` gets in a build. -/
 def before (n : Nat) : Module := (defaultPasses.take n).foldl (fun cur p => p.runModule cur) (unpackLoops program)
@@ -105,7 +105,7 @@ theorem stages_act :
     (called (RangeSpec.runModule Analysis.RangePlan.plan (before 10)) "f").map
       (fun l => l.contains "lean_native_rt_is_scalar" && l.contains "lean_native_rt_unbox") = some true := by decide +kernel
 
-/-- **Each of the three stages changes the module that it gets.** -/
+/-- **`unpackLoops`, `UnboxScalarArray` and `RangeSpec` each change the module that they get.** The other stages are not examined. -/
 theorem stages_change : unpackLoops program ≠ program ∧ UnboxScalarArray.runModule (before 5) ≠ before 5 ∧
     RangeSpec.runModule Analysis.RangePlan.plan (before 10) ≠ before 10 := by
   obtain ⟨a, b, c, d, e, f⟩ := stages_act

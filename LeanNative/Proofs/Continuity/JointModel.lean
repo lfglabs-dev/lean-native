@@ -6,7 +6,8 @@ import LeanNative.Proofs.Passes.RangeSpecRules
 
 `joint` is one meaning of the external functions. Arrays can be made, filled, read, written and measured
 (`ArrayShim.arrayModel`), constructors can be written (`store`), numbers can be tested, boxed and computed with (`nat`),
-and `unbox` gives for a pointer *every* word, as the C code does.
+and `unbox` may give any word for a pointer. C gives one word, which comes from the address; the heap of the model has no
+addresses, so the model leaves the word open.
 
 The theorems show that the laws of the stages and of the ingested code hold for `joint` at the same time, so these
 premises do not contradict one another. They do not show that the C code obeys the laws.
@@ -335,13 +336,6 @@ theorem joint_range : RangeShimSpec joint where
       · exact absurd (nat_mem hn) (by decide)
 
 /-- Renaming keeps what `unbox` may give. -/
-theorem unboxed_rel {ρ : AMap} {v v' : Val} {w : BitVec 64} (hv : ValRel ρ v v') (hw : Unboxed v w) : Unboxed v' w := by
-  rintro n rfl hn
-  cases v with
-  | imm m => cases hv; exact hw _ rfl hn
-  | ptr a => obtain ⟨b, -, h⟩ := hv; cases h
-  | _ => cases hv
-
 theorem unboxed_back {ρ : AMap} {v v' : Val} {w : BitVec 64} (hv : ValRel ρ v v') (hw : Unboxed v' w) : Unboxed v w := by
   rintro n rfl hn
   cases hv; exact hw _ rfl hn

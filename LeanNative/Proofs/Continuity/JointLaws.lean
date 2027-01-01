@@ -106,8 +106,9 @@ theorem laws_of_allows {Stops : StopsAt} {Safe : SafeHeap} (G : Admits Stops Saf
     · exact absurd rfl (names_apart.2.1 _ (store_mem hs)).2
     · exact absurd (nat_mem hn) names_apart.2.2
 
-/-- **The emitted code has all its laws for `joint`**, with every function of `table` declared, for all heaps and address
-maps. No call may stop. -/
+/-- **The emitted code has all its laws for `joint`**, with every function of `table` declared, for the heaps in `Small` and
+the relation `Holds 0` between heap and memory. No call may stop. `Small` bounds the next free address and every count: if all
+heaps were safe, a model with these laws could not relate any memory to a heap (`RtModel.no_laws_without_stop`). -/
 theorem joint_laws : RtLaws jointC Never Small (Holds 0) (rtTable table) joint := laws_of_allows allows
 
 /-- The same laws for the heaps in which every count is one that C holds too (`RtCount`). That condition does not bound the

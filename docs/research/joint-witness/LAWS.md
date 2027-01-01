@@ -32,7 +32,7 @@ Short names of final theorems: `build_emit_llvm_rt_from` is the strongest theore
 | `callsLawful` | 16 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from`, `pipeline_emit_llvm_rt_counts` | every witness with `A := fun _ => true` | none |
 | `ExtRenameOn` | 32 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from`, `pipeline_emit_llvm_rt_counts` | `arrayModel`, `model2`, `PipelineRefines.model'`, each for its own functions | With `RangeShimSpec.unbox`: a word from the address is not stable under renaming. The law "any word" is. |
 | `ExtRenameFrom` | 14 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from`, `pipeline_emit_llvm_rt_counts` | `arrayModel`, `model2`, `PipelineRefines.model'`, each for its own functions | none beyond `ExtRenameOn` |
-| `ExtDeadOn` | 2 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from`, `pipeline_emit_llvm_rt_counts` | `arrayModel`, `model2`, `PipelineRefines.model'`, each for its own functions | none beyond `ExtRenameOn` |
+| `ExtDeadOn` | 2 | `optimizeAll_refinesUp`, `optimizeModule_refinesUp`; the final theorems for emitted code take `ExtDeadOnFrom` | `arrayModel`, `model2`, `PipelineRefines.model'`, each for its own functions | none beyond `ExtRenameOn` |
 | `ExtDeadOnFrom` | 14 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from`, `pipeline_emit_llvm_rt_counts` | `arrayModel`, `model2`, `PipelineRefines.model'`, each for its own functions | none beyond `ExtRenameOn` |
 | `ExtNorm` | 31 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn` | as above | With `RtLawsOn`: none |
 | `ObjExt` | 21 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from`, `pipeline_emit_llvm_rt_counts` | `model2`, `RangeSpecWitness.model` | none |
@@ -66,18 +66,19 @@ Short names of final theorems: `build_emit_llvm_rt_from` is the strongest theore
 | `ExternDet` | 15 | `lcnf_pipeline_emit_llvm_sim_fn` | `UnpackOwn.model2_det` | With the two outcomes of a push and any word of `unbox`: both are "for all outcomes", so the law holds. |
 | `ExternSerial` | 2 | `installPar_*` | - | With `ShimAgreeOn.del`, see there |
 | `ExtOwnSig` | 14 | `lcnf_pipeline_emit_llvm_sim_fn` | `UnpackOwn.loop_own`, table without rows | see `ShimAgreeOn.del` |
-| `RowLaw` | 1 | `extOwnSig_tableSig` | table without rows | see `ShimAgreeOn.del` |
+| `RowLaw` | 1 | `extOwnSig_tableSig` | `OwnTable.rowLaw_const`, a model that returns the word 0 and leaves the heap alone. The law speaks of one row, so a table without rows says nothing about it | see `ShimAgreeOn.del` |
 
 ## What the joint model meets
 
-`Joint.joint_together` (`LeanNative/Proofs/Continuity/JointTogether.lean`) proves the laws of the table above for one model of the
-outside functions, `joint`, and one module, `program`. It shows that the laws are consistent. It does not show that the C code
-of the runtime obeys them.
+`Joint.joint_together` (`LeanNative/Proofs/Continuity/JointTogether.lean`) proves the laws of the table above, except two, for one model of the
+outside functions, `joint`, and one module, `program`. It shows that these laws are consistent. It does not show that the C code
+of the runtime obeys them. The two: `RowLaw` is not shown for `joint` and any row; `ExtDeadOn` is not in the theorem, which has
+`ExtDeadOnFrom`, but `joint_dead` (`JointModel.lean`) proves the same property for `joint` and every function.
 
 - **The functions answer.** `array_calls`, `nat_calls` and `store_calls` (`JointCalls.lean`) give one call with a result for each
   function that the laws of the stages and of the stores name, except `byte_array_size` and `string_utf8_byte_size`.
-- **Each stage changes the module.** `stages_change` (`JointWitness.lean`): `unpackLoops` adds a worker for the loop, `UnboxScalarArray` removes a local array,
-  and `RangeSpec` adds the calls of `is_scalar` and `unbox`. Decided by evaluation.
+- **Three stages change the module.** `stages_change` (`JointWitness.lean`): `unpackLoops` adds a worker for the loop, `UnboxScalarArray` removes a local array,
+  and `RangeSpec` adds the calls of `is_scalar` and `unbox`. Decided by evaluation. What the other stages do to it is not examined.
 - **A final theorem is applied, with all premises proved.** `program_returns` (`JointFinal.lean`) uses `build_emit_llvm_rt_from`: the emitted code returns
   the number 19 from some number of steps on. `program_counts` (`JointCounts.lean`) uses `pipeline_emit_llvm_rt_counts`.
 
@@ -86,11 +87,13 @@ What holds only in a weak form, or is not shown:
 - No final theorem that starts from LCNF (`lcnf_*`) is applied. Only their premises about the runtime are met together with the others.
 - Closure calls have no meaning in the source program, so `ApplyAgree` and `ApplyResultsConform` hold without a call.
 - `ExtOwnSig` is shown for the ownership table without rows, where it holds for every oracle.
-- The array functions answer only for elements that are immediate numbers, and a write only for an array with one reference.
+- The array functions take and give only immediate numbers. A push and a write with a `usize` index answer only if all elements are
+  immediate numbers; a read and a write with a `Nat` index only need it of the element in question, and the size needs nothing of the elements.
+  A push or a write answers only for an array with one reference.
 - In `program_counts` a call may stop if the memory of the model is full, and the bounds leave out the loop function `go`.
 - `joint` has no answer for `byte_array_size` and `string_utf8_byte_size`. `RangeShimSpec.size` only speaks of calls with a result, so it asks nothing for them.
 - The law of the declared functions, `RtLawsOn.ext`, is shown for the 24 functions of `Joint.table`. Functions with a `usize` argument or
-  result are not among them, and neither are `uint8_to_nat` and the functions that write a constructor.
+  result are not among them, and neither are `uint8_to_nat`, `del_object` and the functions that write a constructor.
 - `program_returns` says that a number of steps exists, not which one.
 
 ## Laws outside this witness
@@ -140,7 +143,7 @@ No contradiction was found. The laws of the stages and of the ingested code are 
 
 | pair of laws | what was tried | result |
 |---|---|---|
-| `RtLawsOn.ext` with `is_scalar` declared, and the earlier witnesses | the unit value and the number 0 are the same pointer, 1 | No model that answers 0 for unit and 1 for the number 0 has `RtLaws` (`isScalar_unit`). The laws ask nothing for unit, so they do not contradict each other. `joint` has no answer for unit. |
+| `RtLawsOn.ext` with `is_scalar` declared, and the earlier witnesses | the unit value and the number 0 are the same pointer, 1 | A model that answers 0 for unit and 1 for the number 0 does not have `RtLaws`, if some memory is related to the heap, the heap is safe and the call may not stop (`isScalar_unit`). The laws ask nothing for unit, so they do not contradict each other. `joint` has no answer for unit. |
 | `RangeShimSpec.box`, `.arith`, and the value relation | numbers from 2^63 on are no immediate values in memory | The laws only name smaller results. `joint` has no answer for the others. |
 | `RangeShimSpec.size` and `ArrayShimSpec.arrayGetSize` | two bounds for one function, 2^61-1 and 2^63-1 | The smaller bound meets both (`Joint.Bound`). |
 | `SetterSpec` and `ShimAgreeOn.sset`; `ObjSetterSpec` and `ShimAgreeOn.oset` | the same store, once by fields and once by bytes | One function, `Joint.store`, meets all four. |
