@@ -1763,6 +1763,16 @@
      "note": "`pipeline_emit_llvm_rt_counts` applied to the function of `say_emitted`, with the same model. The stream that it returns is a persistent object with the mark `pers`, and no object is excluded."
     },
     {
+     "name": "LeanNative.Proofs.Continuity.JointWitness.program_emitted",
+     "role": "instance",
+     "note": "`build_emit_llvm_rt_from` applied to the module `program`, which each of the three stages `unpackLoops`, `UnboxScalarArray` and `RangeSpec` changes (`JointWitness.stages_change`), with the model `joint` of the outside functions. All premises are proved. The result is the number 19; `JointWitness.program_returns` says that the emitted code returns it from some number of steps on, not from which. It says nothing about the C runtime."
+    },
+    {
+     "name": "LeanNative.Proofs.Continuity.JointWitness.program_counts",
+     "role": "instance",
+     "note": "`pipeline_emit_llvm_rt_counts` applied to the same module after `unpackLoops`, with the same model. The run may stop where the memory of the model is full, and the bounds leave out the function `go`, so the theorem says nothing about calls of it."
+    },
+    {
      "name": "LeanNative.Proofs.Continuity.unmaskedExclusiveMutantLL_parses",
      "role": "refutation"
     },
@@ -10805,6 +10815,20 @@
    "gives": "∃ llText llEmit fnEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected \"say\" LeanNative.Proofs.Continuity.RtWitness.sayModule []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"say\") llEmit.fns = some fnEmit ∧ ∀ (xs ys : List (BitVec 8)) (c : BitVec 8), LeanNative.Proofs.Continuity.RunsTo llEmit LeanNative.Proofs.Continuity.RtWitness.oracle (LeanNative.Proofs.Continuity.RtModel.Full (LeanNative.Proofs.Continuity.rtTable LeanNative.Proofs.Continuity.RtWitness.table) LeanNative.Proofs.Continuity.RtWitness.meaning) fnEmit (LeanNative.Proofs.Continuity.RtWitness.llArgs c) (LeanNative.Proofs.Continuity.RtWitness.mem xs ys) [] (LeanNative.Proofs.Lowering.RtSim.Good (LeanNative.Proofs.Continuity.RtModel.Holds 2) LeanNative.IR.LNIRType.obj LeanNative.Proofs.Continuity.RtModel.at8 (LeanNative.Proofs.Continuity.RtWitness.heap xs ys) fun v h => LeanNative.Semantics.denote h v = some (LeanNative.Proofs.Continuity.RtWitness.result xs ys c))",
    "statement": "e229ebfd5ade691f51f8c7f21ad684898aa1a4f89ec1c98f6143df9ac594cd47"
   },
+  "LeanNative.Proofs.Continuity.JointWitness.program_emitted": {
+   "file": "LeanNative/Proofs/Continuity/JointFinal.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "∃ llText llEmit fnEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected \"joint\" (LeanNative.Transform.unpackLoops LeanNative.Proofs.Continuity.JointWitness.program) []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"main\") llEmit.fns = some fnEmit ∧ LeanNative.Proofs.Continuity.RunsTo llEmit LeanNative.Proofs.Continuity.Joint.jointC LeanNative.Proofs.Continuity.Joint.Never fnEmit [LeanNative.Backend.LLVMAst.LLVMVal.ptr 7#64] LeanNative.Proofs.Continuity.JointWitness.mem [] (LeanNative.Proofs.Lowering.RtSim.Good (LeanNative.Proofs.Continuity.RtModel.Holds 0) LeanNative.IR.LNIRType.obj LeanNative.Proofs.Continuity.RtModel.at8 LeanNative.Proofs.Continuity.JointWitness.start fun v h => LeanNative.Semantics.denote h v = some (LeanNative.Semantics.ValTree.imm 19))",
+   "statement": "ccdac944042a6fa2885175f5880ad47599fb7207f687c42bb9e1ef068490b9ca"
+  },
+  "LeanNative.Proofs.Continuity.JointWitness.program_counts": {
+   "file": "LeanNative/Proofs/Continuity/JointCounts.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "∃ llText llEmit fnEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected \"joint\" (LeanNative.Transform.unpackLoops LeanNative.Proofs.Continuity.JointWitness.program) []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"main\") llEmit.fns = some fnEmit ∧ LeanNative.Proofs.Continuity.RunsTo llEmit LeanNative.Proofs.Continuity.Joint.jointC (LeanNative.Proofs.Continuity.RtModel.Full (LeanNative.Proofs.Continuity.rtTable LeanNative.Proofs.Continuity.Joint.base) LeanNative.Proofs.Continuity.Joint.pick) fnEmit [LeanNative.Backend.LLVMAst.LLVMVal.ptr 7#64] LeanNative.Proofs.Continuity.JointWitness.mem [] (LeanNative.Proofs.Lowering.RtSim.Good (LeanNative.Proofs.Continuity.RtModel.Holds 0) LeanNative.IR.LNIRType.obj LeanNative.Proofs.Continuity.RtModel.at8 LeanNative.Proofs.Continuity.JointWitness.start fun v h => LeanNative.Semantics.denote h v = some (LeanNative.Semantics.ValTree.imm 19))",
+   "statement": "0feea1e7d4a7b0722604e7a726ce3177d36b76de04f31386fb11c5d1e2d1ab6b"
+  },
   "LeanNative.Proofs.Lowering.RtSim.param_read": {
    "file": "LeanNative/Proofs/Lowering/RtReads.lean",
    "package": "main",
@@ -13234,7 +13258,7 @@
    "statement": "The functions of the runtime that emitted code calls do to the bytes what LNIR0 does to the heap ([`RtLaws`](runtime-laws.md#RtLawsOn)), for one relation `Rel` between heap and memory that also holds at entry.",
    "where": "`heap`: `pipeline_emit_llvm_rt_from` and `pipeline_emit_llvm_rt_counts`.",
    "if_false": "Crash, or a wrong result.",
-   "today": "**Assumed.** The laws were compared with `lean.h` and `lean_native_rt.c` by reading. This found three that were false for some argument, and they now ask for more (see the laws `rt-read` and `rt-ctor`). All laws are proved only for the model of the witnesses. No relation `Rel` is defined for the objects of the C runtime, so nobody has shown that one exists. The register names the cases that `Rel` or a check has to exclude.",
+   "today": "**Assumed.** The laws were compared with `lean.h` and `lean_native_rt.c` by reading. This found three that were false for some argument, and they now ask for more (see the laws `rt-read` and `rt-ctor`). All laws are proved only for models made in Lean. One of these, `joint`, meets them together with the laws that the stages assume (`Joint.joint_together`), so the premises do not contradict each other; that says nothing about C. No relation `Rel` is defined for the objects of the C runtime, so nobody has shown that one exists. The register names the cases that `Rel` or a check has to exclude.",
    "close": "Define `Rel` for the objects of `lean.h`, and prove the laws of the small functions from the parsed bitcode, as `parsed_obj_shims` does for a fixed text. The law of the other declared functions (`rt-ext`) stays.",
    "effort": "L",
    "laws": [
