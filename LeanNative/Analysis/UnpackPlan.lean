@@ -63,8 +63,24 @@ def taken (good : String → Bool) (K : Bool) (J : Joins) : Code → List VarId
   | .unreachable => []
 end
 
-/-- Whether an object `x` that was just built is taken apart again. -/
-def useful (good : String → Bool) (K : Bool) (J : Joins) (k : Code) (x : VarId) : Bool := (taken good K J k).contains x
+mutual
+def dropsAlts (x : VarId) : List (Alt Code) → Bool
+  | [] => false
+  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => drops x b || dropsAlts x r
+def dropsOpt (x : VarId) : Option Code → Bool
+  | none => false
+  | some d => drops x d
+/-- Whether a path of the code gives back a reference to `x`. -/
+def drops (x : VarId) : Code → Bool
+  | .rcDec y _ k => x == y || drops x k
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .call _ _ _ _ k => drops x k
+  | .cases _ as d => dropsAlts x as || dropsOpt x d
+  | .jp _ _ b k | .guard _ b k => drops x b || drops x k
+  | .jmp .. | .ret _ | .unreachable => false
+end
+
+/-- Whether an object `x` that was just built is taken apart again, or dropped on a path that does not need it. -/
+def useful (good : String → Bool) (K : Bool) (J : Joins) (k : Code) (x : VarId) : Bool := drops x k || (taken good K J k).contains x
 
 mutual
 def plainAlts : List (Alt Code) → Bool
@@ -490,30 +506,9 @@ def settleSunk (later : Module → Module) (m old : Module) (P : Plan) : Nat →
       if good.length == fs.length then (if lost.isEmpty && stackKept P' m m' then P' else P)
       else settleSunk later m old P n good
 
-mutual
-def joinsAlts : List (Alt Code) → Nat
-  | [] => 0
-  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => joins b + joinsAlts r
-def joinsOpt : Option Code → Nat
-  | none => 0
-  | some d => joins d
-/-- How many join points `c` has. -/
-def joins : Code → Nat
-  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k
-  | .call _ _ _ _ k => joins k
-  | .cases _ as d => joinsAlts as + joinsOpt d
-  | .jp _ _ b k => joins b + joins k + 1
-  | .guard _ a b => joins a + joins b
-  | .jmp .. | .ret _ | .unreachable => 0
-end
-
-/-- Whether neither `d` nor what is copied into it has a join point. -/
-def joinFree (m : Module) (P : Plan) (d : Decl) : Bool :=
-  (leadsTo (callsOf m) 6 [d.name]).all fun f => (f != d.name && !P.inline.contains f) || (m.findDecl? f).all (joins ·.body == 0)
-
 /-- The functions that may gain: their new code is not too large, and has less cells before the later stages. -/
 def sunk (m : Module) (P : Plan) : List String :=
-  (m.decls.filter fun d => !P.decls.contains d.name && joinFree m P d &&
+  (m.decls.filter fun d => !P.decls.contains d.name &&
     match emit P m.decls fuel (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
     | .ok (body, _) => size body ≤ sizeLimit m P d &&
         saves m { m with decls := m.decls.map fun e => if e.name == d.name then { d with body } else e } d.name

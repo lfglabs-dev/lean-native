@@ -541,15 +541,16 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → Lis
       let vs ← lift (args.mapM env.get)
       match jps.find? (·.id == id) with
       | some (.mk i ps e js body out) =>
-        let copy : Out (Code × Nat) := do
+        -- a function, so that a jump to a join point that stays does not make a copy only to throw it away
+        let copy : Unit → Out (Code × Nat) := fun _ => do
           let e' ← lift (bindAll ps vs e)
           emit P decls f (n + 1) s e' (.mk i ps e js body none :: js.filter (·.id != id)) K body
         match out with
-        | none => copy
+        | none => copy ()
         | some (j, s0) =>
           match holdAll 100 n s vs with
-          | some (ys, a, n, s') => if s' = s0 ∧ ys.length = ps.length then return (wrap a (.jmp j ys), n) else copy
-          | none => copy
+          | some (ys, a, n, s') => if s' = s0 ∧ ys.length = ps.length then return (wrap a (.jmp j ys), n) else copy ()
+          | none => copy ()
       | none => .error .stop
     | .ret x => do
       let v ← lift (env.get x)

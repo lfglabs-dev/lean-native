@@ -37,10 +37,10 @@ end
 /-- The cells on the paths of `f` in `m`. -/
 def paths (m : LNIR0.Module) (f : String := "f") : List Nat := ((m.findDecl? f).map (cellsOn [] ·.body)).getD []
 
-/-- Before and after the stage, and whether the module passes the check of its objects. -/
+/-- What the other stages leave without this stage and with it, and whether the module passes the check of its objects. -/
 def moved (c : Code) (borrow := false) : List Nat × List Nat × Bool :=
   let m := one c borrow
-  (paths m, paths (unpackLoops m), LeanNative.Analysis.ObjTypes.typed m)
+  (paths (optimizeModuleCore m), paths (optimizeAll m), LeanNative.Analysis.ObjTypes.typed m)
 
 def look (d x : VarId) (k : Code) : Code := .call d .obj "look" [x] k
 
@@ -60,6 +60,8 @@ def twice (k : Code) : Code := .rcInc 2 1 <| .rcDec 2 1 k
 #guard moved (pair (.ret 2) first) == ([1, 1], [1, 0], true)
 #guard moved (pair (look 4 2 (.ret 4)) first) == ([1, 1], [1, 0], true)
 #guard moved (pair (look 4 2 (.ret 4)) (twice first)) == ([1, 1], [1, 0], true)
+-- Dropped in one branch.
+#guard moved (pair (.ret 2) (.rcDec 2 1 (.ret 1))) == ([1, 1], [1, 0], true)
 -- Needed on every path: not moved, though the new code would be right.
 #guard moved (pair (.ret 2) (look 4 2 (.ret 4))) == ([1, 1], [1, 1], true)
 #guard unpackLoops (one (pair (.ret 2) (look 4 2 (.ret 4)))) == one (pair (.ret 2) (look 4 2 (.ret 4)))
@@ -69,4 +71,86 @@ def twice (k : Code) : Code := .rcInc 2 1 <| .rcDec 2 1 k
 #guard moved (pair (.rcInc 2 1 <| look 4 2 <| .rcDec 4 1 (.ret 2)) first) == ([1, 1], [1, 1], true)
 -- It is used after the call that it went to, with the reference that the call left.
 #guard moved (pair (.rcInc 2 1 <| look 4 2 <| .rcDec 4 1 first) first) == ([1, 1], [1, 1], true)
+
+/-! ## Joins -/
+
+/-- `join j(x) { body }` after which one branch jumps with `a` and the other with `b`. -/
+def meet (body a b : Code) : Code := .jp 7 [{ id := 9, ty := .obj }] body (.cases 0 [.litAlt (.word .i64 0) a] (some b))
+
+/-- Jump with a fresh object of this tag that has the object 1 as its only field. -/
+def fresh (tag : Nat) : Code := .rcInc 1 1 <| .alloc 2 tag [1] [] (.jmp 7 [2])
+
+/-- Takes `x` apart, hands its field to a function outside, and returns what that gives. -/
+def apart (x : VarId) : Code := .letOp 10 .obj (.projObj 0) [x] <| .rcInc 10 1 <| .rcDec x 1 <| look 11 10 <| .ret 11
+
+/-- The same, in a way that the tag decides. -/
+def byTag : Code := .cases 9 [.ctorAlt 0 [] [] (apart 9)] (some (.rcDec 9 1 (.ret 1)))
+
+-- The later stages take a fresh object apart behind a join without a decision, with this stage and without it.
+#guard moved (meet (apart 9) (fresh 0) (look 4 1 (.jmp 7 [4]))) == ([0, 0], [0, 0], true)
+-- A fresh object on one edge only. The other edge brings any object, and gets the code as it was.
+#guard moved (meet byTag (fresh 0) (look 4 1 (.jmp 7 [4]))) == ([1, 1, 0, 0], [0, 0, 0], true)
+-- Two edges with different constructors: each gets the branch for its tag.
+#guard moved (meet byTag (fresh 0) (fresh 1)) == ([1, 1, 1, 1], [0, 0], true)
+-- The join uses the object itself, on every path.
+#guard moved (meet (.ret 9) (fresh 0) (look 4 1 (.jmp 7 [4]))) == ([1, 0], [1, 0], true)
+#guard moved (meet (look 4 9 (apart 4)) (fresh 0) (fresh 1)) == ([1, 1], [1, 1], true)
+-- The join uses the object itself on one path, and the object goes there.
+#guard moved (meet (.cases 0 [.litAlt (.word .i64 5) (.ret 9)] (some (apart 9))) (fresh 0) (fresh 0)) == ([1, 1, 1, 1], [1, 0, 1, 0], true)
+-- A join that only passes the object on to the next one.
+#guard moved (.jp 8 [{ id := 12, ty := .obj }] (apart 12) (meet (.jmp 8 [9]) (fresh 0) (fresh 1))) == ([0, 0], [0, 0], true)
+
+/-- One fresh object that is a field of two others; each branch takes one of those apart. -/
+def sharedField (left right : Code) : Code :=
+  .rcInc 1 1 <| .alloc 2 0 [1] [] <| .rcInc 2 1 <| .alloc 3 0 [2] [] <| .alloc 4 1 [2] [] <|
+    .cases 0 [.litAlt (.word .i64 0) left] (some right)
+
+-- The field is built, since both of its owners may need it; the owners are not.
+#guard moved (sharedField (.rcDec 3 1 <| .rcDec 4 1 <| .ret 1) (.rcDec 4 1 <| .rcDec 3 1 <| .ret 1)) == ([3, 3], [1, 1], true)
+-- Each path builds the owners that it needs.
+#guard moved (sharedField (.rcDec 3 1 <| .ret 4) (.rcDec 4 1 <| .rcDec 3 1 <| .ret 1)) == ([3, 3], [2, 1], true)
+#guard moved (sharedField (look 5 3 <| .rcDec 5 1 <| .ret 4) (.rcDec 4 1 <| .rcDec 3 1 <| .ret 1)) == ([3, 3], [3, 1], true)
+
+/-- A loop that puts a new object in front of what it has and goes on with that. -/
+def keeps : Code :=
+  .cases 0 [.litAlt (.word .i64 0) (.ret 1)] <| some <| .letLit 2 i64 (.word .i64 1) <| .letOp 3 i64 (.sub .i64) [0, 2] <|
+    .alloc 4 1 [1] [] <| .call 5 .obj "f" [3, 4] (.ret 5)
+#guard moved keeps == ([0, 1], [0, 1], true)
+#guard unpackLoops (one keeps) == one keeps
+
+/-! ## Growth and time
+
+`steps n` makes `n` decisions one after the other. Each gives a fresh object to a join from both edges, the join goes by its tag
+and takes it apart, and both ways meet again. With `hold` they meet with a fresh object, so that every join is worth a copy;
+copies of all joins would be `2 ^ n` pieces of code. -/
+
+/-- The decisions `n, n-1, …, 1` about the object `x`. -/
+def steps (hold : Bool) : Nat → VarId → Code
+  | 0, x => .ret x
+  | n + 1, x =>
+    let v := 20 * (n + 1)
+    let field (d : VarId) (k : Code) : Code := .letOp d .obj (.projObj 0) [v] <| .rcInc d 1 <| .rcDec v 1 k
+    let meet (x : VarId) : Code := if hold then .alloc (v + 10) 0 [x] [] (.jmp (2 * n + 1) [v + 10]) else .jmp (2 * n + 1) [x]
+    .jp (2 * n + 1) [{ id := v + 6, ty := .obj }] (if hold then .letOp (v + 9) .obj (.projObj 0) [v + 6] <| .rcInc (v + 9) 1 <| .rcDec (v + 6) 1 <| steps hold n (v + 9) else steps hold n (v + 6)) <|
+    .jp (2 * n + 2) [{ id := v, ty := .obj }]
+      (.cases v [.ctorAlt 0 [] [] (field (v + 1) (meet (v + 1)))]
+        (some (field (v + 7) (look (v + 8) (v + 7) (meet (v + 8)))))) <|
+      .letLit (v + 2) i64 (.word .i64 (BitVec.ofNat 64 n)) <| .letOp (v + 3) (.scalar .i1) (.eq .i64) [0, v + 2] <|
+      .cases (v + 3) [.litAlt (.word .i1 0) (.alloc (v + 4) 0 [x] [] (.jmp (2 * n + 2) [v + 4]))]
+        (some (.alloc (v + 5) 1 [x] [] (.jmp (2 * n + 2) [v + 5])))
+
+/-- Instructions before and after. -/
+def grown (c : Code) : Nat × Nat :=
+  let m := one c
+  let sz (m : LNIR0.Module) := ((m.findDecl? "f").map (size ·.body)).getD 0
+  (sz m, sz (unpackLoops m))
+
+-- Every second join stays, so the code does not grow. With sixty decisions this line also shows that the search makes no copy
+-- that it then throws away: it ended only after the last of `3 ^ n` copies before.
+#guard grown (steps false 60 1) == (1261, 719)
+-- Every join is worth a copy: a few are made, and where the code would be more than `growth` times as large, none is.
+#guard grown (steps true 3 1) == (79, 99)
+#guard grown (steps true 6 1) == (157, 157)
+#guard grown (steps true 60 1) == (1561, 1561)
+
 end LeanNative.Tests.Sink
