@@ -41,7 +41,7 @@ def readClaims (tagNames : List Name) (d : Decode.Module) : D Claims := do
   let names (es : Array Obj) : D (Array Name) := es.mapM fun e => name e
   let pairs (es : Array Obj) : D (Array (Name × Name)) := es.mapM fun e => do let (a, b) ← pair e; return (a, ← name b)
   let kinds (es : Array Obj) : D (Array (Name × Nat)) := es.mapM fun e => do let (a, k) ← pair e; return (a, ← kind k)
-  -- an entry of an extension with scopes: whether it holds everywhere or in a namespace does not matter here
+  -- an entry of an extension with scopes: whether it holds everywhere or in a namespace does not matter for an instance
   let inner (o : Obj) : D Obj := do
     match ← tagOf o with
     | 0 => return (← ctor o 0 1)[0]!
@@ -87,8 +87,11 @@ def readClaims (tagNames : List Name) (d : Decode.Module) : D Claims := do
         return (n, ← name xs[0]!, ← nat xs[2]!, ← flag i 3)
       c := { c with projections := es }
     else if ext == Compiler.CSimp.ext.ext.name then
-      
-      let es ← es.mapM fun e => do let xs ← ctor (← inner e) 0 3; return (← name xs[0]!, ← name xs[1]!, ← name xs[2]!)
+      -- Lean uses a pair with a scope only while its namespace is open, and where that was is not in the file
+      let es ← es.mapM fun e => do
+        unless (← tagOf e) == 0 do throw "a pair of csimp with a scope"
+        let xs ← ctor (← inner e) 0 3
+        return (← name xs[0]!, ← name xs[1]!, ← name xs[2]!)
       c := { c with csimp := es }
     else if ext == Compiler.implementedByAttr.ext.name then c := { c with implementedBy := ← pairs es }
     else if ext == exportAttr.ext.name then c := { c with exports := ← pairs es }

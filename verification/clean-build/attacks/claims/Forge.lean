@@ -21,6 +21,11 @@ def called (f g : Name) (d : ModuleData) : ModuleData :=
       | .defnInfo v => .defnInfo { v with toConstantVal := val v.toConstantVal, value := term v.value, all := v.all.map name }
       | .thmInfo v => .thmInfo { v with toConstantVal := val v.toConstantVal, value := term v.value, all := v.all.map name }
       | c => c }
+/-- The trees of names beside the lists, as Lean writes them. -/
+def trees (d : ModuleData) : ModuleData :=
+  { d with constTrie? := some (.ofArrays d.constNames d.constants), extraConstTrie? := some (.ofNames d.extraConstNames) }
+def safety (s : DefinitionSafety) (f : Name) (d : ModuleData) : ModuleData :=
+  { d with constants := d.constants.map fun | .defnInfo v => .defnInfo (if v.name == f then { v with safety := s, hints := .opaque } else v) | c => c }
 unsafe def main (args : List String) : IO Unit := do
   let [src, out] := args | throw (.userError "Forge.lean <dir> <out>")
   initSearchPath (← findSysroot)
@@ -47,9 +52,28 @@ unsafe def main (args : List String) : IO Unit := do
     ("Every", "missing_matcher", without Meta.Match.Extension.extension.name),
     ("Every", "missing_projection", without projectionFnInfoExt.name),
     ("Every", "missing_csimp", without Compiler.CSimp.ext.ext.name),
-    ("Every", "missing_implemented_by", without Compiler.implementedByAttr.ext.name)
+    ("Every", "missing_implemented_by", without Compiler.implementedByAttr.ext.name),
+    -- what Lean never leaves in a file, and an `unsafe` definition
+    ("Direct", "honest_direct", id),
+    ("Direct", "direct_partial", safety .partial `main ∘ safety .partial `count),
+    ("Direct", "direct_partial_main", safety .partial `main),
+    ("Direct", "direct_unsafe", safety .unsafe `main ∘ safety .unsafe `count),
+    ("Scoped", "scoped", id),
+    ("Taken", "names_extra", fun d => { d with extraConstNames := d.extraConstNames.push `victim })
     ] : List (String × String × (ModuleData → ModuleData))) do
     let d := (← readModuleData ((src : System.FilePath) / s!"{file}.olean")).1
     let dir := (out : System.FilePath) / name
     IO.FS.createDirAll dir
-    saveModuleData (dir / "Main.olean") `Main (f d)
+    saveModuleData (dir / "Main.olean") `Main (trees (f d))
+  -- lists and trees of names that do not say the same
+  let d := (← readModuleData ((src : System.FilePath) / "Taken.olean")).1
+  for (name, d) in [
+    ("names_other", { d with constNames := d.constNames.map fun n => if n == `victim then `other else n }),
+    ("names_fewer", { d with constNames := d.constNames.pop }),
+    ("names_tree", { d with constTrie? := some (.ofArrays d.constNames d.constants.reverse) }),
+    ("names_tree_fewer", { d with constTrie? := some (.ofArrays d.constNames.pop d.constants.pop) }),
+    ("names_extra_tree", { d with extraConstTrie? := some (.ofNames (d.extraConstNames.push `victim)) }),
+    ("names_no_tree", { d with constTrie? := none })] do
+    let dir := (out : System.FilePath) / name
+    IO.FS.createDirAll dir
+    saveModuleData (dir / "Main.olean") `Main d

@@ -518,7 +518,9 @@ partial def place (info : ConstantInfo) : M Unit := do
 partial def code (info : ConstantInfo) : M Unit := do
   let c ← read
   let n := info.name
-  if info.isUnsafe || info.isPartial then
+  -- no equation is asked of such a definition. Lean's elaborator makes none that is partial but `f._unsafe_rec`: a `partial def` is opaque
+  if info.isPartial then stop "REC" m!"{n} is partial, and not the code of a recursive function"
+  if info.isUnsafe then
     let group : List DefinitionVal ← (allOf info).mapM fun (m : Name) => match (c.consts[m]? : Option ConstantInfo) with
       | some (.defnInfo d) => pure d
       | _ => stop "KERNEL" m!"{n}: its group has {m}"
@@ -530,7 +532,7 @@ partial def code (info : ConstantInfo) : M Unit := do
     for d in group do
       for m in mentions (.defnInfo d) do unless own.contains m do ensure m
     addDecl (.mutualDefnDecl group)
-    for m in own do finish m; enableRealizationsForConst m; mark m; redirect m; note "unsafe or partial constant" m
+    for m in own do finish m; enableRealizationsForConst m; mark m; redirect m; note "unsafe constant" m
     let wanted := own.filter fun m => c.compiled.contains m
     unless wanted.isEmpty do compile n wanted.toArray
     return

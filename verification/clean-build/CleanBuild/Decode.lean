@@ -25,7 +25,7 @@ abbrev D := ReaderT File (EStateM String Memo)
 inductive Obj where
   | small (n : Nat)
   | at (off : Nat)
-  deriving Inhabited
+  deriving Inhabited, BEq
 
 /-- Deeper terms could overflow the stack. -/
 def maxDepth : Nat := 4000
@@ -262,6 +262,16 @@ def constant (o : Obj) : D ConstantInfo := do
       rules, k := ← flag v 7, isUnsafe := ← flag v 7 1 }
   | _ => throw "a constant was expected"
 
+/-- `o` is the tree `t`. -/
+partial def isTree (o : Obj) (t : ConstTrie Obj) : D Bool := do
+  let all (o : Obj) (ts : Array (ConstTrie Obj)) : D Bool := do
+    let os ← array o
+    return os.size == ts.size && (← (os.zip ts).allM fun (o, t) => isTree o t)
+  match t with
+  | .leaf k v => let xs ← ctor o 0 2; return (← name xs[0]!) == k && xs[1]! == v
+  | .inner k ts => let xs ← ctor o 1 2; return (← name xs[0]!) == k && (← all xs[1]! ts)
+  | .node k v ts => let xs ← ctor o 2 3; return (← name xs[0]!) == k && xs[1]! == v && (← all xs[2]! ts)
+
 structure Module where
   isModule : Bool
   imports : Array Import
@@ -287,7 +297,16 @@ def module (bytes : ByteArray) : Except String (File × Module × Memo) := do
     let entries ← (← array xs[4]!).mapM fun e => do
       let ys ← ctor e 0 2
       return (← name ys[0]!, ← array ys[1]!)
-    return { isModule := ← flag top 7, imports, constants := ← (← array xs[2]!).mapM constant, entries : Module }
+    let places ← array xs[2]!
+    let constants ← places.mapM constant
+    -- Lean's import does not read the names from the constants but from these four. Here nothing uses them; another reader of the same bytes shall not see other constants
+    let given ← (← array xs[1]!).mapM (name ·)
+    let extra ← (← array xs[3]!).mapM (name ·)
+    unless given == constants.map (·.name) do throw "the names of the constants are others than those of the list beside them"
+    for (tree, names, values) in [(xs[5]!, given, places), (xs[6]!, extra, extra.map fun _ => .small 0)] do
+      let some tree ← option tree | throw "no tree of names"
+      unless ← isTree tree (.ofArrays names values) do throw "a tree of names is not the one of the list beside it"
+    return { isModule := ← flag top 7, imports, constants, entries : Module }
   return (f, m, memo)
 
 end CleanBuild.Decode

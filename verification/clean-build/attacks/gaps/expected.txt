@@ -49,7 +49,7 @@ simp_nothing | CLEAN ATTR csimp nothing, which is no theorem of the file # there
 simp_of_toolchain | CLEAN ATTR csimp Nat.pred_zero, which is no theorem of the file # a theorem of the toolchain, about something else
 simp_opaque | CLEAN ATTR csimp hidden, which is no theorem of the file # no theorem, although the type fits
 simp_other_names | CLEAN ATTR csimp slow_fast for slow and bad, and the theorem is about slow and fast # the entry names another function than the theorem
-simp_partial | CLEAN (kernel) invalid declaration, safe declaration must not contain partial declaration 'u' # the kernel takes no unsafe or partial constant in a theorem
+simp_partial | CLEAN REC u is partial, and not the code of a recursive function # Lean leaves no such definition, and the kernel takes none in a theorem
 simp_shape | CLEAN ATTR csimp not_simp: its statement is not that a constant equals a constant # the statement is not that a constant equals a constant
 simp_sorry | CLEAN ATTR csimp t rests on an axiom # a proof by sorry
 simp_theorem | accepted | prints 9 | 3 lean_inc # a theorem of the file that says what the entry says

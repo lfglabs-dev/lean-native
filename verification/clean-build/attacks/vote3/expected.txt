@@ -1,8 +1,8 @@
 # forged.sh vote3
 builtin_init_unsafe | CLEAN ATTR 1 entries of Lean.builtinInitAttr # start-up marks run code at start and are never followed
 export_names | accepted | prints #[1, 2, 3] #[10] #[20] #[30] #[40] 51 12 #[60] 71 | 6 lean_inc # an export name would call other code from C; it is left out
-group_of_one_name | CLEAN REC g._unsafe_rec in the group of evil # recursion code hidden in the group of another function
-group_partial_first | CLEAN REC g._unsafe_rec in the group of evil # recursion code hidden in the group of another function
+group_of_one_name | CLEAN REC evil is partial, and not the code of a recursive function # a definition that is partial, and it hides recursion code in its group
+group_partial_first | CLEAN REC evil is partial, and not the code of a recursive function # a definition that is partial, and it hides recursion code in its group
 group_partial_second | CLEAN REC g._unsafe_rec: its group has evil # a foreign function in the group of recursion code
 group_unsafe_first | CLEAN REC g._unsafe_rec in the group of evil # recursion code hidden in the group of another function
 group_unsafe_second | CLEAN REC g._unsafe_rec: its group has evil # a foreign function in the group of recursion code
