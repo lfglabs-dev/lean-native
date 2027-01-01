@@ -249,6 +249,7 @@ import LeanNative.Proofs.Replace.ArrayWrapperProof
 import LeanNative.Proofs.Continuity.RtWitness
 import LeanNative.Proofs.Continuity.RtUnbox
 import LeanNative.Proofs.Continuity.RtCountWitness
+import LeanNative.Proofs.Continuity.JointTogether
 import LeanNative.Proofs.Passes.PassContract
 import LeanNative.Proofs.Passes.Tnum64Proofs
 import LeanNative.Proofs.Passes.ModularDivMbaRules
@@ -4241,6 +4242,60 @@ def pureKernelTheoremsWave12 : List Name :=
   , ``LeanNative.Transform.runPipeline_fst
   ]
 
+/-- The part of `pureKernelTheorems` on one model of the outside functions for the laws of the final theorems together. -/
+def pureKernelTheoremsJoint : List Name :=
+  [ ``LeanNative.Proofs.Continuity.Joint.joint_array
+  , ``LeanNative.Proofs.Continuity.Joint.joint_setter
+  , ``LeanNative.Proofs.Continuity.Joint.joint_obj
+  , ``LeanNative.Proofs.Continuity.Joint.joint_range
+  , ``LeanNative.Proofs.Continuity.Joint.joint_rename
+  , ``LeanNative.Proofs.Continuity.Joint.joint_dead
+  , ``LeanNative.Proofs.Continuity.Joint.joint_norm
+  , ``LeanNative.Proofs.Continuity.Joint.joint_objExt
+  , ``LeanNative.Proofs.Continuity.Joint.joint_shims
+  , ``LeanNative.Proofs.Continuity.Joint.joint_det
+  , ``LeanNative.Proofs.Continuity.Joint.joint_serial
+  , ``LeanNative.Proofs.Continuity.Joint.array_calls
+  , ``LeanNative.Proofs.Continuity.Joint.nat_calls
+  , ``LeanNative.Proofs.Continuity.Joint.store_calls
+  , ``LeanNative.Proofs.Continuity.Joint.isScalar_unit
+  , ``LeanNative.Proofs.Continuity.Joint.base_fits
+  , ``LeanNative.Proofs.Continuity.Joint.joint_pick
+  , ``LeanNative.Proofs.Continuity.Joint.base_laws
+  , ``LeanNative.Proofs.Continuity.Joint.isScalar_obeys
+  , ``LeanNative.Proofs.Continuity.Joint.box_obeys
+  , ``LeanNative.Proofs.Continuity.Joint.shift_laws
+  , ``LeanNative.Proofs.Continuity.Joint.cons_laws
+  , ``LeanNative.Proofs.Continuity.Joint.laws_of_allows
+  , ``LeanNative.Proofs.Continuity.Joint.joint_laws
+  , ``LeanNative.Proofs.Continuity.Joint.joint_laws_counts
+  , ``LeanNative.Proofs.Continuity.Joint.runs_omni
+  , ``LeanNative.Proofs.Continuity.Joint.runs_keeps
+  , ``LeanNative.Proofs.Continuity.Joint.runs_reads
+  , ``LeanNative.Proofs.Continuity.Joint.joint_raises
+  , ``LeanNative.Proofs.Continuity.Joint.joint_tags
+  , ``LeanNative.Proofs.Continuity.Joint.source_agrees
+  , ``LeanNative.Proofs.Continuity.Joint.source_conform
+  , ``LeanNative.Proofs.Continuity.Joint.source_add
+  , ``LeanNative.Proofs.Continuity.Joint.joint_together
+  , ``LeanNative.Proofs.Continuity.JointWitness.stages_at
+  , ``LeanNative.Proofs.Continuity.JointWitness.stages_act
+  , ``LeanNative.Proofs.Continuity.JointWitness.stages_change
+  , ``LeanNative.Proofs.Continuity.JointWitness.stage_laws
+  , ``LeanNative.Proofs.Continuity.JointWitness.program_unpack
+  , ``LeanNative.Proofs.Continuity.JointWitness.program_ok
+  , ``LeanNative.Proofs.Continuity.JointWitness.program_run
+  , ``LeanNative.Proofs.Continuity.JointWitness.optimized_run
+  , ``LeanNative.Proofs.Continuity.JointWitness.start_adm
+  , ``LeanNative.Proofs.Continuity.JointWitness.program_emitted
+  , ``LeanNative.Proofs.Continuity.JointWitness.program_returns
+  , ``LeanNative.Proofs.Continuity.JointWitness.program_calls
+  , ``LeanNative.Proofs.Continuity.JointWitness.counts_ok
+  , ``LeanNative.Proofs.Continuity.JointWitness.unpacked_run
+  , ``LeanNative.Proofs.Continuity.JointWitness.program_counts
+  ]
+
+/-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
 /-- The value of the loop body that `SimdLoopSpecialize.buildF2ShiftXor4Loop` emits: four products of a bit and a
 constant under a balanced XOR tree. -/
 def pureKernelTheoremsF2Products : List Name :=
@@ -4248,7 +4303,8 @@ def pureKernelTheoremsF2Products : List Name :=
   ]
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12 ++ pureKernelTheoremsF2Products
+
+def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12 ++ pureKernelTheoremsJoint ++ pureKernelTheoremsF2Products
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/
