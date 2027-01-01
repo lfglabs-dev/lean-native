@@ -9,7 +9,8 @@
 `--check-premises` reads the hypotheses out of the compiled theorems and compares them with the map, both ways. It also
 looks at the axioms of each theorem: `AxiomAudit` cannot see the packages outside the main one.
 `report.py` takes its theorem lists from the same file. The register of runtime laws, `runtime_laws.py`, and the categories,
-`levels.py`, have no command of their own: these check and write them too."""
+`levels.py`, have no command of their own: these check and write them too. The numbers of the coverage tables are in `levels.json`,
+which `levels.py --measure` writes with Lean. `--check` warns, and does not fail, when files changed on which they depend."""
 from __future__ import annotations
 
 import argparse
@@ -687,7 +688,8 @@ def runtime_laws_errors(root: Path, data: dict) -> list[str]:
     return [f'runtime laws: {e}' for e in errors]
 
 
-def check(root: Path, data: dict) -> list[str]:
+def check(root: Path, data: dict, measured: dict | None = None) -> list[str]:
+    measured = levels.load() if measured is None else measured
     errors: list[str] = []
     listed = audited(root)
     for name in sorted(RESULT_SHAPES ^ data['result_shapes'].keys()):
@@ -776,11 +778,12 @@ def check(root: Path, data: dict) -> list[str]:
                if e['class'] in ('trusted', 'tested') and e['id'] not in with_rows]
     errors += ownership_errors(root)
     errors += runtime_laws_errors(root, data)
-    errors += levels.check(root, data, runtime_laws_module().load()['rows'], Source)
+    errors += levels.check(root, data, runtime_laws_module().load()['rows'], Source, measured)
     if not errors:
         page = root / PAGE
-        if not page.is_file() or page.read_text(encoding='utf-8') != render(data):
-            errors.append(f'{PAGE} is not what map.json gives; run proof_map.py --write')
+        # The line about changed files may be older than the files: that is a warning of `main`.
+        if not page.is_file() or levels.STATUS.sub('', page.read_text(encoding='utf-8')) != levels.STATUS.sub('', render(data, measured, root)):
+            errors.append(f'{PAGE} is not what map.json and levels.json give; run proof_map.py --write')
     return errors
 
 
@@ -789,14 +792,15 @@ def check(root: Path, data: dict) -> list[str]:
 table = levels.table
 
 
-def render(data: dict) -> str:
+def render(data: dict, measured: dict, root: Path = ROOT) -> str:
     laws, theorems = data['laws'], data['theorems']
     out = ['# Map of proof continuity', '',
-           '<!-- Made by verification/continuity/proof_map.py --write from verification/continuity/map.json. -->', '',
+           '<!-- Made by verification/continuity/proof_map.py --write from map.json and levels.json. -->', '',
            'From a Lean declaration to the bytes that run. This page is generated: change '
            '`verification/continuity/map.json`, then run `python3 -I verification/continuity/proof_map.py --write`.', '']
     out += [line for line in data['intro']] + ['']
-    out += levels.categories() + levels.violations(data) + levels.unsupported(data)
+    register = {runtime_laws_module().short(r['law']).split('.')[0] for r in runtime_laws_module().load()['rows']}
+    out += levels.categories() + levels.coverage(root, data, measured, register) + levels.violations(data) + levels.unsupported(data)
     out += ['## Who gives a premise', '']
     out += [f'- **{k}**: {v}.' for k, v in GIVERS.items()] + ['']
     out += ['## Routes', '']
@@ -814,10 +818,11 @@ def render(data: dict) -> str:
                                ['none; one assumption beside the theorems'] * bool(e['class'] == 'conditionally proved' and e.get('assumes')))
                      or '-'])
     out += table(['Edge', 'From → to', 'Class', 'Open premises of its general theorems'], rows)
+    out += ['Below, a theorem that is not general has the number of its open premises, or nothing if it has none; `map.json` has their text.', '']
     for e in data['edges']:
         out += [f"### {e['id']}", '', f"{e['from']} → {e['to']}. **{e['class']}**. Routes: "
                 + ', '.join(f'`{r}`' for r in e['routes']) + '.', '']
-        out += ['Done by:', '']
+        out += ['Done by:']
         for s in e['steps']:
             by = s.get('called_from')
             out.append(f"- `{s['symbol']}` in `{s['file']}`" + (f", called from `{by['symbol']}`" if by else '')
@@ -826,23 +831,27 @@ def render(data: dict) -> str:
         if e.get('assumes'):
             out += [f"Assumed: {e['assumes']}", '']
         if e.get('checkers'):
-            out += ['Checked by:', '']
+            out += ['Checked by:']
             out += [f"- `{c['symbol']}` in `{c['file']}`, {c['when']}. Checker proved: {c['proved']}" for c in e['checkers']]
             out.append('')
         if e.get('theorems'):
-            out += ['Theorems:', '']
+            out += ['Theorems:']
             groups: dict[tuple, list[str]] = {}
+            met: set[str] = set()
             for r in e['theorems']:
                 t = theorems[r['name']]
                 has = [x for x in dict.fromkeys(p['law'] for p in t['premises']) if laws[x]['by'] not in CLOSED]
-                tail = ' Open premises: ' + ', '.join(f'[{x}](#law-{x})' for x in has) + '.' if has else ' No open premise.'
+                # A name is a link where the edge has it first.
+                tail = ' Open premises: ' + ', '.join(x if x in met else f'[{x}](#law-{x})' for x in has) + '.' if has and r['role'] == 'general' else \
+                    f' Open premises: {len(has)}.' if has else ' No open premise.' if r['role'] == 'general' else ''
+                met |= set(has) if r['role'] == 'general' else set()
                 tail += f" Not in AxiomAudit: {t['not_audited']}" if t.get('not_audited') else ''
                 groups.setdefault((r['role'], t['file'], r.get('note', ''), tail), []).append(r['name'].split('.')[-1])
             for (role, file, note, tail), names in groups.items():
                 out.append(f"- {role}, `{file}`: " + ', '.join(f'`{n}`' for n in names) + '.' + (f' {note}' if note else '') + tail)
             out.append('')
         if e.get('not_covered'):
-            out += ['Not covered:', ''] + [f'- {x}' for x in e['not_covered']] + ['']
+            out += ['Not covered:'] + [f'- {x}' for x in e['not_covered']] + ['']
         if e.get('tests'):
             out += ['Tests: ' + '; '.join(f"`{t['file']}` ({'in CI' if t['ci'] else 'not in CI'})" +
                                           (f" {t['what']}" if t.get('what') else '') for t in e['tests']) + '.', '']
@@ -874,8 +883,6 @@ def render(data: dict) -> str:
         out += table(['Assumption', 'Where used', 'If false', 'Support today', 'Cheapest next step', 'Effort'],
                      [[f"<a id=\"trust-{r['id']}\"></a>**{r['id']}**: {r['statement']}", r['where'], r['if_false'], r['today'], r['close'], r['effort']]
                       for r in data['trust']])
-    if data.get('measure'):
-        out += ['## A measure per program', ''] + data['measure'] + ['']
     out += ['## Where a document says something else than the code', '']
     out += table(['Document', 'It says', 'The code or theorem gives'],
                  [[f"`{r['where']}`", r['says'], r['gives']] for r in data['overclaims']])
@@ -1274,12 +1281,15 @@ def main(argv: list[str] | None = None) -> int:
                 for r in register['rows']:
                     r.update(found.get(r['law'], {}))
                 laws.TABLE.write_text(laws.dump(register), encoding='utf-8')
-            (ROOT / PAGE).write_text(render(data), encoding='utf-8')
+            (ROOT / PAGE).write_text(render(data, levels.load()), encoding='utf-8')
             (ROOT / laws.PAGE).write_text(laws.page(register), encoding='utf-8')
             print(f'wrote {PAGE} and {laws.PAGE}')
             return 0
         if args.check:
-            errors = check(ROOT, data)
+            measured = levels.load()
+            errors = check(ROOT, data, measured)
+            if (old := levels.changed_since(ROOT, measured)):
+                print(f"proof map: warning: changed since levels.json was measured: {', '.join(old)}", file=sys.stderr)
             done = f"{len(data['edges'])} edges, {len(data['theorems'])} theorems"
         else:
             errors, count = [], 0
