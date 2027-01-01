@@ -51,11 +51,11 @@ projection_swapped | CLEAN KERNEL Pt.x is not what Lean makes # what Lean makes 
 recursor_rule | CLEAN KERNEL Color.rec is not what Lean makes # what Lean makes for a type is made again and compared
 reducibility_all | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # reducibility steers the elaborator; the code is the same
 specialize_everything | CLEAN ATTR plain: specialize [0, 7] # Lean takes only positions that the function has
-unsafe_rec_new | CLEAN REC plain: the term does not come from what is compiled for it # the recursion code is not what the kernel's term says
+unsafe_rec_new | CLEAN REC no proof that plain satisfies the equation # the recursion code is not what the kernel's term says
 unsafe_rec_of_toolchain | KERNEL Nat.gcd._unsafe_rec is a name of the toolchain # the constant of the toolchain would be replaced
 unsafe_rec_opaque | CLEAN REC hidden is opaque, and its code is hidden._unsafe_rec # other code for an opaque constant, and no term to compare it with
 unsafe_rec_other_group | CLEAN REC euclid and plain are in one group, and the code of euclid does not lead to plain # two functions that Lean would not put together
-unsafe_rec_value | CLEAN REC euclid: the term does not come from what is compiled for it # the recursion code is not what the kernel's term says
+unsafe_rec_value | CLEAN REC no proof that euclid satisfies the equation # the recursion code is not what the kernel's term says
 value_against_theorem | CLEAN (kernel) declaration type mismatch, 'plain_one' has type plain 1 = plain 1 but it is expected # a theorem of the file does not hold for the new value
 value_of_wrong_type | CLEAN (kernel) declaration type mismatch, 'plain' has type Nat but it is expected to have type Nat → # the kernel's type check
 value_unsafe | CLEAN (kernel) invalid declaration, it uses unsafe declaration 'plain' # an unsafe value under theorems

@@ -11,6 +11,9 @@ unsafe def push {α : Type} (ext : Name) (es : Array α) (d : ModuleData) : Modu
   else { d with entries := d.entries.push (ext, es.map unsafeCast) }
 unsafe def block {α : Type} (ext : Name) (es : Array α) (front : Bool) (d : ModuleData) : ModuleData :=
   { d with entries := if front then #[(ext, es.map unsafeCast)] ++ d.entries else d.entries.push (ext, es.map unsafeCast) }
+/-- The trees of names beside the lists, as Lean writes them. -/
+def trees (d : ModuleData) : ModuleData :=
+  { d with constTrie? := some (.ofArrays d.constNames d.constants), extraConstTrie? := some (.ofNames d.extraConstNames) }
 unsafe def main (args : List String) : IO Unit := do
   let [src, out, outside] := args | throw (.userError "forge1 <Main.olean> <out> <dir with Evil.olean>")
   let (d, _) ← readModuleData src
@@ -39,4 +42,4 @@ unsafe def main (args : List String) : IO Unit := do
     ] : List (String × (ModuleData → ModuleData))) do
     let dir := (out : System.FilePath) / name
     IO.FS.createDirAll dir
-    saveModuleData (dir / "Main.olean") `Main (f d)
+    saveModuleData (dir / "Main.olean") `Main (trees (f d))

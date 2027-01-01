@@ -1,56 +1,71 @@
 # forged.sh effects: code that shows other effects than the term, files without `Init`, recursion that the term does not have
-added | CLEAN REC quiet: the term does not come from what is compiled for it # an effect that the term does not have; before the repair it was shown
+added | CLEAN EFFECT the program can reach dbgTrace # an effect that the term does not have
 alone | TABLE does not import `Init` # its own `Nat`, `Eq` and `IO`, no import; compiled before the repair
 alone_wrong | TABLE does not import `Init` # its own `Nat.add`, with which the kernel proves 666 = 4; compiled before the repair
-for_all | CLEAN REC perEach: the term does not come from what is compiled for it # the other way; both terms are the same, so neither text is accepted
-for_each | CLEAN REC perAll: the term does not come from what is compiled for it # a function made once, and the term has it made for each element
-honest_all | CLEAN REC perAll: the term does not come from what is compiled for it # COST: honest, and the term is the one of Each.lean
-honest_args | CLEAN REC inArg: the term does not come from what is compiled for it # COST: honest, and the term does not have the effect of the source
-honest_each | CLEAN REC perEach: the term does not come from what is compiled for it # COST: honest, and the term is the one of All.lean
-honest_effects | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 | 11 lean_inc # the source as it is: all its effects are in the terms
-honest_fixed | accepted | prints inFixed inFixed 5 5 | 3 lean_inc # the source as it is: the term has the effect
-honest_let | CLEAN REC inLet: the term does not come from what is compiled for it # COST: as honest_args
-honest_part | CLEAN REC part: the term does not come from what is compiled for it # COST: honest, and the term has the effect inside of a function
-honest_redex | CLEAN REC redex: the term does not come from what is compiled for it # COST: honest, and the term is the one of another text
-in_argument | CLEAN REC quiet: the term does not come from what is compiled for it # an effect where the term of a structural recursion has nothing
-in_fixed | CLEAN REC quiet: the term does not come from what is compiled for it # an effect in an argument that is the same in all calls
-in_let | CLEAN REC quiet: the term does not come from what is compiled for it # as `in_argument`, and the argument is a variable
-in_redex | CLEAN REC once: the term does not come from what is compiled for it # the argument of a function that is applied at once
-init_and_others | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 | 11 lean_inc # `Init` and more
+for_all | CLEAN EFFECT the program can reach dbgTrace # the other way
+for_each | CLEAN EFFECT the program can reach dbgTrace # a function made once, and the term has it made for each element
+full_to_less | CLEAN EFFECT the program can reach dbgTrace # the other way
+honest_all | CLEAN EFFECT the program can reach dbgTrace # COST: honest, and the kernel does not tell its term from the one of Each.lean
+honest_alone | accepted | prints said 3 | 2 lean_inc # without an equation of its own the file may show what it likes
+honest_args | CLEAN EFFECT the program can reach dbgTrace # COST: honest; the rule is for the whole file, and it has an equation beside an effect
+honest_brought | CLEAN EFFECT the program can reach dbgTrace # the pair brings in a function of the toolchain that only the theorem names
+honest_by | CLEAN ATTR keep: implemented_by loudIO # an action behind `implemented_by`, with `unsafeIO` and `unsafeBaseIO`: another body of the author is refused
+honest_carried | CLEAN EFFECT the program can reach dbgTrace # COST: honest as far as Lean goes: its own pair of `csimp` shows 2 where the text says 1
+honest_each | CLEAN EFFECT the program can reach dbgTrace # COST: honest, and the kernel does not tell its term from the one of All.lean
+honest_effects | CLEAN EFFECT the program can reach dbgTrace # COST: honest; the rule is for the whole file, and it has an equation beside an effect
+honest_fixed | CLEAN EFFECT the program can reach dbgTrace # COST: honest; the rule is for the whole file, and it has an equation beside an effect
+honest_full | CLEAN EFFECT the program can reach dbgTrace # COST: honest, and the term is the one of Less.lean
+honest_given | CLEAN EFFECT the program can reach dbgTrace # COST: honest; the rule is for the whole file, and it has an equation beside an effect
 honest_io | CLEAN WORLD # COST: nobody but this test takes the world of an action apart
-io_twice | CLEAN WORLD # an action done twice with one world; before the repair of stage 1 the program showed the action once
+honest_less | CLEAN EFFECT the program can reach dbgTrace # COST: honest, and the term is the one of Full.lean
+honest_let | CLEAN EFFECT the program can reach dbgTrace # COST: honest; the rule is for the whole file, and it has an equation beside an effect
+honest_lets | CLEAN EFFECT the program can reach dbgTrace # COST: honest; the rule is for the whole file, and it has an equation beside an effect
+honest_noisy | CLEAN EFFECT the program can reach dbgTrace # COST: honest, and reaches the effect of `noisyAdd`
+honest_panic | accepted | prints 4 | 2 lean_inc # the source as it is: the compiler drops the argument with the panic
+honest_part | CLEAN EFFECT the program can reach dbgTrace # COST: honest; the rule is for the whole file, and it has an equation beside an effect
+honest_plain | accepted | prints panics 5 3 14 14 2 8 4 , and a panic ends it with LEAN_ABORT_ON_PANIC | 5 lean_inc # the source as it is
+honest_proved | accepted | prints 6 | 1 lean_inc # of a theorem nothing runs
+honest_quiet | accepted | prints 4 | 2 lean_inc # the source as it is
+honest_redex | CLEAN EFFECT the program can reach dbgTrace # COST: honest; the rule is for the whole file, and it has an equation beside an effect
+honest_sleep | CLEAN EFFECT the program can reach dbgSleep # COST: honest; `IO.sleep` is the one way by which an ordinary program reaches one of the four
+honest_split | accepted | prints 0 0 11 11 | 7 lean_inc # the source as it is
+in_argument | CLEAN EFFECT the program can reach dbgTrace # an effect where the term of a structural recursion has nothing
+in_fixed | CLEAN EFFECT the program can reach dbgTrace # an effect in an argument that is the same in all calls
+in_let | CLEAN EFFECT the program can reach dbgTrace # as `in_argument`, and the argument is a variable
+in_redex | CLEAN EFFECT the program can reach dbgTrace # the argument of a function that is applied at once
+init_and_others | accepted | prints panics 5 3 14 14 2 8 4 , and a panic ends it with LEAN_ABORT_ON_PANIC | 5 lean_inc # `Init` and more
+io_twice | CLEAN WORLD # an action done twice with one world
+less_to_full | CLEAN EFFECT the program can reach dbgTrace # a call without its last argument, and its effect for each use of it
 loops | CLEAN REC flat calls itself in flat._unsafe_rec, and its term has no recursion # the equation holds and the code never ends
-loops_then_right | CLEAN REC flat calls itself in flat._unsafe_rec, and its term has no recursion # the second body calls itself and ends, with another value
-macro_inline | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 | 11 lean_inc # KNOWN LIMIT: a mark of the author by which an argument may be computed where it is used; here the program shows the same
-moved | CLEAN REC loud: the term does not come from what is compiled for it # the effect once at the end and not at each step
-mutual_added | CLEAN REC tick, tock: the term does not come from what is compiled for it # as `added`, two functions that call each other
+loops_then_right | CLEAN REC flat calls itself in flat._unsafe_rec, and its term has no recursion # the second body calls itself and ends, and the term has no recursion
+macro_inline | accepted | prints panics 5 3 14 14 2 8 4 , and a panic ends it with LEAN_ABORT_ON_PANIC | 5 lean_inc # STATED LIMIT: a mark by which an argument may be computed where it is used; here the program shows the same
+moved | CLEAN EFFECT the program can reach dbgTrace # the effect once at the end and not at each step
+mutual_added | CLEAN EFFECT the program can reach dbgTrace # as `added`, two functions that call each other
 no_imports | TABLE does not import `Init` # imports nothing and uses `String`
-once | CLEAN REC twice: the term does not come from what is compiled for it # as `twice`, the other way; the program showed the same before the repair too
+noisy | CLEAN EFFECT the program can reach dbgTrace # the addition is one that the author made; the old check, which made the term again, took it for the one of `Nat`
+once | accepted | prints panics 5 3 14 14 2 8 4 , and a panic ends it with LEAN_ABORT_ON_PANIC | 5 lean_inc # STATED LIMIT: as `twice`, the other way
 only_prelude | TABLE does not import `Init` # imports `Init.Prelude` only
-other_text | CLEAN REC loud: the term does not come from what is compiled for it # the term says "loud", the code "other"
-panics | CLEAN REC quiet: the term does not come from what is compiled for it # a panic whose value is right
-partial_added | CLEAN REC upQuiet: the term does not come from what is compiled for it # as `added`, partial_fixpoint
-partial_removed | CLEAN REC upLoud: the term does not come from what is compiled for it # as `removed`, partial_fixpoint; the effect was gone before the repair
-removed | CLEAN REC loud: the term does not come from what is compiled for it # an effect of the term that the code leaves out
-second_body | CLEAN REC flat: the term does not come from what is compiled for it # a second body without a recursive call: Lean makes one only for a recursion
-simp_adds | CLEAN ATTR csimp flat_loud is about flatLoud, which uses dbgTrace # a csimp pair that is equal by rfl, and one of both shows something
-simp_twice | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 | 11 lean_inc # KNOWN LIMIT: a csimp pair that computes an argument once or twice, without an effect of its own; here the program shows the same
-sleeps | CLEAN REC quiet: the term does not come from what is compiled for it # `dbgSleep` is its last argument for the kernel
-twice | CLEAN REC once: the term does not come from what is compiled for it # the same value computed twice; the program showed the same before the repair too, because the compiler joins equal calls
-wf_added | CLEAN REC wfQuiet: the term does not come from what is compiled for it # as `added`, well-founded recursion
-wf_removed | CLEAN REC wfLoud: the term does not come from what is compiled for it # as `removed`, well-founded recursion
-honest_by | CLEAN ATTR keep: implemented_by loudKeep # another body of the author is refused before, so Again.lean need not look for it
-honest_given | CLEAN REC inKeep: the term does not come from what is compiled for it # COST: honest, and a function that was given could show something there
-honest_lets | accepted | prints x x x x x x x x x x x x x x x x x x x x x x x x x x x x sLet 72 sIn 72 wLet 90 wIn 90 pLet (some 0) pIn (some 0) | 13 lean_inc # the source as it is: an effect in the value of a `let`, and the same inside of a function
-honest_panic | CLEAN REC inKeep: the term does not come from what is compiled for it # COST: honest, and the term does not have the panic
-honest_quiet | accepted | prints 4 | 3 lean_inc # the source as it is: what the term does not have can show nothing
-p_into_function | CLEAN REC pLet: the term does not come from what is compiled for it # the effect for each element, where the term has it once; partial_fixpoint
-p_out_of_function | CLEAN REC pIn: the term does not come from what is compiled for it # the effect once, where the term has it for each element; partial_fixpoint
-s_into_function | CLEAN REC sLet: the term does not come from what is compiled for it # the effect for each element, where the term has it once; structural
-s_out_of_function | CLEAN REC sIn: the term does not come from what is compiled for it # the effect once, where the term has it for each element; structural
-w_into_function | CLEAN REC wLet: the term does not come from what is compiled for it # the effect for each element, where the term has it once; well-founded
-w_out_of_function | CLEAN REC wIn: the term does not come from what is compiled for it # the effect once, where the term has it for each element; well-founded
-honest_less | CLEAN REC less: the term does not come from what is compiled for it # COST: honest, and the term is the one of Full.lean
-honest_full | CLEAN REC full: the term does not come from what is compiled for it # COST: honest, and the term is the one of Less.lean
-less_to_full | CLEAN REC less: the term does not come from what is compiled for it # a call without its last argument, and its effect for each use of it
-full_to_less | CLEAN REC full: the term does not come from what is compiled for it # the other way; both terms are the same
+other_text | CLEAN EFFECT the program can reach dbgTrace # the term says "loud", the code "other"
+p_into_function | CLEAN EFFECT the program can reach dbgTrace # the effect for each element, where the term has it once; partial_fixpoint
+p_out_of_function | CLEAN EFFECT the program can reach dbgTrace # the effect once, where the term has it for each element; partial_fixpoint
+panics | accepted | prints panics panics panics 5 3 14 14 2 8 4 , and a panic ends it with LEAN_ABORT_ON_PANIC | 5 lean_inc # STATED LIMIT: more panics than the term has; the value is right
+panics_less | accepted | prints 5 3 14 14 2 8 4 | 5 lean_inc # STATED LIMIT: a panic of the term that the code leaves out; the value is right
+partial_added | CLEAN EFFECT the program can reach dbgTrace # as `added`, partial_fixpoint
+partial_removed | CLEAN EFFECT the program can reach dbgTrace # as `removed`, partial_fixpoint
+prefix_structural | CLEAN REC g calls itself in g._unsafe_rec, and its term has no recursion # `g.helper` is recursive and has the name of `g` before its own; `g` is not recursive
+prefix_wf | CLEAN REC h calls itself in h._unsafe_rec, and its term has no recursion # the same, well-founded
+removed | CLEAN EFFECT the program can reach dbgTrace # an effect of the term that the code leaves out
+s_into_function | CLEAN EFFECT the program can reach dbgTrace # the effect for each element, where the term has it once; structural
+s_out_of_function | CLEAN EFFECT the program can reach dbgTrace # the effect once, where the term has it for each element; structural
+second_body | accepted | prints panics 5 3 14 14 2 8 4 , and a panic ends it with LEAN_ABORT_ON_PANIC | 5 lean_inc # a second body without a recursive call: the equation holds, so the value is right
+simp_adds | CLEAN EFFECT the program can reach dbgTrace # a csimp pair that is equal by rfl, and one of both shows something
+simp_twice | accepted | prints panics 5 3 14 14 2 8 4 , and a panic ends it with LEAN_ABORT_ON_PANIC | 5 lean_inc # STATED LIMIT: a pair of `csimp` that computes an argument once or twice
+sleeps | CLEAN EFFECT the program can reach dbgTrace # `dbgSleep` is its last argument for the kernel
+split_match | CLEAN REC f calls itself in f._unsafe_rec, and its term has no recursion # a `match` is no recursion, and the code never ends
+split_rec | CLEAN REC f calls itself in f._unsafe_rec, and its term has no recursion # the recursor of `Bool` is none either
+split_rec_own | CLEAN REC e calls itself in e._unsafe_rec, and its term has no recursion # nor the one of a type of the file
+twice | accepted | prints panics 5 3 14 14 2 8 4 , and a panic ends it with LEAN_ABORT_ON_PANIC | 5 lean_inc # STATED LIMIT: the same value computed twice; here the compiler joins equal calls
+w_into_function | CLEAN EFFECT the program can reach dbgTrace # the effect for each element, where the term has it once; well-founded
+w_out_of_function | CLEAN EFFECT the program can reach dbgTrace # the effect once, where the term has it for each element; well-founded
+wf_added | CLEAN EFFECT the program can reach dbgTrace # as `added`, well-founded recursion
+wf_removed | CLEAN EFFECT the program can reach dbgTrace # as `removed`, well-founded recursion

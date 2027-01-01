@@ -6,7 +6,7 @@ missing_csimp | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 1
 missing_implemented_by | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # Lean gives the functions of a type their code itself
 missing_inline | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # steers the optimizer alone
 missing_instance | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # steers the optimizer alone
-missing_matcher | CLEAN REC area: the term does not come from # the term is made again with the match functions that are known
+missing_matcher | CLEAN REC no proof that area satisfies the equation # without the mark the proof of the equation does not see through the match function
 missing_neverExtract | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # steers the optimizer alone
 missing_nospecialize | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # steers the optimizer alone
 missing_position | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # the order of the constants is another

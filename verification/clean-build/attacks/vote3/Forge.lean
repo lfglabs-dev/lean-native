@@ -25,6 +25,9 @@ partial def rename : Expr → Expr
   | .app f a => .app (rename f) (rename a)
   | .mdata d e => .mdata d (rename e)
   | e => e
+/-- The trees of names beside the lists, as Lean writes them. -/
+def trees (d : ModuleData) : ModuleData :=
+  { d with constTrie? := some (.ofArrays d.constNames d.constants), extraConstTrie? := some (.ofNames d.extraConstNames) }
 unsafe def main (args : List String) : IO Unit := do
   let [src, out] := args | throw (.userError "Forge.lean <dir> <out>")
   let u := `g._unsafe_rec
@@ -75,4 +78,4 @@ unsafe def main (args : List String) : IO Unit := do
     let (d, _) ← readModuleData ((src : System.FilePath) / s!"{file}.olean")
     let dir := (out : System.FilePath) / name
     IO.FS.createDirAll dir
-    saveModuleData (dir / "Main.olean") `Main (f d)
+    saveModuleData (dir / "Main.olean") `Main (trees (f d))

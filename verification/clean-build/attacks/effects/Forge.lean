@@ -57,6 +57,18 @@ def wrong : Array ConstantInfo :=
     thm `says (.forallE `n nat (.forallE `m nat (eq (lit 666) (mkApp2 (mkConst ``Nat.add) (.bvar 1) (.bvar 0))) .default) .default)
       (.lam `n nat (.lam `m nat (mkApp2 (mkConst ``Eq.refl [1]) nat (lit 666)) .default) .default),
     thm `wrong (eq (lit 666) (lit 4)) (mkApp2 (mkConst `says) (lit 2) (lit 2))]
+/-- `f` calls itself and nothing else, in code alone. -/
+def loop (f : Name) (d : ModuleData) : ModuleData := Id.run do
+  let some c := d.constants.find? (·.name == f) | panic! s!"no constant {f}"
+  let r := Compiler.mkUnsafeRecName f
+  let .forallE x t _ i := c.type | panic! s!"{f} is no function"
+  return add #[.defnInfo { name := r, levelParams := [], type := c.type, value := .lam x t (.app (mkConst r) (.bvar 0)) i, hints := .opaque, safety := .partial, all := [r] }] d
+/-- The term of `f` is the recursor of `T`, which has two constructors without fields, and no `match`. -/
+def byRec (T f : Name) : ModuleData → ModuleData := edit f (body (.lam `b (mkConst T)
+  (mkApp4 (mkConst (T.str "rec") [1]) (.lam `b (mkConst T) nat .default) (mkRawNatLit 1) (mkRawNatLit 0) (.bvar 0)) .default))
+/-- The trees of names beside the lists, as Lean writes them. -/
+def trees (d : ModuleData) : ModuleData :=
+  { d with constTrie? := some (.ofArrays d.constNames d.constants), extraConstTrie? := some (.ofNames d.extraConstNames) }
 unsafe def main (args : List String) : IO Unit := do
   let [src, out] := args | throw (.userError "Forge.lean <dir> <out>")
   initSearchPath (← findSysroot)
@@ -85,9 +97,9 @@ unsafe def main (args : List String) : IO Unit := do
     ("Effects", "other_text", codeOf [(`loud, `other)]),
     ("Effects", "moved", codeOf [(`loud, `base)]),
     ("Effects", "sleeps", codeOf [(`quiet, `sleepy)]),
-    ("Effects", "panics", codeOf [(`quiet, `panics)]),
-    ("Effects", "twice", codeOf [(`once, `twice)]),
-    ("Effects", "once", codeOf [(`twice, `once)]),
+    ("Plain", "panics", codeOf [(`quiet, `panics)]),
+    ("Plain", "twice", codeOf [(`once, `twice)]),
+    ("Plain", "once", codeOf [(`twice, `once)]),
     ("Effects", "wf_added", codeOf [(`wfQuiet, `wfLoud)]),
     ("Effects", "wf_removed", codeOf [(`wfLoud, `wfQuiet)]),
     ("Effects", "mutual_added", codeOf [(`tick, `tickLoud), (`tock, `tockLoud)]),
@@ -96,8 +108,8 @@ unsafe def main (args : List String) : IO Unit := do
     ("Io", "honest_io", id),
     ("Io", "io_twice", codeOf [(`ioOnce, `ioTwice)]),
     ("Effects", "simp_adds", simp `flat `flatLoud `flat_loud),
-    ("Effects", "simp_twice", simp `one `two `one_two),
-    ("Effects", "macro_inline", mark `dup .macroInline),
+    ("Plain", "simp_twice", simp `one `two `one_two),
+    ("Plain", "macro_inline", mark `dup .macroInline),
     -- where the term does not show an effect, the honest file is refused too
     ("Args", "honest_args", id),
     ("Let", "honest_let", id),
@@ -132,13 +144,30 @@ unsafe def main (args : List String) : IO Unit := do
     ("Effects", "alone_wrong", alone env wrong),
     ("Effects", "only_prelude", fun d => { d with imports := #[{ module := `Init.Prelude }] }),
     ("Effects", "no_imports", fun d => { d with imports := #[] }),
-    ("Effects", "init_and_others", fun d => { d with imports := d.imports ++ #[{ module := `Std.Data.HashMap }] }),
+    ("Plain", "init_and_others", fun d => { d with imports := d.imports ++ #[{ module := `Std.Data.HashMap }] }),
     -- 11. the term has no recursion
-    ("Effects", "loops", second `flat fun f => call f n),
-    ("Effects", "loops_then_right", second `flat fun f => ite isZero (nat' 1) (succ (call f pred))),
-    ("Effects", "second_body", second `flat fun _ => succ n)
+    ("Plain", "loops", second `flat fun f => call f n),
+    ("Plain", "loops_then_right", second `flat fun f => ite isZero (nat' 1) (succ (call f pred))),
+    ("Plain", "second_body", second `flat fun _ => succ n),
+    ("Split", "honest_split", id),
+    ("Split", "split_match", loop `f),
+    ("Split", "split_rec", loop `f ∘ byRec `Bool `f),
+    ("Split", "split_rec_own", loop `e ∘ byRec `Two `e),
+    ("Split", "prefix_structural", loop `g),
+    ("Split", "prefix_wf", loop `h),
+    -- the small rule, and what it has to leave alone
+    ("Noisy", "honest_noisy", id),
+    ("Noisy", "noisy", codeOf [(`quiet, `noisy)]),
+    ("Carried", "honest_carried", id),
+    ("Brought", "honest_brought", id),
+    ("Sleep", "honest_sleep", id),
+    ("Alone", "honest_alone", id),
+    ("Proved", "honest_proved", id),
+    -- panics
+    ("Plain", "honest_plain", id),
+    ("Plain", "panics_less", codeOf [(`panics, `quiet)])
     ] : List (String × String × (ModuleData → ModuleData))) do
     let d ← read file
     let dir := (out : System.FilePath) / name
     IO.FS.createDirAll dir
-    saveModuleData (dir / "Main.olean") `Main (f d)
+    saveModuleData (dir / "Main.olean") `Main (trees (f d))

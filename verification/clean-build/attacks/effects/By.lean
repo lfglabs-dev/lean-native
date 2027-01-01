@@ -1,6 +1,6 @@
-/-! As `Args.lean`, and the effect is in what `keep` is replaced by. -/
-def say (w : String) (n : Nat) : Nat := dbgTrace w fun _ => n
-@[noinline] def loudKeep (n _m : Nat) : Nat := dbgTrace "by" fun _ => n
-@[implemented_by loudKeep] def keep (n _m : Nat) : Nat := n
-@[noinline] def inKeep : Nat → Nat | 0 => 0 | n + 1 => inKeep (keep n (n * 7)) + 2
-def main : IO Unit := IO.println s!"{inKeep 2}"
+/-! An action behind `implemented_by`, where the kernel sees a value. -/
+unsafe def loudIO (n _m : Nat) : Nat := match unsafeIO (do IO.println "by"; return n) with | .ok n => n | .error _ => n
+unsafe def loudBaseIO (n : Nat) : Nat := unsafeBaseIO do let _ ← (IO.println "base").toBaseIO; return n
+@[implemented_by loudIO] def keep (n _m : Nat) : Nat := n
+@[implemented_by loudBaseIO] def keepBase (n : Nat) : Nat := n
+def main : IO Unit := IO.println s!"{keep 2 3} {keepBase 2}"

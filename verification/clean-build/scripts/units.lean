@@ -70,3 +70,36 @@ run_cmd do
   unless all.eraseDups.length == all.length do throwError "a name is there twice"
   let others := known.filter (!all.contains ·)
   logInfo m!"{known.size} extensions, {readNames.length} read, {madeAgain.length} made again, {withoutEffect.length} without effect, {others.size} refused:\n{others}"
+
+/-! What shows something and is an argument of its own for the kernel: `shows` has all of `Init` and `Std` but those that are named here. -/
+run_cmd do
+  let env ← getEnv
+  let ours (n : Name) : Bool := (env.getModuleIdxFor? n).any fun i => [`Init, `Std].contains env.header.moduleNames[i]!.getRoot
+  let another (n : Name) : Bool := isExtern env n || (Compiler.getImplementedBy? env n).isSome
+  let mut argument : Array Name := #[]
+  for (n, i) in env.constants.map₁.toArray do
+    if let .defnInfo d := i then
+      let rec body : Expr → Expr | .lam _ _ b _ | .mdata _ b | .letE _ _ _ b _ => body b | e => e.getAppFn
+      if d.safety == .safe && ours n && another n && (body d.value).isBVar then argument := argument.push (privateToUserName n)
+  let marks := [``Array, ``ByteArray, ``FloatArray, ``String].flatMap fun t => [t.str "markLinear", t.str "propagateMark"] -- a panic for a shared object, if `LEAN_ABORT_ON_NONLINEAR` is set
+  let pointers := [``ShareCommon.shareCommon', ``withIsExclusive, ``withPtrAddr, `Std.Tactic.BVDecide.BVExpr.withPtrEq, `Std.Tactic.BVDecide.BVLogicalExpr.withPtrEq] -- show nothing
+  let sorted (ns : List Name) := (ns.toArray.qsort Name.lt).toList
+  unless sorted argument.toList == sorted (shows ++ marks ++ pointers) do throwError "other functions give their argument: {argument}"
+  -- a function of `Init` or `Std` does not reach one of `shows` by a replacement alone: `shown?` reads terms
+  let reach (start : Name) : Bool := Id.run do
+    let mut seen : NameSet := {}
+    let mut todo := #[start]
+    while h : todo.size > 0 do
+      let n := todo.back
+      todo := todo.pop
+      if seen.contains n then continue
+      seen := seen.insert n
+      if shows.contains n then return true
+      if let some i := env.find? n then unless i matches .thmInfo _ do todo := todo ++ LeanNative.Replace.Gate.mentions i
+    return false
+  let mut pairs : Array (Name × Name) := (Compiler.CSimp.ext.getState env).map.toList.toArray.map fun (f, e) => (f, e.toDeclName)
+  for (n, _) in env.constants.map₁.toArray do
+    if let some g := Compiler.getImplementedBy? env n then pairs := pairs.push (n, g)
+    if env.contains (Compiler.mkUnsafeRecName n) then pairs := pairs.push (n, Compiler.mkUnsafeRecName n)
+  for (f, g) in pairs do if ours f && reach g && !reach f then throwError "{f} reaches what shows something only by {g}"
+  logInfo m!"{pairs.size} replacements in this Lean"

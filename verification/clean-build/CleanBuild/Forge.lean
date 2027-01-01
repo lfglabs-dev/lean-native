@@ -134,5 +134,6 @@ unsafe def main (args : List String) : IO UInt32 := do
     let dir := (out : System.FilePath) / name
     IO.FS.createDirAll dir
     let f := f d
-    Lean.saveModuleData (dir / "Main.olean") `Main f
+    Lean.saveModuleData (dir / "Main.olean") `Main
+      { f with constTrie? := some (.ofArrays f.constNames f.constants), extraConstTrie? := some (.ofNames f.extraConstNames) }
   return 0

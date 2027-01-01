@@ -45,6 +45,9 @@ def eqn (f g : Name) : Expr := mkApp3 (mkConst ``Eq [1]) fn (mkConst f) (mkConst
 def refl (f : Name) : Expr := mkApp2 (mkConst ``Eq.refl [1]) fn (mkConst f)
 unsafe def simp (f g t : Name) : ModuleData → ModuleData :=
   push Compiler.CSimp.ext.ext.name (ScopedEnvExtension.Entry.global ({ fromDeclName := f, toDeclName := g, thmName := t } : Compiler.CSimp.Entry))
+/-- The trees of names beside the lists, as Lean writes them. -/
+def trees (d : ModuleData) : ModuleData :=
+  { d with constTrie? := some (.ofArrays d.constNames d.constants), extraConstTrie? := some (.ofNames d.extraConstNames) }
 unsafe def main (args : List String) : IO Unit := do
   let [src, out] := args | throw (.userError "Forge.lean <dir> <out>")
   let yes : DataValue := .ofBool true
@@ -125,4 +128,4 @@ unsafe def main (args : List String) : IO Unit := do
     let (d, _) ← readModuleData ((src : System.FilePath) / s!"{file}.olean")
     let dir := (out : System.FilePath) / name
     IO.FS.createDirAll dir
-    saveModuleData (dir / "Main.olean") `Main (f d)
+    saveModuleData (dir / "Main.olean") `Main (trees (f d))

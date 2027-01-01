@@ -1,5 +1,4 @@
 import CleanBuild.Claims
-import CleanBuild.Again
 import LeanNative.Driver.KernelRoute
 import Lean.Elab.PreDefinition.Structural.Eqns
 import Lean.Elab.PreDefinition.PartialFixpoint.Eqns
@@ -11,7 +10,9 @@ import Lean.Util.CollectAxioms
 Every constant of the file goes through Lean's kernel. The constructions whose names the compiler treats in a special way
 (`casesOn`, `noConfusion`, `ctorIdx`, projections, `match` functions) are made or marked by Lean here and compared with the file.
 A recursive function is compiled from `f._unsafe_rec`, about which the kernel says nothing, so the equation between both is
-proved here, and `Again.lean` makes the term of `f` from it, because effects are nothing to an equation. The claims that are used, and the reason, are at each use. Everything else is refused or left out. -/
+proved here. An equation is about values, for runs that end: it does not see effects that are no part of a value, so a program with
+such an equation that can reach one of `shows` is refused. Whether a run ends, and when it panics, is not claimed. The claims that are
+used, and the reason, are at each use. Everything else is refused or left out. -/
 
 namespace CleanBuild
 open Lean Meta LeanNative LeanNative.Driver LeanNative.Replace.Gate
@@ -400,6 +401,47 @@ def addConst (c : ConstantInfo) : M Unit := do
   | .defnInfo v => addDecl (.defnDecl v)
   | _ => stop "KERNEL" m!"{c.name} is no definition"
 
+/-- What shows something in a run and is, for the kernel, its last argument or what this gives. An equation does not see it. -/
+def shows : List Name := [``dbgTrace, ``dbgTraceIfShared, ``dbgSleep, ``dbgStackTrace]
+
+/-- One of `shows` that the program can reach, if it has an equation of its own, from a `csimp` pair or an `f._unsafe_rec`. It is asked of the whole program, in
+both of its representations and down to the toolchain: a function that is given to another one can bring the effect with it. -/
+def shown? (c : Ctx) : Option Name := Id.run do
+  if c.claims.csimp.isEmpty && !c.consts.toList.any (fun (n, _) => (Compiler.isUnsafeRecName? n).isSome) then return none
+  let mut seen : NameSet := {}
+  -- of a theorem nothing runs, but a `csimp` pair can bring in a function of the toolchain that only the theorem names
+  let mut todo := c.consts.toArray.map (·.1) ++ c.claims.csimp.map (·.2.1)
+  while h : todo.size > 0 do
+    let n := todo.back
+    todo := todo.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    if shows.contains n then return some n
+    if let some i := c.consts[n]? <|> c.base.find? n then unless i matches .thmInfo _ do todo := todo ++ mentions i
+  return none
+
+/-- A function: its name, and `f._unsafe_rec`. -/
+abbrev Group := List (Name × DefinitionVal)
+
+/-- Two functions of one group of which the first does not lead to the second. Lean makes groups only of functions that all lead to each
+other. -/
+def apart (group : Group) : Option (Name × Name) :=
+  let calls (d : DefinitionVal) := let used := d.value.getUsedConstants; group.filter fun (_, d) => used.contains d.name
+  group.findSome? fun (f, d) =>
+    let reached := group.foldl (init := calls d) fun r _ => r ++ (r.flatMap (calls ·.2)).filter fun (g, _) => !r.any (·.1 == g)
+    if group.length ≤ 1 then none else (group.find? fun (g, _) => !reached.any (·.1 == g)).map fun (g, _) => (f, g)
+
+/-- Is the value of `e` that of a recursion? The fixed points of Lean's constructions: `T.brecOn`, which only a recursive type has, and those of well-founded
+recursion and `partial_fixpoint`. It has to be what the term gives, and not somewhere in it: a part of a tuple, or through a definition of the file that
+has no recursion in code of its own, as `f._unary`. -/
+partial def recursion (env : Environment) (consts : Std.HashMap Name ConstantInfo) (e : Expr) : Bool := match e.getAppFn with
+  | .const n _ =>
+    if [``WellFounded.fix, ``WellFounded.Nat.fix, ``Lean.Order.fix].contains n || isBRecOnRecursor env n then true
+    else if [``PProd.fst, ``PProd.snd].contains n then (e.getAppArgs[2]?.map (recursion env consts)).getD false
+    else !consts.contains (Compiler.mkUnsafeRecName n) && ((consts[n]?.bind (·.value?)).map (recursion env consts)).getD false
+  | .lam _ _ b _ | .letE _ _ _ b _ | .mdata _ b | .proj _ _ b => recursion env consts b
+  | _ => false
+
 def finish (n : Name) : M Unit := modify fun s => { s with done := s.done.insert n }
 
 def allOf : ConstantInfo → List Name
@@ -441,13 +483,8 @@ partial def ensure (n : Name) : M Unit := do
   | .thmInfo _ =>
     place info
     if c.claims.csimp.any (·.2.2 == n) then
-      -- the entry is computed from the statement; everything the theorem speaks about is compiled already
+      -- the entry is computed from the statement; everything the theorem speaks about is compiled already. Equal for the kernel is not the same effect: `shown?`
       unless (← collectAxioms n).all allowedAxioms.contains do stop "ATTR" m!"csimp {n} rests on an axiom"
-      -- equal for the kernel, and a run of one of them shows more
-      let env ← getEnv
-      for f in info.type.getUsedConstants do
-        if let some e := Again.shows.find? (closure (fun m => (env.find? m).filter (!· matches .thmInfo _)) f).1.contains then
-          stop "ATTR" m!"csimp {n} is about {f}, which uses {e}"
       Compiler.CSimp.add n .global
   | .defnInfo _ | .opaqueInfo _ => code info
 
@@ -530,14 +567,9 @@ partial def code (info : ConstantInfo) : M Unit := do
         | _ => none
       -- proved at the end: the proof may use lemmas that come later in the file
       modify fun s => { s with equations := s.equations.push (f, d.levelParams, value) }
-    for (f, d) in group do
-      if Again.callsOnlyInCode (← getEnv) group f d then stop "REC" m!"{f} calls itself in {d.name}, and its term has no recursion"
-    if let some (f, g) := Again.apart group then stop "REC" m!"{f} and {g} are in one group, and the code of {f} does not lead to {g}"
-    -- now, and not at the end: of what Lean derives when it is asked (`f.match_1.splitter`, `g.congr_simp`) the file may have the constants,
-    -- and Lean would look for its notes about them
-    match ← Again.comesFrom group with
-    | .ok way => for (f, _) in group do note s!"made again: {way}" f
-    | .error why => stop "REC" m!"{", ".intercalate (group.map (·.1.toString))}: the term does not come from what is compiled for it, so a run may show other effects{why}"
+      if d.value.getUsedConstants.any own.contains then
+        unless (i.value?.map (recursion (← getEnv) c.consts)).getD false do stop "REC" m!"{f} calls itself in {d.name}, and its term has no recursion"
+    if let some (f, g) := apart group then stop "REC" m!"{f} and {g} are in one group, and the code of {f} does not lead to {g}"
     if group.any fun (f, _) => c.compiled.contains f then compile n own.toArray else note "recursive, and has no code" n
   | some _ => stop "REC" m!"{u} is no definition"
   | none =>
@@ -568,6 +600,7 @@ def everything : M Unit := do
   -- a term that runs none, and a program could compare what both leave in a reference. Who never names its type cannot write such a term
   for (n, i) in c.consts do
     if (mentions i).any (`ST.Internal).isPrefixOf then stop "WORLD" m!"{n} takes the world of `IO` or `ST` apart"
+  if let some n := shown? c then stop "EFFECT" m!"the program can reach {n}, and it has an equation that does not see what this shows"
   for (n, _) in placed do
     ensure n
     for t in (follow.find? n).getD #[] do ensure t
