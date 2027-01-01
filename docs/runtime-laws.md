@@ -1156,7 +1156,7 @@ If an addition has a result and this is an immediate below 2^63, each operand is
 
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_nat_add`.
-- **Domain:** All operands, also big numbers. It says nothing where the result is a big number, and not that the sum is right.
+- **Domain:** Calls with two `Nat` objects, also big numbers. The statement has no condition on the operands, so it also demands that a call with another number of operands, or with one that is no such object (a word, an immediate of 2^63 or more), has no run; C does give a result for those, and no test covers them. It says nothing where the result is a big number, and not that the sum is right.
 - **Used by:** `reach_later`, `stay_ok`.
 - **Final theorems:** none in the map.
 - **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
