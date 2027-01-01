@@ -29,33 +29,84 @@ partial def text (group : Group) (name : Name → Name) (value : Expr) : Expr :=
   | .mdata _ e => some (text group name e)
   | _ => none
 
-/-- An argument that shows nothing and costs nothing. A variable of a `let` stands for its value. -/
-partial def plain (e : Expr) : MetaM Bool := do match e with
+/-- An argument that shows nothing and costs nothing. A variable of a `let` stands for its value, unless the `let` itself is in the term. -/
+partial def plain (e : Expr) (kept := false) : MetaM Bool := do match e with
   | .bvar _ | .sort _ | .lit _ | .const .. => return true
-  | .fvar x => match (← x.getDecl).value? (allowNondep := true) with | some v => plain v | none => return true
-  | .proj _ _ e | .mdata _ e => plain e
+  | .fvar x => if kept then return true else match (← x.getDecl).value? (allowNondep := true) with | some v => plain v | none => return true
+  | .proj _ _ e | .mdata _ e => plain e kept
   | .app .. =>
     let .const c _ := e.getAppFn | return false
     -- `n + 1`, as a pattern and as a number
     let known := [``OfNat.ofNat, ``instOfNatNat, ``HAdd.hAdd, ``instHAdd, ``instAddNat]
-    return ((← getEnv).isConstructor c || known.contains c) && (← e.getAppArgs.allM plain)
+    return ((← getEnv).isConstructor c || known.contains c) && (← e.getAppArgs.allM (plain · kept))
   | _ => return false
 
 /-- A function that does nothing before it has an argument more. -/
-partial def plainFunction (e : Expr) : MetaM Bool := do match e with
-  | .lam .. => return true
-  | .fvar x => match (← x.getDecl).value? (allowNondep := true) with | some v => plainFunction v | none => return true
+partial def plainFunction (arity : NameMap Nat) (e : Expr) : MetaM Bool := do match e with
+  | .lam .. | .fvar _ => return true
   | .app .. =>
     let .const c _ := e.getAppFn | return false
+    -- `x + ·` is what the instance has for it
+    if ← isProjectionFn c then
+      let e' ← withReducibleAndInstances (whnf e)
+      if e' != e then return ← plainFunction arity e'
+    if let some n := arity.find? c then return e.getAppNumArgs < n && (← e.getAppArgs.allM (plain · true))
     let more : Bool ← match ← getConstInfo c with
       | .defnInfo d => pure (decide (e.getAppNumArgs < d.value.getNumHeadLambdas))
       | .ctorInfo _ => pure true
       | _ => pure false
-    return more && (← e.getAppArgs.allM plain)
-  | e => plain e
+    return more && (← e.getAppArgs.allM (plain · true))
+  | e => plain e true
 
 /-- No code runs for it. -/
 def silent (e : Expr) : MetaM Bool := do try return (← isProof e) || (← isTypeFormer e) catch _ => return false
+
+/-- What can stop with a message, although it has a value for the kernel. -/
+def panics : List Name := [``panicCore, ``Array.get!Internal, ``Array.set!, ``ByteArray.get!, ``ByteArray.set!, ``FloatArray.get!, ``FloatArray.set!]
+
+/-- Is there no function in a value of this type? One could show something when it is called. -/
+partial def data (env : Environment) (type : Expr) (seen : NameSet := {}) : Bool := Id.run do
+  let leaves := [``Nat, ``Int, ``String, ``Char, ``Float, ``Float32, ``UInt8, ``UInt16, ``UInt32, ``UInt64, ``USize, ``ByteArray, ``FloatArray, ``Decidable]
+  if (type.find? (·.isForall)).isSome then return false
+  for c in type.getUsedConstants do
+    if seen.contains c || leaves.contains c then continue
+    let seen := seen.insert c
+    let fields : Expr → List Expr := fun t => (t.getForallBinderNames.length.fold (init := (t, [])) fun _ _ (t, l) => (t.bindingBody!, t.bindingDomain! :: l)).2
+    let ok : Bool := match env.find? c with
+      | some (.inductInfo v) => !isClass env c && v.ctors.all fun k => ((env.find? k).map (fields ·.type)).getD [] |>.all (data env · seen)
+      | some (.defnInfo d) => data env (d.value.getLambdaBody) seen
+      | some (.ctorInfo _) => true
+      | _ => false
+    unless ok do return false
+  return true
+
+/-- Can no run of it show anything? All that it uses is known, down to the toolchain, and it calls nothing that it was given. -/
+partial def quiet (e : Expr) : MetaM Bool := do
+  let env ← getEnv
+  let typed (t : Expr) : MetaM Bool := return t.isSort || data env (← instantiateMVars t) || (← isProp t)
+  -- the constants of `e`, and of what the variables of a `let` stand for
+  let rec known (e : Expr) : StateRefT (List Name) MetaM Bool := do
+    if ← silent e then return true
+    match e with
+    | .const n _ => modify (n :: ·); return true
+    | .fvar x => let d ← x.getDecl; (d.value? (allowNondep := true)).elim (typed d.type) known
+    | .lam x t b i => return (← typed t) && (← withLocalDecl x i t fun x => known (b.instantiate1 x))
+    | .letE x t v b _ => return (← known v) && (← withLetDecl x t v fun x => known (b.instantiate1 x))
+    | .mdata _ e | .proj _ _ e => known e
+    | .app .. => return (← known e.getAppFn) && (← e.getAppArgs.allM known)
+    | _ => return true
+  let (true, names) ← (known e).run [] | return false
+  let mut todo := names
+  let mut seen : NameSet := {}
+  repeat
+    let n :: rest := todo | break
+    todo := rest
+    if seen.contains n then continue
+    seen := seen.insert n
+    if (shows ++ panics).contains n then return false
+    -- `implemented_by` of the toolchain leads to none of these names (929 looked at), and in a file only what Lean gives itself is accepted
+    if let some c := env.find? n then unless c matches .thmInfo _ do todo := ((c.value? (allowOpaque := true)).elim [] (·.getUsedConstants.toList)) ++ todo
+  return true
 
 /-- Where the texts are that a construction does not keep. -/
 structure Rules where
@@ -66,7 +117,7 @@ structure Rules where
 
 /-- Throws at the first text that the term would not show. -/
 partial def allPlain (r : Rules) (e : Expr) : MetaM Unit := do
-  let bad (what : String) (e : Expr) : MetaM Unit := throwError "{what}: {e}"
+  let bad (what : String) (e : Expr) : MetaM Unit := do unless ← quiet e do throwError "{what}: {e}"
   if ← silent e then return
   match e with
   | .mdata _ e | .proj _ _ e => allPlain r e
@@ -74,7 +125,7 @@ partial def allPlain (r : Rules) (e : Expr) : MetaM Unit := do
   | .lam x t b i =>
     if let .app f (.bvar 0) := b then
       if !r.packed.isEmpty && !f.hasLooseBVar 0 then
-        unless ← plainFunction (f.lowerLooseBVars 1 1) do bad "the term would be the same with this function made once" e
+        unless ← plainFunction r.packed (f.lowerLooseBVars 1 1) do bad "the term would be the same with this function made once" e
     withLocalDecl x i t fun x => allPlain r (b.instantiate1 x)
   | .app .. =>
     let f := e.getAppFn
@@ -88,7 +139,7 @@ partial def allPlain (r : Rules) (e : Expr) : MetaM Unit := do
     allPlain r f
     for x in xs do
       if !r.packed.isEmpty && !(← silent x) && (← isClass? (← inferType x)).isNone && (← whnf (← inferType x)).isForall then
-        unless ← plainFunction x do bad "the term would be the same with this function made for each argument" x
+        unless ← plainFunction r.packed x do bad "the term would be the same with this function made for each argument" x
       allPlain r x
   | _ => return
 
@@ -139,24 +190,28 @@ where
     if e.isAppOf ``WellFounded.fix && e.getAppNumArgs > 4 then some (e.getAppArgs.extract 4)
     else if e.isAppOf ``WellFounded.Nat.fix && e.getAppNumArgs > 3 then some (e.getAppArgs.extract 3) else none
 
-/-- Lean's constructions. That a recursion ends is not proved again: the kernel has checked it in the term of the file. So the measure is
-one that only mentions all arguments, as Lean refines a `match` for it, and the proofs, which `alike` passes over, are left open. -/
+/-- Lean's constructions. That a recursion ends is not proved again: the kernel has checked it in the term of the file. So the proofs, which
+`alike` passes over, are left open, and the measure only mentions arguments: Lean refines a `match` on an argument that the measure mentions, and
+which those are in the source is not known here. All, each alone, and for four or fewer every choice. -/
 def constructions (ds : Array PreDefinition) : List (String × TermElabM Unit) :=
   let measure (structural : Bool) (f : Array Expr → MetaM Expr) (d : PreDefinition) : TermElabM (Option TerminationMeasure) :=
     lambdaTelescope d.value fun xs _ => return some { ref := .missing, structural, fn := ← mkLambdaFVars xs (← f xs) }
-  let sizes (xs : Array Expr) : MetaM Expr := xs.foldlM (init := mkConst ``Nat.zero) fun s x => do
-    if ← silent x then return s
+  let sizes (mentioned : Nat) (xs : Array Expr) : MetaM Expr := xs.zipIdx.foldlM (init := mkConst ``Nat.zero) fun s (x, i) => do
+    if !mentioned.testBit i || (← silent x) then return s
     try mkAppM ``Nat.add #[s, ← mkAppM ``sizeOf #[x]] catch _ => return s
-  let arity := ds.foldl (fun n d => min n d.value.getNumHeadLambdas) 32
+  let arity := ds.foldl (fun n d => max n d.value.getNumHeadLambdas) 0
+  let all := 2 ^ arity - 1
+  let choices := all :: if arity ≤ 4 then (List.range all).reverse else (List.range arity).map (2 ^ ·)
+  let hint (tactic : TSyntax ``Parser.Tactic.tacticSeq) (d : PreDefinition) : PreDefinition :=
+    { d with termination := { TerminationHints.none with decreasingBy? := some { ref := .missing, tactic } } }
   ("structural", structuralRecursion ({}, {}) ds (ds.map fun _ => none)) ::
-  ("well-founded", do
-    let hint := { ref := .missing, tactic := ← `(Parser.Tactic.tacticSeq| all_goals sorry) }
-    let ds := ds.map fun d => { d with termination := { TerminationHints.none with decreasingBy? := some hint } }
-    wfRecursion ({}, {}) ds (← ds.mapM (measure false sizes))) ::
   ("partial_fixpoint", partialFixpoint ({}, {}) (ds.map fun d =>
     { d with termination := { TerminationHints.none with partialFixpoint? := some { ref := .missing, term? := none } } })) ::
+  (choices.map fun c => ("well-founded", do
+    let ds := ds.map (hint (← `(Parser.Tactic.tacticSeq| all_goals sorry)))
+    wfRecursion ({}, {}) ds (← ds.mapM (measure false (sizes c))))) ++
   -- the user may have named another argument than the first that will do
-  (List.range arity).map fun i => (s!"structural, argument {i + 1}", do
+  (List.range (ds.foldl (fun n d => min n d.value.getNumHeadLambdas) 32)).map fun i => (s!"structural, argument {i + 1}", do
     structuralRecursion ({}, {}) ds (← ds.mapM (measure true fun xs => return xs[i]!)))
 
 /-- The way in which the term of the file comes from what is compiled for it. All that is made on the way is thrown away. -/
@@ -165,6 +220,7 @@ def comesFrom (group : Group) : MetaM (Except MessageData String) := do
     ref := .missing, kind := .def, levelParams := d.levelParams, modifiers := { computeKind := .noncomputable }, declName := new f
     binders := .missing, type := d.type, value := text group new d.value, termination := .none }
   let mut why := m!""
+  let mut tried : List String := []
   for (way, make) in constructions ds do
     let s ← saveState
     try
@@ -188,7 +244,9 @@ def comesFrom (group : Group) : MetaM (Except MessageData String) := do
     catch e =>
       let e ← addMessageContextFull e.toMessageData
       s.restore
-      why := m!"{why}\n{way}: {e}"
+      -- of the many well-founded ways the first says enough
+      unless tried.contains way do why := m!"{why}\n{way}: {e}"
+      tried := way :: tried
   return .error why
 
 /-- The fixed points that Lean's constructions use, and the ones that the kernel gives. -/

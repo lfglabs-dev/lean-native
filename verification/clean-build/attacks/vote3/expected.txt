@@ -26,7 +26,7 @@ matcher_no_fields | CLEAN REC p is opaque, and its code is p._unsafe_rec # p or 
 opaque_rec_partial | CLEAN REC w is opaque, and its code is w._unsafe_rec # p or w is opaque, so nothing says what its code should do
 opaque_rec_unsafe | CLEAN REC w._unsafe_rec is not what Lean makes for a recursive function: it is not partial # Lean's recursion code is partial, never unsafe
 panic_name | rc=134 | # a name that makes Lean panic ends the process, and this is a refusal
-rec_no_code | CLEAN REC no proof that g satisfies the equation of what is compiled for it rfl: (kernel) declaratio # the recursion code is not what the kernel's term says
+rec_no_code | CLEAN REC g: the term does not come from what is compiled for it # the recursion code is not what the kernel's term says
 rec_unsafe | CLEAN REC g._unsafe_rec is not what Lean makes for a recursive function: it is not partial # Lean's recursion code is partial, never unsafe
 rec_unsafe_true | CLEAN REC g._unsafe_rec is not what Lean makes for a recursive function: it is not partial # Lean's recursion code is partial, never unsafe
 specialize_no_argument | CLEAN ATTR first: specialize [9] # Lean takes only positions that the function has, each once

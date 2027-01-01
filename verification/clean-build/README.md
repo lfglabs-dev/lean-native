@@ -15,7 +15,7 @@ python3 same_up_to_jp.py [--rc] <a.json> <b.json>               # modules up to 
   what is compiled for it, `Clean.lean` holds the policy, `Main.lean` the program.
 - `Base.lean` holds the list and the digests of the toolchain's modules, taken when this program is built, and compares them before the import.
 - `features/`: one small program for each language feature. `programs/kernel`: the 16 programs that have a native kernel today.
-  `programs/everyday`: honest programs outside the corpus that show what the lists of extensions cost. `attacks/`: programs and forged files that
+  `programs/everyday`: honest programs outside the corpus that show what the lists of extensions cost, `programs/recursion` what the comparison of recursive functions costs. `attacks/`: programs and forged files that
   try to get other code compiled.
 - **Expected outcomes**: every directory has an `expected.txt`, one line for each file: `name | outcome # why`. `scripts/expect.py` compares; a file
   that is missing on one side is a difference too. `programs/open.expected.txt` and `programs/native.expected.txt` stand for programs that are elsewhere:

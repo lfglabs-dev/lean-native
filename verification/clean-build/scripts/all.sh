@@ -21,6 +21,7 @@ part forge "$D/attacks/victim.expected.txt" bash "$D/scripts/forge.sh" "$W/forge
 part source "$D/attacks/expected.txt" "$D/scripts/programs.sh" "$W/source" "$D"/attacks/src_*.lean
 part features "$D/features/expected.txt" "$D/scripts/programs.sh" "$W/features" "$D"/features/*.lean
 part everyday "$D/programs/everyday/expected.txt" "$D/scripts/programs.sh" "$W/everyday" "$D"/programs/everyday/*.lean
+part recursion "$D/programs/recursion/expected.txt" "$D/scripts/programs.sh" "$W/recursion" "$D"/programs/recursion/*.lean
 part kernel "$D/programs/kernel/expected.txt" env ARGS="40 2" LEAN_NATIVE="$N" "$D/scripts/programs.sh" "$W/kernel" "$D"/programs/kernel/*.lean
 part open "$D/programs/open.expected.txt" env ARGS="40 2" "$D/scripts/programs.sh" "$W/open" $open
 if [ -n "$NB" ]; then

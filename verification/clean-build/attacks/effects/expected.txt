@@ -38,3 +38,14 @@ sleeps | CLEAN REC quiet: the term does not come from what is compiled for it # 
 twice | CLEAN REC once: the term does not come from what is compiled for it # the same value computed twice; the program showed the same before the repair too, because the compiler joins equal calls
 wf_added | CLEAN REC wfQuiet: the term does not come from what is compiled for it # as `added`, well-founded recursion
 wf_removed | CLEAN REC wfLoud: the term does not come from what is compiled for it # as `removed`, well-founded recursion
+honest_by | CLEAN ATTR keep: implemented_by loudKeep # another body of the author is refused before, so Again.lean need not look for it
+honest_given | CLEAN REC inKeep: the term does not come from what is compiled for it # COST: honest, and a function that was given could show something there
+honest_lets | accepted | prints x x x x x x x x x x x x x x x x x x x x x x x x x x x x sLet 72 sIn 72 wLet 90 wIn 90 pLet (some 0) pIn (some 0) | 13 lean_inc # the source as it is: an effect in the value of a `let`, and the same inside of a function
+honest_panic | CLEAN REC inKeep: the term does not come from what is compiled for it # COST: honest, and the term does not have the panic
+honest_quiet | accepted | prints 4 | 3 lean_inc # the source as it is: what the term does not have can show nothing
+p_into_function | CLEAN REC pLet: the term does not come from what is compiled for it # the effect for each element, where the term has it once; partial_fixpoint
+p_out_of_function | CLEAN REC pIn: the term does not come from what is compiled for it # the effect once, where the term has it for each element; partial_fixpoint
+s_into_function | CLEAN REC sLet: the term does not come from what is compiled for it # the effect for each element, where the term has it once; structural
+s_out_of_function | CLEAN REC sIn: the term does not come from what is compiled for it # the effect once, where the term has it for each element; structural
+w_into_function | CLEAN REC wLet: the term does not come from what is compiled for it # the effect for each element, where the term has it once; well-founded
+w_out_of_function | CLEAN REC wIn: the term does not come from what is compiled for it # the effect once, where the term has it for each element; well-founded
