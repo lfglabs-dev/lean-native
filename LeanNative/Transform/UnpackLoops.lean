@@ -101,8 +101,13 @@ structure Plan where
   limit   : Nat := 4000
   /-- Whether the object bound to this variable by an `alloc` before this code stays virtual. -/
   keep    : Bool → List (JoinPointId × List Bool) → Code → VarId → Bool := fun _ _ _ _ => false
-  /-- Whether a join point with this body stays one. Otherwise every jump gets a copy. -/
-  share   : Bool → List (JoinPointId × List Bool) → List Param → Code → Bool := fun _ _ _ _ => false
+  /-- Whether a join point stays one. Otherwise every jump gets a copy. It sees which variables hold virtual objects,
+      the join point, its body, and the code that jumps to it. -/
+  share   : Bool → List (JoinPointId × List Bool) → (VarId → Bool) → JoinPointId → List Param → Code → Code → Bool :=
+    fun _ _ _ _ _ _ _ => false
+  /-- Whether every object is built before this count goes down: a field of a virtual object may be all that is left of
+      an object that is gone, and such an object can not be built later. -/
+  early   : Cells → SV → Nat → Code → Bool := fun _ _ _ _ => false
   /-- Whether the code after a call should move into the worker: what the call binds, the code, and what it sees. -/
   fuse    : VarId → Code → List VarId → Option (List VarId) := fun _ _ _ => none
 
@@ -360,6 +365,14 @@ def bindAll : List Param → List SV → SEnv → Option SEnv
   | p :: ps, v :: vs, e => bindAll ps vs (e.set p.id v)
   | _, _, _ => none
 
+/-- Whether `x` holds a virtual object, for the search. -/
+def isVirtual (s : Cells) (env : SEnv) (x : VarId) : Bool :=
+  match env.get x with
+  | some (.cell c) => match s.get c with
+    | some (.virt ..) => true
+    | _ => false
+  | _ => false
+
 /-- The shape of an argument, for the search. -/
 def shapeOf : Nat → Cells → SV → Pat
   | f + 1, s, .cell c =>
@@ -454,9 +467,10 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → Lis
       return (wrap a k', n')
     | .rcDec x m k => do
       let v ← lift (env.get x)
+      let (b, n, s) ← lift (if P.early s v m k then flush n s else some ([], n, s))
       let (a, s) ← lift (decr 100 s v m)
       let (k', n') ← emit P decls f (n + 1) s env jps K k
-      return (wrap a k', n')
+      return (wrap (b ++ a) k', n')
     | .call x ty fn args k => do
       if P.workers.any (·.name == fn) then .error .stop else
       let vs ← lift (args.mapM env.get)
@@ -513,7 +527,7 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → Lis
           return (.cases y alts (some d'), n')
     | .jp id ps body k => do
       let jps' := jps.filter (·.id != id)
-      if P.share (!K.isEmpty) (shared jps) ps body then
+      if P.share (!K.isEmpty) (shared jps) (isVirtual s env) id ps body k then
         let vs := ps.mapIdx fun i _ => SV.var (n + 1 + i)
         let e ← lift (bindAll ps vs env)
         let j := SJP.mk id ps env jps body none

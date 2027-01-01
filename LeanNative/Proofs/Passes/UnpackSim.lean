@@ -132,6 +132,17 @@ theorem push_ok (hs : SetterOK progO) {W : World} {envR : VarEnv} {jpsR : JPEnv}
     · exact full
   · exact full
 
+/-- Before a count goes down: every object is built, or nothing happens. -/
+theorem early_ok (hs : SetterOK progO) {E : List Addr} {c : Bool} {s s' : Cells} {W : World} {G : Addr → Bool}
+    {hR hO : Heap} {a : List Step} {n' : Nat}
+    (h : (if c then flush W.n s else some ([], W.n, s)) = some (a, n', s')) (H : St n₀ E W G s hR hO) :
+    ∃ W' G' hO', Held progO n₀ E W hR hO a n' s' W' G' hO' := by
+  split at h
+  · obtain ⟨W', G', hO', X, _⟩ := flush_ok hs h H
+    exact ⟨W', G', hO', X⟩
+  · cases h
+    exact ⟨W, G, hO, .refl W, rfl, rfl, H, Goes.nil⟩
+
 theorem ite_error {α : Type} {c : Prop} [Decidable c] {e : Miss} {x : Out α} {r : α}
     (h : (if c then .error e else x) = .ok r) : x = .ok r := by
   split at h
@@ -324,15 +335,20 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       split at h
       · cases h
       obtain ⟨sv, h1, h⟩ := bind_ok h
+      obtain ⟨⟨b, n0, s0⟩, h0, h⟩ := bind_ok h
       obtain ⟨⟨a, s1⟩, h2, h⟩ := bind_ok h
       obtain ⟨⟨k', n1⟩, h3, h⟩ := bind_ok h
       cases h
       obtain ⟨v', h4, h5⟩ := hE _ _ (lift_ok h1)
       rw [hl] at h4; cases h4
-      obtain ⟨hO1, H1, g⟩ := decr_ok (prog := progO) _ (lift_ok h2) H h5 hi
-      have le := W.le_skip (Nat.le_succ W.n)
-      exact g _ _ (ih.2 (W.skip (W.n + 1)) G s1 hO1 _ jps' K R f k' _ (H1.skip (Nat.le_succ _)) (envOK_mono le hE)
-        (jsr_mono le hj) (kok_mono le hK) h3)
+      obtain ⟨W0, G0, hO0, X⟩ := early_ok hs (lift_ok h0) H
+      obtain rfl := X.n
+      obtain ⟨hO1, H1, g⟩ := decr_ok (prog := progO) _ (lift_ok h2) X.st (svRel_mono X.le h5) hi
+      have le := X.le.trans (W0.le_skip (Nat.le_succ W0.n))
+      refine (X.goes.append (by rw [← X.jo]; exact g)) _ _ ?_
+      rw [← X.jo]
+      exact ih.2 (W0.skip (W0.n + 1)) G0 s1 hO1 _ jps' K R f k' _ (H1.skip (Nat.le_succ _)) (envOK_mono le hE)
+        (jsr_mono le hj) (kok_mono le hK) h3
   | @callInternal env jps h dst ty fn args argVals d calleeEnv k Q Qmid hm hf hb hbody hk ihb ihk =>
     rw [hR] at hf
     have C : CallOK progO n₀ fn argVals h Qmid := internal_ok B hs hO hf hb ihb.1 ihb.2

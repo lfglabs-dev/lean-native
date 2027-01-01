@@ -104,18 +104,123 @@ def fuse (x : VarId) (k : Code) (env : List VarId) : Option (List VarId) :=
     if xs.length ≤ 4 then some xs else none
   else none
 
-/-- A body worth more than a few operations, for which no parameter should stay in pieces. -/
-def share (good : String → Bool) (K : Bool) (J : Joins) (ps : List Param) (body : Code) : Bool :=
-  3 < size body && let r := taken good K J body
-  ps.all fun p => !r.contains p.id
+mutual
+def flagsAlts (i : Option JoinPointId) : List (Alt Code) → List (List VarId)
+  | [] => []
+  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => flags i b ++ flagsAlts i r
+def flagsOpt (i : Option JoinPointId) : Option Code → List (List VarId)
+  | none => []
+  | some d => flags i d
+/-- The arguments of every jump to `i`; for `none`, the variables that say whether an object is shared. -/
+def flags (i : Option JoinPointId) : Code → List (List VarId)
+  | .letOp x _ .isShared _ k => if i.isNone then [x] :: flags i k else flags i k
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k
+  | .call _ _ _ _ k => flags i k
+  | .cases _ as d => flagsAlts i as ++ flagsOpt i d
+  | .jp _ _ b k | .guard _ b k => flags i b ++ flags i k
+  | .jmp j as => if i == some j then [as] else []
+  | .ret _ | .unreachable => []
+end
+
+/-- The parameters that every jump gives such a variable. -/
+def flagParams (sh : List VarId) (ps : List Param) (jumps : List (List VarId)) : List VarId :=
+  if jumps.isEmpty then [] else
+  (ps.zipIdx.filter fun (_, n) => jumps.all fun as => as[n]?.any sh.contains).map (·.1.id)
+
+/-- What a path to a jump knows: virtual objects, literals, and variables that say whether an object is shared. -/
+structure Known where
+  virt : VarId → Bool
+  lits : List VarId := []
+  rc   : List VarId := []
+
+def Known.none (N : Known) : Known := { N with virt := fun _ => false }
+
+mutual
+def handedAlts (good : String → Bool) (i : JoinPointId) (N : Known) : List (Alt Code) → List (List Bool)
+  | [] => []
+  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => handed good i N b ++ handedAlts good i N r
+/-- Without the branch for a shared object. -/
+def handedOwn (good : String → Bool) (i : JoinPointId) (N : Known) : List (Alt Code) → List (List Bool)
+  | [] => []
+  | .ctorAlt _ _ _ b :: r => handed good i N b ++ handedOwn good i N r
+  | .litAlt (.word _ v) b :: r => (if v.toNat == 0 then handed good i N b else []) ++ handedOwn good i N r
+  | .litAlt _ b :: r => handed good i N b ++ handedOwn good i N r
+def handedOpt (good : String → Bool) (i : JoinPointId) (N : Known) : Option Code → List (List Bool)
+  | none => []
+  | some d => handed good i N d
+/-- For every jump to `i`: which arguments are virtual objects or literals there. A call that stays builds every object.
+    A jump from a branch for a shared object does not count: what is built there is a copy, and such paths are rare. -/
+def handed (good : String → Bool) (i : JoinPointId) (N : Known) : Code → List (List Bool)
+  | .letLit x _ _ k => handed good i { N with lits := x :: N.lits } k
+  | .alloc x _ _ _ k => handed good i { N with virt := fun y => y == x || N.virt y } k
+  | .letOp x _ op _ k => handed good i (if op == .isShared then { N with rc := x :: N.rc } else N) k
+  | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => handed good i N k
+  | .call x _ f _ k =>
+    if good f then handed good i { N with virt := (· == x) } k else if f == setter then handed good i N k else handed good i N.none k
+  | .cases x as d =>
+    if N.rc.contains x then
+      let own := handedOwn good i N as
+      if own.isEmpty then handedOpt good i N d else own
+    else handedAlts good i N as ++ handedOpt good i N d
+  | .jp j ps b k =>
+    handed good i { N.none with rc := flagParams N.rc ps (flags (some j) k) ++ N.rc } b ++ (if i == j then [] else handed good i N k)
+  | .guard _ a b => handed good i N a ++ handed good i N b
+  | .jmp j as => if i == j then [as.map fun a => N.virt a || N.lits.contains a] else []
+  | .ret _ | .unreachable => []
+end
+
+/-- A body worth more than a few operations, and no jump hands it a virtual object or a literal that it takes apart. -/
+def share (good : String → Bool) (K : Bool) (J : Joins) (virt : VarId → Bool) (i : JoinPointId) (ps : List Param)
+    (body k : Code) : Bool :=
+  3 < size body &&
+    let r := taken good K J body
+    let want := ps.map fun p => r.contains p.id
+    !want.contains true || (handed good i { virt } k).all fun as => (want.zip as).all fun (a, b) => !(a && b)
+
+mutual
+def staysAlts (good : String → Bool) : List (Alt Code) → Bool
+  | [] => false
+  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => stays good b || staysAlts good r
+def staysOpt (good : String → Bool) : Option Code → Bool
+  | none => false
+  | some d => stays good d
+/-- Whether a call that stays may follow. -/
+def stays (good : String → Bool) : Code → Bool
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => stays good k
+  | .call _ _ f _ k => !(good f || f == setter) || stays good k
+  | .cases _ as d => staysAlts good as || staysOpt good d
+  | .jp _ _ b k | .guard _ b k => stays good b || stays good k
+  | .jmp .. | .ret _ | .unreachable => false
+end
+
+/-- The object `v` dies here, a virtual object still has it as a field, and a call follows that needs all objects. -/
+def early (good : String → Bool) (s : Cells) (v : SV) (m : Nat) (k : Code) : Bool :=
+  match v with
+  | .cell c => (match s.get c with
+      | some (.virt rc _ _ _) => rc == m
+      | _ => false) &&
+    s.any (fun (_, o) => match o with
+      | .virt _ _ os _ => os.contains v
+      | .real _ => false) && stays good k
+  | _ => false
+
+/-- The instructions of `f` with those of what it calls, if it does not reach itself. -/
+def expanded (m : Module) : Nat → String → Option Nat
+  | 0, _ => none
+  | n + 1, f => match m.findDecl? f with
+    | none => some 0
+    | some d => if d.recursive || d.body.callees.contains f then some 0 else
+      d.body.callees.foldl (fun a g => do return (← a) + (← expanded m n g)) (some (size d.body))
 
 def planOf (m : Module) (workers : List Worker) (wanted : List String) : Plan :=
   let calls (d : Decl) (fs : List String) := d.body.callees.any fs.contains
   let rec_ := (m.decls.filter fun d => d.body.callees.contains d.name).map (·.name)
-  let inline := (m.decls.filter fun d => !d.recursive && !rec_.contains d.name && size d.body ≤ 60 &&
-    d.body.callees.all fun f => m.decls.all (·.name != f) || rec_.contains f).map (·.name)
+  let once (f : String) := (m.decls.flatMap fun d => if d.name == f ++ "___boxed" then [] else d.body.callees).count f == 1
+  let inline := (m.decls.filter fun d => !d.recursive && !rec_.contains d.name &&
+    let most := if once d.name then 480 else 160
+    size d.body ≤ most / 2 && (expanded m 6 d.name).any (· ≤ most)).map (·.name)
   let good f := wanted.contains f || inline.contains f || workers.any (·.fn == f)
-  { workers, inline, wanted, fuse, share := share good, keep := fun K J k x => useful good K J k x,
+  { workers, inline, wanted, fuse, share := share good, early := early good, keep := fun K J k x => useful good K J k x,
     decls := (m.decls.filter fun d => calls d (wanted ++ workers.map (·.fn))).map (·.name) }
 
 instance : Inhabited Plan := ⟨{}⟩
@@ -195,29 +300,6 @@ structure Ends where
   ret  : Bool
   /-- What a call of another function costs. -/
   call : String → Nat × Nat
-
-mutual
-def flagsAlts (i : Option JoinPointId) : List (Alt Code) → List (List VarId)
-  | [] => []
-  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => flags i b ++ flagsAlts i r
-def flagsOpt (i : Option JoinPointId) : Option Code → List (List VarId)
-  | none => []
-  | some d => flags i d
-/-- The arguments of every jump to `i`; for `none`, the variables that say whether an object is shared. -/
-def flags (i : Option JoinPointId) : Code → List (List VarId)
-  | .letOp x _ .isShared _ k => if i.isNone then [x] :: flags i k else flags i k
-  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k
-  | .call _ _ _ _ k => flags i k
-  | .cases _ as d => flagsAlts i as ++ flagsOpt i d
-  | .jp _ _ b k | .guard _ b k => flags i b ++ flags i k
-  | .jmp j as => if i == some j then [as] else []
-  | .ret _ | .unreachable => []
-end
-
-/-- The parameters that every jump gives such a variable. -/
-def flagParams (sh : List VarId) (ps : List Param) (jumps : List (List VarId)) : List VarId :=
-  if jumps.isEmpty then [] else
-  (ps.zipIdx.filter fun (_, n) => jumps.all fun as => as[n]?.any sh.contains).map (·.1.id)
 
 mutual
 def costAlts (E : Ends) (sh : List VarId) (J : List (JoinPointId × Cost)) : List (Alt Code) → Cost
@@ -360,9 +442,89 @@ def settle (later : Module → Module) (m : Module) : Nat → List String → Pl
           let bad := if !own.isEmpty then own else if !started.isEmpty then started else loops
           settle later m n (wanted.filter fun f => !bad.contains f)
 
+/-! ## Functions without a worker
+
+A function that calls no worker gets new code too, if that saves cells: an object that is taken apart again, also by the
+caller after a small function is copied, or one that only some paths need. -/
+
+/-- New code of a function may have this many times the instructions of the old code and of what is copied into it. -/
+def growth : Nat := 4
+
+/-- What the new code of `d` may have: joins are copied to the jumps, and this is the limit for it. -/
+def sizeLimit (m : Module) (P : Plan) (d : Decl) : Nat :=
+  let copied := (d.body.callees.filter P.inline.contains).map fun f => (expanded m 6 f).getD 0
+  growth * (size d.body + copied.foldl (· + ·) 0)
+
+/-- The cells of a round of `f`, and those of a path that returns. -/
+def costs (m : Module) (f : String) : List Cost :=
+  match m.findDecl? f with
+  | some d =>
+    let sh := (flags none d.body).flatten
+    [cost ⟨(· == f), false, callCost m 4⟩ sh [] d.body, cost ⟨fun _ => false, true, callCost m 4⟩ sh [] d.body]
+  | none => []
+
+/-- Whether no path bound is worse in `new` and one is better. -/
+def saves (old new : Module) (f : String) : Bool :=
+  let ps := (costs old f).zip (costs new f)
+  (ps.all fun
+    | (some (a, b), some (c, d)) => c ≤ a && d ≤ b
+    | (none, none) => true
+    | _ => false) &&
+  ps.any fun
+    | (some (a, b), some (c, d)) => c + d < a + b
+    | _ => false
+
+/-- Adds to `P` the functions of `fs` whose new code shows less cells after the later stages. Each round runs these stages
+    once; after the last one the rest of `fs` is given up. -/
+def settleSunk (later : Module → Module) (m old : Module) (P : Plan) : Nat → List String → Plan
+  | 0, _ => P
+  | n + 1, fs =>
+    if fs.isEmpty then P else
+    let P' := { P with decls := fs ++ P.decls }
+    match build P' m with
+    | none => P
+    | some m' =>
+      let new := later m'
+      let lost := losesStack old new
+      let good := fs.filter fun f => !lost.contains f && saves old new f
+      if good.length == fs.length then (if lost.isEmpty && stackKept P' m m' then P' else P)
+      else settleSunk later m old P n good
+
+mutual
+def joinsAlts : List (Alt Code) → Nat
+  | [] => 0
+  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => joins b + joinsAlts r
+def joinsOpt : Option Code → Nat
+  | none => 0
+  | some d => joins d
+/-- How many join points `c` has. -/
+def joins : Code → Nat
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k
+  | .call _ _ _ _ k => joins k
+  | .cases _ as d => joinsAlts as + joinsOpt d
+  | .jp _ _ b k => joins b + joins k + 1
+  | .guard _ a b => joins a + joins b
+  | .jmp .. | .ret _ | .unreachable => 0
+end
+
+/-- Whether neither `d` nor what is copied into it has a join point. -/
+def joinFree (m : Module) (P : Plan) (d : Decl) : Bool :=
+  (leadsTo (callsOf m) 6 [d.name]).all fun f => (f != d.name && !P.inline.contains f) || (m.findDecl? f).all (joins ·.body == 0)
+
+/-- The functions that may gain: their new code is not too large, and has less cells before the later stages. -/
+def sunk (m : Module) (P : Plan) : List String :=
+  (m.decls.filter fun d => !P.decls.contains d.name && joinFree m P d &&
+    match emit P m.decls fuel (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
+    | .ok (body, _) => size body ≤ sizeLimit m P d &&
+        saves m { m with decls := m.decls.map fun e => if e.name == d.name then { d with body } else e } d.name
+    | .error _ => false).map (·.name)
+
 /-- `later` are the stages that run on the result. -/
 def plan (later : Module → Module) (m : Module) : Plan :=
   let loops := (m.decls.filter fun d => d.body.callees.contains d.name).map (·.name)
-  settle later m (loops.length + 1) loops
+  let P := settle later m (loops.length + 1) loops
+  let P := if P.workers.isEmpty then { planOf m [] [] with decls := [] } else P
+  let fs := sunk m P
+  if fs.isEmpty then P else settleSunk later m (later m) P 4 fs
 
 end LeanNative.Analysis.UnpackPlan
