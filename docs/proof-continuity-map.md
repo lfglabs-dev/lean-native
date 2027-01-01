@@ -29,13 +29,13 @@ Five are classes of an edge, here from strong to weak. Two are lists beside the 
 
 ## Coverage at five levels
 
-Measured at commit `c811580f75d6` on 2027-01-01, for the 24 programs in `benchmarks/ordinary/programs`, on the route `hybrid`, by
+Measured at commit `a3a51925f0d5` on 2027-01-01, for the 24 programs in `benchmarks/ordinary/programs`, on the route `hybrid`, by
 
 ```sh
 lake build LeanNativeProofs && python3 -I verification/continuity/levels.py --measure
 ```
 
-It runs for each program `MeasureLevels.lean` (141 s in all, at most 38 s), `Measure.lean` (3824 s in all, at most 604 s), `MeasureRuntimeCalls.lean` (865 s in all, at most 92 s), `MeasureIngestBlockers.lean` (101 s in all, at most 6 s) and writes [`levels.json`](../verification/continuity/levels.json), which has a row for each function.
+It runs for each program `MeasureLevels.lean` (100 s in all, at most 8 s), `Measure.lean` (4345 s in all, at most 713 s), `MeasureRuntimeCalls.lean` (988 s in all, at most 146 s), `MeasureIngestBlockers.lean` (157 s in all, at most 24 s) and writes [`levels.json`](../verification/continuity/levels.json), which has a row for each function.
 
 The page does not say whether files have changed since then. `levels.json` has a digest for each group of files on which the numbers depend; `proof_map.py --check` compares them with the tree and prints a warning.
 
@@ -1460,7 +1460,7 @@ The 12 native functions of words alone have 2 names: `l_next` in 11 programs, `l
 
 By construct, from `MeasureIngestBlockers.lean`. A construct counts if the checks of the fragment fail with it and all others taken out; where they fail for another reason too, it counts if it is in the body. "Nothing else is in the way" is an optimistic bound for what a rule for it alone would add: it supposes that the code is then lowered and validated and that the theorem can still be proved.
 
-Measured at commit `fd1283b2a94a` on 2027-01-01.
+Measured at commit `a3a51925f0d5` on 2027-01-01.
 
 | What keeps a native function out of `ingest` | own body has it (size) | it or a function that it reaches has it | nothing else is in the way |
 |---|---|---|---|
