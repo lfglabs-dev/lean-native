@@ -1128,7 +1128,7 @@ def UserCode.takenAs? (user : UserCode) (env : Environment) (module? : Option Mo
   -- a function, so that a constant that is not taken costs no string
   let constant (why : String) : String := s!"'{fn}'{home?.elim "" (s!" of module '{·}'")} {why}; rename it"
   if let some f := (Compiler.isUnsafeRecName? fn).filter fun _ => isForgedRec env info then
-    return constant s!"stands where Lean puts the code of '{f}' and is not what Lean makes of it"
+    return constant s!"stands where Lean puts the code of '{f}', and nothing shows that it agrees with it"
   guard !(info matches .thmInfo _)
   -- whether the file of the program has to do with the constant `n` of `view`
   let counts (view : Environment) (n : Name) : Bool := (view.getModuleIdxFor? n).all fun i =>
