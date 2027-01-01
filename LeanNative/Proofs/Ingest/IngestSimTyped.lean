@@ -30,7 +30,7 @@ def scalarOffsetOK (i off : Nat) (ty : Lean.Expr) : Bool :=
     (scalarOfType? ty).all fun s => decide ((8 * i + off) % s.byteSize = 0)
 
 /-- Checked (`Bool`): every `let`/join-point binder is not a world token (`notVoidTy`), no `reset`/`reuse`,
-    no `del`, every `cases` has at most one `default` (`CexDefault`), and every
+    every `cases` has at most one `default` (`CexDefault`), and every
     non-intrinsic call target is covered (`calleeCoveredB`) and, when untabled, not a runtime-shim
     name (`matchRuntimeShimFap?` maps such a call to the shim whatever the module declares; stream C2's
     `shimName_local_covered`). Field writes stay inside the domain of the C setters (`ShimAgreeOn`): indices

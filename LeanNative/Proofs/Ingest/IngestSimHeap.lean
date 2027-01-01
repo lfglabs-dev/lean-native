@@ -180,7 +180,7 @@ asks for an index that fits `unsigned`, an aligned scalar offset, an object as t
 Without that condition (`ShimAgree`) C breaks the contract: `StoreWitness.arrayC_not_shimAgree`. -/
 
 /-- The `lean_native_rt_ctor_set*` and `lean_native_rt_del_object` shims are external and implement
-    the semantics' field writes and shallow constructor deletions. -/
+    the semantics' field writes and shallow cell deletions. -/
 structure ShimAgreeOn (ok : HeapObj → Prop) (progN : ProgEnv) : Prop where
   ext : ∀ s, (s = "lean_native_rt_ctor_set" ∨ s = "lean_native_rt_ctor_set_usize" ∨
       s = "lean_native_rt_ctor_set_tag" ∨ s = "lean_native_rt_del_object" ∨
