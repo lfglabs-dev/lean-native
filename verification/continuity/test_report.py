@@ -433,11 +433,15 @@ class ContinuityTests(unittest.TestCase):
                 ('', []),
                 ('import A.B\nimport C -- import D\n\ndef x := "\nimport E\n"', ['A.B', 'C']),
                 ('/- a /- import B -/ c --/ module\nprelude\npublic import A\nmeta import all C\n  import\n\tD', ['A', 'C', 'D']),
-                ('/-- import B -/\npublic def x := 1', []), ('private import A', ['A']), ("import A'.Bé_1", ["A'.Bé_1"])):
+                ('/-- import B -/\npublic def x := 1', []), ('private import A', ['A']), ("import A'.Bé_1", ["A'.Bé_1"]),
+                ('module/- c -/\npublic import A', ['A']), ('module\npublic/- c -/ import A', ['A']),
+                ('import A\nimport /- -/ B', ['A', 'B']), ('public /- -/ import -- c\n all/- -/B', ['B']),
+                ('import A--c', ['A']), ('import A/- -/import B', ['A', 'B']), ('module\npublic meta def x := 1', []),
+                ('import A\n#eval 1', ['A']), ('import A\n@[simp] def x := 1\nimport B', ['A'])):
             with self.subTest(source):
                 self.assertEqual(report.header_imports('X.lean', source), names)
-        for source in ('import LeanNative.«Extra--Probe»', 'import «Wave3Dogfood».X', 'import A.«B»', 'import A\nimport /- -/ B',
-                       'public /- -/ import B', 'import A--c', 'import A/- -/', 'import', 'import all\nimport B', 'public import A.'):
+        for source in ('import LeanNative.«Extra--Probe»', 'import «Wave3Dogfood».X', 'import A.«B»', 'import«A»', 'import A;',
+                       'public import/- -/«B»', 'module;import A', 'import', 'import all', 'import all\nimport B', 'public import A.'):
             with self.subTest(source), self.assertRaisesRegex(ValueError, 'X.lean has an import that cannot be read'):
                 report.header_imports('X.lean', source)
         with self.assertRaisesRegex(ValueError, 'without an end'):

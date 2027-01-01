@@ -658,7 +658,7 @@ NOT_TRUSTED_MODULES = (
     ('only the command optimize, which writes a source file with theorems that Lean checks when it is compiled',
      """LeanNative/Driver/Optimize.lean LeanNative/Transform/CongruenceDag.lean LeanNative/Transform/DagEmbed.lean
      LeanNative/Transform/DagLand.lean LeanNative/Certs/WordCertLemmas.lean"""),
-    ('only the census, the command backend-plan and the self-test', 'LeanNative/Driver/Census.lean LeanNative/Driver/Wave1Rows.lean'),
+    ('only the census, the commands backend-plan and ingest-check, and the self-test', 'LeanNative/Driver/Census.lean LeanNative/Driver/Wave1Rows.lean'),
     ('code for graphics processors; build-exe makes none',
      """LeanNative/CUDA/Eval.lean LeanNative/CUDA/Syntax.lean LeanNative/GPU/DSL.lean LeanNative/GPU/Ref.lean
      LeanNative/GPU/Tile/Syntax.lean LeanNative/Metal/Syntax.lean LeanNative/SPIRV/Binary.lean LeanNative/SPIRV/Eval.lean
@@ -853,14 +853,12 @@ def check_manifests():
 FILE_NAME_RE = re.compile(r'`([\w./-]+/[\w.-]+\.[a-z]+)`')
 
 
-HEADER_IMPORT_RE = re.compile(r"(?:(?:public|private|meta)\s+)*import\s+(?:all\s+)?([^\W\d][\w']*(?:\.[^\W\d][\w']*)*)(?=\s|$)")
-HEADER_START_RE = re.compile(r'(?:(?:public|private|meta)\s+)*(?:import\b|/-|--)')
+HEADER_WORD_RE = re.compile(r"[^\W\d][\w'!?]*(?:\.[^\W\d][\w'!?]*)*")
+HEADER_KEYWORDS = ('module', 'prelude', 'public', 'private', 'meta', 'import', 'all')
 
 
-def header_imports(rel, source):
-    """The imports at the top of a file; Lean takes none after the first other command. An import in a form that is not
-    read here, such as a name in `«»` or a comment inside of it, is an error."""
-    names, pos = [], 0
+def after_blanks(rel, source, pos):
+    """The place of the next text in `source` from `pos` on that is neither blank nor a comment."""
     while True:
         pos = re.compile(r'\s*').match(source, pos).end()
         if source.startswith('--', pos):
@@ -873,15 +871,46 @@ def header_imports(rel, source):
                 if not mark:
                     raise ValueError(f'TRUST_RATCHET: {rel} has a comment without an end')
                 depth, pos = depth + (1 if mark[0] == '/-' else -1), mark.end()
-        elif word := re.compile(r'(?:module|prelude)(?=\s|$)').match(source, pos):
-            pos = word.end()
-        elif (found := HEADER_IMPORT_RE.match(source, pos)) and found[1] not in ('import', 'all'):
-            names.append(found[1])
-            pos = found.end()
-        elif HEADER_START_RE.match(source, pos):
-            raise ValueError(f'TRUST_RATCHET: {rel} has an import that cannot be read: {source[pos:pos + 60]!r}')
         else:
+            return pos
+
+
+def header_imports(rel, source):
+    """The imports at the top of a file; Lean takes none after the first other command. Comments may stand between any
+    two words. A word of the header that runs into something else, and a name that is not plain, such as one in `«»`,
+    is an error."""
+    names, pos = [], after_blanks(rel, source, 0)
+
+    def word():
+        """The word at `pos`, or none if something else stands there; moves `pos` to the text after it."""
+        nonlocal pos
+        start, found = pos, HEADER_WORD_RE.match(source, pos)
+        if not found:
+            return None
+        end = found.end()
+        if not (end == len(source) or source[end].isspace() or source.startswith(('/-', '--'), end)):
+            if re.match(r'\w+', found[0])[0] not in HEADER_KEYWORDS and not reading:
+                return None
+            raise ValueError(f'TRUST_RATCHET: {rel} has an import that cannot be read: {source[start:start + 60]!r}')
+        pos = after_blanks(rel, source, end)
+        return found[0]
+
+    while True:
+        reading, start = False, pos
+        found = word()
+        while found in ('public', 'private', 'meta'):
+            found = word()
+        if found in ('module', 'prelude'):
+            continue
+        if found != 'import':
             return names
+        reading = True
+        name = word()
+        if name == 'all':
+            name = word()
+        if name is None or name in HEADER_KEYWORDS:
+            raise ValueError(f'TRUST_RATCHET: {rel} has an import that cannot be read: {source[start:start + 60]!r}')
+        names.append(name)
 
 
 def reachable_modules(sources):

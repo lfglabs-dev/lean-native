@@ -450,8 +450,8 @@ tested by programs whose output is compared with that of stock Lean, which is no
   themselves. CI builds no program with the option.
 
 Known to be wrong: with `--backend=lnir`, if all declarations are lowered natively, the program does not run the
-`initialize` and `builtin_initialize` actions of its module, and the build gives no warning. If such an action prints, or
-there is a constant with `[init]`, this route refuses the build. Compiled by stock Lean or with `--backend=hybrid` or
+`initialize` and `builtin_initialize` actions of its module, and the build gives no warning. It is refused only if some
+declaration cannot be lowered, whatever such an action does. Compiled by stock Lean or with `--backend=hybrid` or
 `--backend=lake-llvm` the program runs them.
 
 ### Rewrites of definitions
