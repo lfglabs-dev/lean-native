@@ -25,7 +25,7 @@ def listed(command,work,size):
     return [['honest','as expected' if not honest else 'refused','','']],through+(['; refused, and it should not be, or for another reason:']+reason if reason else [])
 def vote3(work): return listed([str(D/'scripts/forged.sh'),'vote3',str(exe),work],work,33)
 def gaps(work): return listed([str(D/'scripts/forged.sh'),'gaps',str(exe),work],work,60)
-def claims(work): return listed([str(D/'scripts/forged.sh'),'claims',str(exe),work],work,37)
+def claims(work): return listed([str(D/'scripts/forged.sh'),'claims',str(exe),work],work,38)
 def effects(work): return listed([str(D/'scripts/forged.sh'),'effects',str(exe),work],work,70)
 def apart(work): return listed([str(D/'scripts/forged.sh'),'apart',str(exe),work],work,14)
 def claimed(work): return listed(['bash','-c','"$0"/scripts/claimed.sh "$2" "$1" "$0"/programs/claimed/*.lean > "$1".rows; python3 -I "$0"/scripts/expect.py "$1".rows "$0"/programs/claimed/expected.txt',str(D),work,str(exe)],work,22)
@@ -155,6 +155,7 @@ for what,a,b,t in [
     ('a function of the file with such a name','!own n && cells.any','cells.any',units),
     ('a projection as a term','| .proj t .. => cells.any (·.1 == t)','| .proj .. => false',units)]:
     need(f'apart, one arm less: {what}',(CL,a,b),t)
+need('a name of recursion code without an equation',(CL,'unless (← get).equations.any (·.1 == f) do stop "REC"','unless true || (← get).equations.any (·.1 == f) do stop "REC"'),claims)
 need('point 6, a definition that is partial',(CL,'if info.isPartial || info.isUnsafe then stop "REC"','if info.isUnsafe then stop "REC"'),claims)
 need('a definition that is `unsafe`',(CL,'if info.isPartial || info.isUnsafe then stop "REC"','if info.isPartial then stop "REC"'),apart)
 need('point 6, a pair of csimp with a scope',('Claims.lean','unless (← tagOf e) == 0 do throw','unless true || (← tagOf e) == 0 do throw'),claims)

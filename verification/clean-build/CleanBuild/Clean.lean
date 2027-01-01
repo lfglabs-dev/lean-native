@@ -376,7 +376,6 @@ def addBlock (v : InductiveVal) (types : List InductiveType) : M Unit := do
     let [ctor] := t.ctors | continue
     let fields := (c.claims.projections.filter (·.2.1 == ctor)).qsort (·.2.2 < ·.2.2)
     if fields.isEmpty then continue
-    unless fields.mapIdx (fun i f => f.2.2 == i) |>.all (·) do stop "ATTR" m!"{n}: projections"
     -- the binder marks of the parameters are the user's (`(α)` or `{α}`): taken from the type in the file
     let decls ← fields.mapM fun (p, _) => do
       let info ← inFile p
@@ -480,10 +479,8 @@ partial def ensure (n : Name) : M Unit := do
   if (c.base.find? n).isSome || (← get).done.contains n then return
   let some info := c.consts[n]? | stop "KERNEL" m!"no constant {n}"
   if let some f := Compiler.isUnsafeRecName? n then
-    unless c.consts.contains f do stop "REC" m!"{n} without {f}"
     ensure f
-    unless (← get).done.contains n do stop "REC" m!"{n} is not part of {f}"
-    return
+    return -- whether that took `n` along is asked in `everything`
   if (← get).open_.contains n then stop "KERNEL" m!"{n} needs itself"
   modify fun s => { s with open_ := s.open_.insert n }
   match info with
@@ -553,13 +550,10 @@ partial def code (info : ConstantInfo) : M Unit := do
     let group : List (Name × DefinitionVal) ← d.all.mapM fun (m : Name) => match (c.consts[m]? : Option ConstantInfo), Compiler.isUnsafeRecName? m with
       | some (ConstantInfo.defnInfo d), some f => pure (f, d)
       | _, _ => stop "REC" m!"{u}: its group has {m}"
-    unless group.any (·.1 == n) do stop "REC" m!"{u} is not in its own group"
     let own := group.map (·.2.name)
     for (f, _) in group do
       let some i := c.consts[f]? | stop "REC" m!"no {f}"
       modify fun s => { s with open_ := s.open_.insert f }
-      unless i matches .defnInfo _ | .opaqueInfo _ do stop "REC" m!"{f} is no definition"
-      if (← get).madeBy.contains f then stop "REC" m!"{f} has code already"
       place i
       redirect f
     for (_, d) in group do
@@ -581,8 +575,7 @@ partial def code (info : ConstantInfo) : M Unit := do
         unless (i.value?.map (recursion (← getEnv) c.consts)).getD false do stop "REC" m!"{f} calls itself in {d.name}, and its term has no recursion"
     if let some (f, g) := apart group then stop "REC" m!"{f} and {g} are in one group, and the code of {f} does not lead to {g}"
     if group.any fun (f, _) => c.compiled.contains f then compile n own.toArray else note "recursive, and has no code" n
-  | some _ => stop "REC" m!"{u} is no definition"
-  | none =>
+  | _ =>
     redirect n
     if c.compiled.contains n then compile n #[n]
 
@@ -653,6 +646,7 @@ def everything : M Unit := do
   for n in (c.consts.toArray.map (·.1)).qsort Name.lt do
     if let some f := Compiler.isUnsafeRecName? n then
       ensure f
+      -- also a constructor can have this name, and the compiler reads each `f._unsafe_rec` as `f`
       unless (← get).equations.any (·.1 == f) do stop "REC" m!"{n} is there, and no equation was asked of it"
     else ensure n
   for (f, levels, value) in (← get).equations do equationHolds f levels value

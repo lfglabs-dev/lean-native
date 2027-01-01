@@ -31,6 +31,7 @@ no_code | CLEAN MAIN no code for `main` # a claim that is missing: the function 
 no_code_main | CLEAN MAIN no code for `main` # the same for `main`
 projection_foreign | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # an entry about a constructor of the toolchain is about no type of the file
 projection_nowhere | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # an entry about no constructor is about no type of the file
+rec_name | CLEAN REC B.a._unsafe_rec is there, and no equation was asked of it # WRONG VALUE WITHOUT THIS, from source text alone: stock Lean and build-exe print 1, the theorem says 2
 scoped | ATTR a pair of csimp with a scope # the pair would hold in the whole program, and Lean uses it only while its namespace is open
 spec | CLEAN NAME List.mapTR.loop._at_.List.zipWithAll._at_.Lean.Omega.IntList.sub.spec_0.spec_0 has code in the toolchain # WRONG PROGRAM WITHOUT THIS: the copy for a function of the file has the name of a function of the toolchain
 taken | KERNEL List.lengthTR._redArg is a name of the toolchain # WRONG VALUE BEFORE: printed 1, the theorem says 666; the compiler looks for a name in the toolchain first
