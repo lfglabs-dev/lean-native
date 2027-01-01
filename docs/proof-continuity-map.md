@@ -37,7 +37,7 @@ lake build LeanNativeProofs && python3 -I verification/continuity/levels.py --me
 
 It runs for each program `MeasureLevels.lean` (103 s in all, at most 12 s), `Measure.lean` (3960 s in all, at most 684 s), `MeasureRuntimeCalls.lean` (868 s in all, at most 125 s) and writes [`levels.json`](../verification/continuity/levels.json), which has a row for each function.
 
-Files on which the numbers depend: not changed since.
+Files on which the numbers depend: **changed since: the compiler and the theorems. The numbers may be out of date.**
 
 The numbers say which functions meet the conditions that a program decides. The laws of the runtime and the conditions at entry stay assumed for each of them (see [Premises](#premises)), so no number here counts functions that are proved from source to file. Ingestion and the later edges have rows of their own.
 

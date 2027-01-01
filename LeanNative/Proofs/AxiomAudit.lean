@@ -16,6 +16,7 @@ import LeanNative.Proofs.Persistent.AgreeSource
 import LeanNative.Proofs.Persistent.Witness
 import LeanNative.Proofs.Passes.OmniEvalUnused
 import LeanNative.Proofs.Passes.RangeSpecWitness
+import LeanNative.Proofs.Passes.RangeSpecBack
 import LeanNative.Proofs.Continuity.ExprToLCNFContinuity
 import LeanNative.Proofs.RV32Leaf
 import LeanNative.Proofs.RV32Memory
@@ -4242,8 +4243,21 @@ def pureKernelTheoremsWave12 : List Name :=
   , ``LeanNative.Transform.runPipeline_fst
   ]
 
+/-- The part of `pureKernelTheorems` on the way back to the fast arm of `RangeSpec`. -/
+def pureKernelTheoremsWayBack : List Name :=
+  [ ``LeanNative.Proofs.Passes.RangeSpecRules.find_filter
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.lookup_filter
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.enterLoop_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.shared_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecBack.trDecl_back
+  , ``LeanNative.Proofs.Passes.RangeSpecBack.slow_back
+  , ``LeanNative.Proofs.Passes.RangeSpecBack.reach_runs
+  , ``LeanNative.Proofs.Passes.RangeSpecBack.Later.passes
+  , ``LeanNative.Proofs.Passes.RangeSpecBack.stay_ok
+  ]
+
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12
+def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12 ++ pureKernelTheoremsWayBack
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/

@@ -76,5 +76,5 @@ the heap in memory as `Holds` says, and that the program keeps the feature word 
 Test: `test/buildexe/gate.py HELPER LEAN SYSROOT LIB`, programs and forged proofs that must be refused.
 
 ## Later to be shared with `arm64/entry`
-Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `same_eq`, `test/example.py`.
+Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `test/example.py`.
 Within x86: the leaf part of `check_correct` from `lower/Main.lean`, `Ready` of `installed`, the page map of `Installed.Witness`.

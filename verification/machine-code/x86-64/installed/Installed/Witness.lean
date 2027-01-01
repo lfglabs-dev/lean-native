@@ -1,3 +1,4 @@
+import Image.Bytes
 import Installed.Call
 import X86Lower.Witness
 
@@ -67,10 +68,14 @@ def segment : Image.Seg := ⟨1, 5, 0, 4096, textEnd, textEnd, 4096⟩
 def report : Image.Report := ⟨⟨.x86_64, true, [segment], [], []⟩, 4304, [⟨4276, "user".toUTF8⟩, ⟨4286, "tail".toUTF8⟩]⟩
 
 /-- The checker accepts, evaluated by the kernel of Lean. -/
-theorem accepted : Image.check program name codeBytes ["user".toUTF8, "tail".toUTF8] [object] = .ok report := by kernel_rfl
+theorem accepted : Image.check program name codeBytes ["user".toUTF8, "tail".toUTF8] [object] = .ok report := by
+  shift_bytes
+  kernel_rfl
 
 /-- The checker finds a `call` and a `jmp` in the object. -/
-theorem object_branches : (Image.uses .x86_64 name object).map (·.map (ObjectCall object)) = .ok [true, false] := by kernel_rfl
+theorem object_branches : (Image.uses .x86_64 name object).map (·.map (ObjectCall object)) = .ok [true, false] := by
+  shift_bytes
+  kernel_rfl
 
 /-! ## The machine -/
 
