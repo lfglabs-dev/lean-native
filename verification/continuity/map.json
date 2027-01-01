@@ -1080,6 +1080,24 @@
        "symbol": "buildLtoMode"
       }
      ]
+    },
+    {
+     "what": "`--runtime-bitcode` where the program is not linked from the static libraries, where ThinLTO is off, for a target or Lean release without pins, or where a text, an object, the library or the compiler is not the pinned one: the message and the receipt say why, and the program is linked as without the option",
+     "then": "another route",
+     "where": [
+      {
+       "file": "LeanNative/Driver/RuntimeBitcode.lean",
+       "symbol": "unfit?"
+      },
+      {
+       "file": "LeanNative/Driver/RuntimeBitcode.lean",
+       "symbol": "prepare"
+      },
+      {
+       "file": "LeanNative/Driver/RuntimeBitcode.lean",
+       "symbol": "linkWith"
+      }
+     ]
     }
    ]
   },
@@ -3659,13 +3677,27 @@
       "symbol": "buildExecutableFromClassified"
      },
      "note": "with `-flto=thin -Wl,--fat-lto-objects`"
+    },
+    {
+     "file": "LeanNative/Driver/RuntimeBitcode.lean",
+     "symbol": "linkWith",
+     "called_from": {
+      "file": "LeanNative/Driver/RuntimeBitcode.lean",
+      "symbol": "forBuild"
+     },
+     "note": "only with `--runtime-bitcode`, which is off by default: two objects of Lean's runtime, compiled from pinned text, are linked and optimized with the program"
     }
    ],
-   "assumes": "The bitcode half and the machine-code half of an object name the same symbols, and LLD's optimizer across the two objects keeps the meaning. The checks with `nm` read the machine-code half, after `clang -r`; the linker uses the other. With `--lto=thin` where `canFatLto` fails, only `lnir.o` is bitcode, and the same is assumed of it and of a second compile, `lnir.check.o`.",
+   "assumes": "The bitcode half and the machine-code half of an object name the same symbols, and LLD's optimizer across the two objects keeps the meaning. The checks with `nm` read the machine-code half, after `clang -r`; the linker uses the other. With `--lto=thin` where `canFatLto` fails, only `lnir.o` is bitcode, and the same is assumed of it and of a second compile, `lnir.check.o`. With `--runtime-bitcode` the same is assumed of two objects of Lean's runtime: [runtime-bitcode](#trust-runtime-bitcode).",
    "tests": [
     {
      "file": "LeanNative/Tests/ThinLtoTests.lean",
      "ci": false
+    },
+    {
+     "file": "LeanNative/Tests/RuntimeBitcodeTests.lean",
+     "ci": true,
+     "what": "`--runtime-bitcode`; where the two texts are missing, as in CI, only the parts that need no text"
     }
    ]
   },
@@ -3707,7 +3739,7 @@
      }
     }
    ],
-   "assumes": "The linker joins each call to the function of that name and changes nothing else, and the runtime it adds is the one the laws speak about.",
+   "assumes": "The linker joins each call to the function of that name and changes nothing else, and the runtime it adds is the one the laws speak about. With `--runtime-bitcode` two objects of that runtime are not those of the toolchain: [runtime-bitcode](#trust-runtime-bitcode).",
    "checkers": [
     {
      "file": "LeanNative/Driver/BuildExe.lean",
@@ -15012,6 +15044,19 @@
    "effort": "S",
    "edges": [
     "lto"
+   ]
+  },
+  {
+   "id": "runtime-bitcode",
+   "statement": "The two preprocessed texts are `mimalloc.cpp` and `object.cpp` of Lean 4.37.1, clang compiles them rightly, and LLD's optimizer keeps the meaning of a program of which it sees the bodies of the allocator and of the object runtime.",
+   "where": "Only with `build-exe --runtime-bitcode`, which is off by default.",
+   "if_false": "Wrong result or damaged memory, without a message.",
+   "today": "Digests pin the texts, the objects and the library that they replace. The symbols of each object are compared with the member of `libleanrt.a` when it is compiled. Compiled with Lean's own flags, the texts give the same machine code for 527 of 527 functions of `mimalloc.cpp.o` and 243 of 268 of `object.cpp.o` (`scripts/runtime_bitcode.py`). `RuntimeBitcodeTests.lean` runs programs with threads and tasks where the texts are present.",
+   "close": "Lean's release could hold the bitcode of its runtime. Then the texts and their compile would not be trusted here; the optimizer across the border still would.",
+   "effort": "L",
+   "edges": [
+    "lto",
+    "link"
    ]
   },
   {
