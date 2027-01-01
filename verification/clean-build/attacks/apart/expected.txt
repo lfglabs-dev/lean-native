@@ -7,8 +7,8 @@ mk | CLEAN WORLD same uses ST.RefPointed, which takes the world of `IO` or `ST`,
 no_confusion | CLEAN WORLD one uses ST.Ref.noConfusion, which takes the world of `IO` or `ST`, or what stands for an object, apart # what Lean makes from the constructor
 pointed | CLEAN WORLD main uses ST.RefPointed, which takes the world of `IO` or `ST`, or what stands for an object, apart # the opaque type itself
 proj | CLEAN WORLD out uses ST.RefPointed, which takes the world of `IO` or `ST`, or what stands for an object, apart # the projection as `Expr.proj`; `units.lean` has the arm alone
-promise | CLEAN WORLD retag uses IO.Promise.casesOn, which takes the world of `IO` or `ST`, or what stands for an object, apart # a promise of `Nat` used as one of `Bool`; stock Lean prints a wrong value too
+promise | CLEAN WORLD retag uses IO.Promise.casesOn, which takes the world of `IO` or `ST`, or what stands for an object, apart # a promise of `Nat` used as one of `Bool`; no theorem beside it, stock Lean prints the `true` as the number 1
 rec | CLEAN WORLD one uses ST.Ref.rec, which takes the world of `IO` or `ST`, or what stands for an object, apart # the recursor
 ref | CLEAN WORLD out uses ST.RefPointed, which takes the world of `IO` or `ST`, or what stands for an object, apart # the projection
 retag | CLEAN WORLD retag uses ST.Ref.mk, which takes the world of `IO` or `ST`, or what stands for an object, apart # WRONG VALUE BEFORE: printed false, a theorem says true; a reference is given another state
-same_state | CLEAN WORLD retag uses ST.Ref.mk, which takes the world of `IO` or `ST`, or what stands for an object, apart # a cell of `Nat` used as one of `Bool`, in its own state; stock Lean prints a wrong value too
+same_state | CLEAN WORLD retag uses ST.Ref.mk, which takes the world of `IO` or `ST`, or what stands for an object, apart # a cell of `Nat` used as one of `Bool`, in its own state; no theorem beside it, stock Lean prints the `true` as the number 1
