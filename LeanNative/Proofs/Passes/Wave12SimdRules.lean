@@ -1194,7 +1194,7 @@ private theorem bv_ushr_ushr (w : BitVec 64) (a b : Nat) :
 /-- **4-Bit `𝔽₂`-Basis Step Identity** (`0 bv_decide`):
 for `sTy ∈ {.i32, .i64}` and every `poly s : BitVec 64` with `sc := sTy.clamp s`,
 `f2ShiftXorStep4 sTy poly sc` equals the 4-basis XOR decomposition (from which
-`f2ShiftXorStep4_select_chain` derives the sequential `PrimOp.select` spine emitted by
+`f2ShiftXorStep4_products` derives the products and the XOR tree emitted by
 `buildF2ShiftXor4Loop`). -/
 theorem f2ShiftXorStep4_basis (sTy : ScalarTy) (poly s : BitVec 64)
     (hs : sTy = .i32 ∨ sTy = .i64) :
@@ -1324,10 +1324,18 @@ theorem f2ShiftXorStep4_basis (sTy : ScalarTy) (poly s : BitVec 64)
     ← f2ShiftXorStep4_xor, ← f2ShiftXorStep4_xor, ← f2ShiftXorStep4_xor, ← f2ShiftXorStep4_xor,
     ← hDecomp, hclStep4 sc]
 
-/-- Chained `PrimOp.select` corollary of `f2ShiftXorStep4_basis` (`0 bv_decide`):
-sequential conditional XOR accumulation (`cmov`/`csel` spine, avoiding 4-lane AVX-512 SLP
-domain crossings) computes the exact same `f2ShiftXorStep4 sTy poly sc` value. -/
-theorem f2ShiftXorStep4_select_chain (sTy : ScalarTy) (poly s : BitVec 64)
+/-- A bit times a constant is the constant under the mask of that bit. -/
+private theorem mul_bit_eq_mask (sTy : ScalarTy) (c b : BitVec 64)
+    (hc : sTy.clamp c = c) (hb : b = 0#64 ∨ b = 1#64) :
+    sTy.clamp (b * c) = sTy.clamp ((sTy.clamp (-b)) &&& c) := by
+  rw [neg_mask_bit_term sTy c b hc hb]
+  rcases hb with rfl | rfl
+  · rw [BitVec.zero_mul, clamp_zero]; simp
+  · rw [BitVec.one_mul, hc]; simp
+
+/-- Product form of `f2ShiftXorStep4_basis` (`0 bv_decide`), as `buildF2ShiftXor4Loop` emits it: four independent
+products of a bit and a constant, summed by a balanced XOR tree, every result clamped. -/
+theorem f2ShiftXorStep4_products (sTy : ScalarTy) (poly s : BitVec 64)
     (hs : sTy = .i32 ∨ sTy = .i64) :
     let sc := sTy.clamp s
     let c0 := sTy.clamp (f2ShiftXorStep4 sTy poly 1#64)
@@ -1339,49 +1347,27 @@ theorem f2ShiftXorStep4_select_chain (sTy : ScalarTy) (poly s : BitVec 64)
     let b1 := sTy.clamp ((sTy.clamp (sc >>> 1)) &&& 1#64)
     let b2 := sTy.clamp ((sTy.clamp (sc >>> 2)) &&& 1#64)
     let b3 := sTy.clamp ((sTy.clamp (sc >>> 3)) &&& 1#64)
-    let a1 := if sTy.clamp b0 != 0#64 then sTy.clamp (hi ^^^ c0) else sTy.clamp hi
-    let a2 := if sTy.clamp b1 != 0#64 then sTy.clamp (a1 ^^^ c1) else sTy.clamp a1
-    let a3 := if sTy.clamp b2 != 0#64 then sTy.clamp (a2 ^^^ c2) else sTy.clamp a2
-    let a4 := if sTy.clamp b3 != 0#64 then sTy.clamp (a3 ^^^ c3) else sTy.clamp a3
-    a4 = f2ShiftXorStep4 sTy poly sc := by
+    let x01 := sTy.clamp (sTy.clamp (b0 * c0) ^^^ sTy.clamp (b1 * c1))
+    let x23 := sTy.clamp (sTy.clamp (b2 * c2) ^^^ sTy.clamp (b3 * c3))
+    sTy.clamp (hi ^^^ sTy.clamp (x01 ^^^ x23)) = f2ShiftXorStep4 sTy poly sc := by
   dsimp only
-  rw [← f2ShiftXorStep4_basis sTy poly s hs]
-  have hb0 : (sTy.clamp s &&& 1#64) = 0#64 ∨ (sTy.clamp s &&& 1#64) = 1#64 := and1_dichotomy _
-  have hb1 : (sTy.clamp (sTy.clamp s >>> 1) &&& 1#64) = 0#64 ∨ (sTy.clamp (sTy.clamp s >>> 1) &&& 1#64) = 1#64 :=
-    and1_dichotomy _
-  have hb2 : (sTy.clamp (sTy.clamp s >>> 2) &&& 1#64) = 0#64 ∨ (sTy.clamp (sTy.clamp s >>> 2) &&& 1#64) = 1#64 :=
-    and1_dichotomy _
-  have hb3 : (sTy.clamp (sTy.clamp s >>> 3) &&& 1#64) = 0#64 ∨ (sTy.clamp (sTy.clamp s >>> 3) &&& 1#64) = 1#64 :=
-    and1_dichotomy _
-  generalize (sTy.clamp s >>> 4) = hi0
-  generalize (f2ShiftXorStep4 sTy poly 1#64) = k0
-  generalize (f2ShiftXorStep4 sTy poly 2#64) = k1
-  generalize (f2ShiftXorStep4 sTy poly 4#64) = k2
-  generalize (f2ShiftXorStep4 sTy poly 8#64) = k3
-  rcases hb0 with h0 | h0 <;> rcases hb1 with h1 | h1 <;>
-    rcases hb2 with h2 | h2 <;> rcases hb3 with h3 | h3 <;>
-    rcases hs with rfl | rfl
-  all_goals
-    rw [h0, h1, h2, h3]
-    apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have hIdem : ∀ z, sTy.clamp (sTy.clamp z) = sTy.clamp z := fun z => by
+    unfold ScalarTy.clamp; rw [BitVec.and_assoc, BitVec.and_self]
+  have hBit : ∀ z : BitVec 64, sTy.clamp (z &&& 1#64) = 0#64 ∨ sTy.clamp (z &&& 1#64) = 1#64 := fun z => by
+    rcases and1_dichotomy z with h | h <;> rw [h]
+    · exact Or.inl (clamp_zero sTy)
+    · rcases hs with rfl | rfl <;> exact Or.inr (by decide)
+  have hXor : ∀ h a b c d : BitVec 64,
+      sTy.clamp (h ^^^ sTy.clamp (sTy.clamp (a ^^^ b) ^^^ sTy.clamp (c ^^^ d))) =
+        sTy.clamp (h ^^^ ((a ^^^ b) ^^^ (c ^^^ d))) := fun h a b c d => by
+    apply BitVec.eq_of_getLsbD_eq; intro i _
     unfold ScalarTy.clamp
-    simp only [show (0#64 &&& ScalarTy.i32.mask64) = 0#64 by decide,
-      show (0#64 &&& ScalarTy.i64.mask64) = 0#64 by decide,
-      show (1#64 &&& ScalarTy.i32.mask64) = 1#64 by decide,
-      show (1#64 &&& ScalarTy.i64.mask64) = 1#64 by decide,
-      show (-0#64 &&& ScalarTy.i32.mask64) = 0#64 by decide,
-      show (-0#64 &&& ScalarTy.i64.mask64) = 0#64 by decide,
-      show (-1#64 &&& ScalarTy.i32.mask64) = ScalarTy.i32.mask64 by decide,
-      show (-1#64 &&& ScalarTy.i64.mask64) = ScalarTy.i64.mask64 by decide,
-      show ((0#64 : BitVec 64) != 0#64) = false by decide,
-      show ((1#64 : BitVec 64) != 0#64) = true by decide,
-      Bool.false_eq_true, ↓reduceIte,
-      BitVec.getLsbD_and, BitVec.getLsbD_xor, BitVec.getLsbD_zero]
-    cases hi0.getLsbD i <;> cases k0.getLsbD i <;> cases k1.getLsbD i <;>
-      cases k2.getLsbD i <;> cases k3.getLsbD i <;>
-      first
-      | (cases ScalarTy.i32.mask64.getLsbD i <;> rfl)
-      | (cases ScalarTy.i64.mask64.getLsbD i <;> rfl)
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_xor]
+    cases h.getLsbD i <;> cases a.getLsbD i <;> cases b.getLsbD i <;>
+      cases c.getLsbD i <;> cases d.getLsbD i <;> cases sTy.mask64.getLsbD i <;> rfl
+  rw [hXor, mul_bit_eq_mask sTy _ _ (hIdem _) (hBit _), mul_bit_eq_mask sTy _ _ (hIdem _) (hBit _),
+    mul_bit_eq_mask sTy _ _ (hIdem _) (hBit _), mul_bit_eq_mask sTy _ _ (hIdem _) (hBit _)]
+  exact f2ShiftXorStep4_basis sTy poly s hs
 
 /-- **Two-Sided `FALSE_GOAL` Regression**: adding an unconditional constant `^^^ poly` on
 both branches (`g(s) = (s >>> 1) ^^^ poly`) breaks `g(a ^^^ b) = g(a) ^^^ g(b)` at `a = 0, b = 0`. -/

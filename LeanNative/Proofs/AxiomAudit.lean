@@ -4231,7 +4231,6 @@ def pureKernelTheoremsWave12 : List Name :=
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_xor
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_zero
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_basis
-  , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_select_chain
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.false_goal_f2ShiftXor_affineConst_nonLinear_refuted
   , ``LeanNative.Semantics.omniEval_noFreeJmp_swap
   , ``LeanNative.Semantics.jpEnvRel_push
@@ -4296,8 +4295,14 @@ def pureKernelTheoremsJoint : List Name :=
   , ``LeanNative.Proofs.Continuity.JointWitness.program_counts
   ]
 
+/-- The value of the loop body that `SimdLoopSpecialize.buildF2ShiftXor4Loop` emits: four products of a bit and a
+constant under a balanced XOR tree. -/
+def pureKernelTheoremsF2Products : List Name :=
+  [ ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_products
+  ]
+
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12 ++ pureKernelTheoremsJoint
+def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12 ++ pureKernelTheoremsJoint ++ pureKernelTheoremsF2Products
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/
