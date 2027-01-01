@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import proof_map
 import report
+import trusted_size
 
 
 def sample_valid_l4_receipt():
@@ -381,6 +382,81 @@ class ContinuityTests(unittest.TestCase):
         for line in (f'-- import {fixture}', '/- /- -/ import LeanNativeTests -/', '/-- import LeanNativeTests -/'):
             with self.subTest(comment=line):
                 report.check_trusted_files(text, {**sources, 'LeanNative.lean': f'{line}\n{sources["LeanNative.lean"]}'})
+
+    def test_every_module_of_the_compiler_is_trusted_or_has_a_reason(self):
+        text, sources = report.trusted_document(), report.lean_sources()
+        groups = report.NOT_TRUSTED_MODULES
+        report.check_module_lists(text, sources)
+        main, syntax, pipeline = report.MAIN, 'LeanNative/Backend/LLVMAst/Syntax.lean', 'LeanNative/Transform/Pipeline.lean'
+        self.assertIn(pipeline, report.reachable_modules(sources))
+        new = 'LeanNative/Driver/Extra.lean'
+        with_new = {**sources, new: '', main: f'import LeanNative.Driver.Extra\n{sources[main]}'}
+        renamed = {path: source.replace('LeanNative.IR.ColdName', 'LeanNative.IR.Cold') for path, source in sources.items()}
+        renamed['LeanNative/IR/Cold.lean'] = renamed.pop('LeanNative/IR/ColdName.lean')
+        def without(path):
+            return tuple((reason, ' '.join(p for p in paths.split() if p != path)) for reason, paths in groups)
+        def plus(reason, paths):
+            return (*groups, (reason, paths))
+        neither, no_module = 'neither named as trusted', 'in NOT_TRUSTED_MODULES, but no module of the compiler'
+        for name, message, args in (
+                ('new module', f'{neither}.*: {new}$', (text, with_new)),
+                ('missing in the list', f'{neither}.*: {pipeline}$', (text, sources, without(pipeline))),
+                ('missing in the text', f'{neither}.*: {syntax}$', (text.replace(f'`{syntax}`', 'that file'), sources)),
+                ('called not trusted', f'{neither}.*: {syntax}$',
+                 (text.replace(f'`{syntax}`', 'that file') + f'\n`{syntax}`\n', sources)),
+                ('extra, no file', f'{no_module}: {new}$', (text, sources, plus('x', new))),
+                ('extra, not in the compiler', f'{no_module}: LeanNativeTests.lean$', (text, sources, plus('x', 'LeanNativeTests.lean'))),
+                ('renamed', f'{neither}.*: LeanNative/IR/Cold.lean$', (text, renamed)),
+                ('renamed, new name added', f'{no_module}: LeanNative/IR/ColdName.lean$',
+                 (text, renamed, plus('x', 'LeanNative/IR/Cold.lean'))),
+                ('twice', f'twice in NOT_TRUSTED_MODULES: {pipeline}$', (text, sources, plus('x', pipeline))),
+                ('in both', f'but named as trusted.*: {syntax}$', (text, sources, plus('x', syntax))),
+                ('named, no module', f'named as trusted in TRUSTED.md, but no module.*: {new}$',
+                 (text.replace('\n## Not trusted\n', f'\nSee `{new}`.\n\n## Not trusted\n'), sources)),
+                ('no such theorem', 'names the theorem no_such_theorem, which', (text, sources, plus('`no_such_theorem`', ''))),
+                ('import from outside', f'{main} imports Elsewhere.Code, which',
+                 (text, {**sources, main: f'import Elsewhere.Code\n{sources[main]}'}))):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, f'TRUST_RATCHET: .*{message}'):
+                report.check_module_lists(*args)
+        for name, value, message in (('ONLY_WITH_OPTION', {**report.ONLY_WITH_OPTION, pipeline: '--x'}, f'not named as trusted.*: {pipeline}$'),
+                                     ('NAMED_BUT_NOT_TRUSTED', {'a/b.md': 'x'}, 'but not named in TRUSTED.md: a/b.md$')):
+            with self.subTest(name), patch.object(report, name, value), self.assertRaisesRegex(ValueError, message):
+                report.check_module_lists(text, sources)
+        # `validate` asks for it.
+        with patch.object(report, 'NOT_TRUSTED_MODULES', plus('x', pipeline)), \
+                patch.object(report.check_module_lists, '__defaults__', (plus('x', pipeline),)):
+            with self.assertRaisesRegex(ValueError, 'twice in NOT_TRUSTED_MODULES'):
+                report.validate(report.report())
+
+    def test_both_sizes_are_shown(self):
+        """The size of all trusted files, and beside it that of the files that matter without an option."""
+        sizes = report.trusted_size()
+        files = {**{path: part['lines'] for path, part in sizes['product'].items()}, **sizes['named_without_entry']}
+        few = {path: lines for path, lines in files.items() if path not in report.ONLY_WITH_OPTION}
+        self.assertEqual(len(files), len(few) + len(report.ONLY_WITH_OPTION))
+        self.assertEqual(trusted_size.without_option(sizes), (len(few), sum(few.values())))
+        self.assertFalse(set(report.NAMED_BUT_NOT_TRUSTED) & set(files))
+        page = trusted_size.page(sizes)
+        self.assertIn(f'**The product trusts {len(files)} files with {sum(files.values()):,} lines of this repository:**', page)
+        self.assertIn(f'**Without any option {len(few)} files with {sum(few.values()):,} lines of these matter.**', page)
+        self.assertIn(f'| **The same without any option** | **{len(few)}** | **{sum(few.values()):,}** | |', page)
+        for path, lines in sizes['named_without_entry'].items():
+            option = report.ONLY_WITH_OPTION.get(path)
+            self.assertIn(f'| `{path}` | 1 | {lines:,} | {f"`{option}`" if option else ""} |', page)
+        for path in report.NAMED_BUT_NOT_TRUSTED:
+            self.assertIn(f'- `{path}`: ', page)
+        # An option that is no longer in the list moves its file to the part without an option.
+        option_only = dict(report.ONLY_WITH_OPTION)
+        path = next(iter(option_only))
+        del option_only[path]
+        with patch.object(report, 'ONLY_WITH_OPTION', option_only):
+            self.assertEqual(trusted_size.without_option(sizes), (len(few) + 1, sum(few.values()) + files[path]))
+        # TRUSTED.md gives the same numbers.
+        text = ' '.join(report.trusted_document().split())
+        self.assertIn(f'In all these are {len(files)} files of this repository', text)
+        self.assertIn(f'{len(few)} of them matter without any option but `--backend`', text)
+        self.assertIn(f'The other {len(report.ONLY_WITH_OPTION)} matter only with', text)
+        self.assertEqual(set(report.ONLY_WITH_OPTION.values()), {'--simd', '--cpu', '--dataflow-workers'})
 
     def test_manifests_are_the_reviewed_ones(self):
         """The other faults are in verification/machine-code/test_manifest.py."""

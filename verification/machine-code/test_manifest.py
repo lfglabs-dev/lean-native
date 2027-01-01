@@ -485,7 +485,7 @@ class ManifestTests(unittest.TestCase):
         for path, lines in files.items():
             self.assertEqual((self.root / path).read_bytes().count(b'\n'), lines, path)
         page = (self.root / 'verification/continuity/TRUSTED_SIZE.md').read_text(encoding='utf-8')
-        self.assertIn(f'| **Entries and named files** | **{len(files):,}** | **{sum(files.values()):,}** |', page)
+        self.assertIn(f'| **Entries and named files** | **{len(files):,}** | **{sum(files.values()):,}** | |', page)
         # A file of a model that is an entry counts once.
         self.add_entry(ARM + 'manifest.json')
         self.replace('TRUSTED.md', '\n## Not trusted\n', f'\nSee `{ISA}`.\n\n## Not trusted\n')
@@ -513,13 +513,13 @@ class ManifestTests(unittest.TestCase):
         subprocess.run([*git, 'add', X86 + 'manifest.json', ARM + 'manifest.json'], check=True)
         subprocess.run([*git, 'commit', '-q', '-m', 'manifests'], check=True)
         self.append('runtime/lean_native_rt.c', '\n\n\n')
-        self.append('LeanNative/IR/LNIR0.lean', '\n\n')
+        self.append('LeanNative/Backend/RuntimeAbi.lean', '\n\n')
         out = self.passes('--write', '--base', 'HEAD', script=script)
         self.assertRegex(out, r'product +1 +\d+ +\+3  runtime/lean_native_rt\.c\n')
-        self.assertRegex(out, r'named +1 +\d+ +\+2  LeanNative/IR/LNIR0\.lean\n')
+        self.assertRegex(out, r'named +1 +\d+ +\+2  LeanNative/Backend/RuntimeAbi\.lean\n')
         self.assertRegex(out, r'product +5 +\d+ +\+3  TOTAL, \+0 files')
-        self.assertRegex(out, r'named +15 +\d+ +\+2  TOTAL, \+0 files')
-        self.assertRegex(out, r'product\+named +20 +\d+ +\+5  TOTAL, \+0 files')
+        self.assertRegex(out, r'named +30 +\d+ +\+2  TOTAL, \+0 files')
+        self.assertRegex(out, r'product\+named +35 +\d+ +\+5  TOTAL, \+0 files')
         self.assertRegex(out, r'experimental +\d+ +\d+ +\+0  TOTAL, \+0 files')
         self.fails('git does not know the base nowhere', args=('--base', 'nowhere'), script=script, only=True)
 
