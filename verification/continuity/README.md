@@ -86,7 +86,7 @@ python3 -I verification/continuity/proof_map.py --write            # after a cha
 
 ### The five tables of the coverage
 
-[`levels.py`](levels.py) makes the tables "Coverage at five levels" and "Known violations" and "Unsupported, by edge" of the page.
+[`levels.py`](levels.py) makes the parts "Coverage at five levels", "Known violations" and "Unsupported, by edge" of the page.
 The sentences and the list of passes, routes and violations are in `map.json`; the numbers are in [`levels.json`](levels.json), one row for
 each function of each program. [`MeasureLevels.lean`](MeasureLevels.lean) finds which pass changes what, which functions `main` reaches,
 and which functions have a loop; `Measure.lean` and `MeasureRuntimeCalls.lean` decide the conditions of the theorems.
