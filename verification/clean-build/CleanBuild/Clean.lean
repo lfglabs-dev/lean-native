@@ -529,6 +529,7 @@ partial def code (info : ConstantInfo) : M Unit := do
       modify fun s => { s with equations := s.equations.push (f, d.levelParams, value) }
     for (f, d) in group do
       if Again.callsOnlyInCode (← getEnv) group f d then stop "REC" m!"{f} calls itself in {d.name}, and its term has no recursion"
+    if let some (f, g) := Again.apart group then stop "REC" m!"{f} and {g} are in one group, and the code of {f} does not lead to {g}"
     -- now, and not at the end: of what Lean derives when it is asked (`f.match_1.splitter`, `g.congr_simp`) the file may have the constants,
     -- and Lean would look for its notes about them
     match ← Again.comesFrom group with

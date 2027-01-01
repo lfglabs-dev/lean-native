@@ -214,15 +214,26 @@ def constructions (ds : Array PreDefinition) : List (String × TermElabM Unit) :
   (List.range (ds.foldl (fun n d => min n d.value.getNumHeadLambdas) 32)).map fun i => (s!"structural, argument {i + 1}", do
     structuralRecursion ({}, {}) ds (← ds.mapM (measure true fun xs => return xs[i]!)))
 
-/-- The way in which the term of the file comes from what is compiled for it. All that is made on the way is thrown away. -/
+/-- Two functions of one group of which the first does not lead to the second. Lean makes groups only of functions that all lead to each
+other, and its constructions panic on others. -/
+def apart (group : Group) : Option (Name × Name) :=
+  let calls (d : DefinitionVal) := let used := d.value.getUsedConstants; group.filter fun (_, d) => used.contains d.name
+  group.findSome? fun (f, d) =>
+    let reached := group.foldl (init := calls d) fun r _ => r ++ (r.flatMap (calls ·.2)).filter fun (g, _) => !r.any (·.1 == g)
+    if group.length ≤ 1 then none else (group.find? fun (g, _) => !reached.any (·.1 == g)).map fun (g, _) => (f, g)
+
+/-- The way in which the term of the file comes from what is compiled for it. All that is made on the way is thrown away, also the count of
+new names: in the order of these names the compiler puts the parameters of join points. -/
 def comesFrom (group : Group) : MetaM (Except MessageData String) := do
   let ds : Array PreDefinition := group.toArray.map fun (f, d) => {
     ref := .missing, kind := .def, levelParams := d.levelParams, modifiers := { computeKind := .noncomputable }, declName := new f
     binders := .missing, type := d.type, value := text group new d.value, termination := .none }
   let mut why := m!""
   let mut tried : List String := []
+  let core ← getThe Core.State
+  let types ← getThe Meta.State
+  let back : MetaM Unit := do set core; set types
   for (way, make) in constructions ds do
-    let s ← saveState
     try
       Core.resetMessageLog
       withOptions (Elab.async.set · false) (Term.withoutErrToSorry make).run'
@@ -239,11 +250,11 @@ def comesFrom (group : Group) : MetaM (Except MessageData String) := do
       same.run' (group.toArray.map fun (f, _) => (new f, f))
       let r ← rules group
       for d in ds do allPlain r d.value
-      s.restore
+      back
       return .ok way
     catch e =>
       let e ← addMessageContextFull e.toMessageData
-      s.restore
+      back
       -- of the many well-founded ways the first says enough
       unless tried.contains way do why := m!"{why}\n{way}: {e}"
       tried := way :: tried

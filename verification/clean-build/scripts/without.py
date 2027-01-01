@@ -25,7 +25,7 @@ def listed(command,work,size):
     return [['honest','as expected' if not honest else 'refused','','']],through+(['; refused, and it should not be, or for another reason:']+reason if reason else [])
 def vote3(work): return listed([str(D/'scripts/forged.sh'),'vote3',str(exe),work],work,33)
 def gaps(work): return listed([str(D/'scripts/forged.sh'),'gaps',str(exe),work],work,60)
-def effects(work): return listed([str(D/'scripts/forged.sh'),'effects',str(exe),work],work,50)
+def effects(work): return listed([str(D/'scripts/forged.sh'),'effects',str(exe),work],work,54)
 def recursion(work): return listed(['bash','-c','\"$0\"/scripts/programs.sh \"$1\" \"$0\"/programs/recursion/*.lean > \"$1\".rows; python3 -I \"$0\"/scripts/expect.py \"$1\".rows \"$0\"/programs/recursion/expected.txt',str(D),work],work,36)
 def source(work):
     one=work+'.expected'; pathlib.Path(one).write_text(''.join(l for l in open(D/'attacks/expected.txt') if l.startswith('src_macro_attr ')))
@@ -142,7 +142,7 @@ need('gap 5, axioms of the theorem not looked at',(CL,'unless (← collectAxioms
 gate='../../../LeanNative/Driver/ReplaceGate.lean'
 AG='Again.lean'
 run('effects, as it is',[],effects)
-need('point 8, the term not made again',(CL,'| .error why => stop "REC"','| .error _ => if false then stop "REC" "" else pure ()\n    | .error why => stop "REC"'),effects)
+need('point 8, the term not made again',(CL,'| .error why => stop "REC" m!"{", "','| .error why => if true then pure () else stop "REC" m!"{", "'),effects)
 need('point 8, what was made not compared with the term',(AG,'alike a.value (b.value.instantiateLevelParams','if false then alike a.value (b.value.instantiateLevelParams'),effects)
 need('point 8, an argument that the term does not have',(AG,'unless ← plain x do bad "the term does not have this','unless true || (← plain x) do bad "the term does not have this'),effects)
 need('point 8, a function that is applied at once',(AG,'if f.isLambda then','if false && f.isLambda then'),effects)
@@ -154,7 +154,8 @@ need('point 8, what can show nothing: the names not looked for',(AG,'if (shows +
 need('point 8, what can show nothing: panics forgotten',(AG,'if (shows ++ panics).contains n','if shows.contains n'),effects)
 need('point 8, what can show nothing: functions that are given forgotten',(AG,'return t.isSort || data env','return true || data env'),effects)
 need('point 8, what can show nothing: refused too',(AG,'unless ← quiet e do throwError','unless false && (← quiet e) do throwError'),effects)
-need('point 8, one measure only',(AG,'let choices := all :: if','let choices := [all].take 1 ++ List.take 0 <| if'),recursion)
+need('point 8, a group whose functions do not call each other',(CL,'if let some (f, g) := Again.apart group then','if let some (f, g) := (none : Option (Name × Name)) then'),forged)
+need('point 8, one measure only',(AG,'let choices := all :: if','let choices := List.take 1 <| all :: if'),recursion)
 need('point 8, effects of a csimp pair',(CL,'if let some e := Again.shows.find?','if let some e := ([] : List Name).find?'),effects)
 need('point 10, `Init` not asked for',('Base.lean','unless imports.any (·.module == `Init) do','unless true || imports.any (·.module == `Init) do'),effects)
 need('point 11, recursion that the term does not have',(CL,'if Again.callsOnlyInCode (← getEnv) group f d then','if false && Again.callsOnlyInCode (← getEnv) group f d then'),effects)

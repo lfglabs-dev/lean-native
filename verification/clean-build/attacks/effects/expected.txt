@@ -49,3 +49,7 @@ s_into_function | CLEAN REC sLet: the term does not come from what is compiled f
 s_out_of_function | CLEAN REC sIn: the term does not come from what is compiled for it # the effect once, where the term has it for each element; structural
 w_into_function | CLEAN REC wLet: the term does not come from what is compiled for it # the effect for each element, where the term has it once; well-founded
 w_out_of_function | CLEAN REC wIn: the term does not come from what is compiled for it # the effect once, where the term has it for each element; well-founded
+honest_less | CLEAN REC less: the term does not come from what is compiled for it # COST: honest, and the term is the one of Full.lean
+honest_full | CLEAN REC full: the term does not come from what is compiled for it # COST: honest, and the term is the one of Less.lean
+less_to_full | CLEAN REC less: the term does not come from what is compiled for it # a call without its last argument, and its effect for each use of it
+full_to_less | CLEAN REC full: the term does not come from what is compiled for it # the other way; both terms are the same

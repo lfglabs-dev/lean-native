@@ -68,6 +68,8 @@ unsafe def main (args : List String) : IO Unit := do
   let redex ← read "Redex"
   let all ← read "All"
   let each ← read "Each"
+  let less ← read "Less"
+  let full ← read "Full"
   let n : Expr := .bvar 0
   let nat' := mkRawNatLit
   let call (f x : Expr) := Expr.app f x
@@ -104,6 +106,10 @@ unsafe def main (args : List String) : IO Unit := do
     ("Each", "honest_each", id),
     ("Part", "honest_part", id),
     ("Given", "honest_given", id),
+    ("Less", "honest_less", id),
+    ("Full", "honest_full", id),
+    ("Less", "less_to_full", codeFrom full `less `full),
+    ("Full", "full_to_less", codeFrom less `full `less),
     ("Panic", "honest_panic", id),
     ("Quiet", "honest_quiet", id),
     ("By", "honest_by", id),
