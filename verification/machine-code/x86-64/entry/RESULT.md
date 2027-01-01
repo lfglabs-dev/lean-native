@@ -1,6 +1,6 @@
 # One image for both kinds of CPU: guard, choice, kernels (x86-64)
 
-Package `entry`: `../installed` and `../../image` (both unchanged) joined with a stub that the machine runs before the kernel.
+Package `entry`: `../installed` and `../../image` joined with a stub that the machine runs before the kernel.
 An image is: the comparisons of the guard, a test of the feature word, the code of a version with AVX-512, the code of a version
 without it, and a refusal. Status in RDX: 1 is run, 0 is not run; then the buffer is not written and RAX is 0.
 
@@ -41,7 +41,7 @@ and on one without it, and a size of 2^62 bytes with null pointers is refused. T
 ## Tests (AMD Ryzen 9 9950X, AVX-512; no other processor)
 | | |
 |---|---|
-| `test/Axioms.lean`, 24 theorems | propext, Classical.choice, Quot.sound |
+| `test/Axioms.lean`, 26 theorems | propext, Classical.choice, Quot.sound |
 | `leanchecker`, all modules | exit 0 |
 | `audit-spec` of turbo-lean eed12784, conditions of CI | 240 specs, 240 tight, 0 vacuous, 0 trivial |
 | `test/run.sh`: entries against plain Lean `Array.filter` and `K.denote`, sizes 0, 1, 15, 16, 17, 1003, 1000003, random; 450 random guards | 2218 cases, 962 run, 1256 not run, 0 failures; 4 of 4 planted faults reported |
@@ -54,7 +54,7 @@ A fast version is judged by its own text: `fills` can be false for a program tha
 A CPU without AVX-512 was not at hand: that version ran on this machine, chosen by the word.
 
 ## The program `x86-entry`
-`lake build x86-entry` makes it. For a function `f : Array UInt32 → Array UInt32` of a compiled module, `Entry/Gate.lean` looks for a proof of
+`lake build x86-entry` makes it; `Main.lean` has the arguments. `check` also gets the names of the functions that may call the entries, and refuses any other caller. For a function `f : Array UInt32 → Array UInt32` of a compiled module, `Entry/Gate.lean` looks for a proof of
 `f = multiplesOf3`, and `Entry/Accept.lean` gives the proof to the replacement gate of the root package (`acceptEquation`), which decides.
 Then `Entry/Code.lean` looks at the compiled code in the module's file. It refuses a definition that is not written with one parameter (a constant,
 `def f := mkF 3`), code that reaches a function which may print or report a panic (`dbgTrace`, `panic!`), and code that is not what the
@@ -76,5 +76,5 @@ the heap in memory as `Holds` says, and that the program keeps the feature word 
 Test: `test/buildexe/gate.py HELPER LEAN SYSROOT LIB`, programs and forged proofs that must be refused.
 
 ## Later to be shared with `arm64/entry`
-Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `same_eq`, `test/example.py`.
+Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `test/example.py`.
 Within x86: the leaf part of `check_correct` from `lower/Main.lean`, `Ready` of `installed`, the page map of `Installed.Witness`.

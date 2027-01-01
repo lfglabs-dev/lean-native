@@ -103,7 +103,7 @@
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "classifyAndEmitSource"
      },
-     "note": "runs `Lean.Elab.runFrontend`; the threaded route calls it from `buildParallel`"
+     "note": "runs Lean's frontend by `elaborateFile`; the threaded route calls it from `buildParallel`"
     }
    ],
    "assumes": "Lean's parser, macros, elaborator and the elaborators and initializers of the imports give the declarations that the reader of the source file means.",
@@ -256,7 +256,7 @@
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "withElaboratedFile"
      },
-     "note": "in place of `Lean.Elab.runFrontend`, only for `--backend=hybrid` without `--no-rewrites`, and only for a source that `wanted` takes"
+     "note": "in place of `BuildExe.elaborateFile`, only for `--backend=hybrid` without `--no-rewrites`, and only for a source that `wanted` takes"
     },
     {
      "file": "LeanNative/Driver/SourceRewrite.lean",
@@ -469,7 +469,7 @@
     }
    ],
    "not_covered": [
-    "The theorem is inside the LCNF semantics (`LCNFEval`). There a constant has the value of its LCNF body. The rest of the program reads the constant that stock C computes when the module starts; that both are equal is assumed."
+    "The theorem is inside the LCNF semantics (`LCNFEvalOn`, with any condition on the objects that are written). There a constant has the value of its LCNF body. The rest of the program reads the constant that stock C computes when the module starts; that both are equal is assumed."
    ],
    "tests": [
     {
@@ -708,6 +708,21 @@
     {
      "name": "LeanNative.Proofs.Ingest.IngestApplyWitness.silent_oracle_not_agree",
      "role": "refutation"
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.StoreWitness.arrayC_not_shimAgree",
+     "role": "refutation",
+     "note": "The laws of the setters without a condition on the object do not hold for an outside semantics that stores into an array as C does: into the header. The same outside semantics keeps the laws for constructors, which the theorems above ask for (`arrayC_shimAgree`)."
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.StoreWitness.array_store_stuck",
+     "role": "refutation",
+     "note": "A store into an array has no run under the condition, so the theorems say nothing about it."
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.StoreWitness.ctor_store_runs",
+     "role": "instance",
+     "note": "A store into a constructor has one."
     }
    ],
    "not_covered": [
@@ -717,7 +732,8 @@
     "The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.",
     "A scalar field that is read before it is written. C does not promise that the scalar bytes of a new constructor cell are 0, but both models start them at 0: ingestion writes zeros when it allocates, and the source model assumes them. No theorem says that a program never does this.",
     "A function that reaches one that the driver gave to stock C. `ingest_sound_closed_world` allows such functions elsewhere in the file, but not in what the function reaches. `ingest_sound_part_world` allows them there, with the premise that the C code of the callee does what its LCNF body says.",
-    "A module that the stage `unpackLoops` changes: only `lcnf_build_emit_llvm_sim_fn_from` goes through that stage. The other theorems from LCNF to the text put `optimizeModule` directly behind ingestion, which a build does only where the stage changes nothing."
+    "A module that the stage `unpackLoops` changes: only `lcnf_build_emit_llvm_sim_fn_from` goes through that stage. The other theorems from LCNF to the text put `optimizeModule` directly behind ingestion, which a build does only where the stage changes nothing.",
+    "A run that stores a field, a scalar or a tag into an object that is not a constructor (tag 244 or above). C does not define the setters there. It is not proved that Lean's compiler emits these stores for constructors only. The forms of the theorems with `_any` are without this condition, but their premise `ShimAgree` does not hold for C."
    ],
    "tests": [
     {
@@ -739,7 +755,7 @@
     },
     {
      "file": "LeanNative/Tests/WhileLoopTests.lean",
-     "what": "which copies of the `while` loop are accepted, and why others are refused; continued in `WhileLoopRestTests.lean`, for functions that are not what their name says in `WhileLoopNameTests.lean` and, for changed toolchains, in `WhileLoopToolchainTests.lean`",
+     "what": "which copies of the `while` loop are accepted, and why others are refused; for functions that are not what their name says in `WhileLoopNameTests.lean` and, for changed toolchains, in `WhileLoopToolchainTests.lean`",
      "ci": true
     },
     {
@@ -3152,55 +3168,55 @@
  "laws": {
   "ext-rename": {
    "by": "runtime law",
-   "states": "An outside function does the same when the addresses of the heap are renamed, for every start address `n₀`. Assumed only for the functions of the set `A` in `calls-in`. **False for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`**: they return the address of an object that the Lean runtime holds, and some `n₀` lets the renaming move it. Also false for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer. For `lean_native_rt_apply_*` it is only assumed."
+   "states": "[`ExtRename`](runtime-laws.md#ExtRename), [`ExtRenameOn`](runtime-laws.md#ExtRenameOn): an outside function does the same when the addresses of the heap from `n₀` on are renamed. The theorems about the pipeline take it for every `n₀`, those about threads (`installPar_refines`, `installPar_observes`) for one. Assumed for the functions of the set `A` in `calls-in`, or for all functions of the program. **False for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`**, and for functions that look at addresses."
   },
   "ext-dead": {
    "by": "runtime law",
-   "states": "An outside function does not depend on cells that nobody can reach, under any renaming of the live ones. Assumed only for the functions of the set `A` in `calls-in`. **False for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`**, for the same reason as `ext-rename`, and for functions that look at addresses. For `lean_native_rt_apply_*` it is only assumed."
+   "states": "[`ExtDeadOn`](runtime-laws.md#ExtDeadOn): an outside function does not depend on cells that nobody can reach, under any renaming of the live ones. Assumed only for the functions of the set `A` in `calls-in`. **False for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`**, and for functions that look at addresses."
   },
   "ext-rename-from": {
    "by": "runtime law",
-   "states": "`ExtRenameFrom A ext N`: the law `ext-rename`, but only for renamings that keep every address below `N`. `N` is above the address of each object that the runtime holds before the start. In a model, functions that return such an object meet it (`withHeld_laws`); that the C code of `get_stdout` and `get_stderr` meets it is assumed. False for every `N` for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer, and for `lean_native_rt_ptr_addr`. False for every `N` also for a function that builds an object after the start and keeps it in the runtime, as `lean_obj_once` does for some constants. **For `lean_native_rt_apply_*` and for compiled functions outside the module it is only assumed**: they run other code, for example the function in a closure, so the law must hold for that code too, and nothing checks it. A closure of `ptrAddrUnsafe` breaks it."
+   "states": "[`ExtRenameFrom`](runtime-laws.md#ExtRenameFrom): the law `ext-rename`, but only for renamings that keep every address below `N`. `N` is above the address of each object that the runtime holds before the start. **For `lean_native_rt_apply_*` and for compiled functions outside the module it is only assumed**: they run other code, and nothing checks it."
   },
   "ext-dead-from": {
    "by": "runtime law",
-   "states": "`ExtDeadOnFrom A ext N`: the law `ext-dead`, but only for renamings that keep every address below `N`. What `ext-rename-from` says about `get_stdout`, `get_stderr` and `apply_*` holds here too. False for every `N` for functions that compare addresses, when one pointer dangles (`lean_native_rt_ptr_eq` and `lean_native_rt_st_ref_ptr_eq`), for `lean_native_rt_ptr_addr`, which returns the address, and for `lean_native_rt_get_set_stdout`, `_get_set_stderr` and `_get_set_stdin`, which keep their argument in the runtime and return the object kept before. `lean_native_rt_string_dec_eq` and `lean_native_rt_sarray_dec_eq` compare pointers before inspecting their contents. They are conservatively excluded: establishing the law requires an oracle that accounts for the definedness of calls with freed arguments. The pointer-equality counterexample alone does not establish that these two functions violate the law."
+   "states": "[`ExtDeadOnFrom`](runtime-laws.md#ExtDeadOnFrom): the law `ext-dead`, but only for renamings that keep every address below `N`. False for functions that compare addresses, when one pointer dangles. **For `lean_native_rt_apply_*` and for compiled functions outside the module it is only assumed.**"
   },
   "ext-norm": {
    "by": "runtime law",
-   "states": "If each word among the arguments and in the object fields of the heap is within the width of its type, so is each word that the outside function returns or leaves in an object field. It says nothing about scalar fields."
+   "states": "[`ExtNorm`](runtime-laws.md#ExtNorm): if the words among the arguments and in the object fields of the heap are within the width of their types, so are the words that an outside function returns or leaves in an object field."
   },
   "setter": {
    "by": "runtime law",
-   "states": "The four runtime setters `lean_native_rt_ctor_set_uint8`, `16`, `32` and `64`: a store at an aligned offset of a fresh object takes a word of exactly the type of the field, changes that one field only and returns unit."
+   "states": "[`SetterSpec`](runtime-laws.md#SetterSpec): each setter of a scalar field changes that field of a fresh object and nothing else. The register of runtime laws, to which the link leads, has the exact domain, the cases outside it and the tests."
   },
   "array-shim": {
    "by": "runtime law",
-   "states": "The eleven runtime shims on arrays of immediate scalars (`mk_empty_array_with_capacity`, `mk_array`, `array_push`, `array_fget`, `array_fget_borrowed`, `array_fset`, `array_uget`, `array_uget_borrowed`, `array_uset`, `array_size` and `array_get_size`) allocate, read, write and report sizes as `ArrayShimSpec` states."
+   "states": "[`ArrayShimSpec`](runtime-laws.md#ArrayShimSpec): eleven laws for the runtime shims that allocate, read, write and measure arrays of immediate scalars. Each has a row in the register of runtime laws."
   },
   "obj-setter": {
    "by": "runtime law",
-   "states": "`ObjSetterSpec`, the contract of `lean_native_rt_ctor_set`: on a live constructor object (tag below 244) with one reference and at most 255 fields, with an index in range, it stores the object in that field, changes no count and nothing else, and returns unit. The stored pointer need not be live. For a pointer to a live object that is not the object itself, this follows from `shim-agree`, `extern-det` and `extern-serial` (`SetterContract.setter_of_oset`); for the other pointers it does not (`SetterContract.setter_adds`)."
+   "states": "[`ObjSetterSpec`](runtime-laws.md#ObjSetterSpec): the contract of `lean_native_rt_ctor_set` on a live constructor object with one reference. For a stored pointer to a live object that is not the object itself, it follows from `shim-agree`, `extern-det` and `extern-serial` (`SetterContract.setter_of_oset`); for the other pointers it does not (`SetterContract.setter_adds`)."
   },
   "init-ok": {
    "by": "runtime law",
-   "states": "The setter law holds, or the two stages that move scalar initializers leave this module unchanged. Nobody evaluates the second half for a program."
+   "states": "[`SetterSpec`](runtime-laws.md#SetterSpec) holds, or the two stages that move scalar initializers leave this module unchanged. Nobody evaluates the second half for a program."
   },
   "range-shim": {
    "by": "runtime law",
-   "states": "The runtime shims for box, unbox, `Nat` arithmetic, comparison, conversion and size compute that, with arguments and results below 2^63."
+   "states": "[`RangeShimSpec`](runtime-laws.md#RangeShimSpec): eight laws for the runtime shims for box, unbox, `Nat` arithmetic, comparison, conversion and size, on numbers below 2^63. Each has a row in the register of runtime laws."
   },
   "obj-ext": {
    "by": "runtime law",
-   "states": "An outside function returns an object, and stores objects, where its signature says object."
+   "states": "[`ObjExt`](runtime-laws.md#ObjExt): an outside function returns an object where its signature says object, and leaves objects in the object fields of the heap."
   },
   "ext-own-sig": {
    "by": "runtime law",
-   "states": "An outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. `ownership.json` has 101 rows for it, each an assumption (`row-law`)."
+   "states": "[`ExtOwnSig`](runtime-laws.md#ExtOwnSig): an outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. `ownership.json` has 101 rows for it, each an assumption (`row-law`)."
   },
   "row-law": {
    "by": "runtime law",
-   "states": "What one row of the table says about its function: it takes the owned arguments, leaves the borrowed ones, returns a new reference or no pointer, and changes no cell that the caller can still reach. `RowLaw` speaks about all values and heaps of the model, also about ones that no run has, such as a word outside its width or a count that no longer moves. A true `ext` must say nothing there."
+   "states": "[`RowLaw`](runtime-laws.md#RowLaw): what one row of the table says about its function: it takes the owned arguments, leaves the borrowed ones, returns an owned object or no pointer, and changes no cell that the caller can still reach."
   },
   "table-unique": {
    "by": "nobody",
@@ -3208,55 +3224,55 @@
   },
   "extern-det": {
    "by": "runtime law",
-   "states": "An outside function has one result for the same arguments and heap."
+   "states": "[`ExternDet`](runtime-laws.md#ExternDet): if the outside semantics admits each of two postconditions for a call, it admits both together. This does not say that the call has one result."
   },
   "extern-serial": {
    "by": "runtime law",
-   "states": "Outside functions called one after the other act one after the other."
+   "states": "[`ExternSerial`](runtime-laws.md#ExternSerial): a call for which the outside semantics admits a postcondition has at least one outcome."
   },
   "ordinary": {
    "by": "runtime law",
-   "states": "No outside function has one of the names that the threaded loop reserves."
+   "states": "[`Ordinary`](runtime-laws.md#Ordinary): no outside function has one of the names that the threaded loop reserves."
   },
   "shim-agree": {
    "by": "runtime law",
-   "states": "The runtime shims do what the LCNF semantics says for the primitive they stand for."
+   "states": "[`ShimAgreeOn CtorObj`](runtime-laws.md#ShimAgreeOn): the runtime shims do what the LCNF semantics says for the primitive they stand for, and a store is asked of them for constructors only. Each law has a row in the register of runtime laws."
   },
   "oracle-agree": {
    "by": "runtime law",
-   "states": "Outside functions behave the same in the LCNF semantics and in the LNIR0 semantics."
+   "states": "[`OracleAgree`](runtime-laws.md#OracleAgree): outside functions behave the same in the LCNF semantics and in the LNIR0 semantics."
   },
   "apply-agree": {
    "by": "runtime law",
-   "states": "`ApplyAgree`: what the source semantics says about the call of a closure with 1 to 16 arguments (`LProg.applyCall`), `lean_native_rt_apply_<n>` does in LNIR0. Assumed for every closure, also when its code is a function of the same program: it covers `lean_apply_<n>` of the runtime, the counts of the captured values and that code. With the default `LProg.applyCall`, which allows no call, the theorem says nothing about runs that call a closure. The law does not say that the call returns: a closure that does not return has no evaluation only if `applyCall` rejects every postcondition for that call, and no law asks this."
+   "states": "[`ApplyAgree`](runtime-laws.md#ApplyAgree): what the source semantics says about the call of a closure with 1 to 16 arguments (`LProg.applyCall`), `lean_native_rt_apply_<n>` does in LNIR0. Assumed for every closure, also when its code is a function of the same program. With the default `LProg.applyCall`, which allows no call, the theorem says nothing about runs that call a closure."
   },
   "constant-body": {
    "by": "runtime law",
-   "states": "A constant that is replaced has, in the run of the source, the value of its LCNF body (`srcExt`). The program reads the value that stock C computes when the module starts; that both are equal is assumed."
+   "states": "A constant that is replaced has, in the run of the source, the value of its LCNF body (`srcExt`). The program reads the value that stock C computes when the module starts; that both are equal is assumed. Where the run is `LCNFEvalOn CtorObj`, it stores into constructors only; `fold_sound` is for any such condition."
   },
   "ext-results": {
    "by": "runtime law",
-   "states": "An outside function returns values, and leaves a heap, of the declared types. LCNFConform.lean says that this is not proved and not in TRUSTED.md."
+   "states": "[`ExtResultsConform`](runtime-laws.md#ExtResultsConform): an outside function returns values, and leaves a heap, of the declared types. LCNFConform.lean says that this is not proved and not in TRUSTED.md."
   },
   "apply-results": {
    "by": "runtime law",
-   "states": "`ApplyResultsConform`: when the source semantics allows the call of a closure with 1 to 16 objects, in a heap whose object fields are objects, the result is an object and the heap it leaves is such a heap. It does not say that the call returns. Assumed for every closure, also when its code is a function of the same program."
+   "states": "[`ApplyResultsConform`](runtime-laws.md#ApplyResultsConform): when the source semantics allows the call of a closure with 1 to 16 objects, the result is an object, and the object fields of the heap it leaves are objects. It does not say that the call returns."
   },
   "obj-shims": {
    "by": "runtime law",
-   "states": "The runtime shims, as calls on bytes, do to memory what the heap model does to objects; the memory has room for the allocations."
+   "states": "[`ShimOwn`](runtime-laws.md#ShimOwn), [`ShimBox64`](runtime-laws.md#ShimBox64), [`ShimProj`](runtime-laws.md#ShimProj), [`ShimSGet`](runtime-laws.md#ShimSGet), [`ShimBox32`](runtime-laws.md#ShimBox32), [`ShimAllocS`](runtime-laws.md#ShimAllocS), [`ShimCSet`](runtime-laws.md#ShimCSet), [`ShimSSet`](runtime-laws.md#ShimSSet): the runtime shims, as calls on bytes, do to memory what the heap model does to objects; the memory has room for the allocations."
   },
   "outside-ok": {
    "by": "runtime law",
-   "states": "A function outside the module, called with words of the types of its signature, returns a word of the type there. CallersProof.lean says: not checked."
+   "states": "[`OutsideOK`](runtime-laws.md#OutsideOK): a function outside the module, called with words of the types of its signature, returns a word of the type there. CallersProof.lean says: not checked."
   },
   "par-runtime": {
    "by": "runtime law",
-   "states": "The runtime functions that the threaded loop calls (allocate, write and read a word field, free, size of an array) act on memory as the model says."
+   "states": "[`Runtime`](runtime-laws.md#Runtime): the runtime functions that the threaded loop calls (allocate an object without pointer fields, write and read a word in it, free it) act on memory as the model says."
   },
   "par-threads": {
    "by": "runtime law",
-   "states": "`pthread_create` and `pthread_join` run the worker once, in the model where each worker is evaluated on its own."
+   "states": "[`Threads`](runtime-laws.md#Threads): `pthread_create` starts the worker or refuses, and `pthread_join` gives what the worker returned, in the model where each worker is evaluated on its own."
   },
   "par-room": {
    "by": "runtime law",
@@ -3334,7 +3350,7 @@
   },
   "part-outside": {
    "by": "nobody",
-   "states": "What the chosen functions call outside themselves behaves the same in the source and in the module, and as its type says. This can be the runtime, or another function of the program."
+   "states": "[`OracleAgree`](runtime-laws.md#OracleAgree), [`ExtResultsConform`](runtime-laws.md#ExtResultsConform): what the chosen functions call outside themselves behaves the same in the source and in the module, and as its type says. This can be the runtime, or another function of the program."
   },
   "kernel-there": {
    "by": "nobody",
@@ -3366,11 +3382,11 @@
   },
   "calls-in": {
    "by": "nobody",
-   "states": "The program calls outside only functions of a set `A`, for which the laws on addresses are assumed. `optimizeModule_refinesUp` and the theorems with `_from` accept this for the module at entry or after the first two stages, the other theorems at entry only. This is a real condition: with all functions in `A` the laws are false. With `ext-rename` and `ext-dead`, `A` must leave out `get_stdout`, so a module that calls an excluded stream getter both at entry and after the first two stages does not pass. With the two `_from` laws `A` can contain it. It looks at names of calls, not at what a closure holds."
+   "states": "[`callsLawful`](runtime-laws.md#callsLawful): the program calls outside only functions of a set `A`, for which the laws on addresses are assumed. `optimizeModule_refinesUp` and the theorems with `_from` accept this for the module at entry or after the first two stages, the other theorems at entry only. This is a real condition: with all functions in `A` the laws are false."
   },
   "unpack-lawful": {
    "by": "runtime law",
-   "states": "`UnpackLawful A ext m`: the stage `unpackLoops` leaves the module as it is, or else `obj-setter` holds, `lean_native_rt_ctor_set` is in `A`, and the module calls outside only functions of `A` at entry. So where the stage changes a module, the laws on addresses are assumed for the setter too. `Measure.lean` evaluates the parts that a program decides; no build does."
+   "states": "[`UnpackLawful`](runtime-laws.md#UnpackLawful): the stage `unpackLoops` leaves the module as it is, or else `obj-setter` holds, `lean_native_rt_ctor_set` is in `A`, and the module calls outside only functions of `A` at entry. So where the stage changes a module, the laws on addresses are assumed for the setter too."
   },
   "pipe-own-ok": {
    "by": "nobody",
@@ -3494,7 +3510,7 @@
   },
   "array-contracts": {
    "by": "runtime law",
-   "states": "The runtime functions that a wrapper on arrays calls (size, conversion, empty array) act as the model says. The function for the feature word returns a word that satisfies the predicate `Cpu`; `x86:Entry.wrapper_on_machine` takes for it that the word is true of the processor. The module itself defines none of these names, nor that of the entry. `LeanNative.Replace.arrayWrapper_ok` also assumes that the entry answers 0 and changes nothing in the heap, or answers something else and has made the second object the array of the function. `x86:Entry.wrapper_on_machine` derives this part from its premise on the machine call."
+   "states": "[`Contracts`](runtime-laws.md#Contracts): the runtime functions that a wrapper on arrays calls (size, conversion, empty array), the function for the feature word and the entry act as the model says, and the module itself defines none of these names."
   },
   "array-fits": {
    "by": "nobody",
@@ -3506,7 +3522,7 @@
   },
   "run": {
    "by": "run",
-   "states": "Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not."
+   "states": "Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not. A run of LCNF that stores into an object that is not a constructor is no `LCNFEvalOn CtorObj`: nothing is said about it either."
   },
   "fuel": {
    "by": "run",
@@ -3654,7 +3670,7 @@
   },
   "rt-rel": {
    "by": "nobody",
-   "states": "What the relation `Rel` between heap and memory must give: all pointers in the heap are below the next free address, no address has two cells, and two live cells never have the same 64-bit pointer. `Rel` is a parameter of the theorem. It is defined for the model of the witnesses only, not for the objects of the C runtime."
+   "states": "What the relation `Rel` between heap and memory must give: [`wf`](runtime-laws.md#RtLawsOn.wf), [`inj`](runtime-laws.md#RtLawsOn.inj) in the register of runtime laws. `Rel` is a parameter of the theorem, and it is not defined for the objects of the C runtime."
   },
   "rt-start": {
    "by": "nobody",
@@ -3662,31 +3678,31 @@
   },
   "rt-ext": {
    "by": "runtime law",
-   "states": "Each declared function in the table `sig` does to the bytes what its LNIR0 meaning `ext` does to the heap, or it does not return and `Stops` says so. The law speaks only about calls after which every heap that `ext` allows is in `Safe`. Assumed for each such function. The answer is a function of the name, the arguments and the memory: a C function that depends on something else (clock, input, another thread) has no such oracle, unless that state is in the memory. False for a call that C leaves undefined and `ext` allows, and for a function that makes an object shared between threads if `Rel` has no such object. A function that releases an argument can run other code, as `rt-counts` says; it is then false if `ext` and `Rel` do not describe what that code does."
+   "states": "[`RtLawsOn.ext`](runtime-laws.md#RtLawsOn.ext): each declared function in the table `sig` does to the bytes what its LNIR0 meaning `ext` does to the heap, or it does not return and `Stops` says so. Assumed for each such function. The register names the functions for which it is false."
   },
   "rt-counts": {
    "by": "runtime law",
-   "states": "`lean_native_rt_inc` and `lean_native_rt_dec` change the count, and free cells, as LNIR0 does, if the heap after is in `Safe`. A persistent object (`m_rc = 0`) stands for a cell with the mark `pers`, which neither C nor LNIR0 counts or frees. Without `Safe` false: a count that reaches 2^31 changes its meaning in C, and LNIR0 counts a cell without the mark, also if the object is persistent. False too if the last release runs code that the heap does not describe: the finalizer of an external object, or the runtime's code that ends a task or a promise. No premise names this case. That `Rel` admits no heap in which it can happen is a part of the assumption, and nothing here proves it."
+   "states": "[`inc`](runtime-laws.md#RtLawsOn.inc), [`dec`](runtime-laws.md#RtLawsOn.dec): the two functions change the count, and free cells, as LNIR0 does, if the heap after is in `Safe`. That `Rel` admits no heap in which the last release runs code that the heap does not describe is a part of the assumption, and nothing here proves it."
   },
   "rt-read": {
    "by": "runtime law",
-   "states": "`lean_native_rt_ctor_get` and the getters of scalar fields return the field that LNIR0 reads, if the argument is a live **constructor object** (tag below 244) that has this field. For another kind of object it would be false: the first word of an array is its size (`param_read`). The law speaks only about a scalar read at an offset that is a multiple of its width: C leaves the others undefined, LNIR0 does not, and the check `rtCode` refuses them (`rejects_unaligned`)."
+   "states": "[`get`](runtime-laws.md#RtLawsOn.get), [`getScalar`](runtime-laws.md#RtLawsOn.getScalar): the getters return the field that LNIR0 reads, if the argument is a live **constructor object** (tag below 244) that has this field."
   },
   "rt-tag": {
    "by": "runtime law",
-   "states": "`lean_native_rt_obj_tag` returns the tag of a live object, and the low 32 bits of the number in a scalar."
+   "states": "[`RtLawsOn.tag`](runtime-laws.md#RtLawsOn.tag): `lean_native_rt_obj_tag` returns the tag that LNIR0 reads."
   },
   "rt-exclusive": {
    "by": "runtime law",
-   "states": "`lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. For a cell with count 0 LNIR0 has no answer, so the law says nothing about it. False for an object that is shared between threads and has the count 1, where C returns 0, and for a persistent object to which the heap gives the count 1 and no mark `pers`. So `Rel` must admit neither. A live cell with the mark never has the count 1. This law does not ask for `Safe`."
+   "states": "[`RtLawsOn.exclusive`](runtime-laws.md#RtLawsOn.exclusive): `lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap, and 0 for an immediate. The register names two kinds of objects that `Rel` must not admit."
   },
   "rt-box": {
    "by": "runtime law",
-   "states": "`lean_native_rt_is_scalar`, `_box`, `_unbox`, `_box_uint32` and `_unbox_uint32` do what LNIR0 does: `_box` for numbers below 2^63, both `_unbox` for scalars only. For a target with 64-bit pointers; on another the last two are false."
+   "states": "[`isScalar`](runtime-laws.md#RtLawsOn.isScalar), [`box`](runtime-laws.md#RtLawsOn.box), [`unbox`](runtime-laws.md#RtLawsOn.unbox), [`box32`](runtime-laws.md#RtLawsOn.box32), [`unbox32`](runtime-laws.md#RtLawsOn.unbox32): the test for a scalar, and boxing and unboxing, do what LNIR0 does."
   },
   "rt-ctor": {
    "by": "runtime law",
-   "states": "The calls that make one constructor object (`lean_native_rt_alloc_ctor` or `_reuse_or_alloc_ctor`, then the setters of its fields), taken together, do what the LNIR0 allocation does: tag below 244, fewer than 256 object fields, fewer than 1024 bytes of scalar fields without padding, the heap after in `Safe`, and memory or a stop. The slot to reuse must be a scalar or a constructor object: for an array with one owner LNIR0 can keep the address, and C frees the array and allocates (`array_reuse`). A reuse releases the fields of the slot, so `Rel` must exclude the same objects as for `rt-counts`. The setters release nothing."
+   "states": "[`RtLawsOn.ctor`](runtime-laws.md#RtLawsOn.ctor): the calls that make one constructor object, taken together, do what the LNIR0 allocation does, or one of them does not return. An array as the slot to reuse is outside the law (`array_reuse`)."
   },
   "args-rel": {
    "by": "nobody",
@@ -3706,11 +3722,11 @@
   },
   "rt-raises": {
    "by": "runtime law",
-   "states": "`ExtRaises`: a declared function with the bound `w` in `grow`, called with arguments outside `P` in a heap where nothing outside `P` points into `P`: for each postcondition that `ext` admits, it also admits a stronger one under which the next free address does not go down; the cells in `P` are the same before and after (none is deleted, changed or added); each other cell has the mark `pers`, or a count of at most `w + 1`, or it had no mark before either and has at most `w` more than then; and neither the result nor another cell points into `P`. It says nothing about the other cells that are gone. Assumed. `ext` may admit other results as well. False for each `w` for a function that can return an object in `P`. So the objects that `get_stdout`, `get_stderr` and the constants return must not be in `P`: if they are persistent, their cells must have the mark. No bound holds for all arguments of a function that copies a shared array, or fills one with an object."
+   "states": "[`ExtRaises`](runtime-laws.md#ExtRaises): a declared function with the bound `w` in `grow` raises the count of no cell without the mark `pers` by more than `w`, and leaves alone the cells in `P`, to which no argument and no cell outside `P` points. Assumed. False for each `w` for a function that can return an object in `P`."
   },
   "rt-tags": {
    "by": "runtime law",
-   "states": "`ExtTags`: for a call of a declared function in a heap whose live objects are all below the next free address, and for each postcondition that `ext` admits, `ext` also admits a stronger one under which the next free address does not go down, each live object is below it, and each live object at an address that was given out before is a constructor object or has the tag that it had before. `ext` may admit other results as well. A new object has a new address in LNIR0, so memory that C uses again does not break this. Assumed."
+   "states": "[`ExtTags`](runtime-laws.md#ExtTags): a declared function makes no constructor object into something else, and gives new objects new addresses. Assumed."
   }
  },
  "theorems": {
@@ -3834,11 +3850,11 @@
      "law": "constant-body",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext, applyCall := ap } ρ jps h c Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn st { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext, applyCall := ap } ρ jps h c Q"
     }
    ],
-   "gives": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := LeanNative.IR.ConstFold.foldDecls ok decls, extCall := ext, applyCall := ap } ρ (LeanNative.Proofs.Ingest.ConstFoldSound.foldJps (LeanNative.IR.ConstFold.table ok decls) jps) h (LeanNative.IR.ConstFold.foldCode (LeanNative.IR.ConstFold.table ok decls) c) Q",
-   "statement": "c347085de13e8fa6866033e5952d3b1d125fceaf0ef2fb95836824f3ab8c7140"
+   "gives": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn st { decls := LeanNative.IR.ConstFold.foldDecls ok decls, extCall := ext, applyCall := ap } ρ (LeanNative.Proofs.Ingest.ConstFoldSound.foldJps (LeanNative.IR.ConstFold.table ok decls) jps) h (LeanNative.IR.ConstFold.foldCode (LeanNative.IR.ConstFold.table ok decls) c) Q",
+   "statement": "a19fc80fffb2b1d47230f81cb97e27a5303ad5299984249e03015daf9cf834fb"
   },
   "LeanNative.Proofs.Ingest.ingest_sound_closed": {
    "file": "LeanNative/Proofs/Ingest/IngestPart.lean",
@@ -3878,7 +3894,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree p"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj p"
     },
     {
      "law": "run",
@@ -3908,11 +3924,11 @@
      "law": "run",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     }
    ],
    "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "1900998ece9b96f7cca6104c8ce4b24027896bd426119acfe2b8c87e212bb458"
+   "statement": "1892b056e9d95233578fcf8d785d386e8160c2b24f15f8185b85104f8d7ef6ef"
   },
   "LeanNative.Proofs.Ingest.ingest_sound_part": {
    "file": "LeanNative/Proofs/Ingest/IngestPart.lean",
@@ -3928,7 +3944,7 @@
      "law": "part-outside",
      "name": "hX",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees (LeanNative.Proofs.Ingest.srcOut out lp)"
+     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees (LeanNative.Proofs.Ingest.srcOutOn LeanNative.Semantics.LCNFImpure.CtorObj out lp)"
     },
     {
      "law": "apply-results",
@@ -3940,7 +3956,7 @@
      "law": "part-outside",
      "name": "hO",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.OracleAgree callees (LeanNative.Proofs.Ingest.srcOut out lp) (LeanNative.Proofs.Ingest.tgtRuns p)"
+     "type": "LeanNative.Proofs.Ingest.OracleAgree callees (LeanNative.Proofs.Ingest.srcOutOn LeanNative.Semantics.LCNFImpure.CtorObj out lp) (LeanNative.Proofs.Ingest.tgtRuns p)"
     },
     {
      "law": "apply-agree",
@@ -3952,7 +3968,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree p"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj p"
     },
     {
      "law": "run",
@@ -3982,11 +3998,11 @@
      "law": "run",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     }
    ],
    "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "5252dbced0a5ac2ce7ad1c76f70f4586d3eafce0ec753ab08a5b64780373e08d"
+   "statement": "b20421d537b904dab9d3e81b6495db92d9975765b1eca578b08e3cafdd4ed287"
   },
   "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn": {
    "file": "LeanNative/Proofs/Continuity/IngestPartEmit.lean",
@@ -4032,7 +4048,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
     },
     {
      "law": "ext-rename",
@@ -4122,7 +4138,7 @@
      "law": "run",
      "name": "a",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     },
     {
      "law": "fuel",
@@ -4131,8 +4147,8 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k"
     }
    ],
-   "gives": "∃ llText llEmit d, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) raw.decls = some d ∧ ∀ (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) = some d' ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
-   "statement": "fa5c6b2cf2708c0d406024c86224dbc953f1093ceb622882e6085a4002109d8b"
+   "gives": "∃ llText llEmit d, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) raw.decls = some d ∧ ∀ (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) = some d' ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "2d84a41e3b539a4135b90f9d422d4a481238b65d7eb6c129632f16759e80afac"
   },
   "LeanNative.Proofs.Ingest.ingest_sound_final": {
    "file": "LeanNative/Proofs/Ingest/IngestSoundFinal.lean",
@@ -4178,7 +4194,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree progN"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj progN"
     },
     {
      "law": "driver-list",
@@ -4226,11 +4242,11 @@
      "law": "run",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     }
    ],
    "gives": "∃ envN, LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "691066f9f03c0fd0e40f31d729e9e64480adc646dad3e16e7ceaf50cdcb5e524"
+   "statement": "839b9055633c2f0ca464e28eb37bee070352f85bbe76970e02220e99786d3c6a"
   },
   "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded": {
    "file": "LeanNative/Proofs/Ingest/ConstFoldSound.lean",
@@ -4276,7 +4292,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree progN"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj progN"
     },
     {
      "law": "driver-list",
@@ -4324,11 +4340,11 @@
      "law": "constant-body",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext, applyCall := ap } ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext, applyCall := ap } ρ [] h code Q"
     }
    ],
    "gives": "∃ envN, LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "a3d57d10978b3a729c02cc28334fdd44f7df0d62cb4ab5dfe91c544816c8692a"
+   "statement": "b515ea5f53ba4605b50cc3be85247acdaafc4fb46434b7eff77f45831092a3b6"
   },
   "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn": {
    "file": "LeanNative/Proofs/Continuity/IngestEmitContinuity.lean",
@@ -4374,7 +4390,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
     },
     {
      "law": "driver-list",
@@ -4494,7 +4510,7 @@
      "law": "run",
      "name": "a",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     },
     {
      "law": "fuel",
@@ -4503,8 +4519,8 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k"
     }
    ],
-   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
-   "statement": "4641e303feedde60184bb18eef2c31807df4775e6ecea241fd42bf8e5587eada"
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "1d0ecbda4a3b84aca22ddd4b374c08feaf6ea42be67231f0bd94064c03dd288f"
   },
   "LeanNative.Proofs.Ingest.IngestPartWitness.part_sound_callInc": {
    "file": "LeanNative/Proofs/Ingest/IngestPartWitness.lean",
@@ -7461,7 +7477,7 @@
      "law": "mc-image-check",
      "name": "h",
      "in": "",
-     "type": "Image.check f name code callers = Except.ok r"
+     "type": "Image.check f name code allowed callers = Except.ok r"
     },
     {
      "law": "mc-loaded",
@@ -7472,7 +7488,7 @@
    ],
    "gives": "Image.view f = Except.ok r.view ∧ r.sites ≠ [] ∧ ∀ {P b : Nat} {m : Image.Memory}, Image.Loaded P f r.view b m → Image.Installed r.view.machine code m (b + r.addr) (List.map (fun x => b + x) r.sites)",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.",
-   "statement": "2487a896aa1dd66cf9cb051782fd3b66eb8a9268b65e7bad4b9515a848739f55"
+   "statement": "a53c157958cb97d34b9f31a50210d9fe675cc4c08c5936d50a0b606d11d52da3"
   },
   "image:Image.callers_sound": {
    "file": "verification/machine-code/image/Image/Proof.lean",
@@ -7482,7 +7498,7 @@
      "law": "mc-image-check",
      "name": "h",
      "in": "",
-     "type": "Image.check f name code callers = Except.ok r"
+     "type": "Image.check f name code allowed callers = Except.ok r"
     },
     {
      "law": "run",
@@ -7500,12 +7516,12 @@
      "law": "run",
      "name": "a",
      "in": "",
-     "type": "site ∈ r.sites"
+     "type": "q ∈ r.calls"
     }
    ],
-   "gives": "(∀ (c : ByteArray), c ∈ callers → ∃ us, Image.uses r.view.machine name c = Except.ok us ∧ ∀ (u : Image.Caller), u ∈ us → ∃ site, site ∈ r.sites ∧ Image.From f name r.view c u site) ∧ ∀ (site : Nat), site ∈ r.sites → ∃ c, c ∈ callers ∧ ∃ u, Image.From f name r.view c u site",
+   "gives": "(∀ (c : ByteArray), c ∈ callers → ∃ us, Image.uses r.view.machine name c = Except.ok us ∧ ∀ (u : Image.Caller), u ∈ us → ∃ q, q ∈ r.calls ∧ Image.From f name allowed r.view c u q) ∧ ∀ (q : Image.Call), q ∈ r.calls → ∃ c, c ∈ callers ∧ ∃ u, Image.From f name allowed r.view c u q",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.",
-   "statement": "a45c2ee8ec6a9559f97bd300040688c34cd5fc10d996fd6520b590cebeba7442"
+   "statement": "c145d5d651330f89a5f4273bcd85814df8b8bf186ca5bd02ef796513231d912a"
   },
   "image:Image.loaded_exists": {
    "file": "verification/machine-code/image/Image/Proof.lean",
@@ -7714,12 +7730,12 @@
      "law": "mc-arm-program-check",
      "name": "h",
      "in": "",
-     "type": "(Entry.receipt name accept file code callers).accepted = true"
+     "type": "(Entry.receipt name accept file code allowed callers).accepted = true"
     }
    ],
-   "gives": "accept (Installed.bits code) = true ∧ ∃ rep, Image.check file name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name accept file code callers).image = Except.ok (rep.addr, rep.sites)",
+   "gives": "accept (Installed.bits code) = true ∧ ∃ rep, Image.check file name.toUTF8 code allowed callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name accept file code allowed callers).image = Except.ok (rep.addr, rep.sites)",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "2a310b3282b56d554ea10224dc62f622a02ccd5e55908f6b4a56067a7c890d9b"
+   "statement": "9a18355e1b0cccdeb8f775cf2d4900bdac692eb89f9ffc3fe09750fc52f773e7"
   },
   "arm64:Entry.receipt_fits": {
    "file": "verification/machine-code/arm64/entry/Entry/Receipt.lean",
@@ -7735,20 +7751,20 @@
      "law": "mc-arm-program-check",
      "name": "h",
      "in": "",
-     "type": "(Entry.receipt name (Entry.check r.toPlan f g) file code callers).accepted = true"
+     "type": "(Entry.receipt name (Entry.check r.toPlan f g) file code allowed callers).accepted = true"
     }
    ],
-   "gives": "Entry.Fits r.task (Installed.bits code) ∧ ∃ rep, Image.check file name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name (Entry.check r.toPlan f g) file code callers).image = Except.ok (rep.addr, rep.sites)",
+   "gives": "Entry.Fits r.task (Installed.bits code) ∧ ∃ rep, Image.check file name.toUTF8 code allowed callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name (Entry.check r.toPlan f g) file code allowed callers).image = Except.ok (rep.addr, rep.sites)",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "73fcbcafc34d596bed896e6081011c877e49cf4defbc0d6c4e9e381ccbb2e30e"
+   "statement": "63cd422f752f387868cd88b5f921a7d4b3f1788341ebb8f4d883614da3efb075"
   },
   "arm64:Entry.program_accepted": {
    "file": "verification/machine-code/arm64/entry/Entry/Example.lean",
    "package": "arm64",
    "premises": [],
-   "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerObject] = Except.ok Entry.report",
+   "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerName] [Entry.callerObject] = Except.ok Entry.report",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "e33148699e6bfa21e5d85052051e7072ed5a757d4f31f2546b56a329c94f01e5"
+   "statement": "eeaf253b65ae89652407620c3aa4036b0c15406c337d48f649280ccb128c33cb"
   },
   "arm64:Entry.call_correct": {
    "file": "verification/machine-code/arm64/entry/Entry/Call.lean",
@@ -7764,7 +7780,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-arm-image-check",
@@ -7805,7 +7821,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu prog (Entry.Returned T xs s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "b3366811031b808b1117924a511b1725fb91cf35e26590f06c247a2588d1d507"
+   "statement": "1fb736db673affdf079ff37a0db51b3ce26de5ebbeeb1eeea938fa4eae98317d"
   },
   "arm64:Entry.object_call_correct": {
    "file": "verification/machine-code/arm64/entry/Entry/Call.lean",
@@ -7821,7 +7837,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-arm-image-check",
@@ -7890,6 +7906,12 @@
      "type": "rep.view.machine = Image.Machine.x86_64"
     },
     {
+     "law": "run",
+     "name": "a",
+     "in": "Image.From",
+     "type": "n ∈ u.holders"
+    },
+    {
      "law": "mc-caller",
      "name": "a",
      "in": "",
@@ -7908,9 +7930,9 @@
      "type": "Entry.Called cpu T xs s"
     }
    ],
-   "gives": "∃ c, c ∈ callers ∧ ∃ u, Image.From file name rep.view c u site ∧ ∀ {cpu : ArmLower.Cpu} {xs : List LeanNative.Loop.Arg} {s : Feas.St}, s.pc Unit Unit = BitVec.ofNat 64 (b + site) → Installed.Agree m (s.mem Unit Unit) → Entry.Called cpu T xs s → ArmLower.Reaches cpu prog (Entry.Returned T xs s (if (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
+   "gives": "∃ c, c ∈ callers ∧ ∃ u q, q ∈ rep.calls ∧ q.site = site ∧ Image.From file name allowed rep.view c u q ∧ ∀ {cpu : ArmLower.Cpu} {xs : List LeanNative.Loop.Arg} {s : Feas.St}, s.pc Unit Unit = BitVec.ofNat 64 (b + site) → Installed.Agree m (s.mem Unit Unit) → Entry.Called cpu T xs s → ArmLower.Reaches cpu prog (Entry.Returned T xs s (if (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "7936d322029ac6a1f7803241886497ee14241b3b8636dbdd674d353b2a38725c"
+   "statement": "f3e16eb0cb50962470bfbdf519098ab2a752b9afcfb9ead3e6506a45a4846469"
   },
   "arm64:Installed.call_correct": {
    "file": "verification/machine-code/arm64/installed/Installed/Call.lean",
@@ -7926,7 +7948,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check f name code callers = Except.ok r"
+     "type": "Image.check f name code allowed callers = Except.ok r"
     },
     {
      "law": "mc-arm-image-check",
@@ -7985,7 +8007,7 @@
    ],
    "gives": "∃ call, have s' := Installed.arrive call (BitVec.ofNat 64 (b + r.addr)) s; LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs → (∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false) → Arm64.StepReaches prog (ArmLower.After k xs s') s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "3940115d91ba40a4f105f393a588f20bae82efe64c8438fafc305828af1b73aa"
+   "statement": "d4508f749a0306b770cc617808c6cfa5dcd77a2dea523d68b13adfb7ea349f68"
   },
   "arm64:Installed.object_call_correct": {
    "file": "verification/machine-code/arm64/installed/Installed/Call.lean",
@@ -8001,7 +8023,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check f name code callers = Except.ok r"
+     "type": "Image.check f name code allowed callers = Except.ok r"
     },
     {
      "law": "mc-arm-image-check",
@@ -8094,6 +8116,12 @@
      "type": "r.view.machine = Image.Machine.x86_64"
     },
     {
+     "law": "run",
+     "name": "a",
+     "in": "Image.From",
+     "type": "n ∈ u.holders"
+    },
+    {
      "law": "mc-caller",
      "name": "a",
      "in": "",
@@ -8106,9 +8134,9 @@
      "type": "∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false"
     }
    ],
-   "gives": "∃ c, c ∈ callers ∧ ∃ u, Image.From f name r.view c u site ∧ have s' := Installed.arrive (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) (BitVec.ofNat 64 (b + r.addr)) s; LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs → (∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false) → Arm64.StepReaches prog (ArmLower.After k xs s') s",
+   "gives": "∃ c, c ∈ callers ∧ ∃ u q, q ∈ r.calls ∧ q.site = site ∧ Image.From f name allowed r.view c u q ∧ have s' := Installed.arrive (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) (BitVec.ofNat 64 (b + r.addr)) s; LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs → (∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false) → Arm64.StepReaches prog (ArmLower.After k xs s') s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "59b7d70f1428767fcd207c4a334c753c500814c52d17b0c3f6c161cb5dfd1b83"
+   "statement": "a4e095df050519753804297c4a245898b23a8714d48b648d001a074fc8648d7b"
   },
   "arm64:Entry.multiplesOf3_correct": {
    "file": "verification/machine-code/arm64/entry/Entry/User.lean",
@@ -8124,7 +8152,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-arm-image-check",
@@ -8165,7 +8193,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu prog (fun u => Entry.Answer xs s u ∧ Entry.Returned Entry.filterPlan.task [LeanNative.Loop.Arg.bytes (Entry.flat xs)] s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5) u) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
-   "statement": "e058c83cf0bafa613eadaee8d93abe6606b3f5cb2ee89975e833a0cbdfc65569"
+   "statement": "83d05b03326a18aad6f74178110f20279c94fb67d09144ffa0ae0add64523c61"
   },
   "x86:X86Lower.compile_correct": {
    "file": "verification/machine-code/x86-64/lower/X86Lower/Search.lean",
@@ -8369,20 +8397,20 @@
      "law": "mc-program-check",
      "name": "a",
      "in": "",
-     "type": "(Entry.receipt p f g file code callers).accepted = true"
+     "type": "(Entry.receipt p f g file code allowed callers).accepted = true"
     }
    ],
-   "gives": "Entry.check p f g (Installed.bits code) = true ∧ ∃ rep, Image.check file p.name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.x86_64 ∧ (Entry.receipt p f g file code callers).image = Except.ok (rep.addr, rep.sites)",
+   "gives": "Entry.check p f g (Installed.bits code) = true ∧ ∃ rep, Image.check file p.name.toUTF8 code allowed callers = Except.ok rep ∧ rep.view.machine = Image.Machine.x86_64 ∧ (Entry.receipt p f g file code allowed callers).image = Except.ok (rep.addr, rep.sites)",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "5e8da9a95c3f6239fb795e1718e6b94f0549ed33d3d604687b21ed5eac13161b"
+   "statement": "4cd29de42eea4348d4a81160ce0b9e39dd3d0c195b7f3e5980dd7790c9a9d6e0"
   },
   "x86:Entry.program_accepted": {
    "file": "verification/machine-code/x86-64/entry/Entry/Example.lean",
    "package": "x86",
    "premises": [],
-   "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerObject] = Except.ok Entry.report",
+   "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerName] [Entry.callerObject] = Except.ok Entry.report",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "e33148699e6bfa21e5d85052051e7072ed5a757d4f31f2546b56a329c94f01e5"
+   "statement": "eeaf253b65ae89652407620c3aa4036b0c15406c337d48f649280ccb128c33cb"
   },
   "x86:Entry.cpuWord_true": {
    "file": "verification/machine-code/x86-64/entry/Entry/CpuWordProof.lean",
@@ -8488,7 +8516,7 @@
      "law": "mc-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-image-check",
@@ -8529,7 +8557,7 @@
    ],
    "gives": "Kernels.Vec.Reaches cfg fp v (Entry.Done r.toPlan (r.post xs) xs v (Installed.isCall m (b + site)) (b + site) back (r.moved a) mem) a mem",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "f8352d8ff419a5a696893ee7ed03f0cec4d5dea0d2e7b791c0201251f016c2ff"
+   "statement": "2170f0afa7c224afd7fcdcfa08bdd9c1e58f4b6094331ea994e5ae886aff855a"
   },
   "x86:Entry.call_total": {
    "file": "verification/machine-code/x86-64/entry/Entry/Call.lean",
@@ -8551,7 +8579,7 @@
      "law": "mc-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-image-check",
@@ -8634,7 +8662,7 @@
    ],
    "gives": "X86.User.Total X86.x86Isa X.config X.scope.linux (X86.User.World.reliableOutput 1#64) { machine := s, world := (), trace := [] } fun x => (X86.Demo.goal X.text).post",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "a0854d7bc01522beb3430c968fec01aebac6f4359e1d90b89faa494065f40020"
+   "statement": "78ce0b49e8fb5450541f770c884eefe169b5da65cd0cd774e6eaf3b0c68e87f4"
   },
   "x86:Entry.multiplesOf3_correct": {
    "file": "verification/machine-code/x86-64/entry/Entry/User.lean",
@@ -8650,7 +8678,7 @@
      "law": "mc-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-image-check",
@@ -8691,7 +8719,7 @@
    ],
    "gives": "Kernels.Vec.Reaches h fp v (Entry.Answer v (Installed.isCall m (n + site)) (n + site) back xs (Entry.multiplesOf3 xs) a mem) a mem",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "7330ccda558df6d77c2578a07c512052e0359da8de9a1910dbbdeb3c7848969f"
+   "statement": "4b019315753861e0fd6d99707f2580e0fe986cd5480cf5d7725445685eb79209"
   },
   "x86:Entry.program_correct": {
    "file": "verification/machine-code/x86-64/entry/Entry/User.lean",
@@ -8713,7 +8741,7 @@
      "law": "mc-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name code callers = Except.ok rep"
+     "type": "Image.check file name code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-image-check",
@@ -8754,7 +8782,7 @@
    ],
    "gives": "Kernels.Vec.Reaches h fp v (Entry.Answer v (Installed.isCall m (n + site)) (n + site) back xs (prog xs) a mem) a mem",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "0ce59da62576a0dccc08dd42f01e65a64776efeaaf2c6b6b4206df6af7af4065"
+   "statement": "fe05faba701ee3081925767f89a5e3552440d0096b5adcfce327244ca0eae4e5"
   },
   "x86:Entry.wrapper_on_machine": {
    "file": "verification/machine-code/x86-64/entry/Entry/Joined.lean",
@@ -8770,7 +8798,7 @@
      "law": "mc-program-check",
      "name": "p",
      "in": "",
-     "type": "Entry.Program file name code callers rep"
+     "type": "Entry.Program file name code allowed callers rep"
     },
     {
      "law": "kernel-there",
@@ -8823,7 +8851,7 @@
    ],
    "gives": "LeanNative.Replace.Computes P w.name w.owned Entry.multiplesOf3",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "bed624378e4f53a1ea33273adb264f14bf92b56a9c7e8cc6b95917f8e6375831"
+   "statement": "2f8ddf04a2ff49c2e4ae4ae13fca64d1d3ec9ca3ea971c79abb3dff0d49e8770"
   },
   "x86:Entry.machine_entry": {
    "file": "verification/machine-code/x86-64/entry/Entry/Joined.lean",
@@ -8839,7 +8867,7 @@
      "law": "mc-program-check",
      "name": "p",
      "in": "",
-     "type": "Entry.Program file name code callers rep"
+     "type": "Entry.Program file name code allowed callers rep"
     },
     {
      "law": "mc-heap",
@@ -8886,7 +8914,7 @@
    ],
    "gives": "Entry.machineCall cfg W file code rep [LeanNative.Semantics.Val.ptr src, LeanNative.Replace.sizeWord (8 * xs.size), LeanNative.Semantics.Val.ptr out, n', LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.usize z] h Q",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
-   "statement": "6791e935d7fff195ffb731bff8135aab457b022506b434bd86f66d7c9e13f4c2"
+   "statement": "959bd8ad980d8776086d7a868690a81fd39c398b2d08a07048274a2aff4f360d"
   },
   "arm64-plans:Entry.emit_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/EmitUser.lean",
@@ -8914,7 +8942,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file fn code callers = Except.ok rep"
+     "type": "Image.check file fn code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-arm-image-check",
@@ -8955,7 +8983,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.ObjectAnswer xs (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "c8e222372b15fcdaac0c8e656c3549dd88e61c53feb76954ab741e6eb70ab62d"
+   "statement": "bdd7dde455dafeb926924494c6a7b6b114bc0a31264e3ff2851b28fc5d050ebe"
   },
   "arm64-plans:Entry.mixed_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/GatherUser.lean",
@@ -8995,7 +9023,7 @@
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file fn code callers = Except.ok rep"
+     "type": "Image.check file fn code allowed callers = Except.ok rep"
     },
     {
      "law": "mc-arm-image-check",
@@ -9036,7 +9064,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.WordAnswer (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "fa086402606c10e3d2e304956a3747617e3336729687216e5a953b813c0ce90f"
+   "statement": "dcaf56c730ffaa0b6f314516e695efb15d2907409c0c33ecd8cfca18765db9ee"
   },
   "arm64-plans:Entry.Files.answer_checked": {
    "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
@@ -9046,12 +9074,12 @@
      "law": "mc-arm-answer",
      "name": "h",
      "in": "",
-     "type": "Entry.Files.answer file callers name = Except.ok a"
+     "type": "Entry.Files.answer file allowed callers name = Except.ok a"
     }
    ],
-   "gives": "Entry.Files.planFor name = some (a.code.moves, a.code.plan) ∧ Entry.checkMoved a.code.moves (Entry.check a.code.plan a.code.base a.code.sve) (Installed.bits a.code.bytes) = true ∧ ∃ rep, Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ a.address = rep.addr ∧ a.calls = rep.sites",
+   "gives": "Entry.Files.planFor name = some (a.code.moves, a.code.plan) ∧ Entry.checkMoved a.code.moves (Entry.check a.code.plan a.code.base a.code.sve) (Installed.bits a.code.bytes) = true ∧ ∃ rep, Image.check file name.toUTF8 a.code.bytes allowed callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ a.address = rep.addr ∧ a.calls = rep.sites",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "8303e72f6b362813d6a6f4848b7056498a808ecf556e711f51136fbd33b46ef4"
+   "statement": "a1f69a50eedb7a35069315d421b2b8c5d30d6d05575888a5f8ac9a045d011584"
   },
   "arm64-plans:Entry.Files.answer_emit_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
@@ -9073,13 +9101,13 @@
      "law": "mc-arm-answer",
      "name": "h",
      "in": "",
-     "type": "Entry.Files.answer file callers name = Except.ok a"
+     "type": "Entry.Files.answer file allowed callers name = Except.ok a"
     },
     {
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep"
+     "type": "Image.check file name.toUTF8 a.code.bytes allowed callers = Except.ok rep"
     },
     {
      "law": "mc-loaded",
@@ -9114,7 +9142,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.ObjectAnswer xs (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "15ee0ea687d2f70880148922b6a90238e69650a97a65afb7b8d441ee6da4118a"
+   "statement": "a91f7694a195688686cad5ed07b2a45c8b5d44db5a14de3856293339fabec0db"
   },
   "arm64-plans:Entry.Files.answer_total_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
@@ -9148,13 +9176,13 @@
      "law": "mc-arm-answer",
      "name": "h",
      "in": "",
-     "type": "Entry.Files.answer file callers name = Except.ok a"
+     "type": "Entry.Files.answer file allowed callers name = Except.ok a"
     },
     {
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep"
+     "type": "Image.check file name.toUTF8 a.code.bytes allowed callers = Except.ok rep"
     },
     {
      "law": "mc-loaded",
@@ -9189,7 +9217,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.WordAnswer (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "3693292da11c4db6d137c7222ae132c9322bd2c79008796edeaa3a3adcb490ec"
+   "statement": "8c62e9870114eb4a25dc9f9640b7af3d47c357627942df7a47cd5ffc5aafad2b"
   },
   "arm64-plans:Entry.Files.answer_joined_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/Files.lean",
@@ -9223,13 +9251,13 @@
      "law": "mc-arm-answer",
      "name": "h",
      "in": "",
-     "type": "Entry.Files.answer file callers name = Except.ok a"
+     "type": "Entry.Files.answer file allowed callers name = Except.ok a"
     },
     {
      "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
-     "type": "Image.check file name.toUTF8 a.code.bytes callers = Except.ok rep"
+     "type": "Image.check file name.toUTF8 a.code.bytes allowed callers = Except.ok rep"
     },
     {
      "law": "mc-loaded",
@@ -9264,7 +9292,7 @@
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.WordAnswer (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
-   "statement": "ad9bef836a077092d95458090b5870a111f7159a2d0ee3a0c4ce96b8d18cde07"
+   "statement": "3d107e9aa3a9c2d5e5c52b1c65817f67546bf41d1ec8fa8b8b5b326bb73d6898"
   },
   "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom": {
    "file": "LeanNative/Proofs/Passes/PipelineUp.lean",
@@ -10104,7 +10132,7 @@
     },
     {
      "name": "hShim",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)",
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)",
      "in": "",
      "law": "shim-agree"
     },
@@ -10236,7 +10264,7 @@
     },
     {
      "name": "a",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q",
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q",
      "in": "",
      "law": "run"
     },
@@ -10247,8 +10275,8 @@
      "law": "fuel"
     }
    ],
-   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h) → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
-   "statement": "bf78e866d9d35b2911372d41f8ce58aaafea18d0c54d7ead19400c576fbf8f97"
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h) → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "170e86882dba201281cf59884cf6fc7b181c58a7d9536b3ff9874d62e0fb2f10"
   },
   "LeanNative.Proofs.Continuity.PrintContinuity.mixed_emitted": {
    "file": "LeanNative/Proofs/Continuity/PrintContinuity.lean",
@@ -10829,7 +10857,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree p"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj p"
     },
     {
      "law": "run",
@@ -10859,11 +10887,11 @@
      "law": "run",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     }
    ],
    "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params (LeanNative.Proofs.Ingest.eraseWorld d.params.toList args) [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "a33cf0d460b6b9220e51af2745f6e63afda265ebc4152707449d705cb68438d2"
+   "statement": "30c5ededd5eb4678c030f9e2636628710e0b6f61bc224fb3a03a9aedb71e6995"
   },
   "LeanNative.Proofs.Ingest.ingest_sound_part_world": {
    "file": "LeanNative/Proofs/Ingest/IngestPart.lean",
@@ -10879,7 +10907,7 @@
      "law": "part-outside",
      "name": "hX",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees (LeanNative.Proofs.Ingest.srcOut out lp)"
+     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees (LeanNative.Proofs.Ingest.srcOutOn LeanNative.Semantics.LCNFImpure.CtorObj out lp)"
     },
     {
      "law": "apply-results",
@@ -10891,7 +10919,7 @@
      "law": "part-outside",
      "name": "hO",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.OracleAgree callees (LeanNative.Proofs.Ingest.srcOut out lp) (LeanNative.Proofs.Ingest.tgtRuns p)"
+     "type": "LeanNative.Proofs.Ingest.OracleAgree callees (LeanNative.Proofs.Ingest.srcOutOn LeanNative.Semantics.LCNFImpure.CtorObj out lp) (LeanNative.Proofs.Ingest.tgtRuns p)"
     },
     {
      "law": "apply-agree",
@@ -10903,7 +10931,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree p"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj p"
     },
     {
      "law": "run",
@@ -10933,11 +10961,11 @@
      "law": "run",
      "name": "hev",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     }
    ],
    "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params (LeanNative.Proofs.Ingest.eraseWorld d.params.toList args) [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
-   "statement": "99e4945871cbe4fb3c3ebba102e96d6a2b70db928b96f297f0f42061e290a0e9"
+   "statement": "b21cde91fe9594e1fee5b69724e5e2763fbae2caad5a75f9eecc1592b42a21fc"
   },
   "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world": {
    "file": "LeanNative/Proofs/Continuity/IngestPartEmit.lean",
@@ -10983,7 +11011,7 @@
      "law": "shim-agree",
      "name": "hShim",
      "in": "",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
     },
     {
      "law": "ext-rename",
@@ -11073,7 +11101,7 @@
      "law": "run",
      "name": "a",
      "in": "",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q"
     },
     {
      "law": "fuel",
@@ -11082,8 +11110,8 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k"
     }
    ],
-   "gives": "∃ llText llEmit d, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) raw.decls = some d ∧ ∀ (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) = some d' ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
-   "statement": "f0430d36e3db841bcabbf83e2e9ca84b6cc6ce5cbae065fa84568e95118f48a2"
+   "gives": "∃ llText llEmit d, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) raw.decls = some d ∧ ∀ (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) → LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) = some d' ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "85bcc738344b1e3ef63b2c48c5bd603cd31172b808764bba0f285ed3dcd4dcc2"
   },
   "LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_outer": {
    "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
@@ -11898,7 +11926,7 @@
     },
     {
      "name": "hShim",
-     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)",
+     "type": "LeanNative.Proofs.Ingest.ShimAgreeOn LeanNative.Semantics.LCNFImpure.CtorObj (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)",
      "in": "",
      "law": "shim-agree"
     },
@@ -12036,7 +12064,7 @@
     },
     {
      "name": "a",
-     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q",
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q",
      "in": "",
      "law": "run"
     },
@@ -12047,8 +12075,8 @@
      "law": "fuel"
     }
    ],
-   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h) → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeAll raw).findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeAll raw) (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeAll raw)))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
-   "statement": "45fb4fcf0d1075c466c3c11821d340d9b1f725f03101060ac7baa91aafc51170"
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h) → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath (LeanNative.Transform.unpackLoops raw) fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeAll raw).findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeAll raw) (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeAll raw)))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "dd328e6b2bde836acf6f697573f31f649fafa01d65ba5791ae59498ae1bcbed0"
   },
   "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own": {
    "file": "LeanNative/Proofs/Passes/UnpackOwn.lean",
@@ -12284,6 +12312,27 @@
    "premises": [],
    "gives": "LeanNative.Transform.unpackLoops LeanNative.Proofs.Continuity.sipRoundRawModule = LeanNative.Proofs.Continuity.sipRoundRawModule",
    "statement": "b87f1c98540bd83c949844c22b2ec6fc7d2fe028a3ad712257d6bc25db081c3f"
+  },
+  "LeanNative.Proofs.Ingest.StoreWitness.arrayC_not_shimAgree": {
+   "file": "LeanNative/Proofs/Ingest/StoreWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "¬LeanNative.Proofs.Ingest.ShimAgree LeanNative.Proofs.Ingest.StoreWitness.progC",
+   "statement": "2db41e183b54d64a85d6332a7b9c16a6aa0dc3414ba75a480f4df6ed721194fb"
+  },
+  "LeanNative.Proofs.Ingest.StoreWitness.array_store_stuck": {
+   "file": "LeanNative/Proofs/Ingest/StoreWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "¬LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj prog [(LeanNative.Proofs.Ingest.StoreWitness.fx, LeanNative.Semantics.Val.ptr 0)] [] (LeanNative.Proofs.Ingest.StoreWitness.oneObj LeanNative.Proofs.Ingest.StoreWitness.arrayTag) LeanNative.Proofs.Ingest.StoreWitness.storeCode Q",
+   "statement": "681baf97676e69254472fc11d08cd4bd4aa70ac9fd7efbe7305def297916cdcb"
+  },
+  "LeanNative.Proofs.Ingest.StoreWitness.ctor_store_runs": {
+   "file": "LeanNative/Proofs/Ingest/StoreWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "LeanNative.Semantics.LCNFImpure.LCNFEvalOn LeanNative.Semantics.LCNFImpure.CtorObj prog [(LeanNative.Proofs.Ingest.StoreWitness.fx, LeanNative.Semantics.Val.ptr 0)] [] (LeanNative.Proofs.Ingest.StoreWitness.oneObj 0) LeanNative.Proofs.Ingest.StoreWitness.storeCode fun v x => v = LeanNative.Semantics.Val.imm 5",
+   "statement": "9469df1de1afb6ca222149df4cb17b3909fbd794f430ffd5600f5e3d1aac2ad5"
   }
  },
  "result_shapes": {
@@ -12380,7 +12429,7 @@
   "image:Image.From": {
    "says": "The branch comes from this function of this object file.",
    "package": "image",
-   "is": "∀ {f name : ByteArray} {v : Image.View} {c : ByteArray} {u : Image.Caller} {site : Nat}, (∃ us, Image.uses v.machine name c = Except.ok us ∧ u ∈ us) → (∃ a, site = a + u.call ∧ ∀ {P b : Nat} {m : Image.Memory}, Image.Loaded P f v b m → Image.Copied v.machine u c m (b + a)) → Image.From f name v c u site"
+   "is": "∀ {f name : ByteArray} {allowed : List ByteArray} {v : Image.View} {c : ByteArray} {u : Image.Caller} {q : Image.Call}, (∃ us, Image.uses v.machine name c = Except.ok us ∧ u ∈ us) → (∃ a, q.site = a + u.call ∧ (∀ {P b : Nat} {m : Image.Memory}, Image.Loaded P f v b m → Image.Copied v.machine u c m (b + a)) ∧ ∃ h syms s, Image.header f = Except.ok h ∧ Image.symtab f h.secs = Except.ok syms ∧ Image.function f syms u.name = Except.ok s ∧ s.value = a ∧ s.size = u.size) → q.caller = u.name → (∀ (n : ByteArray), n ∈ u.holders → n ∈ allowed) → Image.From f name allowed v c u q"
   },
   "arm64:ArmLower.After": {
    "says": "State after the kernel: result, unchanged memory, saved registers.",
@@ -12707,7 +12756,7 @@
    "statement": "The rows of the shared tables are right: type to machine type, primitive to operation, padding, names, signatures of callees and shims.",
    "where": "`ingest`. The validator reads the same tables, so it cannot find an error there.",
    "if_false": "Wrong result, without a message or crash (wrong layout).",
-   "today": "`ingest_sound_closed_world` covers the rows that its fragment reaches, against `LCNFEval` and `ShimAgree`. The others: tests.",
+   "today": "`ingest_sound_closed_world` covers the rows that its fragment reaches, against `LCNFEvalOn CtorObj` and `ShimAgreeOn CtorObj`. The others: tests.",
    "close": "Derive the signature rows from the `@[extern]` declarations of the toolchain in a test, as `check_runtime_abi_sync.py` does for the C side.",
    "effort": "S",
    "edges": [
@@ -12768,7 +12817,7 @@
   },
   {
    "id": "runtime-heap-blind",
-   "statement": "Outside functions that the program calls do not depend on addresses (`ExtRenameOn`) or on unreachable cells (`ExtDeadOn`), under every renaming. In other theorems: they always give the same result, and act one after the other.",
+   "statement": "Outside functions that the program calls do not depend on addresses (`ExtRenameOn`) or on unreachable cells (`ExtDeadOn`), under every renaming. In other theorems: two postconditions of one call can be joined (`ExternDet`), and a call that is admitted has an outcome (`ExternSerial`).",
    "where": "`opt`, `par-install`.",
    "if_false": "For `get_stdout` and `get_stderr` the two laws are false, and for functions that look at addresses. Then the older theorems (`optimizeModule_refinesUp`, `optimizeModule_modRefinesOn_own` and those built on them) say nothing about a program that calls one, so nothing about any program that prints with `IO.println` and keeps that call. A wrong result needs code that uses the address; none is known.",
    "today": "TRUSTED.md names the laws and says that they are false for some functions, among them `get_stdout` and `get_stderr`. The names (also `unbox` and `unbox_uint32` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in the spec card. `Measure.lean` has the first six as lists, also excludes `string_dec_eq` and `sarray_dec_eq` as a precaution, and admits otherwise only functions of the table `RuntimeAbi`. The compiler has no such list. `RuntimeLawTests.lean` tests the laws on 493 compiled functions; it does not compare the results of the two stream functions. The model never uses an address twice; C does.",
@@ -12827,7 +12876,7 @@
   },
   {
    "id": "runtime-setters",
-   "statement": "The setters of scalar fields write exactly the field, and return unit.",
+   "statement": "The setters of scalar fields write exactly the field, and return unit ([`SetterSpec`](runtime-laws.md#SetterSpec)).",
    "where": "`opt`: two stages move initializers.",
    "if_false": "Wrong result, without a message.",
    "today": "The 64-bit setter is proved over a fixed LLVM text (`rt_llvm_ctor_set_get_uint64_roundtrip`). `RuntimeLawTests.lean` tests all four on the compiled functions.",
@@ -12840,7 +12889,7 @@
   },
   {
    "id": "runtime-arrays",
-   "statement": "The runtime shims on arrays of immediate scalars allocate, read, write and report sizes as `ArrayShimSpec` states.",
+   "statement": "The runtime shims on arrays of immediate scalars allocate, read, write and report sizes as [`ArrayShimSpec`](runtime-laws.md#ArrayShimSpec) states.",
    "where": "`opt`: `unbox-scalar-array` and `bitpack-array`.",
    "if_false": "Wrong result, without a message, where a local array of immediate scalars is forwarded, coalesced or packed into a 64-bit word.",
    "today": "The shims in `lean.h` and `lean_native_rt.c` are short wrappers over `lean_array_*`. `ArrayShim.arrayModel_spec` and `UnboxScalarArrayProofs.cFsetMixedExt_spec` prove consistency of the eleven clauses across relocated `array_push` and mixed-array `array_fset`, `RuntimeLawTests.lean` tests the `ArrayShim` column (with planted fault `bad_array_uset`) on the compiled C functions, and `Wave10RepIsoTests` tests compiled executables.",
@@ -12852,7 +12901,7 @@
   },
   {
    "id": "runtime-object-setter",
-   "statement": "The setter of object fields `lean_native_rt_ctor_set` stores exactly the one field, changes no count and returns unit, also when the stored pointer is no longer live. For a module that the stage changes, the two laws on addresses are assumed for it as well.",
+   "statement": "The setter of object fields `lean_native_rt_ctor_set` stores exactly the one field, changes no count and returns unit, also when the stored pointer is no longer live ([`ObjSetterSpec`](runtime-laws.md#ObjSetterSpec)). For a module that the stage changes, the two laws on addresses are assumed for it as well.",
    "where": "`opt`: `unpackLoops` fills with it the objects that it builds again. The theorems of `ingest`, `heap` and `print` that start before this stage (`lcnf_build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`) assume it too, inside `unpack-lawful`.",
    "if_false": "Wrong result, without a message, in a module that the stage changes. No other module needs it.",
    "today": "`RuntimeLawTests.lean` tests it on the compiled function, with the limits of index, tag and number of fields, and finds planted faults.",
@@ -12865,7 +12914,7 @@
   },
   {
    "id": "runtime-nat",
-   "statement": "The shims on small `Nat`s and on sizes compute the numbers, below 2^63.",
+   "statement": "The shims on small `Nat`s and on sizes compute the numbers, below 2^63 ([`RangeShimSpec`](runtime-laws.md#RangeShimSpec), [`ShimAgreeOn`](runtime-laws.md#ShimAgreeOn)).",
    "where": "`opt`: `range-spec`.",
    "if_false": "Wrong result, without a message in counted loops.",
    "today": "The code in `lean.h` is short. `RuntimeLawTests.lean` tests the law on the compiled functions.",
@@ -13182,10 +13231,10 @@
   },
   {
    "id": "runtime-calls",
-   "statement": "The functions of the runtime that emitted code calls do to the bytes what LNIR0 does to the heap (`RtLaws`), for one relation `Rel` between heap and memory that also holds at entry.",
+   "statement": "The functions of the runtime that emitted code calls do to the bytes what LNIR0 does to the heap ([`RtLaws`](runtime-laws.md#RtLawsOn)), for one relation `Rel` between heap and memory that also holds at entry.",
    "where": "`heap`: `pipeline_emit_llvm_rt_from` and `pipeline_emit_llvm_rt_counts`.",
    "if_false": "Crash, or a wrong result.",
-   "today": "**Assumed.** The laws were compared with `lean.h` and `lean_native_rt.c` by reading. This found three that were false for some argument, and they now ask for more (see the laws `rt-read` and `rt-ctor`). The laws do not mention the finalizer of an external object, or the end of a task or a promise; `Rel` has to exclude a heap where a release runs such code. All laws are proved only for the model of the witnesses. No relation `Rel` is defined for the objects of the C runtime, so nobody has shown that one exists. The compiler accepts a constructor tag 244, which C takes for a promise; the check `rtEmitOK` refuses it.",
+   "today": "**Assumed.** The laws were compared with `lean.h` and `lean_native_rt.c` by reading. This found three that were false for some argument, and they now ask for more (see the laws `rt-read` and `rt-ctor`). All laws are proved only for the model of the witnesses. No relation `Rel` is defined for the objects of the C runtime, so nobody has shown that one exists. The register names the cases that `Rel` or a check has to exclude.",
    "close": "Define `Rel` for the objects of `lean.h`, and prove the laws of the small functions from the parsed bitcode, as `parsed_obj_shims` does for a fixed text. The law of the other declared functions (`rt-ext`) stays.",
    "effort": "L",
    "laws": [

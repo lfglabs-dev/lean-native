@@ -94,24 +94,24 @@ theorem part_ok : closedPartOK "" callees whole.decls keep made.decls = true := 
   simp only [closedPartOK, partOK, part_decls, hF, hS, hC, part_lowered, made_apply, Bool.and_true, Bool.true_and]
   exact part_mangle
 
-theorem made_shim : ShimAgree made where
+theorem made_shim {ok : HeapObj → Prop} : ShimAgreeOn ok made where
   ext := by
     intro s hs
-    have h := wit_shim.ext s hs
+    have h := (wit_shim (ok := ok)).ext s hs
     rw [List.find?_eq_none] at h ⊢
     intro d hd
     refine h d ?_
     change d ∈ [lowered sampleImpureAddOneLCNF, lowered callLocalDecl, lowered callExtDecl]
     simp only [made, List.mem_cons, List.not_mem_nil, or_false] at hd ⊢
     exact hd.elim .inl fun h => .inr (.inl h)
-  oset := wit_shim.oset
-  uset := wit_shim.uset
-  sset := wit_shim.sset
-  setTag := wit_shim.setTag
-  del := wit_shim.del
+  oset := (wit_shim (ok := ok)).oset
+  uset := (wit_shim (ok := ok)).uset
+  sset := (wit_shim (ok := ok)).sset
+  setTag := (wit_shim (ok := ok)).setTag
+  del := (wit_shim (ok := ok)).del
 
-theorem run_callInc (x : BitVec 64) :
-    LCNFEval whole [(fvA, .word .i64 x)] [] {}
+theorem run_callInc {ok : HeapObj → Prop} (x : BitVec 64) :
+    LCNFEvalOn ok whole [(fvA, .word .i64 x)] [] {}
       (.let { fvarId := fvR, binderName := `r, type := u64, value := .fap `inc64 #[.fvar fvA] } (.return fvR))
       (fun v h' => v = .word .i64 (x + 1#64) ∧ h' = {}) :=
   .fapLocal rfl rfl hnp_inc64 rfl LCNFEvalWit.inc64_value (LCNFEvalWit.inc64_bind x)

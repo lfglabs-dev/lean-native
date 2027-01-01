@@ -161,10 +161,12 @@ def costly (f : String) : Bool :=
     f.startsWith "lean_native_rt_string_" && !cheapUtf8 f
   else !f.startsWith "__lnir_const_"
 
-/-- A shim that stores an element. -/
+/-- A shim that loads or stores an array, `ByteArray`, or `FloatArray` element, or stores a UTF-8 string element. -/
 def stores (f : String) : Bool :=
   f == "lean_native_rt_string_utf8_set" ||
-    ["array_push", "array_set", "array_fset", "array_uset"].any fun s =>
+    ["array_push", "array_set", "array_fset", "array_uset",
+     "array_get", "array_get_borrowed", "array_fget", "array_fget_borrowed",
+     "array_uget", "array_uget_borrowed"].any fun s =>
       f == "lean_native_rt_" ++ s || f == "lean_native_rt_byte_" ++ s || f == "lean_native_rt_float_" ++ s
 
 mutual
@@ -210,7 +212,7 @@ end
 
 /-- Does a path come back to the start of the loop (either a self-tail-call or a cyclic `.jp` latch), does such a path
     call a closure (`applies`) or allocate/reuse a constructor (`allocs`), how many costly calls does the longest one
-    make, and does one store an element? `self` and `work` look only at paths to a self-tail-call that do not go
+    make, and does one load or store an element (`store`)? `self` and `work` look only at paths to a self-tail-call that do not go
     round an inner loop: is there one, and does one allocate or make a call that is not `cheap`? Allocating rounds still
     admit register-only (`Fact.fld`-free) plans because `RangeSpec.tr` clears heap field facts via `calm` across
     `.alloc`/`.reuse`. -/
@@ -291,8 +293,8 @@ def maxOps : Nat := 6
 def maxSize : Nat := 256
 /-- Instructions a plan may add for each `Nat` operation it removes from the path where all tests hold. -/
 def maxGrowth : Nat := 40
-/-- Operations a copy must remove for each costly call of a round. A round that stores an element computes it with
-    the call, so its operations are the entry to the inner loop; any other round only passes the call on. -/
+/-- Operations a copy must remove for each costly call of a round. A round that loads or stores an element (`stores`)
+    feeds or updates an inner per-element call, so its operations are the entry to the inner loop; any other round only passes the call on. -/
 def perCall (r : Round) : Nat := if r.store then 3 else 8
 /-- A test inside the loop goes if leaving it out saves at least this many instructions for each operation lost. -/
 def perOp : Nat := 60

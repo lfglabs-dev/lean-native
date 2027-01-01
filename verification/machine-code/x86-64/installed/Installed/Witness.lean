@@ -1,3 +1,4 @@
+import Image.Bytes
 import Installed.Call
 import X86Lower.Witness
 
@@ -64,13 +65,17 @@ def program : ByteArray :=
 def segment : Image.Seg := ⟨1, 5, 0, 4096, textEnd, textEnd, 4096⟩
 
 /-- Kernel at 0x10d0, `call` at 0x10b4, `jmp` at 0x10be. -/
-def report : Image.Report := ⟨⟨.x86_64, true, [segment], [], []⟩, 4304, [4276, 4286]⟩
+def report : Image.Report := ⟨⟨.x86_64, true, [segment], [], []⟩, 4304, [⟨4276, "user".toUTF8⟩, ⟨4286, "tail".toUTF8⟩]⟩
 
 /-- The checker accepts, evaluated by the kernel of Lean. -/
-theorem accepted : Image.check program name codeBytes [object] = .ok report := by kernel_rfl
+theorem accepted : Image.check program name codeBytes ["user".toUTF8, "tail".toUTF8] [object] = .ok report := by
+  shift_bytes
+  kernel_rfl
 
 /-- The checker finds a `call` and a `jmp` in the object. -/
-theorem object_branches : (Image.uses .x86_64 name object).map (·.map (ObjectCall object)) = .ok [true, false] := by kernel_rfl
+theorem object_branches : (Image.uses .x86_64 name object).map (·.map (ObjectCall object)) = .ok [true, false] := by
+  shift_bytes
+  kernel_rfl
 
 /-! ## The machine -/
 
@@ -171,9 +176,9 @@ theorem loaded_of {f : ByteArray} (size : 279 ≤ f.size) : Image.Loaded 4096 f 
     simp only [segment, textEnd, code_size] at h
     exact ⟨rfl, h⟩
   refine ⟨⟨12, by decide, rfl⟩, fun s hs => ?_, ⟨0, rfl⟩, fun _ => rfl, fun s hs => ?_, ?_, ?_, ?_⟩
-  · obtain rfl : s = segment := by simpa [report] using hs
+  · obtain rfl : s = segment := by simpa [report, Image.Report.sites] using hs
     exact ⟨1, rfl⟩
-  · obtain rfl : s = segment := by simpa [report] using hs
+  · obtain rfl : s = segment := by simpa [report, Image.Report.sites] using hs
     simp only [segment, textEnd, code_size]; decide
   · intro i s a q
     obtain ⟨rfl, h1, h2⟩ := only q
@@ -205,7 +210,7 @@ theorem agree {site : Nat} (hs : site ∈ report.sites) :
   have used : ∀ a, Used (0 + report.addr) codeBytes.size (0 + site) a → a / 4096 = 1 := by
     intro a h
     rw [code_size] at h
-    have e : site = 4276 ∨ site = 4286 := by simpa [report] using hs
+    have e : site = 4276 ∨ site = 4286 := by simpa [report, Image.Report.sites] using hs
     simp only [Used, report] at h
     omega
   refine ⟨fun a h => by have := used a h; omega, fun a h _ _ => ?_, fun a c h => ?_, fun a a' c h h' => ?_⟩

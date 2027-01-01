@@ -1,4 +1,4 @@
-import LeanNative.Tests.WhileLoopRestTests
+import LeanNative.Tests.WhileLoopTests
 
 /-!
 # Loops that use a function which is not what its name says

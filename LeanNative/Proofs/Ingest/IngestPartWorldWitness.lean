@@ -156,7 +156,7 @@ theorem src_oracle : OracleAgree table src.extCall tgt.extCall := by
   subst hi
   exact wit_oracle f IngestSoundWitness.extInfo (by rw [hE.1]; rfl) args h Q hE
 
-theorem tgt_shim : ShimAgree tgt where
+theorem tgt_shim {ok : HeapObj → Prop} : ShimAgreeOn ok tgt where
   ext := by
     intro s hs
     rw [List.find?_eq_none]
@@ -171,14 +171,14 @@ theorem tgt_shim : ShimAgree tgt where
     · exact absurd hn (by decide)
     · exact absurd hn (by decide)
     · rcases sset_sym hsw with rfl | rfl | rfl | rfl <;> exact absurd hn (by decide)
-  oset := wit_shim.oset
-  uset := wit_shim.uset
-  sset := wit_shim.sset
-  setTag := wit_shim.setTag
-  del := wit_shim.del
+  oset := (wit_shim (ok := ok)).oset
+  uset := (wit_shim (ok := ok)).uset
+  sset := (wit_shim (ok := ok)).sset
+  setTag := (wit_shim (ok := ok)).setTag
+  del := (wit_shim (ok := ok)).del
 
-theorem run_entry (x : BitVec 64) :
-    LCNFEval src [(fvW, .unit), (fvA, .word .i64 x)] [] {}
+theorem run_entry {ok : HeapObj → Prop} (x : BitVec 64) :
+    LCNFEvalOn ok src [(fvW, .unit), (fvA, .word .i64 x)] [] {}
       (.let { fvarId := fvR, binderName := `r, type := u64, value := .fap `callInc #[.fvar fvA] } (.return fvR))
       (fun v h' => v = .word .i64 (x + 1#64) ∧ h' = {}) :=
   .fapLocal (dd := callLocalDecl) (Qmid := fun v h' => v = .word .i64 (x + 1#64) ∧ h' = {}) rfl rfl (fun _ => rfl)
@@ -186,8 +186,8 @@ theorem run_entry (x : BitVec 64) :
       (LCNFEvalWit.inc64_lcnfEval src x {}) fun _ _ ⟨hv, hh⟩ => .ret rfl (by subst hv; rfl) ⟨by subst hv; rfl, hh⟩)
     fun _ _ ⟨hv, hh⟩ => .ret rfl (by subst hv; rfl) ⟨by subst hv; rfl, hh⟩
 
-theorem run_outer (x : BitVec 64) :
-    LCNFEval src [(fvA, .word .i64 x)] [] {}
+theorem run_outer {ok : HeapObj → Prop} (x : BitVec 64) :
+    LCNFEvalOn ok src [(fvA, .word .i64 x)] [] {}
       (.let { fvarId := fvR, binderName := `r, type := u64, value := .fap `entry #[.fvar fvA, .erased] } (.return fvR))
       (fun v h' => v = .word .i64 (x + 1#64) ∧ h' = {}) :=
   .fapLocal (dd := entryCopy) rfl rfl (fun _ => rfl) rfl rfl rfl

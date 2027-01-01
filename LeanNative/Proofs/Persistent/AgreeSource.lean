@@ -244,16 +244,16 @@ theorem old_sourceRun {prog : LProg} (hX : CallKeeps NoPers prog.extCall) (hA : 
     rw [old_lookup? H] at b
     exact .delPtr a b (H.lookup b) (c (hR.erase H b (H.lookup b)))
   case delScalar => exact fun a b H => .delScalar a (b H)
-  case oset => exact fun a b c d H => .oset a b c (d (objSet_keeps hR H c))
+  case oset => exact fun a b c d H => .oset a b .any c (d (objSet_keeps hR H c))
   case uset =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ _ a b c d e f H
     rw [old_lookup? H] at c
-    exact .uset a b c d e (f (scalarSet_keeps hR H e))
+    exact .uset a b c d .any e (f (scalarSet_keeps hR H e))
   case sset =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ a b c d e f H
     rw [old_lookup? H] at d
-    exact .sset a b c d e (f (writeScalar_keeps hR H e))
-  case setTag => exact fun a b c H => .setTag a b (c (tagSet_keeps hR H b))
+    exact .sset a b c d .any e (f (writeScalar_keeps hR H e))
+  case setTag => exact fun a b c H => .setTag a .any b (c (tagSet_keeps hR H b))
   case cases => exact fun a b c d H => .cases a b c (d H)
   case jp => exact fun a H => .jp (a H)
   case jmp => exact fun a b c d H => .jmp a b c (d H)

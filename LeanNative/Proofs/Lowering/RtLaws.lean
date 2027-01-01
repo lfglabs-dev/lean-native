@@ -14,7 +14,8 @@ memory left. Such a call may have no answer, and then the run stops there. `Stop
 answer to every call.
 
 Undefined behaviour is not a stop. If C leaves a call undefined, then the LNIR0 semantics must have no rule for it:
-`ext f vals h Q` is false for every `Q`, as it is for `unbox` of a pointer. LNIR0 then has no run that makes the call,
+`ext f vals h Q` is false for every `Q`, as it is in `RtWitness` for `string_append` with one exclusive string as both
+arguments (`rejects_alias`). LNIR0 then has no run that makes the call,
 and the theorems claim nothing. To put such a call into `Stops` would hide a wrong program behind the result "stopped".
 
 `Safe h` means that the reference counts of LNIR0 in `h` say the same as those of C. `lean.h` never changes the count of a

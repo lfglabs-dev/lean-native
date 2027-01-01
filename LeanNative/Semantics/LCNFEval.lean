@@ -10,7 +10,8 @@ import LeanNative.IR.LCNFIngest
 Source semantics for the impure LCNF fragment accepted by `LCNFIngest` (Track C Spec Brief,
 `docs/proof-plans/C-ingest-spec-brief.md`, §1–2). `LCNFEval prog ρ jps h c Q` reads like `OmniEval`:
 running `c` from `(ρ, jps, h)` hits no undefined behaviour (but see `sproj` below), terminates, and every reachable outcome
-`(v, h')` satisfies `valWellFormed h' v ∧ Q v h'`. `unreach` has no rule.
+`(v, h')` satisfies `valWellFormed h' v ∧ Q v h'`. `unreach` has no rule. `LCNFEvalOn ok` asks in addition that each object
+that a store goes to satisfies `ok`, and `LCNFEval` is `LCNFEvalOn AnyObj`; the final theorems take `LCNFEvalOn CtorObj`.
 
 Values and heap are shared with `HeapAndPrim` (`Val`, `Heap`, `HeapObj`). Every rule follows Lean 4.36
 `EmitC` + `lean.h` on a 64-bit target and is written independently of `LCNFIngest` — the `LCNFEval`
@@ -255,56 +256,75 @@ def selectAlt (tag : Nat) (alts : List (Alt .impure)) : Option (Code .impure) :=
 
 /-! ## The big-step relation -/
 
-/-- Big-step omni-semantics of impure LCNF (one rule per construct of brief §1; `unreach` has none). -/
-inductive LCNFEval (prog : LProg) :
+/-- No condition on the object that a store goes to. -/
+abbrev AnyObj : HeapObj → Prop := fun _ => True
+
+/-- The object is a constructor: `LeanMaxCtorTag` is 243, and the tags above belong to closures, arrays and so on. For
+    another object C does not define `lean_ctor_set`: on an array it writes into the header. -/
+abbrev CtorObj : HeapObj → Prop := fun o => o.tag < 244
+
+/-- The object at `a`, if there is one, satisfies `ok`. -/
+def StoreOk (ok : HeapObj → Prop) (h : Heap) (a : Addr) : Prop := ∀ o, h.lookup? a = some o → ok o
+
+theorem StoreOk.imp {ok ok' : HeapObj → Prop} {h : Heap} {a : Addr} (hs : StoreOk ok h a) (hi : ∀ o, ok o → ok' o) :
+    StoreOk ok' h a := fun o ho => hi o (hs o ho)
+
+theorem StoreOk.of {ok : HeapObj → Prop} {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) (ho : ok o) :
+    StoreOk ok h a := fun p hp => by rw [hl] at hp; cases hp; exact ho
+
+theorem StoreOk.any {h : Heap} {a : Addr} : StoreOk AnyObj h a := fun _ _ => trivial
+
+/-- Big-step omni-semantics of impure LCNF (one rule per construct of brief §1; `unreach` has none).
+    `oset`, `uset`, `sset` and `setTag` run only on an object that satisfies `ok`. -/
+inductive LCNFEvalOn (ok : HeapObj → Prop) (prog : LProg) :
     LEnv → List LJPEntry → Heap → Code .impure → (Val → Heap → Prop) → Prop where
   | ret {ρ jps h x v Q} :
       ρ.lookup? x = some v →
       valWellFormed h v = true →
       Q v h →
-      LCNFEval prog ρ jps h (.return x) Q
+      LCNFEvalOn ok prog ρ jps h (.return x) Q
   | lit {ρ jps h d lv v k Q} :
       d.value = .lit lv →
       litVal lv = some v →
-      LCNFEval prog (ρ.bind d.fvarId v) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | erased {ρ jps h d k Q} :
       d.value = .erased →
-      LCNFEval prog (ρ.bind d.fvarId (.imm 0)) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId (.imm 0)) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | oproj {ρ jps h d i y a o v k Q} :
       d.value = .oproj i y →
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
       o.objs[i]? = some v →
-      LCNFEval prog (ρ.bind d.fvarId v) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | uproj {ρ jps h d i y a o v k Q} :
       d.value = .uproj i y →
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
       readScalar? o (i * 8) .usize = some v →
-      LCNFEval prog (ρ.bind d.fvarId v) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | sproj {ρ jps h d n off y a o s v k Q} :
       d.value = .sproj n off y →
       scalarOfType? d.type = some s →
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
       readLcnfScalar? o (n * 8 + off) s = some v →
-      LCNFEval prog (ρ.bind d.fvarId v) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | ctorBool {ρ jps h d c args k Q} :
       d.value = .ctor c args →
       isBoolCtor c = true →
-      LCNFEval prog (ρ.bind d.fvarId (.word .i8 (BitVec.ofNat 64 c.cidx))) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId (.word .i8 (BitVec.ofNat 64 c.cidx))) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | ctorNullary {ρ jps h d c args k Q} :
       d.value = .ctor c args →
       isBoolCtor c = false →
       c.size = 0 → c.usize = 0 → c.ssize = 0 →
-      LCNFEval prog (ρ.bind d.fvarId (.imm c.cidx)) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId (.imm c.cidx)) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | ctorAlloc {ρ jps h h' d c args vs v k Q} :
       d.value = .ctor c args →
       isBoolCtor c = false →
@@ -312,61 +332,61 @@ inductive LCNFEval (prog : LProg) :
       argVals ρ args = some vs →
       vs.length = c.size →
       heapAlloc h c.cidx vs (ctorScalarArea c) = some (v, h') →
-      LCNFEval prog (ρ.bind d.fvarId v) jps h' k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | resetExcl {ρ jps h h' d n y a o k Q} :
       d.value = .reset n y →
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
       o.rc = 1 →
       releaseFields h a n = some h' →
-      LCNFEval prog (ρ.bind d.fvarId (.ptr a)) jps h' k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId (.ptr a)) jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | resetShared {ρ jps h h' d n y a o k Q} :
       d.value = .reset n y →
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
       o.rc ≠ 1 →
       heapRcDec h (.ptr a) 1 = some h' →
-      LCNFEval prog (ρ.bind d.fvarId (.imm 0)) jps h' k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId (.imm 0)) jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | reuseAlloc {ρ jps h h' d tok c u args t vs v k Q} :
       d.value = .reuse tok c u args →
       ρ.lookup? tok = some (.imm t) →
       argVals ρ args = some vs →
       vs.length = c.size →
       heapAlloc h c.cidx vs (ctorScalarArea c) = some (v, h') →
-      LCNFEval prog (ρ.bind d.fvarId v) jps h' k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | reuseInPlace {ρ jps h h' d tok c u args a vs k Q} :
       d.value = .reuse tok c u args →
       ρ.lookup? tok = some (.ptr a) →
       argVals ρ args = some vs →
       reuseInPlace h a c u vs = some h' →
-      LCNFEval prog (ρ.bind d.fvarId (.ptr a)) jps h' k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId (.ptr a)) jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | boxSmall {ρ jps h d ty y s b k Q} :
       d.value = .box ty y →
       scalarOfType? ty = some s →
       s.bits ≤ 32 →
       ρ.lookup? y = some (.word s b) →
-      LCNFEval prog (ρ.bind d.fvarId (.imm (s.clamp b).toNat)) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId (.imm (s.clamp b).toNat)) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | boxWide {ρ jps h h' d ty y s b v k Q} :
       d.value = .box ty y →
       scalarOfType? ty = some s →
       32 < s.bits →
       ρ.lookup? y = some (.word s b) →
       heapAlloc h 0 [] (layoutScalars [(s, s.clamp b)]) = some (v, h') →
-      LCNFEval prog (ρ.bind d.fvarId v) jps h' k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | unboxSmall {ρ jps h d y s n k Q} :
       d.value = .unbox y →
       scalarOfType? d.type = some s →
       s.bits ≤ 32 →
       ρ.lookup? y = some (.imm n) →
-      LCNFEval prog (ρ.bind d.fvarId (.word s (s.clamp (BitVec.ofNat 64 n)))) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId (.word s (s.clamp (BitVec.ofNat 64 n)))) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | unboxWide {ρ jps h d y s a o v k Q} :
       d.value = .unbox y →
       scalarOfType? d.type = some s →
@@ -374,26 +394,26 @@ inductive LCNFEval (prog : LProg) :
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
       readLcnfScalar? o 0 s = some v →
-      LCNFEval prog (ρ.bind d.fvarId v) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | isShared {ρ jps h d y a o k Q} :
       d.value = .isShared y →
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
-      LCNFEval prog (ρ.bind d.fvarId (.word .i8 (if o.rc ≠ 1 then 1#64 else 0#64))) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId (.word .i8 (if o.rc ≠ 1 then 1#64 else 0#64))) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | fvarCopy {ρ jps h d f v k Q} :
       d.value = .fvar f #[] →
       ρ.lookup? f = some v →
       valWellFormed h v = true →
-      LCNFEval prog (ρ.bind d.fvarId v) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | fapPrim {ρ jps h d fn args vs v k Q} :
       d.value = .fap fn args →
       argVals ρ args = some vs →
       lcnfScalarFap fn vs = some v →
-      LCNFEval prog (ρ.bind d.fvarId v) jps h k Q →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | fapLocal {ρ jps h d fn args vs dd body ρ' k Q Qmid} :
       d.value = .fap fn args →
       argVals ρ args = some vs →
@@ -401,44 +421,44 @@ inductive LCNFEval (prog : LProg) :
       findLocal prog fn = some dd →
       dd.value = .code body →
       bindL? dd.params.toList vs [] = some ρ' →
-      LCNFEval prog ρ' [] h body Qmid →
-      (∀ v hMid, Qmid v hMid → LCNFEval prog (ρ.bind d.fvarId v) jps hMid k Q) →
-      LCNFEval prog ρ jps h (.let d k) Q
+      LCNFEvalOn ok prog ρ' [] h body Qmid →
+      (∀ v hMid, Qmid v hMid → LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps hMid k Q) →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | fapExt {ρ jps h d fn args vs k Q Qmid} :
       d.value = .fap fn args →
       argVals ρ args = some vs →
       (∀ ws, lcnfScalarFap fn ws = none) →
       findLocal prog fn = none →
       prog.extCall fn vs h Qmid →
-      (∀ v hMid, Qmid v hMid → LCNFEval prog (ρ.bind d.fvarId v) jps hMid k Q) →
-      LCNFEval prog ρ jps h (.let d k) Q
+      (∀ v hMid, Qmid v hMid → LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps hMid k Q) →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | fvarApp {ρ jps h d f args vf vs k Q Qmid} :
       d.value = .fvar f args →
       args.isEmpty = false →
       ρ.lookup? f = some vf →
       argVals ρ args = some vs →
       prog.applyCall vf vs h Qmid →
-      (∀ v hMid, Qmid v hMid → LCNFEval prog (ρ.bind d.fvarId v) jps hMid k Q) →
-      LCNFEval prog ρ jps h (.let d k) Q
+      (∀ v hMid, Qmid v hMid → LCNFEvalOn ok prog (ρ.bind d.fvarId v) jps hMid k Q) →
+      LCNFEvalOn ok prog ρ jps h (.let d k) Q
   | inc {ρ jps h h' y n chk v k Q} :
       ρ.lookup? y = some v →
       (chk = true ∨ isPtrVal v = true) →
       heapRcInc h v n = some h' →
-      LCNFEval prog ρ jps h' k Q →
-      LCNFEval prog ρ jps h (.inc y n chk false k) Q
+      LCNFEvalOn ok prog ρ jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.inc y n chk false k) Q
   | dec {ρ jps h h' y chk v k Q} :
       ρ.lookup? y = some v →
       (chk = true ∨ isPtrVal v = true) →
       heapRcDec h v 1 = some h' →
-      LCNFEval prog ρ jps h' k Q →
-      LCNFEval prog ρ jps h (.dec y 1 chk false none k) Q
+      LCNFEvalOn ok prog ρ jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.dec y 1 chk false none k) Q
   | decKnown {ρ jps h h' y n a o k Q} :
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
       (o.rc = 1 → o.tag < 244 ∧ o.objs.length = n) →
       heapRcDec h (.ptr a) 1 = some h' →
-      LCNFEval prog ρ jps h' k Q →
-      LCNFEval prog ρ jps h (.dec y 1 false false (some n) k) Q
+      LCNFEvalOn ok prog ρ jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.dec y 1 false false (some n) k) Q
   /-- `EmitC` emits nothing here, whatever the value is. The flag is a claim of the LCNF compiler: the value is that of a
       constant, which the module initializer has marked. The rule asks for what is claimed. On an object that is counted the
       flag is wrong, and the run has no rule. The C of `EmitC` is then wrong: without the `dec` the object leaks, and without
@@ -447,66 +467,73 @@ inductive LCNFEval (prog : LProg) :
   | incPersistent {ρ jps h y n chk v k Q} :
       ρ.lookup? y = some v →
       valPersistent h v = true →
-      LCNFEval prog ρ jps h k Q →
-      LCNFEval prog ρ jps h (.inc y n chk true k) Q
+      LCNFEvalOn ok prog ρ jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.inc y n chk true k) Q
   | decPersistent {ρ jps h y chk objs? v k Q} :
       ρ.lookup? y = some v →
       valPersistent h v = true →
-      LCNFEval prog ρ jps h k Q →
-      LCNFEval prog ρ jps h (.dec y 1 chk true objs? k) Q
+      LCNFEvalOn ok prog ρ jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.dec y 1 chk true objs? k) Q
   | delPtr {ρ jps h y a o k Q} :
       ρ.lookup? y = some (.ptr a) →
       h.lookup? a = some o →
       o.pers = false →
-      LCNFEval prog ρ jps (h.eraseCell a) k Q →
-      LCNFEval prog ρ jps h (.del y k) Q
+      LCNFEvalOn ok prog ρ jps (h.eraseCell a) k Q →
+      LCNFEvalOn ok prog ρ jps h (.del y k) Q
   | delScalar {ρ jps h y t k Q} :
       ρ.lookup? y = some (.imm t) →
-      LCNFEval prog ρ jps h k Q →
-      LCNFEval prog ρ jps h (.del y k) Q
+      LCNFEvalOn ok prog ρ jps h k Q →
+      LCNFEvalOn ok prog ρ jps h (.del y k) Q
   | oset {ρ jps h h' y i arg a v k Q} :
       ρ.lookup? y = some (.ptr a) →
       argVal ρ arg = some v →
+      StoreOk ok h a →
       heapObjSet h a i v = some h' →
-      LCNFEval prog ρ jps h' k Q →
-      LCNFEval prog ρ jps h (.oset y i arg k) Q
+      LCNFEvalOn ok prog ρ jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.oset y i arg k) Q
   | uset {ρ jps h h' y i z a o b j k Q} :
       ρ.lookup? y = some (.ptr a) →
       ρ.lookup? z = some (.word .usize b) →
       h.lookup? a = some o →
       fieldSlot? o (i * 8) .usize = some j →
+      StoreOk ok h a →
       heapScalarSet h a j .usize b = some h' →
-      LCNFEval prog ρ jps h' k Q →
-      LCNFEval prog ρ jps h (.uset y i z k) Q
+      LCNFEvalOn ok prog ρ jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.uset y i z k) Q
   | sset {ρ jps h h' y i off z ty s a o b k Q} :
       scalarOfType? ty = some s →
       ρ.lookup? y = some (.ptr a) →
       ρ.lookup? z = some (.word s b) →
       h.lookup? a = some o →
+      StoreOk ok h a →
       writeLcnfScalar? h a (i * 8 + off) s b = some h' →
-      LCNFEval prog ρ jps h' k Q →
-      LCNFEval prog ρ jps h (.sset y i off z ty k) Q
+      LCNFEvalOn ok prog ρ jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.sset y i off z ty k) Q
   | setTag {ρ jps h h' y c a k Q} :
       ρ.lookup? y = some (.ptr a) →
+      StoreOk ok h a →
       heapTagSet h a c = some h' →
-      LCNFEval prog ρ jps h' k Q →
-      LCNFEval prog ρ jps h (.setTag y c k) Q
+      LCNFEvalOn ok prog ρ jps h' k Q →
+      LCNFEvalOn ok prog ρ jps h (.setTag y c k) Q
   | cases {ρ jps h tn rt x alts v t body Q} :
       ρ.lookup? x = some v →
       valTag h v = some t →
       selectAlt t alts.toList = some body →
-      LCNFEval prog ρ jps h body Q →
-      LCNFEval prog ρ jps h (.cases (.mk tn rt x alts)) Q
+      LCNFEvalOn ok prog ρ jps h body Q →
+      LCNFEvalOn ok prog ρ jps h (.cases (.mk tn rt x alts)) Q
   | jp {ρ jps h fid bn ps ty body k Q} :
-      LCNFEval prog ρ (LJPEntry.mk fid ps.toList ρ jps body :: jps.filter (fun e => e.id != fid)) h k Q →
-      LCNFEval prog ρ jps h (.jp (.mk fid bn ps ty body) k) Q
+      LCNFEvalOn ok prog ρ (LJPEntry.mk fid ps.toList ρ jps body :: jps.filter (fun e => e.id != fid)) h k Q →
+      LCNFEvalOn ok prog ρ jps h (.jp (.mk fid bn ps ty body) k) Q
   | jmp {ρ jps h fid args vs ps capEnv capJps body ρ' Q} :
       argVals ρ args = some vs →
       jps.find? (fun e => e.id == fid) = some (LJPEntry.mk fid ps capEnv capJps body) →
       bindL? ps vs capEnv = some ρ' →
-      LCNFEval prog ρ' (LJPEntry.mk fid ps capEnv capJps body :: capJps.filter (fun e => e.id != fid))
+      LCNFEvalOn ok prog ρ' (LJPEntry.mk fid ps capEnv capJps body :: capJps.filter (fun e => e.id != fid))
         h body Q →
-      LCNFEval prog ρ jps h (.jmp fid args) Q
+      LCNFEvalOn ok prog ρ jps h (.jmp fid args) Q
+
+/-- The semantics without a condition on stores. The final theorems use `LCNFEvalOn CtorObj`. -/
+abbrev LCNFEval : LProg → LEnv → List LJPEntry → Heap → Code .impure → (Val → Heap → Prop) → Prop := LCNFEvalOn AnyObj
 
 /-- Shallow constructor cell deletion (`lean_del_object`): erases a live heap cell without
     recursively decrementing its projected fields, and leaves tagged scalars (`.imm`) untouched.
@@ -516,11 +543,11 @@ def heapDelShallow (h : Heap) : Val → Option Heap
   | .imm _ => some h
   | _ => none
 
-/-- Postcondition monotonicity of `LCNFEval`. -/
-theorem LCNFEval.mono {prog : LProg} {ρ : LEnv} {jps : List LJPEntry} {h : Heap} {c : Code .impure}
+/-- Postcondition monotonicity of `LCNFEvalOn`. -/
+theorem LCNFEvalOn.mono {ok : HeapObj → Prop} {prog : LProg} {ρ : LEnv} {jps : List LJPEntry} {h : Heap} {c : Code .impure}
     {Q1 Q2 : Val → Heap → Prop}
-    (hEval : LCNFEval prog ρ jps h c Q1) (hImp : ∀ v h', Q1 v h' → Q2 v h') :
-    LCNFEval prog ρ jps h c Q2 := by
+    (hEval : LCNFEvalOn ok prog ρ jps h c Q1) (hImp : ∀ v h', Q1 v h' → Q2 v h') :
+    LCNFEvalOn ok prog ρ jps h c Q2 := by
   induction hEval generalizing Q2 with
   | ret hx hwf hQ => exact .ret hx hwf (hImp _ _ hQ)
   | lit h1 h2 _ ih => exact .lit h1 h2 (ih hImp)
@@ -555,10 +582,10 @@ theorem LCNFEval.mono {prog : LProg} {ρ : LEnv} {jps : List LJPEntry} {h : Heap
   | decPersistent h1 h2 _ ih => exact .decPersistent h1 h2 (ih hImp)
   | delPtr h1 h2 h3 _ ih => exact .delPtr h1 h2 h3 (ih hImp)
   | delScalar h1 _ ih => exact .delScalar h1 (ih hImp)
-  | oset h1 h2 h3 _ ih => exact .oset h1 h2 h3 (ih hImp)
-  | uset h1 h2 h3 h4 h5 _ ih => exact .uset h1 h2 h3 h4 h5 (ih hImp)
-  | sset h1 h2 h3 h4 h5 _ ih => exact .sset h1 h2 h3 h4 h5 (ih hImp)
-  | setTag h1 h2 _ ih => exact .setTag h1 h2 (ih hImp)
+  | oset h1 h2 h3 h4 _ ih => exact .oset h1 h2 h3 h4 (ih hImp)
+  | uset h1 h2 h3 h4 h5 h6 _ ih => exact .uset h1 h2 h3 h4 h5 h6 (ih hImp)
+  | sset h1 h2 h3 h4 h5 h6 _ ih => exact .sset h1 h2 h3 h4 h5 h6 (ih hImp)
+  | setTag h1 h2 h3 _ ih => exact .setTag h1 h2 h3 (ih hImp)
   | cases h1 h2 h3 _ ih => exact .cases h1 h2 h3 (ih hImp)
   | jp _ ih => exact .jp (ih hImp)
   | jmp h1 h2 h3 _ ih => exact .jmp h1 h2 h3 (ih hImp)

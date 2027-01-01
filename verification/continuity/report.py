@@ -19,7 +19,8 @@ INPUTS = ['LeanNative', 'LeanNative.lean', 'LeanNativeAMDGPU.lean', 'LeanNativeC
           'LeanNativeMetal.lean', 'LeanNativeProofs.lean', 'LeanNativeTPU.lean', 'LeanNativeTests.lean',
           'runtime', 'TRUSTED.md', 'lean-toolchain',
           'lake-manifest.json', 'lakefile.lean', SIP,
-          *(f'verification/continuity/{f}' for f in ('proof_map.py', 'map.json', 'ownership.py', 'ownership.json'))]
+          *(f'verification/continuity/{f}' for f in ('proof_map.py', 'map.json', 'ownership.py', 'ownership.json', 'runtime_laws.py',
+                                                        'runtime-laws.json'))]
 
 # The packages beside the main one, whose theorems the map also names. `MACHINE_TREE` pins every file there, also those that a
 # Lean file reads during the build and the lists of the models that `fetch.sh` loads.
@@ -102,8 +103,8 @@ def program():
     return data
 
 
-TREE = 'a4f2d326675a921cf2e3632b8953b18211a292470d691c6d84ececbff8de2f95'
-MACHINE_TREE = '6dcdc543b8225556aba735ffb6c6ef2b340768ee5fa94eb83922107f66a5c8b6'
+TREE = '20d8c91c674d345e2ecda1aca61823810d570c0343b4c5c3fa5476b24835ccd3'
+MACHINE_TREE = '4fe922669b86b0efc136e9668c22c8e70bfa454da2e39d5f51fa4122c4f8fbc2'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -569,7 +570,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = 'f262e4e2b39f9b2319738260fd551502c9af2b41c4bf98299bd64ae02557c227'
+TRUSTED_TEXT = 'b1711c509a5717b4d35aab530e7f78048154c28c3797848c45da9e3afe7c968e'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.

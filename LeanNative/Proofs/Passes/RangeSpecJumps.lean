@@ -54,6 +54,12 @@ def Ready (e : VarEnv) (h : Heap) : Test → Prop
   | .field x i _ => ∃ u v, e.lookup? x = some u ∧ evalPrimOp (.projObj i) [u] h = some v ∧ isObjVal v = true
   | _ => True
 
+/-- What `lean_native_rt_unbox` may answer for `u`: any word, but for an immediate below `2^63` its number. -/
+def Unboxed (u v : Val) : Prop := ∃ w, (∀ n, u = .imm n → n < 2 ^ 63 → w = BitVec.ofNat 64 n) ∧ v = .word .i64 w
+
+theorem unboxed (S : Shims t) (u : Val) (q : Val → Heap → Prop) (hq : ∀ v, Unboxed u v → q v h) :
+    t.extCall "lean_native_rt_unbox" [u] h q := S.spec.unbox u h q fun w hw => hq _ ⟨w, hw, rfl⟩
+
 /-- The tests are pure, and where they all hold their facts do. -/
 theorem tests_ok (S : Shims t) {T : VarEnv → Prop} : ∀ {ts : List Test} {o : VarEnv} {b : Bool} {seen : Facts},
     Inv M Γ e o h → o.lookup? (2 * M) = some (bit .i8 b) → (∀ x, .nat x ∈ seen → Shadow M o x) →
@@ -97,15 +103,16 @@ theorem tests_ok (S : Shims t) {T : VarEnv → Prop} : ∀ {ts : List Test} {o :
       simp only [testsOk, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', isNat, decide_eq_false_iff_not] at hok
       obtain ⟨⟨⟨⟨hxM, hhi⟩, hxΓ⟩, hxs⟩, hok⟩ := hok
       obtain ⟨u, hu, hob⟩ := hv _ (List.mem_cons_self ..)
-      obtain ⟨w, hw1, hun⟩ := S.spec.unbox u h
       simp only [List.flatMap_cons, testSteps, List.cons_append, List.nil_append]
       have hsc : ∀ q : Val → Heap → Prop, q (bit .i8 (small u)) h → t.extCall "lean_native_rt_is_scalar" [u] h q :=
         fun q hq => S.spec.test u hob h q (by cases hsm : small u <;> simpa [bit, hsm] using hq)
+      refine ⟨_, Unboxed u, one (i.look hxM hu), S.free _ (by decide), unboxed S u, ?_⟩
+      rintro _ ⟨w, hw1, rfl⟩
       have i1 : Inv M Γ e (o.bind (M + x) (.word .i64 w)) h := i.high (Nat.le_add_right _ _) fun y hy eq => by
         have : x = y := by tmp
         exact hxΓ (this ▸ hy)
-      refine ⟨_, _, one (i.look hxM hu), S.free _ (by decide), hun, ?_⟩
-      refine ⟨_, _, one (i1.look hxM hu), S.free _ (by decide), hsc, ?_⟩
+      refine ⟨_, (· = _), one (i1.look hxM hu), S.free _ (by decide), fun q hq => hsc q (hq _ rfl), ?_⟩
+      rintro _ rfl
       refine runs_op (two (skip (by tmp) (skip (by tmp) hb)) hit rfl) (eval_and _ _) ?_
       have E : evalLit (.word .i64 (BitVec.ofNat 64 hi)) = word64 hi := by simp only [evalLit, i64_clamp, word64]
       simp only [Runs, E]
@@ -180,13 +187,14 @@ theorem tests_ok (S : Shims t) {T : VarEnv → Prop} : ∀ {ts : List Test} {o :
       simp only [testsOk, Bool.and_eq_true, decide_eq_true_eq] at hok
       obtain ⟨⟨hxM, hhi⟩, hok⟩ := hok
       obtain ⟨p, u, hp, hu, hob⟩ := hv _ (List.mem_cons_self ..)
-      obtain ⟨w, hw1, hun⟩ := S.spec.unbox u h
       simp only [List.flatMap_cons, testSteps, List.cons_append, List.nil_append]
       have hsc : ∀ q : Val → Heap → Prop, q (bit .i8 (small u)) h → t.extCall "lean_native_rt_is_scalar" [u] h q :=
         fun q hq => S.spec.test u hob h q (by cases hsm : small u <;> simpa [bit, hsm] using hq)
       refine runs_op (one (i.look hxM hp)) hu ?_
-      refine ⟨_, _, one hit, S.free _ (by decide), hun, ?_⟩
-      refine ⟨_, _, one (skip (by tmp) hit), S.free _ (by decide), hsc, ?_⟩
+      refine ⟨_, Unboxed u, one hit, S.free _ (by decide), unboxed S u, ?_⟩
+      rintro _ ⟨w, hw1, rfl⟩
+      refine ⟨_, (· = _), one (skip (by tmp) hit), S.free _ (by decide), fun q hq => hsc q (hq _ rfl), ?_⟩
+      rintro _ rfl
       refine runs_op (two (skip (by tmp) (skip (by tmp) (skip (by tmp) hb))) hit rfl) (eval_and _ _) ?_
       have E : evalLit (.word .i64 (BitVec.ofNat 64 hi)) = word64 hi := by simp only [evalLit, i64_clamp, word64]
       simp only [Runs, E]

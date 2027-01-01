@@ -284,11 +284,11 @@
       "LL.threads_ok_fold": 1,
       "LL.threads_ok_orc": 1,
       "Loop.Mach": 3,
-      "Proofs.Continuity": 328,
+      "Proofs.Continuity": 343,
       "Proofs.Equivalence": 6,
-      "Proofs.Ingest": 268,
+      "Proofs.Ingest": 286,
       "Proofs.Lowering": 135,
-      "Proofs.Passes": 1361,
+      "Proofs.Passes": 1362,
       "Proofs.Persistent": 44,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
@@ -1048,7 +1048,7 @@
       "SPIRV.zeroWordCount_refuted": 1,
       "Semantics.ExternDet": 1,
       "Semantics.ExternSerial": 1,
-      "Semantics.LCNFImpure": 8,
+      "Semantics.LCNFImpure": 17,
       "Semantics.OmniEval": 3,
       "Semantics.QuerySim": 2,
       "Semantics.RefinesOn": 4,
@@ -1120,8 +1120,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 3868,
-    "pure_kernel_theorem_unique": 3868,
+    "pure_kernel_theorem_entries": 3911,
+    "pure_kernel_theorem_unique": 3911,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1141,7 +1141,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "a4f2d326675a921cf2e3632b8953b18211a292470d691c6d84ececbff8de2f95",
+  "continuity_tree_sha256": "20d8c91c674d345e2ecda1aca61823810d570c0343b4c5c3fa5476b24835ccd3",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -2166,7 +2166,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "4c546a98d5b4fd0a268ad18e1e355b20badc0ad8c09e7a76c5f7daece86a4585",
+  "evidence_tree_sha256": "2aa89b879acd577e92ac38986413dd8996611b39baf945693567d79c8a495f64",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2375,7 +2375,7 @@
       }
     ]
   },
-  "git_revision": "7f6bf5d2457b223196e23ebfd53b557ae2cf4d04",
+  "git_revision": "53e10022b9f217e839dd67944525f3c689d7885a",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3374,7 +3374,7 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1476,
+        "lines": 1505,
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {

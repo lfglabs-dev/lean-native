@@ -222,13 +222,15 @@ the runtime.
 
 - **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
   `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
-  it: `withElaboratedFile` before it elaborates a user's `.lean` file, with `Lean.Elab.runFrontend` or
+  it: `withElaboratedFile` before it elaborates a user's `.lean` file, with `BuildExe.elaborateFile` or
   `SourceRewrite.elaborate`, and `withImportedOlean` and `toolchainOnly` before `Lean.importModules`. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
   that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate's
   `accept` import with `loadExts := false`, which runs no initializer.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
-  parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
+  parser/elaborator initializers when hosting the frontend inside a standalone CLI binary. `BuildExe.elaborateFile`
+  runs `Lean.Language.Lean.process`, reports and takes the last environment, like the part of `Lean.Elab.runFrontend` that
+  is used for a file without output files, but without the log of the code quality linter; it keeps the environment after the imports, too.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
   `PerceusReuse`, `WordPeephole`, `UnboxScalarArray`, `BitpackArray`, `RangeSpec`, `LLVMLower`, `VeIRValidator`,
   `FastCheck`, `Lint`) do not use `unsafe` or `partial`.
@@ -238,7 +240,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 1203 lines\
-`LeanNative/Driver/BuildExe.lean`, 1476 lines
+`LeanNative/Driver/BuildExe.lean`, 1505 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -295,7 +297,10 @@ the runtime.
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
   `BuildExe.toolchainOnly` does so before it imports the toolchain's modules alone, to compile a
   definition again with the toolchain's own passes: for dataflow and the replacement gate below
-  (`stockCandidates`), and for the eight toolchain loop templates (`whileCopies`).
+  (`stockCandidates`), and for the eight toolchain loop templates (`whileCopies`). There is no second import for a
+  source file that `BuildExe.elaborateFile` elaborated, that is no `module` and whose imports, with all that these import, were loaded
+  from the toolchain's library: then this is the environment that the file itself had after its imports and before its first command, without the store of
+  `Lean.Meta.realizeConst`, which the later environments of the file share.
 - **Trusted:**
   - Lean's compiler puts code into a definition only along the steps that `policyDecls` follows. This was read off the
     sources of the pinned toolchain, and nothing proves it. What can deceive the check: a compiler pass of the program or
@@ -385,7 +390,7 @@ the runtime.
   - The code of a function of the program is that of its definition. So `wanted` (`LeanNative/Driver/SourceRewrite.lean`) takes
     only sources that import nothing but `Init` and `Std`, have none of its words anywhere, such as `implemented_by`,
     `csimp`, `extern`, `macro`, `dbg`, `unsafe`, `markLinear`, `Ptr`, `Exclusive`, `ShareCommon` and `initialize`, that say `inline` in attributes only, whose attributes are all in `plainAttributes`, that name no command with `#` but `plainCommands`, for others list the environment, and that set no option but `plainOptions`, for others change the compiled code or show it (`trace.Compiler`). All
-    others go to `Lean.Elab.runFrontend`.
+    others go to `BuildExe.elaborateFile`.
   - A program sees only through these words which values are one object in memory, or how many were made (`withPtrEq`, `withPtrAddr`,
     `withIsExclusive`, `ptrEq` of references, `ShareCommon`, heartbeats): `f._fused` can return one object where `f` returns two that are equal. The
     other functions of `Init` and `Std` 4.37.1 that reach such an operation run the same code of the program either way

@@ -261,7 +261,7 @@ theorem clampTag {c : Nat} (hc : c < 244) : (ScalarTy.i8.clamp (BitVec.ofNat 64 
   have hn : (BitVec.ofNat 64 c).toNat = c := by rw [BitVec.toNat_ofNat]; omega
   rw [clamp_of_lt _ _ (by rw [hn]; show c < 2 ^ 8; omega), hn]
 
-theorem wit_shim : ShimAgree progN where
+theorem wit_shim {ok : HeapObj → Prop} : ShimAgreeOn ok progN where
   ext := by
     intro s hs
     rw [List.find?_eq_none]
@@ -277,16 +277,16 @@ theorem wit_shim : ShimAgree progN where
            simp only [List.mem_cons, List.not_mem_nil, or_false] at hn <;>
            rcases hn with h | h | h <;> rw [h] <;> decide)
     intro hb; exact this (beq_iff_eq.1 hb).symm
-  oset := fun h h' a i v _ hi hv hs hQ => Or.inr ⟨h', by
+  oset := fun h h' a i v _ hi hv _ hs hQ => Or.inr ⟨h', by
     cases v <;> simp [isObjVal] at hv <;> simp [strictShim, isObjVal, clampLit hi, hs], hQ⟩
-  uset := fun h h' a o i j b _ hi hl hf hs hQ => Or.inr ⟨h', by
+  uset := fun h h' a o i j b _ hi hl hf _ hs hQ => Or.inr ⟨h', by
     simp [strictShim, clampLit hi, hl, hf, hs], hQ⟩
-  sset := fun ty shim sw s h h' a o i off b _ hsh hsc hi hal hl hs hQ => Or.inr ⟨h', by
+  sset := fun ty shim sw s h h' a o i off b _ hsh hsc hi hal hl _ hs hQ => Or.inr ⟨h', by
     obtain ⟨he, hu⟩ := sset_sym_of hsh hsc
     rw [Nat.mul_comm] at hs
     simp only [strictShim, clampLit hi]
     rw [ite_eq_right fun h => hu h.2, ite_eq_left ⟨he, hal⟩, hs], hQ⟩
-  setTag := fun h h' a c _ hc hs hQ => Or.inr ⟨h', by simp [strictShim, clampTag hc, hc, hs], hQ⟩
+  setTag := fun h h' a c _ hc _ hs hQ => Or.inr ⟨h', by simp [strictShim, clampTag hc, hc, hs], hQ⟩
   del := fun h h' v _ hs hQ => Or.inr ⟨h', by simp [strictShim, hs], hQ⟩
 
 /-! ## The former setter laws -/
@@ -424,20 +424,20 @@ theorem wit_inputs_callExt (x : BitVec 64) : InputsConform callExtDecl [.word .i
 theorem hnp_inc64 : ∀ ws, lcnfScalarFap `inc64 ws = none := fun _ => rfl
 theorem hnp_ext : ∀ ws, lcnfScalarFap `extAdd2 ws = none := fun _ => rfl
 
-theorem ev_inc64 (x : BitVec 64) :
-    LCNFEval lp [(⟨`x0⟩, .word .i64 x)] [] {} (LCNFEvalWit.inc64BodyWith ``UInt64.add)
+theorem ev_inc64 {ok : HeapObj → Prop} (x : BitVec 64) :
+    LCNFEvalOn ok lp [(⟨`x0⟩, .word .i64 x)] [] {} (LCNFEvalWit.inc64BodyWith ``UInt64.add)
       (fun v h' => v = .word .i64 (x + 1#64) ∧ h' = {}) :=
   LCNFEvalWit.inc64_lcnfEval lp x {}
 
-theorem ev_callInc (x : BitVec 64) :
-    LCNFEval lp [(fvA, .word .i64 x)] [] {}
+theorem ev_callInc {ok : HeapObj → Prop} (x : BitVec 64) :
+    LCNFEvalOn ok lp [(fvA, .word .i64 x)] [] {}
       (.let { fvarId := fvR, binderName := `r, type := u64, value := .fap `inc64 #[.fvar fvA] } (.return fvR))
       (fun v h' => v = .word .i64 (x + 1#64) ∧ h' = {}) :=
   .fapLocal rfl rfl hnp_inc64 rfl LCNFEvalWit.inc64_value (LCNFEvalWit.inc64_bind x) (ev_inc64 x)
     (fun _ _ ⟨hv, hh⟩ => .ret rfl (by subst hv; rfl) ⟨by subst hv; rfl, hh⟩)
 
-theorem ev_callExt (x : BitVec 64) :
-    LCNFEval lp [(fvA, .word .i64 x)] [] {}
+theorem ev_callExt {ok : HeapObj → Prop} (x : BitVec 64) :
+    LCNFEvalOn ok lp [(fvA, .word .i64 x)] [] {}
       (.let { fvarId := fvR, binderName := `r, type := u64, value := .fap `extAdd2 #[.fvar fvA] } (.return fvR))
       (fun v h' => v = .word .i64 (x + 2#64) ∧ h' = {}) :=
   .fapExt (Qmid := fun v h' => v = .word .i64 (x + 2#64) ∧ h' = {}) rfl rfl hnp_ext rfl ⟨rfl, x, rfl, rfl, rfl⟩

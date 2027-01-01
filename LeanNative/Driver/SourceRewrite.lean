@@ -13,7 +13,7 @@ environment is the one from before the attempt, and the receipt says why. Both n
 
 Trusted: that Lean's compiler applies a `csimp` theorem correctly, as stock Lean relies on for its library. What an equation cannot
 say is the matter of `Silent`: only functions whose calls nobody can see are moved. That check is not proved. It reads definitions,
-so it needs a program that does not tell the compiler to run something else. `wanted` leaves all others to `Lean.Elab.runFrontend`. -/
+so it needs a program that does not tell the compiler to run something else. `wanted` leaves all others to `BuildExe.elaborateFile`. -/
 
 namespace LeanNative.Driver.SourceRewrite
 open Lean Meta Elab

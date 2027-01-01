@@ -180,18 +180,18 @@ theorem argsAvoid_nil (args : List (Lean.Compiler.LCNF.Arg .impure)) : ArgsAvoid
 
 section Main
 
-variable {lp : LProg} {progN : ProgEnv} {pkgPfx : String} {callees : List (Lean.Name × CalleeInfo)}
+variable {ok : HeapObj → Prop} {lp : LProg} {progN : ProgEnv} {pkgPfx : String} {callees : List (Lean.Name × CalleeInfo)}
 
 theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform callees lp.extCall)
     (hXA : ApplyResultsConform lp.applyCall)
-    (hShim : ShimAgree progN) (hPF : progSimFragW lp callees = true)
+    (hShim : ShimAgreeOn ok progN) (hPF : progSimFragW lp callees = true)
     (hm : ingestDecls pkgPfx callees lp.decls = .ok progN.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
     (hO : OracleAgree callees lp.extCall progN.extCall)
     (hOA : ApplyAgree lp.applyCall progN.extCall)
     (hLoc : FapLocalSim lp progN pkgPfx callees) (hExt : FapExtSim lp progN pkgPfx callees)
     {ρ : LEnv} {jps : List LJPEntry} {h : Heap} {code : Lean.Compiler.LCNF.Code .impure}
-    {Q : Val → Heap → Prop} (hev : LCNFEval lp ρ jps h code Q) :
+    {Q : Val → Heap → Prop} (hev : LCNFEvalOn ok lp ρ jps h code Q) :
     SimM lp progN pkgPfx callees ρ jps h code Q := by
   induction hev with
   | ret hx hwf hQ =>
@@ -786,7 +786,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
       exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF hE hH hk
         (allocTemp_wf hw) (hTy.of_vars rfl) hcal (hA.temp hw (Nat.le_refl _) _)
         (JPT_ctx _ _ _ _ (c1 := ctx) rfl hJ)
-  | @oset ρ jps h h' y i arg a v k Q hy hv hs _ ih =>
+  | @oset ρ jps h h' y i arg a v k Q hy hv hok hs _ ih =>
     intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF hE hH hl hw hTy hcal hA hJ
     cases nT with
     | zero => simp [typedAux] at hT
@@ -818,7 +818,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
         obtain ⟨rfl, rfl, rfl⟩ := hr
         simp only [argVal] at hv
         refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ hext
-          (hShim.oset _ _ _ _ _ _ hF.1 hvo hs ⟨rfl, rfl⟩) ?_)
+          (hShim.oset _ _ _ _ _ _ hF.1 hvo hok hs ⟨rfl, rfl⟩) ?_)
         · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_belowV hAx hw (List.not_mem_nil) hy hlx,
             lookup_belowV hAx hw (List.not_mem_nil) hv hlf]
         · rintro w hm ⟨rfl, rfl⟩
@@ -834,7 +834,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
       have hA1 : VarAgreeEx ctx.allocTemp.2 [] ρ (env.bind ctx.nextVar (.imm 0)) :=
         VarAgreeEx.of_vars rfl (hAx.tempV hw (Nat.le_refl _) _)
       refine .letLit (.letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ hext
-        (hShim.oset _ _ _ _ _ _ hF.1 hvo hs ⟨rfl, rfl⟩) ?_))
+        (hShim.oset _ _ _ _ _ _ hF.1 hvo hok hs ⟨rfl, rfl⟩) ?_))
       · have e1 := lookup_belowV hA1 hw1 (List.not_mem_nil) hy hlx (evalLit (.word .i32 (BitVec.ofNat 64 i)))
         simp only [IngestCtx.allocTemp, evalLit] at e1
         have e2 : ((env.bind ctx.nextVar (.imm 0)).bind (ctx.nextVar + 1)
@@ -844,7 +844,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
       · rintro w hm ⟨rfl, rfl⟩
         exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF.2 hE hH' hk (allocTemp_wf (allocTemp_wf hw1))
           (hTy.of_vars rfl) hcal (varAgreeEx_nil.1 (hA1.temp2V hw1 _ _)) (JPT_ctx _ _ _ _ (c1 := ctx) rfl hJ)
-  | @uset ρ jps h h' y i z a o b j k Q hy hz ha hj hs _ ih =>
+  | @uset ρ jps h h' y i z a o b j k Q hy hz ha hj hok hs _ ih =>
     intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF hE hH hl hw hTy hcal hA hJ
     cases nT with
     | zero => simp [typedAux] at hT
@@ -864,14 +864,14 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     have hAx := varAgreeEx_nil.2 hA
     obtain ⟨xId, xTy, yId, yTy, k', hlx, hly, hk, rfl⟩ := lower_uset_inv hl
     refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ (hShim.ext _ (by simp))
-      (hShim.uset _ _ _ _ _ _ _ _ hF.1 ha hj hs ⟨rfl, rfl⟩) ?_)
+      (hShim.uset _ _ _ _ _ _ _ _ hF.1 ha hj hok hs ⟨rfl, rfl⟩) ?_)
     · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_belowV hAx hw (List.not_mem_nil) hy hlx,
         lookup_belowV hAx hw (List.not_mem_nil) hz hly]
     · rintro w hm ⟨rfl, rfl⟩
       exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF.2 hE (hH.scalarSet hs) hk
         (allocTemp_wf (allocTemp_wf hw)) (hTy.of_vars rfl) hcal
         (varAgreeEx_nil.1 (hAx.temp2V hw _ _)) (JPT_ctx _ _ _ _ (c1 := ctx) rfl hJ)
-  | @sset ρ jps h h' y i off z ty s a o b k Q hst hy hz ha hs _ ih =>
+  | @sset ρ jps h h' y i off z ty s a o b k Q hst hy hz ha hok hs _ ih =>
     intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF hE hH hl hw hTy hcal hA hJ
     cases nT with
     | zero => simp [typedAux] at hT
@@ -892,14 +892,14 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     obtain ⟨xId, xTy, yId, yTy, shim, sw, k', hlx, hly, hsh, hk, rfl⟩ := lower_sset_inv hl
     refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_
       (hShim.ext _ (Or.inr (Or.inr (Or.inr (Or.inr ⟨ty, sw, hsh⟩)))))
-      (hShim.sset _ _ _ _ _ _ _ _ _ _ _ _ hsh hst hF.1.1 hF.1.2 ha hs ⟨rfl, rfl⟩) ?_)
+      (hShim.sset _ _ _ _ _ _ _ _ _ _ _ _ hsh hst hF.1.1 hF.1.2 ha hok hs ⟨rfl, rfl⟩) ?_)
     · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_belowV hAx hw (List.not_mem_nil) hy hlx,
         lookup_belowV hAx hw (List.not_mem_nil) hz hly]
     · rintro w hm ⟨rfl, rfl⟩
       exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF.2 hE (hH.writeLcnfScalar hs) hk
         (allocTemp_wf (allocTemp_wf hw)) (hTy.of_vars rfl) hcal
         (varAgreeEx_nil.1 (hAx.temp2V hw _ _)) (JPT_ctx _ _ _ _ (c1 := ctx) rfl hJ)
-  | @setTag ρ jps h h' y cidx a k Q hy ht _ ih =>
+  | @setTag ρ jps h h' y cidx a k Q hy hok ht _ ih =>
     intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF hE hH hl hw hTy hcal hA hJ
     cases nT with
     | zero => simp [typedAux] at hT
@@ -919,7 +919,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     have hAx := varAgreeEx_nil.2 hA
     obtain ⟨xId, xTy, k', hlx, hk, rfl⟩ := lower_setTag_inv hl
     refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ (hShim.ext _ (by simp))
-      (hShim.setTag _ _ _ _ _ hF.1 ht ⟨rfl, rfl⟩) ?_)
+      (hShim.setTag _ _ _ _ _ hF.1 hok ht ⟨rfl, rfl⟩) ?_)
     · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_belowV hAx hw (List.not_mem_nil) hy hlx]
     · rintro w hm ⟨rfl, rfl⟩
       exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF.2 hE (hH.tagSet ht) hk
@@ -1069,13 +1069,13 @@ theorem decl_cls {d : Lean.Compiler.LCNF.Decl .impure} (hF : DeclInFragment d) :
 /-- **Ingest soundness with world tokens.** As `ingest_sound`, for programs in which a parameter, a variable or a
     join-point parameter may be a world token (`progSimFragW`). Ingest gives the lowered function no parameter for a
     world token, so the lowered body gets the other arguments: `eraseWorld d.params args`. -/
-theorem ingest_sound_world {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
+theorem ingest_sound_world {ok : HeapObj → Prop} {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     {callees : List (Lean.Name × CalleeInfo)}
     (hP : ProgInFragment lp callees = true) (hPF : progSimFragW lp callees = true)
     (hX : ExtResultsConform callees lp.extCall)
     (hXA : ApplyResultsConform lp.applyCall)
     (hO : OracleAgree callees lp.extCall progN.extCall)
-    (hOA : ApplyAgree lp.applyCall progN.extCall) (hShim : ShimAgree progN)
+    (hOA : ApplyAgree lp.applyCall progN.extCall) (hShim : ShimAgreeOn ok progN)
     (hm : ingestDecls pkgPfx callees lp.decls = .ok progN.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
     (hLoc : FapLocalSim lp progN pkgPfx callees) (hExt : FapExtSim lp progN pkgPfx callees)
@@ -1084,7 +1084,7 @@ theorem ingest_sound_world {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     {code : Lean.Compiler.LCNF.Code .impure} (hcode : d.value = .code code)
     {args : List Val} {h : Heap} (hI : InputsConform d args h)
     {ρ : LEnv} (hbind : bindL? d.params.toList args [] = some ρ)
-    {Q : Val → Heap → Prop} (hev : LCNFEval lp ρ [] h code Q) :
+    {Q : Val → Heap → Prop} (hev : LCNFEvalOn ok lp ρ [] h code Q) :
     ∃ envN, bindParamList dN.params (eraseWorld d.params.toList args) [] = some envN ∧
       OmniEval progN envN [] h dN.body Q ∧
       ∃ r, tclsOf? (retTypeExpr (d.params.size + 4) d.type) = some r ∧
@@ -1110,17 +1110,17 @@ theorem ingest_sound_world {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     restriction `progSimFrag`), with conforming inputs (`InputsConform`), conforming extern results
     (`ExtResultsConform`, and `ApplyResultsConform` for calls of closures), oracle and shim agreement (`ApplyAgree` for
     calls of closures), and an injective mangling, every LCNF behaviour
-    (`LCNFEval … Q`) of `d`'s body is matched by the ingested LNIR body: binding the arguments succeeds
+    (`LCNFEvalOn ok … Q`) of `d`'s body is matched by the ingested LNIR body: binding the arguments succeeds
     and the LNIR body's omniscient evaluation reaches `Q`, with the result conforming to `d`'s return
     class and the final heap conforming. The two call cases come in as the interface lemmas
     `FapLocalSim` / `FapExtSim` (C2). -/
-theorem ingest_sound {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
+theorem ingest_sound {ok : HeapObj → Prop} {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     {callees : List (Lean.Name × CalleeInfo)}
     (hP : ProgInFragment lp callees = true) (hPF : progSimFrag lp callees = true)
     (hX : ExtResultsConform callees lp.extCall)
     (hXA : ApplyResultsConform lp.applyCall)
     (hO : OracleAgree callees lp.extCall progN.extCall)
-    (hOA : ApplyAgree lp.applyCall progN.extCall) (hShim : ShimAgree progN)
+    (hOA : ApplyAgree lp.applyCall progN.extCall) (hShim : ShimAgreeOn ok progN)
     (hm : ingestDecls pkgPfx callees lp.decls = .ok progN.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
     (hLoc : FapLocalSim lp progN pkgPfx callees) (hExt : FapExtSim lp progN pkgPfx callees)
@@ -1129,7 +1129,7 @@ theorem ingest_sound {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     {code : Lean.Compiler.LCNF.Code .impure} (hcode : d.value = .code code)
     {args : List Val} {h : Heap} (hI : InputsConform d args h)
     {ρ : LEnv} (hbind : bindL? d.params.toList args [] = some ρ)
-    {Q : Val → Heap → Prop} (hev : LCNFEval lp ρ [] h code Q) :
+    {Q : Val → Heap → Prop} (hev : LCNFEvalOn ok lp ρ [] h code Q) :
     ∃ envN, bindParamList dN.params args [] = some envN ∧
       OmniEval progN envN [] h dN.body Q ∧
       ∃ r, tclsOf? (retTypeExpr (d.params.size + 4) d.type) = some r ∧

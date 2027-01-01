@@ -34,17 +34,17 @@ def tU64 : Lean.Expr := .const ``UInt64 []
 def progL (d : Lean.Compiler.LCNF.Decl .impure) : LProg := { decls := [d] }
 def progN (dN : LNIR0.Decl) : ProgEnv := { decls := [dN], extCall := shimN }
 
-theorem shimAgree_strict {dN : LNIR0.Decl} (hn : dN.name ∉ shimNames) : ShimAgree (progN dN) where
-  ext := (shimAgree_true [dN] (fun d hd => by cases List.mem_singleton.1 hd; exact hn)).ext
-  oset := fun h h' a i v _ hi hv hs hQ => ⟨h', by
+theorem shimAgree_strict {ok : HeapObj → Prop} {dN : LNIR0.Decl} (hn : dN.name ∉ shimNames) : ShimAgreeOn ok (progN dN) where
+  ext := (shimAgree_true (ok := ok) [dN] (fun d hd => by cases List.mem_singleton.1 hd; exact hn)).ext
+  oset := fun h h' a i v _ hi hv _ hs hQ => ⟨h', by
     cases v <;> simp [isObjVal] at hv <;> simp [strictShim, isObjVal, clampLit hi, hs], hQ⟩
-  uset := fun h h' a o i j b _ hi hl hf hs hQ => ⟨h', by simp [strictShim, clampLit hi, hl, hf, hs], hQ⟩
-  sset := fun ty shim sw s h h' a o i off b _ hsh hsc hi hal hl hs hQ => ⟨h', by
+  uset := fun h h' a o i j b _ hi hl hf _ hs hQ => ⟨h', by simp [strictShim, clampLit hi, hl, hf, hs], hQ⟩
+  sset := fun ty shim sw s h h' a o i off b _ hsh hsc hi hal hl _ hs hQ => ⟨h', by
     obtain ⟨he, hu⟩ := sset_sym_of hsh hsc
     rw [Nat.mul_comm] at hs
     simp only [strictShim, clampLit hi]
     rw [ite_eq_right fun h => hu h.2, ite_eq_left ⟨he, hal⟩, hs], hQ⟩
-  setTag := fun h h' a c _ hc hs hQ => ⟨h', by simp [strictShim, clampTag hc, hc, hs], hQ⟩
+  setTag := fun h h' a c _ hc _ hs hQ => ⟨h', by simp [strictShim, clampTag hc, hc, hs], hQ⟩
   del := fun h h' v _ hs hQ => ⟨h', by simp [strictShim, hs], hQ⟩
 
 theorem ingest_one {d : Lean.Compiler.LCNF.Decl .impure} {dN : LNIR0.Decl} (hp : d.params.isEmpty = false)
@@ -59,7 +59,7 @@ theorem sound_one {d : Lean.Compiler.LCNF.Decl .impure} {dN : LNIR0.Decl} (hp : 
     (hs : MangleInjective "" [d.name] [] = true) (hl : lowerImpureDecl d "" 16384 [] = .ok dN)
     {code : Lean.Compiler.LCNF.Code .impure} (hcode : d.value = .code code) {args : List Val} {h : Heap}
     (hI : InputsConform d args h) {ρ : LEnv} (hbind : bindL? d.params.toList args [] = some ρ)
-    {Q : Val → Heap → Prop} (hev : LCNFEval (progL d) ρ [] h code Q) :
+    {Q : Val → Heap → Prop} (hev : LCNFEvalOn CtorObj (progL d) ρ [] h code Q) :
     ∃ envN, bindParamList dN.params (eraseWorld d.params.toList args) [] = some envN ∧
       OmniEval (progN dN) envN [] h dN.body Q := by
   obtain ⟨envN, hb, he, -⟩ := ingest_sound_final_world hP hPF (fun _ _ ht => by simp [tabled] at ht)
@@ -228,9 +228,9 @@ theorem packed_sum : progSimFragW (progL declSum) [] = true ∧
   refine ⟨by decide, sound_one rfl (by decide) (by decide) (by decide +kernel) (by decide) sum_lower rfl
     (ρ := recEnv) ⟨by decide, rfl⟩ (by rfl) ?_⟩
   refine .ctorAlloc rfl rfl (by decide) rfl rfl (by rfl) ?_
-  refine .sset (s := .i64) rfl rfl rfl rfl (by rfl) ?_
-  refine .sset (s := .i16) rfl rfl rfl rfl (by rfl) ?_
-  refine .sset (s := .i8) rfl rfl rfl rfl (by rfl) ?_
+  refine .sset (s := .i64) rfl rfl rfl rfl (.of (by rfl) (by decide)) (by rfl) ?_
+  refine .sset (s := .i16) rfl rfl rfl rfl (.of (by rfl) (by decide)) (by rfl) ?_
+  refine .sset (s := .i8) rfl rfl rfl rfl (.of (by rfl) (by decide)) (by rfl) ?_
   refine .sproj (s := .i64) rfl rfl rfl rfl (by rfl) ?_
   refine .sproj (s := .i16) rfl rfl rfl rfl (by rfl) ?_
   refine .sproj (s := .i8) rfl rfl rfl rfl (by rfl) ?_
@@ -247,9 +247,9 @@ theorem packed_cell : progSimFragW (progL declRec) [] = true ∧
   refine ⟨by decide, sound_one rfl (by decide) (by decide) (by decide +kernel) (by decide) rec_lower rfl
     (ρ := recEnv) ⟨by decide, rfl⟩ (by rfl) ?_⟩
   refine .ctorAlloc rfl rfl (by decide) rfl rfl (by rfl) ?_
-  refine .sset (s := .i64) rfl rfl rfl rfl (by rfl) ?_
-  refine .sset (s := .i16) rfl rfl rfl rfl (by rfl) ?_
-  refine .sset (s := .i8) rfl rfl rfl rfl (by rfl) ?_
+  refine .sset (s := .i64) rfl rfl rfl rfl (.of (by rfl) (by decide)) (by rfl) ?_
+  refine .sset (s := .i16) rfl rfl rfl rfl (.of (by rfl) (by decide)) (by rfl) ?_
+  refine .sset (s := .i8) rfl rfl rfl rfl (.of (by rfl) (by decide)) (by rfl) ?_
   exact .ret (by rfl) (by rfl) ⟨_, _, rfl, by rfl, by decide⟩
 
 /-! ## 3. Reuse -/
@@ -274,14 +274,14 @@ theorem reuse_heapU (s t : List (ScalarTy × BitVec 64)) :
 
 /-- Source: `reset` and `reuse` of the cell at address 0, the three writes, the three reads. -/
 theorem reuse_source (prog : LProg) :
-    LCNFEval prog ((fr, .ptr 0) :: recEnv) [] (heapU (ctorScalarArea ciRec))
+    LCNFEvalOn CtorObj prog ((fr, .ptr 0) :: recEnv) [] (heapU (ctorScalarArea ciRec))
       (.let ⟨ft, `t, tObj, .reset 1 fr⟩ (.let ⟨fy, `y, tObj, .reuse ft ciRec false #[.fvar fx]⟩ (setAll sumAll)))
       (fun v h => v = .word .i64 (0x1122334455667788 + 0x99aa + 0xbb) ∧ IsCell recBytes (.ptr 0) h) := by
   refine .resetExcl rfl rfl (by rfl) rfl (release_heapU _) ?_
   refine .reuseInPlace rfl rfl rfl (by rfl) ?_
-  refine .sset (s := .i64) rfl rfl rfl rfl (by rfl) ?_
-  refine .sset (s := .i16) rfl rfl rfl rfl (by rfl) ?_
-  refine .sset (s := .i8) rfl rfl rfl rfl (by rfl) ?_
+  refine .sset (s := .i64) rfl rfl rfl rfl (.of (by rfl) (by decide)) (by rfl) ?_
+  refine .sset (s := .i16) rfl rfl rfl rfl (.of (by rfl) (by decide)) (by rfl) ?_
+  refine .sset (s := .i8) rfl rfl rfl rfl (.of (by rfl) (by decide)) (by rfl) ?_
   refine .sproj (s := .i64) rfl rfl rfl rfl (by rfl) ?_
   refine .sproj (s := .i16) rfl rfl rfl rfl (by rfl) ?_
   refine .sproj (s := .i8) rfl rfl rfl rfl (by rfl) ?_

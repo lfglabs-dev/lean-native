@@ -148,10 +148,10 @@ theorem moved_correct {T : Task} {ms : Moves} {rest : List (BitVec 8) → Bool} 
 /-- **From a call site to the code.** Let `Image.check` accept the linked file with `code` in it, and let the loader and the
 processor model agree on the memory. Each branch to the code that `Image.check` reports is the place of a call `u` in the
 object `c` of a caller (`From`). A CPU there comes to the first byte of `code`, in a state with the same registers but x30. -/
-theorem object_arrives {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hk : Image.check file name code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory}
+theorem object_arrives {file name code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (hk : Image.check file name code allowed callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory}
     (hl : Image.Loaded P file rep.view b m) (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) :
-    ∃ c ∈ callers, ∃ u, Image.From file name rep.view c u site ∧
+    ∃ c ∈ callers, ∃ u, ∃ q ∈ rep.calls, q.site = site ∧ Image.From file name allowed rep.view c u q ∧
       ∀ {cpu : Cpu} {done : St → Prop} {s : St}, s.pc = BitVec.ofNat 64 (b + site) → Installed.Agree m s.mem →
         s.status = .Running →
         (∀ s', Same s s' → s'.regs.regs 30#5 =
@@ -159,15 +159,16 @@ theorem object_arrives {file name code : ByteArray} {callers : List ByteArray} {
           s'.pc.toNat % 4 = 0 → Mapped s'.mem s'.pc (Installed.bits code) → Reaches cpu prog done s') →
         Reaches cpu prog done s := by
   have h := (Image.check_sound hk).2.2 hl
-  obtain ⟨c, hcs, u, hu⟩ := (Image.callers_sound hk).2 site hsite
-  refine ⟨c, hcs, u, hu, fun {cpu done s} hpc hm hr k => ?_⟩
-  obtain ⟨a, ha, hcopy⟩ := hu.copied
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hsite
+  obtain ⟨c, hcs, u, hu⟩ := (Image.callers_sound hk).2 q hq
+  refine ⟨c, hcs, u, q, hq, rfl, hu, fun {cpu done s} hpc hm hr k => ?_⟩
+  obtain ⟨a, ha, hcopy, _⟩ := hu.copied
   have hkind := (hcopy hl).kind
-  simp only [hv, ← Nat.add_assoc, show b + a + u.call = b + site by omega] at hkind
+  simp only [hv, ← Nat.add_assoc, show b + a + u.call = b + q.site by omega] at hkind
   rw [hv] at h
   rw [← hkind] at k
   refine Installed.reaches_step (h.calls _ (List.mem_map_of_mem hsite)) hm hr hpc cpu ?_
-  generalize (Image.isCall .aarch64 fun i => m.byte (b + site + i)) = call at k
+  generalize (Image.isCall .aarch64 fun i => m.byte (b + q.site + i)) = call at k
   have same := same_arrive call (BitVec.ofNat 64 (b + rep.addr)) s
   obtain ⟨h1, -, -, h30⟩ := Installed.arrive_facts call (BitVec.ofNat 64 (b + rep.addr)) s
   have h0 : 0 < code.size := by
@@ -178,20 +179,20 @@ theorem object_arrives {file name code : ByteArray} {callers : List ByteArray} {
 
 /-- **From the file to the result**, as `object_call_correct`, for code with additions in front of an entry. -/
 theorem moved_object_correct {T : Task} {ms : Moves} {rest : List (BitVec 8) → Bool} (hr : ∀ b, rest b = true → Fits T b)
-    {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : checkMoved ms rest (Installed.bits code) = true) (hk : Image.check file name code callers = .ok rep)
+    {file name code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (hc : checkMoved ms rest (Installed.bits code) = true) (hk : Image.check file name code allowed callers = .ok rep)
     (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view b m)
     (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) :
-    ∃ c ∈ callers, ∃ u, Image.From file name rep.view c u site ∧
+    ∃ c ∈ callers, ∃ u, ∃ q ∈ rep.calls, q.site = site ∧ Image.From file name allowed rep.view c u q ∧
       ∀ {cpu : Cpu} {xs : List Arg} {s : St}, s.pc = BitVec.ofNat 64 (b + site) → Installed.Agree m s.mem →
         Called cpu T xs (moved ms s) →
         Reaches cpu prog (Returned T xs (moved ms s)
           (if Image.isCall .aarch64 fun i => u.byte c (u.call + i) then s.pc + 4#64 else s.regs.regs 30#5)) s := by
-  obtain ⟨c, hcs, u, hu, k⟩ := object_arrives hk hv hl prog hsite
+  obtain ⟨c, hcs, u, q, hq, e, hu, k⟩ := object_arrives hk hv hl prog hsite
   have hc' := hc
   simp only [checkMoved, Bool.and_eq_true] at hc'
   have hf := (hr _ hc'.1.2).feature
-  refine ⟨c, hcs, u, hu, fun {cpu xs s} hpc hm hs => ?_⟩
+  refine ⟨c, hcs, u, q, hq, e, hu, fun {cpu xs s} hpc hm hs => ?_⟩
   refine k hpc hm ((moved_facts ms s).2.1.symm.trans hs.running) fun s' same h30 g1 g2 => ?_
   have same' := same.moved hc'.1.1
   refine (moved_correct hr hc prog (same'.called hf hs) g1 g2).mono fun u hu => ?_
@@ -199,13 +200,13 @@ theorem moved_object_correct {T : Task} {ms : Moves} {rest : List (BitVec 8) →
   exact same'.returned hf hu
 
 theorem moved_call_correct {T : Task} {ms : Moves} {rest : List (BitVec 8) → Bool} (hr : ∀ b, rest b = true → Fits T b)
-    {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : checkMoved ms rest (Installed.bits code) = true) (hk : Image.check file name code callers = .ok rep)
+    {file name code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (hc : checkMoved ms rest (Installed.bits code) = true) (hk : Image.check file name code allowed callers = .ok rep)
     (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view b m)
     (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) {cpu : Cpu} {xs : List Arg} {s : St}
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Installed.Agree m s.mem) (hs : Called cpu T xs (moved ms s)) :
     ∃ call : Bool, Reaches cpu prog (Returned T xs (moved ms s) (if call then s.pc + 4#64 else s.regs.regs 30#5)) s :=
-  let ⟨_, _, _, _, h⟩ := moved_object_correct hr hc hk hv hl prog hsite
+  let ⟨_, _, _, _, _, _, _, h⟩ := moved_object_correct hr hc hk hv hl prog hsite
   ⟨_, h hpc hm hs⟩
 
 end Entry

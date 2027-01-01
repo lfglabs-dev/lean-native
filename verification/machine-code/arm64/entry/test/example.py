@@ -15,6 +15,7 @@ end = 0xd0 + len(code)  # the one segment: headers, caller, entry
 print(f'''import Entry.{'Other' if other else 'Rule'}
 import Entry.FilterProof
 import Entry.User
+import Image.Bytes
 
 /-!
 # A linked program
@@ -40,6 +41,9 @@ def entryCode : ByteArray := {lit(code)}
 /-- The bytes of `filter_mod3`. -/
 def entryName : ByteArray := ⟨#[{', '.join(str(c) for c in b'filter_mod3')}]⟩
 
+/-- The function with the call, `kept`. -/
+def callerName : ByteArray := ⟨#[107, 101, 112, 116]⟩
+
 /-- The program is one segment at 0x400000, of so many bytes. -/
 def loadSize : Nat := {end:#x}
 
@@ -49,7 +53,7 @@ def site : Nat := 0x4000bc
 def report : Image.Report where
   view := {{ machine := .aarch64, fixed := true, loads := [⟨1, 5, 0, 0x400000, loadSize, loadSize, 0x10000⟩], relro := [], writes := [] }}
   addr := 0x4000d0
-  sites := [site]
+  calls := [⟨site, callerName⟩]
 
 /-- The checker of the entry accepts the bytes. -/
 theorem entry_accepted : {"checkOther" if other else "check"} filterPlan (search filterPlan.base) (search filterSve) (Installed.bits entryCode) = true := by
@@ -65,32 +69,9 @@ theorem report_eq {{x : Image.Read Image.Report}} {{r : Image.Report}}
   | error => cases h
   | ok y => exact congrArg _ (of_decide_eq_true h)
 
-/-- `Image.sameBytes` as one walk over two lists: the kernel needs far less memory for it. -/
-theorem same_eq (f code : ByteArray) (o : Nat) :
-    Image.sameBytes f o code = decide ((f.data.toList.drop o).take code.size = code.data.toList) := by
-  have at_eq (g : ByteArray) (i : Nat) : Image.byteAt g i = g.data.toList[i]? := by
-    unfold Image.byteAt
-    split
-    · next h => rw [List.getElem?_eq_getElem (by simpa using h)]; rfl
-    · next h => rw [List.getElem?_eq_none (by simpa using h)]
-  have size : code.data.toList.length = code.size := rfl
-  rw [Bool.eq_iff_iff, decide_eq_true_iff]
-  simp only [Image.sameBytes, List.all_eq_true, List.mem_range, decide_eq_true_iff, at_eq]
-  constructor
-  · intro h
-    apply List.ext_getElem?
-    intro i
-    rw [List.getElem?_take]
-    split
-    · next hi => rw [List.getElem?_drop, h i hi]
-    · next hi => rw [List.getElem?_eq_none (by omega)]
-  · intro h i hi
-    rw [← h, List.getElem?_take, ite_eq_left hi, List.getElem?_drop]
-
 /-- `Image.check` accepts the program: the entry is at 0x4000d0, and the one call at 0x4000bc goes there. -/
-theorem program_accepted : Image.check program entryName entryCode [callerObject] = .ok report := by
-  unfold Image.check
-  simp only [same_eq]
+theorem program_accepted : Image.check program entryName entryCode [callerName] [callerObject] = .ok report := by
+  shift_bytes
   exact report_eq (by decide +kernel)
 
 end Entry''')

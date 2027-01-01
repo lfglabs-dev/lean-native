@@ -13,6 +13,6 @@ for kind in exec pie; do
   $cc $l -fuse-ld=lld -Wl,-z,separate-loadable-segments "$dir/main-$kind.o" "$dir/user-$kind.o" "$dir/kernels.o" -o "$dir/$kind"
   out=$("$dir/$kind")  # on its own line, so that a crash ends the script
   echo "$kind: $out"
-  for k in sum_u64 scale_u32; do $image check "$dir/$kind" $k "$dir/$k.bin" "$dir/user-$kind.o"; done
+  for k in sum_u64 scale_u32; do $image check "$dir/$kind" $k "$dir/$k.bin" ${k%_*}_call,${k%_*}_jmp "$dir/user-$kind.o"; done
 done
 python3 -I test/tamper.py "$PWD/$image" "$dir"

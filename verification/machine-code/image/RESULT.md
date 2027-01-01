@@ -10,21 +10,37 @@ CPU model) and `../arm64/installed` (joins it with `compile_correct`). `vendor/`
   exactly once, not weak, not IFUNC, not exported; the proved bytes lie at its address, aligned 16, in a segment that is
   readable, executable and not writable; no other segment, RELRO or relocation touches these pages or bytes; no other
   segment maps the same page of the file; and every relocation
-  against the symbol that it finds in the allocated sections of the caller objects belongs to a direct branch that reaches this
-  address in the final file, inside a function that is the one of the object (see "Caller binding"). Unknown things are refused.
+  against the symbol in the caller objects belongs to a direct branch that reaches this address in the final file, inside a function
+  that is the one of the object and whose name is in the list `allowed` (see "Caller binding"). Unknown things are refused.
+  The report has the address of the kernel and the `calls`: for each the address of the branch and the name of the function around it.
 - **`check_sound`** `Image/Proof.lean`: if `check` accepts, then for every page size 2^k ≥ 4096 that divides the segment alignments,
   every load base allowed by it (0 for non-PIE) and every memory `m` with `Loaded`: the bytes at base + address are the
   proved bytes, readable, executable, not writable, no other address shows the same physical bytes, and each reported branch
-  (`sites`) goes there. That the search finds every use of the symbol is code of the checker, not part of the theorem.
-- **`callers_sound`** `Image/Proof.lean`, same assumptions: each use of the kernel that `uses` finds in a caller object has its place in
-  `sites`, each of the `sites` comes from such a use, and in memory the whole calling function is readable, executable, not writable, and
+  (`sites`, the addresses of the `calls`) goes there.
+- **`check_complete`** `Image/Complete.lean`: every relocation of a caller object whose symbol can stand for the kernel is one of the `calls`.
+  It rests on **`uses_complete`**, the same for one object and `uses`. What a section, a symbol and a relocation are, is said in
+  `Image/Spec.lean`: relations on the bytes, written from the System V ABI, without an import and without the reader of the checker. See
+  "Which uses, of which objects".
+- **`uses_apart`** `Image/Complete.lean`: two of these relocations in the same section of the same object have branches as far from each other in the final file as in
+  the object, and the calling functions of any other two do not overlap there. So two calling functions of the objects are not taken for one, and two of these relocations at
+  different places have two different branches.
+- **`caller_defined_once`** `Image/Complete.lean`: the given objects define each calling function once. A second definition is found also if it has no use of the kernel, and if its name has a version (`total@@V1`).
+- **`calls_allowed`** `Image/Complete.lean`: every one of the `calls` lies in the range of a function of the final file that has the reported
+  name, and this name is `allowed`. `kernel_undefined`: no caller object defines the kernel. `kernel_named_once`: no symbol of another name
+  in the final file has an address in the kernel, except undefined ones, those of sections, files and thread-local variables, and on AArch64 local marks
+  without a size whose name starts with `$`.
+- **`callers_sound`** `Image/Proof.lean`, same assumptions: each use of the kernel that `uses` finds in a caller object is one of the
+  `calls`, each of the `calls` comes from such a use, and in memory the whole calling function is readable, executable, not writable, and
   equal to the object byte by byte, except for the instructions with a relocation, which have one of the forms in `rewrites` (`Copied`).
   The branch is a call if it is one in the object, and a jump if it is one there; on x86-64 no prefix `66` shortens it.
+- **`Image/Bytes.lean`**, not trusted and not used by the checker: two lemmas and the tactic `shift_bytes`, for proofs that compute `check` on a concrete
+  file in the kernel of Lean. In the definitions that the tactic opens, they replace each read of a byte by a shift of one number, so that the kernel does not walk over the list of
+  bytes for it. Reads in other definitions, such as `cstring`, stay as they are.
 - **`loaded_exists`**: `Loaded` can be met for every file whose view is accepted, so `check_sound` is not empty for lack of a memory.
 - **`call_correct`** `../arm64/installed`: `compile k = some bytes`, accepted file, loaded memory, `inBounds`, and pc at a reported
   branch: the model goes to the kernel and, if arguments and buffer are in place, the kernel returns with `K.denote k xs` (`After`)
   to the link register it was entered with. **`object_call_correct`** adds that the branch is the `bl` or `b` of the caller object. After
-  a `b` the return is not to the next instruction. `call_correct` keeps its old statement and follows from it.
+  a `b` the return is not to the next instruction. `call_correct` follows from it; its statement is the old one with the argument `allowed`.
 - **`BUILD-EXE.md`**: what is missing until build-exe can choose this path, with the CPU check and who proves `inBounds`.
 
 ## Tests
@@ -33,16 +49,22 @@ From a fresh clone of the bundle (clang and lld 18.1.3, gcc 13.3, GNU ld 2.42, q
 | Check | Result |
 |---|---|
 | build `image` / `arm64/lower` / `installed` | 4 s, 0.6 GB / 74 s, 2.8 GB / 5 s, 0.8 GB |
-| axioms of `check_sound`, `callers_sound`, `loaded_exists`, `call_correct`, `object_call_correct` | propext, Classical.choice, Quot.sound |
+| `test/Axioms.lean`, and those of the two theorems of `installed`: axioms of `check_sound`, `callers_sound`, `uses_complete`, `check_complete`, `calls_allowed`, `kernel_undefined`, `kernel_named_once`, `loaded_exists`, `call_correct`, `object_call_correct` | propext, Classical.choice, Quot.sound |
 | leanchecker, 7 modules `Image.*` and `Installed.Call` | exit 0, exit 0 |
 | `test/link.sh`: AArch64 non-PIE and static PIE under qemu; x86-64 the same, and with libc by lld and GNU ld, native | 8 programs, u64 sum and u32 compaction (x86-64: the proved step in a C loop), 23 cases each, 0 failures |
 | `test/accept.sh`: clang, gcc and musl-gcc, -O0 to -O3, -Os and more flags, lld and GNU ld, static, non-PIE, PIE, static PIE | 534 programs accepted; 334 of them run with the right result |
 | `test/lean.sh`: a Lean program linked by `leanc`, -O0, -O2, -O3, PIE and non-PIE, with the proved x86-64 sum | 6 of 6: right result, accepted |
 | `test/tamper.py`, with `OLD` | 75848 checks, 0 wrong answers |
 
+With the complete uses and the allowed callers (this version, 16 cores, AVX-512): `tamper.py` with `OLD` 79009 checks, 0 wrong answers; `accept.sh` 390 programs
+accepted, 202 of them run with the right result (some pairs of compiler and linker do not link on that machine; the script names them); `lean.sh` 6 of 6.
+
 The three counts of programs and checks above are from before the last rules (first segment, sizes, `DT_RELACOUNT`, `_DYNAMIC`, names). With these rules, on a machine
 without AVX-512, GNU ld for AArch64 and musl: 220 programs of `accept.sh` accepted, none of them run; 67362 checks of `tamper.py`, 0 wrong answers. The AArch64 programs of
 `link.sh` ran under qemu, 23 cases each, 0 failures.
+
+With the rules on calling functions that are there twice, on distances and on names with `$` (this version, clang and lld 18.1.3, GNU ld for x86-64 only): `tamper.py` with `OLD` 67614 checks, 0 wrong answers. The checker
+before these rules accepts a calling function that is there twice with its calls in the other order, and one whose second copy has no use, on both machines. The version 3437188c accepts the case with exchanged names, the second copy with a version, and on AArch64 the weak function with `$`.
 
 `accept.sh` does not run the musl programs and those of `test/rewrite.c`, which only make the linkers rewrite instructions.
 The checks of `tamper.py` are mostly changed programs; some are unchanged ones and valid links that must be accepted. It changes every kernel byte, every bit of
@@ -133,14 +155,51 @@ The tables were made from knowledge of Linux, glibc and musl, not by a tool; the
 - The CPU model, and `Agree`: its memory holds what `Loaded` describes.
 - The compiler of the caller, up to its object file: that the source call became this call instruction, with arguments as `Before` wants.
 - Lean's compiler for running `check`: acceptance is seen by running it, no kernel-evaluated proof for a concrete file.
+- `Image/Spec.lean` as a description of ELF: sections, symbols, relocations, and the names above. It says what the theorems about uses mean, and is read by people, not proved.
 - **Not trusted: the linker**, for the kernel bytes and the checked calls; nor the object writer.
 
+## Which uses, of which objects
+The statement is about the objects that are given to `check`, and about no other file.
+
+- **The kernel** in an object is every symbol, of any table, binding and type, with one of three names (`Spec.Names`): the name itself, the name with a
+  version (`name@V`, `name@@V`), and `__real_name`, which `--wrap` turns into the name. This is a rule about spelling, not a theorem about what a linker resolves: options
+  such as `--defsym` can send any other name there, and `--wrap=K` sends `K` to a kernel with the name `__wrap_K`. The last two are refused. The first must be global, without a type and
+  undefined.
+- **A use** is an entry of any section of type `SHT_RELA` or `SHT_REL` (`Spec.IsReloc`) with such a symbol, whatever section it changes. So the
+  theorem has no condition "allocated": a use in a section that is not loaded is refused.
+- **Refused, because the statement could not cover it**: `sh_link` that does not name the one table of symbols (the relocation numbers would count in another table),
+  a second relocation table for a section, `SHT_REL`, a table with other entry sizes, a relocation with a symbol number outside the table, a section of an unknown type.
+- **The object that defines the kernel** is written by `image object` and has no relocations. It must not be in the list: `check` refuses an object that defines
+  the kernel, and `kernel_undefined` says so. A second object that defines it does not link, unless
+  the linker is told to allow it; then `.symtab` names one of the two, and the bytes at that one are compared.
+- **The caller** of a use is the function symbol of the object whose range holds the branch. If more than one symbol has a range with the branch in it, all their names must be allowed.
+  The name is the one of the machine code: a compiler may inline a function into another one, and then the other one holds the call and has to be allowed.
+
+The gaps that this closes, each with a test in `test/tamper.py` that the checker before accepts:
+- **A use in a section that is not loaded** was left out without a word.
+- **A calling function that is in the file twice.** Two objects define `total`, and the linker may keep both (`--allow-multiple-definition`): the symbol is the first one, but
+  the code of the second one stays and has its own call. The checker before reported the first call two times and said nothing of the second. It is not enough that the calls
+  differ: if the two functions call the kernel and a helper in the opposite order, and in the first copy both calls reach the kernel, then each object has a call at the place where it wants
+  one, and the second copy is still not seen. So now calls from one section of one object must keep their distances, all other calling functions may not overlap in the final file, and no two symbols of the objects may define the name of one, with or without a version: the linker can leave the version out in the final file.
+- **Exchanged names.** `total`, `decoy` and `anchor` are in one section, and in the final file `total` and `decoy` have each other's name. If the jump of `decoy` is made to reach the kernel, the
+  checker before finds the call of `total` there and does not see the real one. Now the distance to the call in `anchor` is wrong. Without a second call in the section nothing shows the exchange: see the next paragraph.
+- **`sh_link` was not read.** The checker took all symbols from the one `.symtab`. In the test the relocations name a section that is a copy of it with another symbol
+  for one number, but has the type `SHT_PROGBITS`. That is no table of symbols, so it is a malformed object and not a use by `Spec`; no compiler makes it, and lld reads the `.symtab`
+  whatever `sh_link` says.
+
+Not covered by the theorem: objects that nobody gave to `check`, so also a second copy of a calling function that comes from such an object; an address of the kernel that is computed without its symbol; a second name for the *calling* function
+in the final file; symbols that the command line of the linker makes (`--defsym`), as far as `.symtab` does not show them (those that it shows are refused, `kernel_named_once`; the marks
+of AArch64 that it leaves out start with `$`, and an AArch64 object with a symbol of such a name that is not local is refused, also if the symbol has nothing to do with the kernel). **A use is found by its name.** An object that is written for it can reach the kernel
+without the name: it holds an empty section `.text.sum_u64`, which the linkers join with the one of the kernel, and calls the start of this section. Both linkers link that, and `check` accepts it without
+a word. The same holds for each address outside its own section. No compiler writes such a call, but `check` does not protect against an object that was made to deceive it.
+`SHT_LLVM_ADDRSIG` lists symbol numbers; it is no relocation and nothing loads it.
+
 ## Caller binding
-Every relocation against the kernel's name in an allocated section of the caller objects must be a direct call (AArch64 `CALL26`/`JUMP26`, x86-64 `PC32`/`PLT32` on
+Every relocation against the kernel's name in the caller objects must be a direct call (AArch64 `CALL26`/`JUMP26`, x86-64 `PC32`/`PLT32` on
 `call`/`jmp`). The calling function is found by name in the final file, must have the size of the one in the object, and the branch at that offset must hit the kernel. This
-excludes PLT, GOT, interposition, `--wrap`, taken addresses. This rule is carried out by the
-checker's code; `check_sound` covers the branches it reports. **Not** checked: objects that are not given to `check`, computed
-calls that do not name the symbol, sections that are not loaded (debug information), and LTO callers (refused).
+excludes PLT, GOT, interposition, `--wrap`, taken addresses. `check_complete` says that no
+such relocation is left out, `check_sound` where the branches go. **Not** checked: objects that are not given to `check` and computed
+calls that do not name the symbol. LTO callers are refused.
 
 The whole calling function is compared with the object. Fixed: every byte without a relocation, and at a relocation every bit
 outside the address. The linker may leave the instruction as it is or, by `rewrites` in `Image/Caller.lean`, change it so:
@@ -153,14 +212,17 @@ outside the address. The linker may leave the instruction as it is or, by `rewri
 
 Every other type is refused. **Not compared: the addresses themselves**, except for the branches to the kernel. A linker that sends another call or a variable of the
 calling function to a wrong place is accepted; it is also not checked that a function replaced by `nop` is absent. Other functions of the callers are not looked at.
-The function is found in `.symtab`: a linker that leaves a correct copy there and runs other code is not noticed.
+**The function is found by its name in `.symtab` of the final file.** What is there must have the permitted form of the function in the object. That is no proof that the linker took it from this object: a file
+that leaves a correct copy under the name, or gives the name to another function of the same form, and runs other code is not noticed.
 A prefix `66` before the branch is refused, also when it is in the object and when other prefixes stand between. (That can hit a harmless constant that ends in `66`.)
 
 ## Limits
 - x86-64: the theorem of this package ends at `Installed`. `../x86-64/installed` joins it with the processor model and the proved lowering
   (`x86-64/lower`). The x86-64 bytes tested here are those of the sum and of one proved compaction step of 16 words
   (`Kernels.Compact.code`); the loop around the step is C test code. These tests need AVX-512 to run.
-- Refused although harmless: stripped files, `--emit-relocs`, two calling functions with one name, a kernel called through a table (`gcc -fno-plt`), other code models
+- Refused although harmless: stripped files, `--emit-relocs`, a calling function that the objects define twice, also if the linker keeps only one of them (COMDAT groups, `--gc-sections`), if the second
+  symbol is a variable or `static`, or if the two are versions of one name, two entries of a relocation table for one place, on AArch64 a symbol that is not local and whose name starts with `$`, two
+  calling functions that the linker made one (`--icf`), an object with a use that is given twice, a kernel called through a table (`gcc -fno-plt`), other code models
   than small (x86-64), calling functions with a branch to a linker's veneer in place of an instruction (errata of Cortex-A53). LTO callers cannot be checked.
 - A hidden weak kernel symbol becomes local when linked and is then accepted; the final file shows no difference.
 - Unknown segment, section or relocation types of other toolchains are refused until someone adds them. Only ELF, only 64-bit little-endian.
