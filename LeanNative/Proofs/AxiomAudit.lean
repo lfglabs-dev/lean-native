@@ -2646,10 +2646,6 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.simH_uproj
   , ``LeanNative.Proofs.Ingest.simH_sproj
   , ``LeanNative.Proofs.Ingest.simH_unboxWide
-  , ``LeanNative.Proofs.Ingest.simH_setTag
-  , ``LeanNative.Proofs.Ingest.simH_uset
-  , ``LeanNative.Proofs.Ingest.simH_sset
-  , ``LeanNative.Proofs.Ingest.simH_oset
   , ``LeanNative.Proofs.Ingest.simH_ctorAlloc
   , ``LeanNative.Proofs.Ingest.simH_resetReuseExcl
   , ``LeanNative.Proofs.Ingest.reset_dec_lcnf
@@ -2717,8 +2713,6 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.CexDefault.cexD_rejected
   , ``LeanNative.Proofs.Ingest.tabledLocal_callSym
   , ``LeanNative.Proofs.Ingest.classify_of_tclsOf
-  , ``LeanNative.Proofs.Ingest.simHP_ctorAlloc
-  , ``LeanNative.Proofs.Ingest.simHP_resetDecShared
   , ``LeanNative.Proofs.Ingest.shim_none_of_12
   , ``LeanNative.Proofs.Ingest.progSimFrag_decl
   , ``LeanNative.Proofs.Ingest.progSimFragW_of_progSimFrag

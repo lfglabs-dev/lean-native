@@ -37,9 +37,9 @@ syntactic fragment classifiers (`InFragment`/`inFragAux`) share the primitive/ty
   bytes of a `UInt64`, or with one `.usize` slot), `isShared` (`!lean_is_exclusive`);
 - `fap`: scalar intrinsics through `lcnfScalarFap` (Lean core operations, `LCNFPrim`), local declarations
   nested like `OmniEval.callInternal`, anything else through `prog.extCall` keyed by Lean name;
-- `inc`/`dec` (`lean_inc{,_ref}{,_n}`, `lean_dec{,_ref}`): an unchecked (`check = false`) RC operation on a
-  scalar is UB, so it has no rule; `del` is `lean_del_object` (frees the cell without touching its fields), and it
-  has no rule for a persistent object;
+- `inc`/`dec` (`lean_inc{,_ref}{,_n}`, `lean_dec{,_ref}`): without the flag `persistent`, an unchecked
+  (`check = false`) RC operation on a scalar is UB, so it has no rule; `del` is `lean_del_object` (frees the cell without
+  touching its fields), and it has no rule for a persistent object;
 - `inc`/`dec` with the flag `persistent` (`EmitC` emits nothing) leave the heap as it is, if the value is persistent
   (`valPersistent`); without that they have no rule;
 - `dec` with `objs? = some n` (`lean_dec_ref_known`): if the count is 1, C decrements the first `n` fields of a
@@ -141,8 +141,9 @@ def isPtrVal : Val → Bool
   | .ptr _ => true
   | _ => false
 
-/-- The value is that of a constant after its module is initialized (`lean_mark_persistent`, `EmitC.lean:986`): a persistent
-    object, or a boxed scalar. -/
+/-- What a read of a constant gives in the C of `EmitC`: a persistent object, or a boxed scalar. The object is persistent
+    because the initializer of the module marks it (`emitMarkPersistent`), because it is static data with `m_rc = 0`
+    (`emitGroundDecl`), or because `lean_obj_once` marks it at the first read. -/
 def valPersistent (h : Heap) : Val → Bool
   | .ptr a => (h.lookup? a).any (·.pers)
   | .imm _ => true

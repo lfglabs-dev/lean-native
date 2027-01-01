@@ -54,7 +54,7 @@ and refuses a map whose list is not the one in `REQUIRED`.
 
 ```sh
 python3 -I verification/continuity/proof_map.py --check            # no compiler; also in test_report.py
-python3 -I verification/continuity/proof_map.py --check-premises   # needs `lake build LeanNativeProofs`; also reads the axioms
+python3 -I verification/continuity/proof_map.py --check-premises   # the main package; needs `lake build LeanNativeProofs`; also reads the axioms
 python3 -I verification/continuity/proof_map.py --check-premises --package x86   # also `arm64`, `arm64-plans`, `image`: build that package first
 python3 -I verification/continuity/proof_map.py --write            # after a change of map.json or levels.json
 ```

@@ -34,7 +34,7 @@ open LeanNative.Proofs.Passes.ExtOn
 open LeanNative.Proofs.Passes.ObsUp
 open LeanNative.Proofs.Passes.PipelineRefines
 open LeanNative.Proofs.Passes.InlineForward (BoundIn guardForward_modRefines)
-open LeanNative.Proofs.Passes.NatCountdownSpecProofs (NatShimSpec admitted)
+open LeanNative.Proofs.Passes.NatCountdownSpecProofs (admitted)
 open LeanNative.Proofs.Passes.ObjTypes (ObjExt)
 open LeanNative.Proofs.Passes.ArrayShim (ArrayShimSpec)
 open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec entryAdm)

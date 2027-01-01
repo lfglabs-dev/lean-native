@@ -180,7 +180,7 @@ asks for an index that fits `unsigned`, an aligned scalar offset, an object as t
 Without that condition (`ShimAgree`) C breaks the contract: `StoreWitness.arrayC_not_shimAgree`. -/
 
 /-- The `lean_native_rt_ctor_set*` and `lean_native_rt_del_object` shims are external and implement
-    the semantics' field writes and shallow constructor deletions. -/
+    the semantics' field writes and shallow cell deletions. -/
 structure ShimAgreeOn (ok : HeapObj → Prop) (progN : ProgEnv) : Prop where
   ext : ∀ s, (s = "lean_native_rt_ctor_set" ∨ s = "lean_native_rt_ctor_set_usize" ∨
       s = "lean_native_rt_ctor_set_tag" ∨ s = "lean_native_rt_del_object" ∨
@@ -231,119 +231,5 @@ theorem VarAgree.temp {ctx : IngestCtx} {ρ : LEnv} {env : VarEnv} (hA : VarAgre
   obtain ⟨vid, ty, hl, he⟩ := hA fv w hρ
   have hlt : vid < ctx.nextVar := hw.1 _ (lookupVar_mem hl)
   exact ⟨vid, ty, hl, by rw [venv_lookup_bind_ne env v (Nat.ne_of_lt (Nat.lt_of_lt_of_le hlt hx))]; exact he⟩
-
-/-- The two shim temporaries (index literal, `unit` result) preserve agreement. -/
-theorem VarAgree.temp2 {ctx : IngestCtx} {ρ : LEnv} {env : VarEnv} (hA : VarAgree ctx ρ env) (hw : CtxWF ctx)
-    (v w : Val) :
-    VarAgree ctx.allocTemp.2.allocTemp.2 ρ ((env.bind ctx.nextVar v).bind (ctx.nextVar + 1) w) :=
-  (hA.temp hw (Nat.le_refl _) v).temp hw (Nat.le_succ _) w
-
-theorem lookup_below {ctx : IngestCtx} {ρ : LEnv} {env : VarEnv} (hA : VarAgree ctx ρ env) (hw : CtxWF ctx)
-    {fv : FVarId} {v : Val} {vid : VarId} {ty : LNIRType} (hρ : ρ.lookup? fv = some v)
-    (hl : ctx.lookupVar? fv = some (vid, ty)) (w : Val) :
-    (env.bind ctx.nextVar w).lookup? vid = some v := by
-  have hlt : vid < ctx.nextVar := hw.1 _ (lookupVar_mem hl)
-  rw [venv_lookup_bind_ne env w (Nat.ne_of_lt hlt)]; exact hA.lookup hρ hl
-
-theorem simH_setTag {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap} {y : FVarId} {cidx : Nat}
-    {a : Addr} {k : Lean.Compiler.LCNF.Code .impure} {Q : Val → Heap → Prop} (hS : ShimAgree progN)
-    (hc : cidx < 244) (hy : ρ.lookup? y = some (.ptr a)) (ht : heapTagSet h a cidx = some h')
-    {P : IngestCtx → Prop} (hPc : HeapPClosed P) (ih : HeapIH P progN jpsN [] ρ h' k Q)
-    (n : Nat) (ctx : IngestCtx) (c : LNIR0.Code) (ctx' : IngestCtx) (env : VarEnv)
-    (hl : lowerImpureCode (n + 1) ctx (.setTag y cidx k) = .ok (c, ctx')) (hw : CtxWF ctx)
-    (hP : P ctx) (hA : VarAgree ctx ρ env) : OmniEval progN env jpsN h c Q := by
-  obtain ⟨xId, xTy, k', hlx, hk, rfl⟩ := lower_setTag_inv hl
-  refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ (hS.ext _ (by simp))
-    (hS.setTag _ _ _ _ _ hc .any ht ⟨rfl, rfl⟩) ?_)
-  · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_below hA hw hy hlx]
-  · rintro v hm ⟨rfl, rfl⟩
-    exact ih n _ _ _ _ hk (allocTemp_wf (allocTemp_wf hw))
-      (hPc.2.1 _ _ ((BumpOf.allocTemp _).trans (BumpOf.allocTemp _)) hP) (varAgreeEx_nil.2 (hA.temp2 hw _ _))
-
-theorem simH_uset {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap} {y z : FVarId} {i j : Nat}
-    {a : Addr} {o : HeapObj} {b : BitVec 64} {k : Lean.Compiler.LCNF.Code .impure} {Q : Val → Heap → Prop}
-    (hS : ShimAgree progN) (hi : i < 2 ^ 32)
-    (hy : ρ.lookup? y = some (.ptr a)) (hz : ρ.lookup? z = some (.word .usize b))
-    (ha : h.lookup? a = some o) (hj : fieldSlot? o (i * 8) .usize = some j)
-    (hs : heapScalarSet h a j .usize b = some h') {P : IngestCtx → Prop} (hPc : HeapPClosed P) (ih : HeapIH P progN jpsN [] ρ h' k Q)
-    (n : Nat) (ctx : IngestCtx) (c : LNIR0.Code) (ctx' : IngestCtx) (env : VarEnv)
-    (hl : lowerImpureCode (n + 1) ctx (.uset y i z k) = .ok (c, ctx')) (hw : CtxWF ctx)
-    (hP : P ctx) (hA : VarAgree ctx ρ env) : OmniEval progN env jpsN h c Q := by
-  obtain ⟨xId, xTy, yId, yTy, k', hlx, hly, hk, rfl⟩ := lower_uset_inv hl
-  refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ (hS.ext _ (by simp))
-    (hS.uset _ _ _ _ _ _ _ _ hi ha hj .any hs ⟨rfl, rfl⟩) ?_)
-  · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_below hA hw hy hlx,
-      lookup_below hA hw hz hly]
-  · rintro v hm ⟨rfl, rfl⟩
-    exact ih n _ _ _ _ hk (allocTemp_wf (allocTemp_wf hw))
-      (hPc.2.1 _ _ ((BumpOf.allocTemp _).trans (BumpOf.allocTemp _)) hP) (varAgreeEx_nil.2 (hA.temp2 hw _ _))
-
-theorem simH_sset {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap} {y z : FVarId} {i off : Nat}
-    {ty : Lean.Expr} {s : ScalarTy} {a : Addr} {o : HeapObj} {b : BitVec 64}
-    {k : Lean.Compiler.LCNF.Code .impure} {Q : Val → Heap → Prop}
-    (hS : ShimAgree progN) (hst : scalarOfType? ty = some s)
-    (hi : 8 * i + off < 2 ^ 32) (hal : (8 * i + off) % s.byteSize = 0) (hy : ρ.lookup? y = some (.ptr a))
-    (hz : ρ.lookup? z = some (.word s b)) (ha : h.lookup? a = some o)
-    (hs : writeLcnfScalar? h a (i * 8 + off) s b = some h')
-    {P : IngestCtx → Prop} (hPc : HeapPClosed P) (ih : HeapIH P progN jpsN [] ρ h' k Q)
-    (n : Nat) (ctx : IngestCtx) (c : LNIR0.Code) (ctx' : IngestCtx) (env : VarEnv)
-    (hl : lowerImpureCode (n + 1) ctx (.sset y i off z ty k) = .ok (c, ctx')) (hw : CtxWF ctx)
-    (hP : P ctx) (hA : VarAgree ctx ρ env) : OmniEval progN env jpsN h c Q := by
-  obtain ⟨xId, xTy, yId, yTy, shim, sw, k', hlx, hly, hsh, hk, rfl⟩ := lower_sset_inv hl
-  refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_
-    (hS.ext _ (Or.inr (Or.inr (Or.inr (Or.inr ⟨ty, sw, hsh⟩)))))
-    (hS.sset _ _ _ _ _ _ _ _ _ _ _ _ hsh hst hi hal ha .any hs ⟨rfl, rfl⟩) ?_)
-  · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_below hA hw hy hlx,
-      lookup_below hA hw hz hly]
-  · rintro v hm ⟨rfl, rfl⟩
-    exact ih n _ _ _ _ hk (allocTemp_wf (allocTemp_wf hw))
-      (hPc.2.1 _ _ ((BumpOf.allocTemp _).trans (BumpOf.allocTemp _)) hP) (varAgreeEx_nil.2 (hA.temp2 hw _ _))
-
-/-- `oset` with an object or erased argument (`resolveArgs ctx [arg]`). -/
-theorem simH_oset {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h h' : Heap} {y : FVarId} {i : Nat}
-    {arg : Lean.Compiler.LCNF.Arg .impure} {a : Addr} {v : Val} {k : Lean.Compiler.LCNF.Code .impure}
-    {Q : Val → Heap → Prop} (hS : ShimAgree progN) (hi : i < 2 ^ 32) (hvo : isObjVal v = true)
-    (hy : ρ.lookup? y = some (.ptr a)) (hv : argVal ρ arg = some v) (hs : heapObjSet h a i v = some h') {P : IngestCtx → Prop} (hPc : HeapPClosed P) (ih : HeapIH P progN jpsN [] ρ h' k Q)
-    (n : Nat) (ctx : IngestCtx) (c : LNIR0.Code) (ctx' : IngestCtx) (env : VarEnv)
-    (hl : lowerImpureCode (n + 1) ctx (.oset y i arg k) = .ok (c, ctx')) (hw : CtxWF ctx)
-    (hP : P ctx) (hA : VarAgree ctx ρ env) : OmniEval progN env jpsN h c Q := by
-  obtain ⟨xId, xTy, yIds, ctx1, wrap, k', hlx, hr, hk, rfl⟩ := lower_oset_inv hl
-  have hext := hS.ext "lean_native_rt_ctor_set" (by simp)
-  cases arg with
-  | type _ _ => simp [argVal] at hv
-  | fvar fv =>
-    simp only [resolveArgs, bind, Except.bind] at hr
-    split at hr
-    · rename_i vid fty hlf
-      simp only [Except.ok.injEq, Prod.mk.injEq] at hr
-      obtain ⟨rfl, rfl, rfl⟩ := hr
-      simp only [argVal] at hv
-      refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ hext
-        (hS.oset _ _ _ _ _ _ hi hvo .any hs ⟨rfl, rfl⟩) ?_)
-      · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_below hA hw hy hlx,
-          lookup_below hA hw hv hlf]
-      · rintro w hm ⟨rfl, rfl⟩
-        exact ih n _ _ _ _ hk (allocTemp_wf (allocTemp_wf hw))
-          (hPc.2.1 _ _ ((BumpOf.allocTemp _).trans (BumpOf.allocTemp _)) hP) (varAgreeEx_nil.2 (hA.temp2 hw _ _))
-    · simp at hr
-  | erased =>
-    simp only [resolveArgs, bind, Except.bind, Except.ok.injEq, Prod.mk.injEq] at hr
-    obtain ⟨rfl, rfl, rfl⟩ := hr
-    simp only [argVal, Option.some.injEq] at hv
-    subst hv
-    have hw1 : CtxWF ctx.allocTemp.2 := allocTemp_wf hw
-    have hA1 : VarAgree ctx.allocTemp.2 ρ (env.bind ctx.nextVar (.imm 0)) :=
-      hA.temp hw (Nat.le_refl _) _
-    refine .letLit (.letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ hext
-      (hS.oset _ _ _ _ _ _ hi hvo .any hs ⟨rfl, rfl⟩) ?_))
-    · have e1 := lookup_below hA1 hw1 hy hlx (evalLit (.word .i32 (BitVec.ofNat 64 i)))
-      simp only [IngestCtx.allocTemp, evalLit] at e1
-      have e2 : ((env.bind ctx.nextVar (.imm 0)).bind (ctx.nextVar + 1)
-          (.word .i32 (ScalarTy.i32.clamp (BitVec.ofNat 64 i)))).lookup? ctx.nextVar = some (.imm 0) := by
-        rw [venv_lookup_bind_ne _ _ (Nat.ne_of_lt (Nat.lt_succ_self _)), venv_lookup_bind_self]
-      simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, e1, e2]
-    · rintro w hm ⟨rfl, rfl⟩
-      exact ih n _ _ _ _ hk (allocTemp_wf (allocTemp_wf hw1))
-        (hPc.2.1 _ _ (((BumpOf.allocTemp _).trans (BumpOf.allocTemp _)).trans (BumpOf.allocTemp _)) hP) (varAgreeEx_nil.2 (hA1.temp2 hw1 _ _))
 
 end LeanNative.Proofs.Ingest

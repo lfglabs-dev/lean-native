@@ -238,7 +238,7 @@ def calleeCallSym (info : CalleeInfo) : String :=
 /-- `OracleAgree callees extL extN` (brief §3): every tabled non-nullary callee `f` behaves on the `LNIR0`
     side, at `calleeCallSym`, on the kept arguments, as `extL f` on the LCNF side; nullary non-extern
     constants are read through `__lnir_const_<sym>` with no arguments. The `lean_native_rt_ctor_set*`
-    shims are the subject of `ShimAgree` alone. -/
+    shims are the subject of `ShimAgreeOn` alone. -/
 def OracleAgree (callees : List (Lean.Name × CalleeInfo))
     (extL : Lean.Name → List Val → Heap → (Val → Heap → Prop) → Prop)
     (extN : String → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=

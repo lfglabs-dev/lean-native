@@ -78,7 +78,7 @@ theorem ModRefines.toOn {P : String → Prop} {ext : ExtOracle} {Adm : DeclAdmit
     folding and peephole admissions). -/
 def pipeOwnAdm : DeclAdmitted := fun fn ps roots env h => callAdm fn ps roots env h ∧ UnboxSim.unboxAdm fn ps roots env h
 
-/-- The checked conditions of the first ten stages, one per stage, each on the module that stage receives. -/
+/-- The checked conditions of the first ten stages. -/
 def pipeOwnFrontOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
   decide (NamesNodup m) && ownClosed extSig m S && decide (ReuseFree (inlineModule m)) &&
     PipelineRefines.arrayRepIdle (PipelineRefines.firstRound (InlineGuard.runModule m)) &&
