@@ -1099,8 +1099,10 @@ def realOptimizeBench (srcFile : String) (outDir : System.FilePath) (rawMod : Mo
     the stock C. A declaration that fails validation is a fallback. -/
 def optimizeInput (srcFile : String) : IO (Module × List (String × String) × String) :=
   withElaboratedFile srcFile `Main do
+    let user ← LeanNative.Driver.BuildExe.readUserCode (← IO.mkRef false)
     let cOut ← Lean.Compiler.LCNF.emitC `Main
-    let (m, fbs, _) ← LeanNative.IR.IngestValidate.ingestValidatedModule srcFile (loops := ← LeanNative.Driver.BuildExe.acceptedCopies)
+    let (m, fbs, _) ← LeanNative.IR.IngestValidate.ingestValidatedModule srcFile
+      (loops := ← LeanNative.Driver.BuildExe.acceptedCopies) (read? := some user)
     return (m, fbs, cOut)
 
 /-- Run the full offline `lean-native optimize` pipeline on `srcFile` (see `runOptimizeWith` for the

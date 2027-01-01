@@ -246,9 +246,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
     (optFlag outBin : String) (W : Nat) (mutate : LNIR0.Module → LNIR0.Module) (pick : Pick := pickRecognised)
     (facts : Option OptFacts.Sink := none) : IO (Except Refused Built) := do
   let (closed, recp, stockC, picked, startup, sequential) ← withElaboratedFile srcPath `Main do
-    -- before `emitC`, which panics on some of these names
-    let user ← LCNFIngest.UserCode.read (← Lean.getEnv)
-    IngestValidate.refuseTakenName user
+    let user ← readUserCode (← IO.mkRef false)
     let cOut ← Lean.Compiler.LCNF.emitC `Main
     let (rawMod, fallbacks) ← ingestValidatedForMode srcPath mode true mutate "" (← acceptedCopies) (some user)
     let env ← Lean.getEnv

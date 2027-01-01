@@ -255,11 +255,19 @@ def keepingFolder {α : Type} (act : IO α) : IO α := do
   let here ← (IO.currentDir : IO _).toBaseIO
   try act finally if let .ok dir := here then IO.Process.setCurrentDir dir
 
-/-- Load pre-elaborated `<modName>.olean` via `Lean.importModules`, hydrate impure LCNF directly
+/-- `IngestValidate.refuseTakenName` in the current environment, and what was read for it. A stop is a result of validation, so that
+    `withIngestInput` tries no other input. To run before `emitC` and `hydrateImpureFromMono`, which panic on some of these names. -/
+def readUserCode (validationStarted : IO.Ref Bool) : Lean.CoreM LCNFIngest.UserCode := do
+  let user ← LCNFIngest.UserCode.read (← Lean.getEnv)
+  if user.taken.isSome then validationStarted.set true
+  IngestValidate.refuseTakenName user
+  return user
+
+/-- Load pre-elaborated `<modName>.olean` via `Lean.importModules`, run `before`, hydrate impure LCNF directly
     from persisted `monoExt` / `postponedCompileDeclsExt` without re-running `Lean.Elab.runFrontend`,
     and run `act` with `(pkgSymbolPrefix, modulePackage?, directImports)`. -/
 def withImportedOlean {α : Type} (modName : Lean.Name)
-    (act : String → Option Lean.PkgId → Array Lean.Import → Lean.CoreM α) : IO α := do
+    (act : String → Option Lean.PkgId → Array Lean.Import → Lean.CoreM α) (before : Lean.CoreM Unit := pure ()) : IO α := do
   if modName == .anonymous then
     throw <| IO.userError "[lean-native] --from-olean requires a non-empty module name"
   let sysroot ← resolveLeanSysroot
@@ -286,6 +294,7 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
     options := opts
   }
   Prod.fst <$> (do
+    before
     if !postponed.isEmpty then
       Lean.modifyEnv (Lean.Compiler.LCNF.postponedCompileDeclsExt.setState ·
         (postponed.foldl (fun s (e : Lean.Compiler.LCNF.PostponedCompileDecls) =>
@@ -928,16 +937,13 @@ private def ingestFromOleanRaw (label : String) (modName : Lean.Name) (mode : Ba
     (enableDataflow : Bool := false) :
     IO (LNIR0.Module × List (String × String) × List Lean.Name × String × List (String × Lean.Expr) × Bool) := do
   let emitStockC := mode != .lnir
-  withImportedOlean modName fun pkgPfx pkg? directImports => do
+  let user ← IO.mkRef none
+  withImportedOlean modName (before := do user.set (← readUserCode validationStarted)) fun pkgPfx pkg? directImports => do
     let env ← Lean.getEnv
-    -- before `emitC`, which panics on some of these names; a stop is a result of validation, so that no other input is tried
-    let user ← LCNFIngest.UserCode.read env
-    if user.taken.isSome then validationStarted.set true
-    IngestValidate.refuseTakenName user
     let rawC ← if emitStockC then Lean.Compiler.LCNF.emitC modName else pure ""
     let fixedC := if emitStockC then rewriteSelfInitInEmitC env modName pkg? directImports rawC else ""
     validationStarted.set true
-    let (rawMod, initFallbacks) ← ingestValidatedForMode label mode strict mutate pkgPfx (read? := some user)
+    let (rawMod, initFallbacks) ← ingestValidatedForMode label mode strict mutate pkgPfx (read? := ← user.get)
     let cands ← if enableDataflow then stockCandidates pkgPfx else pure []
     return (rawMod, initFallbacks, (directImports.map (·.module)).toList, fixedC, cands,
       ← onlyInitAndStd env.header.moduleNames)
@@ -1004,9 +1010,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
       return (closedMod, { recp with staticRuntime }, cOut))
     fun effectiveSrcPath =>
       withElaboratedFile effectiveSrcPath `Main (rewrites := rewrites) do
-        -- before every other refusal, and before `emitC`, which panics on some of these names
-        let user ← LCNFIngest.UserCode.read (← Lean.getEnv)
-        IngestValidate.refuseTakenName user
+        let user ← readUserCode (← IO.mkRef false) -- before every other refusal
         if mode == .lnir then
           let env ← Lean.getEnv
           if env.header.imports.any (fun imp => imp.module != `Init) then
@@ -1032,9 +1036,11 @@ def ingestValidateInput (filePath : String) (fromOlean? : Option Lean.Name := no
   let summarize (r : LNIR0.Module × List (String × String) × List String) : List String × List String :=
     (r.1.decls.map (·.name), r.2.2)
   withIngestInput filePath fromOlean?
-    (fun validationStarted label targetMod => summarize <$> withImportedOlean targetMod fun pkgPfx _ _ => do
-      validationStarted.set true
-      IngestValidate.ingestValidatedModule label pkgPfx mutate)
+    (fun validationStarted label targetMod => do
+      let user ← IO.mkRef none
+      summarize <$> withImportedOlean targetMod (before := do user.set (← readUserCode validationStarted)) fun pkgPfx _ _ => do
+        validationStarted.set true
+        IngestValidate.ingestValidatedModule label pkgPfx mutate (read? := ← user.get))
     fun effectiveSrcPath => summarize <$> withElaboratedFile effectiveSrcPath modName
       (do IngestValidate.ingestValidatedModule effectiveSrcPath "" mutate (loops := ← acceptedCopies))
 
