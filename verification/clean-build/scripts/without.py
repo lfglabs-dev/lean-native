@@ -1,5 +1,5 @@
 # without.py <copy of this directory> <new work directory> [regular expression: only the rows whose label it finds]: takes one check out at a time, in the copy, and runs the step 1 files. A test
-# that still passes without its check tests nothing. Then the same with the forged files of `forge.sh`, with `forged.sh vote3`, `forged.sh gaps`, `forged.sh claims` and `forged.sh effects`,
+# that still passes without its check tests nothing. Then the same with the forged files of `forge.sh`, with `forged.sh vote3`, `forged.sh gaps`, `forged.sh claims`, `forged.sh effects` and `forged.sh apart`, with `claimed.sh`,
 # with `units.lean`, with the comparison of the decoder and with `around.py`. Fails if a row marked as `needed` has no test that fails, or if a row could not be measured. Also changes a digest, and puts a symbolic link into a copy of the library.
 import pathlib,re,shutil,subprocess,sys
 D,W=map(pathlib.Path,sys.argv[1:3]); only=re.compile(sys.argv[3] if len(sys.argv)>3 else '')
@@ -25,8 +25,10 @@ def listed(command,work,size):
     return [['honest','as expected' if not honest else 'refused','','']],through+(['; refused, and it should not be, or for another reason:']+reason if reason else [])
 def vote3(work): return listed([str(D/'scripts/forged.sh'),'vote3',str(exe),work],work,33)
 def gaps(work): return listed([str(D/'scripts/forged.sh'),'gaps',str(exe),work],work,60)
-def claims(work): return listed([str(D/'scripts/forged.sh'),'claims',str(exe),work],work,35)
+def claims(work): return listed([str(D/'scripts/forged.sh'),'claims',str(exe),work],work,37)
 def effects(work): return listed([str(D/'scripts/forged.sh'),'effects',str(exe),work],work,70)
+def apart(work): return listed([str(D/'scripts/forged.sh'),'apart',str(exe),work],work,14)
+def claimed(work): return listed(['bash','-c','"$0"/scripts/claimed.sh "$2" "$1" "$0"/programs/claimed/*.lean > "$1".rows; python3 -I "$0"/scripts/expect.py "$1".rows "$0"/programs/claimed/expected.txt',str(D),work,str(exe)],work,22)
 def recursion(work): return listed(['bash','-c','\"$0\"/scripts/programs.sh \"$1\" \"$0\"/programs/recursion/*.lean > \"$1\".rows; python3 -I \"$0\"/scripts/expect.py \"$1\".rows \"$0\"/programs/recursion/expected.txt',str(D),work],work,38)
 def reasons(work): return listed(['bash','-c','bash "$0"/scripts/forge.sh "$1" > "$1".rows; python3 -I "$0"/scripts/expect.py "$1".rows "$0"/attacks/victim.expected.txt',str(D),work],work,60)
 def source(work):
@@ -89,16 +91,12 @@ run('forged files, as it is',[],forged)
 run('forged files, implemented_by set as the file says',[('Clean.lean','stop "ATTR" m!"{n}: implemented_by {g}{if info matches .opaqueInfo _ then ", and it is opaque" else ""}"','setEnv (← ofEx (Compiler.setImplementedBy (← getEnv) n g))')],forged)
 run('forged files, start-up marks not refused',[starts(*later)],forged)
 
-rec=('Clean.lean','if (Compiler.isUnsafeRecName? m).isSome then stop','if false && (Compiler.isUnsafeRecName? m).isSome then stop')
 skip=('Clean.lean','if (← get).equations.any (·.1 == n) then return','if (← get).done.contains u || !c.compiled.contains n then return')
 left=('Clean.lean','unless (← get).equations.any (·.1 == f) do stop "REC"','unless true || (← get).equations.any (·.1 == f) do stop "REC"')
 run('vote 3, as it is',[],vote3)
-run('vote 3, `_unsafe_rec` allowed in a group',[rec],vote3)
 run('vote 3, `_unsafe_rec` passed over as before',[skip,left],vote3)
-run('vote 3, both',[rec,skip,left],vote3)
 opaque='if i matches .opaqueInfo _ then stop "REC" m!"{f} is opaque, and its code is {d.name}"'
 run('vote 3, `_unsafe_rec` of an opaque constant taken as in the prototype',[('Clean.lean',opaque,'if i matches .opaqueInfo _ then modify (fun s => { s with equations := s.equations.push (f, [], mkConst ``True) }); continue'),('Clean.lean','for (f, levels, value) in (← get).equations do equationHolds','for (f, levels, value) in (← get).equations do unless value.isConstOf ``True do equationHolds')],vote3)
-run('vote 3, export names used',[('Clean.lean','  if let some prio := c.instances.find? n then','  if let some (_, e) := c.claims.exports.find? (·.1 == n) then setEnv (← ofEx (exportAttr.setParam (← getEnv) n e))\n  if let some prio := c.instances.find? n then')],vote3)
 run('vote 3, an `_unsafe_rec` that is not partial',[('Clean.lean','unless d.safety == .partial do','unless true || d.safety == .partial do')],vote3)
 run('vote 3, inline marks set without asking',[('Clean.lean','unless ← mayInline n kind do','unless true || (← mayInline n kind) do')],vote3)
 run('vote 3, `specialize` set without asking',[('Clean.lean','unless ps.all (· < arity)','unless true || ps.all (· < arity)')],vote3)
@@ -144,8 +142,21 @@ need('gap 5, axioms of the theorem not looked at',(CL,'unless (← collectAxioms
 run('claims, as it is',[],claims)
 need('claims, names that only the compiler of the toolchain knows',('Main.lean','if (base.getModuleIdxFor? c.name).isSome then','if (base.find? c.name).isSome then'),claims)
 need('claims, code under a name of the toolchain',(CL,'if (c.base.getModuleIdxFor? n).isSome then stop','if false && (c.base.getModuleIdxFor? n).isSome then stop'),claims)
-need('claims, the world of an action',(CL,'if (mentions i).any (`ST.Internal).isPrefixOf then stop','if false && (mentions i).any (`ST.Internal).isPrefixOf then stop'),claims)
-need('point 6, a definition that is partial',(CL,'if info.isPartial then stop "REC" m!"{n} is partial, and not the code of a recursive function"\n  if info.isUnsafe then','if info.isPartial || info.isUnsafe then'),claims)
+world='if let some m := takesApart c.consts.contains e then stop "WORLD"'
+need('claims, the world of an action',(CL,world,'if let some m := (none : Option Name) then stop "WORLD"'),claims)
+need('apart, what takes a cell apart: not looked for',(CL,world,'if let some m := (none : Option Name) then stop "WORLD"'),apart)
+for what,a,b,t in [
+    ('the world','[`ST.Internal, ``ST.RefPointed].any','[``ST.RefPointed].any',units),
+    ('the type of all cells','[`ST.Internal, ``ST.RefPointed].any','[`ST.Internal].any',units),
+    ('names below a cell','cells.any fun (t, uses) => t.isPrefixOf m','(cells.take 0).any fun (t, uses) => t.isPrefixOf m',units),
+    ('references','(``ST.Ref, ["get"','(``Std.Mutex, ["get"',units),
+    ('promises','(``IO.Promise, ["new"','(``Std.Mutex, ["new"',units),
+    ('private names','let m := privateToUserName n','let m := n',units),
+    ('a function of the file with such a name','!own n && cells.any','cells.any',units),
+    ('a projection as a term','| .proj t .. => cells.any (·.1 == t)','| .proj .. => false',units)]:
+    need(f'apart, one arm less: {what}',(CL,a,b),t)
+need('point 6, a definition that is partial',(CL,'if info.isPartial || info.isUnsafe then stop "REC"','if info.isUnsafe then stop "REC"'),claims)
+need('a definition that is `unsafe`',(CL,'if info.isPartial || info.isUnsafe then stop "REC"','if info.isPartial then stop "REC"'),apart)
 need('point 6, a pair of csimp with a scope',('Claims.lean','unless (← tagOf e) == 0 do throw','unless true || (← tagOf e) == 0 do throw'),claims)
 need('point 6, the list of names not compared',(DE,'unless given == constants.map (·.name) do throw','unless true || given == constants.map (·.name) do throw'),claims)
 need('point 6, the trees of names not compared',(DE,'unless ← isTree tree (.ofArrays names values) do throw','unless true || (← isTree tree (.ofArrays names values)) do throw'),claims)
@@ -161,10 +172,38 @@ need('point 2, effects beside an equation: not looked for',(CL,small,'if let som
 need('point 2, a pair of csimp is no equation',(CL,'if c.claims.csimp.isEmpty && !c.consts','if !c.consts'),effects)
 need('point 2, a second body is no equation',(CL,'if c.claims.csimp.isEmpty && !c.consts.toList.any (fun (n, _) => (Compiler.isUnsafeRecName? n).isSome) then','if c.claims.csimp.isEmpty then'),effects)
 need('point 2, without an equation refused too',(CL,'if c.claims.csimp.isEmpty && !c.consts.toList.any (fun (n, _) => (Compiler.isUnsafeRecName? n).isSome) then','if false then'),effects)
-need('point 2, the toolchain not looked into',(CL,'c.consts[n]? <|> c.base.find? n then unless','c.consts[n]? then unless'),effects)
-need('point 2, the replacement that only a theorem names',(CL,' ++ c.claims.csimp.map (·.2.1)\n','\n'),effects)
-need('point 2, theorems looked into',(CL,'unless i matches .thmInfo _ do todo','unless false do todo'),effects)
-for n in ['dbgTraceIfShared, ``','dbgSleep, ``',', ``dbgStackTrace','dbgTrace, ``']: need(f'point 2, one name less: {n.strip(", `")}',(CL,'[``dbgTrace, ``dbgTraceIfShared, ``dbgSleep, ``dbgStackTrace]','[``dbgTrace, ``dbgTraceIfShared, ``dbgSleep, ``dbgStackTrace]'.replace(n if n[0]==',' else '``'+n[:-2],'',1)),units)
+need('point 2, the toolchain not looked into',(CL,'match c.consts[n]? <|> c.base.find? n with\n      | none | some (.thmInfo _)','match c.consts[n]? with\n      | none | some (.thmInfo _)'),effects)
+need('point 2, the replacement that only a theorem names',(CL,' ++ c.claims.csimp.map (·.2.1)) fun n',') fun n'),effects)
+need('point 2, theorems looked into',(CL,'      | none | some (.thmInfo _) => .ok #[]\n      | some i => .ok (mentions i)','      | none => .ok #[]\n      | some i => .ok (mentions i)'),effects)
+names='[``dbgTrace, ``dbgTraceIfShared, ``dbgStackTrace]'
+for n in ['dbgTraceIfShared, ``',', ``dbgStackTrace','dbgTrace, ``']: need(f'point 2, one name less: {n.strip(", `")}',(CL,names,names.replace(n if n[0]==',' else '``'+n[:-2],'',1)),units)
+need('a function that changes time only is refused again: `dbgSleep`',(CL,names,names.replace(']',', ``dbgSleep]')),effects)
+run('claimed, as it is',[],claimed)
+may='unless d.safety == .safe || (Compiler.isUnsafeRecName? n).isSome do throw n'
+other3='if (getExternAttrData? env n).isSome || (Compiler.getImplementedBy? env n).isSome || n == ``withPtrEq then throw n'
+for what,a,b,t in [
+    ('nothing looked for','if let some m := beyond? (← getEnv) n then','if let some m := (none : Option Name) then',claimed),
+    ('a body in C',other3,other3.replace('(getExternAttrData? env n).isSome || ',''),units),
+    ('`implemented_by`',other3,other3.replace('(Compiler.getImplementedBy? env n).isSome || ',''),units),
+    ('`withPtrEq`',other3,other3.replace(' || n == ``withPtrEq',''),claimed),
+    ('unsafe and partial definitions',may,'pure ()',units),
+    ('what a definition uses','return d.value.getUsedConstants ++ ','return ',claimed),
+    ('the replacement of a csimp pair','((Compiler.CSimp.ext.getState env).map.find? n).toArray.map (·.toDeclName)','#[]',claimed),
+    ('the second body','      #[Compiler.mkUnsafeRecName n].filter env.contains','      #[]',units),
+    ('which types','if plain.contains n || isClass env n || v.type.getForallBody.isProp then return #[] else throw n','return #[]',claimed),
+    ('the type of a constructor','| some (.ctorInfo v) => return #[v.induct]','| some (.ctorInfo _) => return #[]',units),
+    ('the types of a recursor','| some (.recInfo v) => return v.all.toArray','| some (.recInfo _) => return #[]',units),
+    ('constants without a body','  | _ => throw n\n\n/-- The functions that the claim','  | _ => return #[]\n\n/-- The functions that the claim',claimed),
+    ('only words','unless words && n.toString.toName == n do','unless n.toString.toName == n do',claimed),
+    ('a name that its text does not give back','unless words && n.toString.toName == n do','unless words do',units),
+    ('axioms','note "not claimed, a proof in it rests on an axiom" n; return false','pure ()',units)]:
+    need(f'claimed, not asked: {what}',(CL,a,b),t)
+for what,a,b,t in [
+    ('functions of the runtime','if runtime n then return #[]','if quiet n then return #[]',claimed),
+    ('types','if plain.contains n || isClass','if isClass',claimed),
+    ('classes','plain.contains n || isClass env n ||','plain.contains n ||',claimed),
+    ('propositions',' || v.type.getForallBody.isProp then',' then',claimed)]:
+    need(f'claimed, not allowed any more: {what}',(CL,a,b),t)
 asked='unless (i.value?.map (recursion (← getEnv) c.consts)).getD false do'
 need('point 3, recursion that the term does not have',(CL,asked,'unless true || (i.value?.map (recursion (← getEnv) c.consts)).getD false do'),effects)
 need('point 3, every recursor is a recursion',(CL,'|| isBRecOnRecursor env n then true','|| isBRecOnRecursor env n || (env.find? n matches some (.recInfo _)) then true'),effects)
@@ -196,8 +235,7 @@ run('decoder, another layout of a definition',[('Decode.lean','let safety ← ma
 A='Claims.lean'
 for what,a,b in [
     ('csimp, both functions exchanged','return (← name xs[0]!, ← name xs[1]!, ← name xs[2]!)','return (← name xs[1]!, ← name xs[0]!, ← name xs[2]!)'),
-    ('number of a field','return (n, ← name xs[0]!, ← nat xs[2]!, ← flag i 3)','return (n, ← name xs[0]!, ← nat xs[1]!, ← flag i 3)'),
-    ('projection of a class','return (n, ← name xs[0]!, ← nat xs[2]!, ← flag i 3)','return (n, ← name xs[0]!, ← nat xs[2]!, !(← flag i 3))'),
+    ('number of a field','return (n, ← name xs[0]!, ← nat xs[2]!)','return (n, ← name xs[0]!, ← nat xs[1]!)'),
     ('priority of an instance','c.instances.push (← name n, ← nat xs[2]!)','c.instances.push (← name n, 1000)'),
     ('line and column','return (n, ← nat stop[0]!, ← nat stop[1]!)','return (n, ← nat stop[1]!, ← nat stop[0]!)'),
     ('arguments of `specialize`','return (n, ← (← array a).mapM nat)','return (n, (← (← array a).mapM nat).reverse.push 0)'),
