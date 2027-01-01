@@ -148,9 +148,60 @@ def grown (c : Code) : Nat × Nat :=
 -- Every second join stays, so the code does not grow. With sixty decisions this line also shows that the search makes no copy
 -- that it then throws away: it ended only after the last of `3 ^ n` copies before.
 #guard grown (steps false 60 1) == (1261, 719)
--- Every join is worth a copy: a few are made, and where the code would be more than `growth` times as large, none is.
+-- Every join is worth a copy, which doubles the code with each decision. Where it would be more than `growth` times as large,
+-- no copy is made.
 #guard grown (steps true 3 1) == (79, 99)
-#guard grown (steps true 6 1) == (157, 157)
+#guard grown (steps true 6 1) == (157, 883)
+#guard grown (steps true 7 1) == (183, 1779)
+#guard grown (steps true 8 1) == (209, 209)
 #guard grown (steps true 60 1) == (1561, 1561)
+
+/-! ## Operations on `Nat`s
+
+A call of the runtime needs every object. After a test for small operands the operation needs no call, and the object waits. Each
+case is listed with its paths: small operands and a small result, then a result that is not small, where that is possible, then
+operands that are not small. On those the object is built before the call. -/
+
+/-- The pair, an operation of the runtime on the object 1 with itself, and then a decision. -/
+def waits (ty : LNIRType) (fn : String) (hit miss : Code) : Code :=
+  .rcInc 1 1 <| .alloc 2 0 [1, 1] [] <| .call 6 ty fn [1, 1] <| .cases 0 [.litAlt (.word .i64 0) hit] (some miss)
+
+/-- The paths of the new code before the later stages run. -/
+def early (c : Code) : List Nat := paths (unpackLoops (one c))
+
+-- The first two are the fast path: built where it is returned, not built where it is taken apart.
+#guard ["add", "mul"].all fun o => early (waits .obj s!"lean_native_rt_nat_{o}" (.ret 2) first) == [1, 0, 1, 1, 1, 1]
+#guard ["sub", "div", "mod"].all fun o => early (waits .obj s!"lean_native_rt_nat_{o}" (.ret 2) first) == [1, 0, 1, 1]
+#guard ["dec_lt", "dec_le", "dec_eq"].all fun o => early (waits (.scalar .i8) s!"lean_native_rt_nat_{o}" (.ret 2) first) == [1, 0, 1, 1]
+-- Any other function of the runtime gets no test.
+#guard early (waits .obj "lean_native_rt_nat_gcd" (.ret 2) first) == [1, 1]
+-- Needed on every path: no test either.
+#guard early (waits .obj "lean_native_rt_nat_add" (.ret 2) (.ret 2)) == [1, 1]
+
+/-- `n` additions while the pair waits. -/
+def adds : Nat → Code → Code
+  | 0, k => k
+  | n + 1, k => .call (20 + n) .obj "lean_native_rt_nat_add" [1, 1] (adds n k)
+
+-- On the path that calls the runtime no later operation gets a test, so `n` operations make `n + 1` copies of the code after
+-- them, and not `2 ^ n`. Where that would be more than `growth` times the code, the function gets its new code without tests.
+#guard (List.range 7).map (fun n => grown (pair (adds n (.ret 2)) first)) == [(9, 14), (10, 41), (11, 69), (12, 98), (13, 128), (14, 19), (15, 20)]
+-- In front of the decision the object can only wait with the tests, and here they are too much code.
+#guard (List.range 4).map (fun n => grown (waits .obj "lean_native_rt_nat_add" (adds n first) (.ret 2))) == [(10, 47), (11, 78), (12, 110), (13, 13)]
+
+/-! ## An object that the program frees by name
+
+`lean_native_rt_del_object` frees a cell and leaves its fields alone. Lean calls it where an object is not shared and its
+fields have moved on. -/
+
+/-- Frees the pair in this way, if nobody shares it. -/
+def freed (k : Code) : Code :=
+  .letOp 3 (.scalar .i8) .isShared [2] <| .cases 3 [.litAlt (.word .i8 0) (.call 4 .unit deleter [2] k)] (some (.rcDec 2 1 k))
+
+-- Nothing is built, and nothing is freed.
+#guard early (.alloc 2 0 [1, 1] [] <| freed (.ret 1)) == [0]
+#guard ((unpackLoops (one (.alloc 2 0 [1, 1] [] <| freed (.ret 1)))).findDecl? "f").map (·.body.callees) == some []
+-- An object from outside is freed as before.
+#guard unpackLoops (one (.call 2 .obj "look" [1] <| freed (.ret 2))) == one (.call 2 .obj "look" [1] <| freed (.ret 2))
 
 end LeanNative.Tests.Sink

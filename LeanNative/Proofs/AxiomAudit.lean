@@ -107,6 +107,7 @@ import LeanNative.Proofs.Passes.GuardVectorProofs
 import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.UnpackWitness
 import LeanNative.Proofs.Passes.UnpackOwn
+import LeanNative.Proofs.Passes.UnpackSinkWitness
 import LeanNative.Proofs.Continuity.SetterContract
 import LeanNative.Proofs.Continuity.UnpackEmit
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
@@ -1674,7 +1675,11 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.UnpackExt.wide_step
   , ``LeanNative.Proofs.Passes.UnpackExt.wide_local
   , ``LeanNative.Proofs.Passes.UnpackExt.wide_objExt
-  , ``LeanNative.Proofs.Passes.UnpackExt.setter_extOn
+  , ``LeanNative.Proofs.Passes.UnpackExt.shims_extOn
+  , ``LeanNative.Proofs.Passes.UnpackExt.wide_store
+  , ``LeanNative.Proofs.Passes.UnpackGuard.wordOp_ok
+  , ``LeanNative.Proofs.Passes.UnpackGuard.tails_ok
+  , ``LeanNative.Proofs.Passes.UnpackGuard.guard_ok
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.build_refines_at
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_externSigs
@@ -1683,6 +1688,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_store
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_shims
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_setter
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_array
@@ -1693,12 +1699,15 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.bad_plans_refused
+  , ``LeanNative.Proofs.Passes.UnpackSinkWitness.sink_firing
+  , ``LeanNative.Proofs.Passes.UnpackSinkWitness.untested_not_refines
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_det
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own
   , ``LeanNative.Proofs.Continuity.SetterContract.setter_of_oset
+  , ``LeanNative.Proofs.Continuity.SetterContract.delete_of_shims
   , ``LeanNative.Proofs.Continuity.SetterContract.setter_adds
   , ``LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from
   , ``LeanNative.Proofs.Continuity.build_emit_llvm_rt_from
@@ -4241,6 +4250,7 @@ def pureKernelTheoremsWave12 : List Name :=
 def pureKernelTheoremsJoint : List Name :=
   [ ``LeanNative.Proofs.Continuity.Joint.joint_array
   , ``LeanNative.Proofs.Continuity.Joint.joint_setter
+  , ``LeanNative.Proofs.Continuity.Joint.joint_unpack
   , ``LeanNative.Proofs.Continuity.Joint.joint_obj
   , ``LeanNative.Proofs.Continuity.Joint.joint_range
   , ``LeanNative.Proofs.Continuity.Joint.joint_rename

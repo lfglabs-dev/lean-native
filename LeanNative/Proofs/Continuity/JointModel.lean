@@ -24,7 +24,7 @@ open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec)
 open LeanNative.Proofs.Passes.ArrayShim LeanNative.Proofs.Passes.ObjTypes
 open LeanNative.Analysis.ObjTypes (outside)
 open LeanNative.Transform.RangeSpec (ofNat toNat arith? cmp? cmpSym sizes)
-open LeanNative.Transform.UnpackLoops (setter)
+open LeanNative.Transform.UnpackLoops (setter deleter)
 open LeanNative.Proofs.Ingest
 
 /-! ## Arrays -/
@@ -334,6 +334,15 @@ theorem joint_range : RangeShimSpec joint where
       · exact absurd (arrayModel_name hc) (by decide)
       · exact absurd (store_mem hs) (by decide)
       · exact absurd (nat_mem hn) (by decide)
+
+theorem joint_unpack : UnpackShims joint where
+  store := joint_obj
+  delete a h o Q hl hp hc := by
+    rw [store_only (by decide)] at hc
+    obtain ⟨h', e, hq⟩ := hc
+    simp only [store, deleter, ↓reduceIte, heapDelShallow, hl, Option.bind_some, hp, Bool.false_eq_true] at e
+    cases e; exact hq
+  range := joint_range
 
 /-- Renaming keeps what `unbox` may give. -/
 theorem unboxed_back {ρ : AMap} {v v' : Val} {w : BitVec 64} (hv : ValRel ρ v v') (hw : Unboxed v' w) : Unboxed v w := by

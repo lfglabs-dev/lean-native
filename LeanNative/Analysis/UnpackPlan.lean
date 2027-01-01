@@ -228,7 +228,7 @@ def expanded (m : Module) : Nat → String → Option Nat
     | some d => if d.recursive || d.body.callees.contains f then some 0 else
       d.body.callees.foldl (fun a g => do return (← a) + (← expanded m n g)) (some (size d.body))
 
-def planOf (m : Module) (workers : List Worker) (wanted : List String) : Plan :=
+def planOf (guards : Nat) (m : Module) (workers : List Worker) (wanted : List String) (plain : List String := []) : Plan :=
   let calls (d : Decl) (fs : List String) := d.body.callees.any fs.contains
   let rec_ := (m.decls.filter fun d => d.body.callees.contains d.name).map (·.name)
   let once (f : String) := (m.decls.flatMap fun d => if d.name == f ++ "___boxed" then [] else d.body.callees).count f == 1
@@ -236,7 +236,7 @@ def planOf (m : Module) (workers : List Worker) (wanted : List String) : Plan :=
     let most := if once d.name then 480 else 160
     size d.body ≤ most / 2 && (expanded m 6 d.name).any (· ≤ most)).map (·.name)
   let good f := wanted.contains f || inline.contains f || workers.any (·.fn == f)
-  { workers, inline, wanted, fuse, share := share good, early := early good, keep := fun K J k x => useful good K J k x,
+  { workers, inline, wanted, fuse, guards, plain, share := share good, early := early good, keep := fun K J k x => useful good K J k x,
     decls := (m.decls.filter fun d => calls d (wanted ++ workers.map (·.fn))).map (·.name) }
 
 instance : Inhabited Plan := ⟨{}⟩
@@ -260,37 +260,44 @@ def calls (m : Module) (P : Plan) (f : String) (k : Code) : Bool :=
   k.callees.any fun g => g == f || (P.inline.contains g && (m.findDecl? g).any (·.body.callees.contains f))
 
 /-- `done` are the workers and functions whose new code is known to fit, and whether that code calls a worker. What
-    changes for the loop `f` concerns only the code that calls `f`. -/
-def search (m : Module) : Nat → List Worker → List String → (done : List (String × Bool) := []) → Plan
-  | 0, _, _, _ => { limit := 0 }
-  | rounds + 1, workers, wanted, done => Id.run do
-  let P := planOf m workers wanted
+    changes for the loop `f` concerns only the code that calls `f`. A function for which this fails is tried again as one of `plain`. -/
+def search (guards : Nat) (m : Module) : Nat → List Worker → List String → (plain : List String := []) → (done : List (String × Bool) := []) → Plan
+  | 0, _, _, _, _ => { limit := 0 }
+  | rounds + 1, workers, wanted, plain, done => Id.run do
+  let P := planOf guards m workers wanted plain
   let without (f : String) (done : List (String × Bool)) := done.filter fun (x, _) =>
     match workers.find? (·.name == x) with
     | some w => !(m.findDecl? w.fn).any (calls m P f ·.body) && !w.tail.any (calls m P f ·.k)
     | none => !(m.findDecl? x).any (calls m P f ·.body)
+  -- without the workers of the loop `f`, which is tried again or given up
+  let fail (f : String) (workers : List Worker) (done : List (String × Bool)) : Plan :=
+    let again := 0 < guards && !plain.contains f
+    search guards m rounds workers (if again then wanted else wanted.filter (· != f)) (if again then f :: plain else plain)
+      (without f (done.filter (·.1 != f)))
   let miss (f : String) (ps : List Pat) (tail : Option Tail) (done : List (String × Bool)) : Plan := Id.run do
     let some d := m.findDecl? f | return default
     let ps := List.zipWith (fun p t => match p with | .any _ => .any t | p => p) ps (d.params.map (·.ty))
     let own := workers.filter (·.fn == f)
-    if own.length ≥ 4 then return search m rounds workers (wanted.filter (· != f)) (without f done)
+    if own.length ≥ 4 then return fail f (if 0 < guards && !plain.contains f then workers.filter (·.fn != f) else workers) done
     let retTy := tail.map fun t => retTy .obj [] t.k
     let w : Worker := { name := s!"{f}._unpacked{own.length}", fn := f, pats := ps, tail, retTy }
-    search m rounds (insertWorker w workers) wanted (without f done)
+    search guards m rounds (insertWorker w workers) wanted plain (without f done)
   let mut done := done
   for w in workers do
     if done.any (·.1 == w.name) then continue
     match workerDecl P m w with
     | .ok _ => done := (w.name, true) :: done
     | .error .stop =>
-      return search m rounds (workers.filter (·.fn != w.fn)) (wanted.filter (· != w.fn)) (without w.fn done)
+      return fail w.fn (workers.filter (·.fn != w.fn)) done
     | .error (.shape f ps t) => return miss f ps t done
   for d in m.decls do
     if P.decls.contains d.name && !done.any (·.1 == d.name) then
-      match emit P m.decls fuel (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
+      match emit P m.decls fuel (P.start d.name) (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
       | .error (.shape f ps t) => return miss f ps t done
       | .ok (body, _) => done := (d.name, body.callees.any fun f => P.workers.any (·.name == f)) :: done
-      | _ => done := (d.name, false) :: done
+      | _ =>
+        if 0 < guards && !plain.contains d.name then return search guards m rounds workers wanted (d.name :: plain) done
+        done := (d.name, false) :: done
   -- a function that calls no worker stays as it is: later stages know loops by the numbers of their variables
   let changed := P.decls.filter fun f => done.lookup f == some true
   return { P with decls := changed, workers := if changed.isEmpty then [] else P.workers }
@@ -330,6 +337,8 @@ def costOpt (E : Ends) (sh : List VarId) (J : List (JoinPointId × Cost)) : Opti
   | none => none
   | some d => cost E sh J d
 def cost (E : Ends) (sh : List VarId) (J : List (JoinPointId × Cost)) : Code → Cost
+  -- the test of `UnpackLoops.small`: operands are taken to be small
+  | .letOp _ _ (.band _) _ (.cases _ [.litAlt (.word _ 1) b] (some _)) => cost E sh J b
   | .letLit _ _ _ k | .letOp _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => cost E sh J k
   | .alloc _ _ _ _ k => (cost E sh J k).map fun (a, b) => (a + 1, b + 1)
   | .call _ _ f _ k =>
@@ -432,11 +441,11 @@ def prune (P : Plan) (m : Module) : Plan :=
   let seen := reach P.workers m P.workers.length decls
   { P with decls, wanted := [], workers := P.workers.filter fun w => seen.contains w.name }
 
-/-- Searches again without the loops that show no gain or would need more stack. -/
-def settle (later : Module → Module) (m : Module) : Nat → List String → Plan
-  | 0, _ => {}
-  | n + 1, wanted =>
-    let P := search m 200 [] wanted
+/-- Searches again without the loops that show no gain or would need more stack; first each of them is tried again as one of `plain`. -/
+def settle (guards : Nat) (later : Module → Module) (m : Module) : Nat → List String → (plain : List String := []) → Plan
+  | 0, _, _ => {}
+  | n + 1, wanted, plain =>
+    let P := search guards m 200 [] wanted plain
     if P.workers.isEmpty then P else
     match build P m with
     | none => {}
@@ -456,7 +465,9 @@ def settle (later : Module → Module) (m : Module) : Nat → List String → Pl
         let started := loops.filter fun f => P.workers.any fun w => w.fn == f && from'.contains w.name
         if own.isEmpty && lost.isEmpty then P else
           let bad := if !own.isEmpty then own else if !started.isEmpty then started else loops
-          settle later m n (wanted.filter fun f => !bad.contains f)
+          let again := if guards == 0 then [] else bad.filter (!P.plain.contains ·)
+          if again.isEmpty then settle guards later m n (wanted.filter fun f => !bad.contains f) P.plain
+          else settle guards later m n wanted (again ++ P.plain)
 
 /-! ## Functions without a worker
 
@@ -464,7 +475,7 @@ A function that calls no worker gets new code too, if that saves cells: an objec
 caller after a small function is copied, or one that only some paths need. -/
 
 /-- New code of a function may have this many times the instructions of the old code and of what is copied into it. -/
-def growth : Nat := 4
+def growth : Nat := 10
 
 /-- What the new code of `d` may have: joins are copied to the jumps, and this is the limit for it. -/
 def sizeLimit (m : Module) (P : Plan) (d : Decl) : Nat :=
@@ -509,17 +520,24 @@ def settleSunk (later : Module → Module) (m old : Module) (P : Plan) : Nat →
 /-- The functions that may gain: their new code is not too large, and has less cells before the later stages. -/
 def sunk (m : Module) (P : Plan) : List String :=
   (m.decls.filter fun d => !P.decls.contains d.name &&
-    match emit P m.decls fuel (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
+    match emit P m.decls fuel (P.start d.name) (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
     | .ok (body, _) => size body ≤ sizeLimit m P d &&
         saves m { m with decls := m.decls.map fun e => if e.name == d.name then { d with body } else e } d.name
     | .error _ => false).map (·.name)
 
 /-- `later` are the stages that run on the result. -/
-def plan (later : Module → Module) (m : Module) : Plan :=
+def planWith (guards : Nat) (later : Module → Module) (m : Module) : Plan :=
   let loops := (m.decls.filter fun d => d.body.callees.contains d.name).map (·.name)
-  let P := settle later m (loops.length + 1) loops
-  let P := if P.workers.isEmpty then { planOf m [] [] with decls := [] } else P
+  let P := settle guards later m (2 * loops.length + 1) loops
+  let P := if P.workers.isEmpty then { planOf guards m [] [] with decls := [] } else P
   let fs := sunk m P
+  -- where the tests for small operands are too much code
+  let Q := { P with plain := (m.decls.map (·.name)).filter fun f => !fs.contains f && !P.decls.contains f }
+  let gs := (sunk m Q).filter Q.plain.contains
+  let P := { P with plain := gs ++ P.plain }
+  let fs := fs ++ gs
   if fs.isEmpty then P else settleSunk later m (later m) P 4 fs
+
+def plan (later : Module → Module) (m : Module) : Plan := planWith 13 later m
 
 end LeanNative.Analysis.UnpackPlan

@@ -42,7 +42,7 @@ def noCells : Code → Code
 
 /-- Whether the search finds workers that fit, and whether the plan has some. -/
 def split (later : LeanNative.IR.LNIR0.Module → LeanNative.IR.LNIR0.Module) : Bool × Bool :=
-  let P := search loopModule 200 [] ["go"]
+  let P := search 0 loopModule 200 [] ["go"]
   (!P.workers.isEmpty && (build P loopModule).isSome, !(plan later loopModule).workers.isEmpty)
 
 #guard split optimizeModuleCore == (true, true)
@@ -101,7 +101,7 @@ def tagged (next : Nat → Nat) : LeanNative.IR.LNIR0.Module :=
 
 /-- The number of workers that the search finds, and whether the loop keeps its constant stack with them. -/
 def searched (m : LeanNative.IR.LNIR0.Module) : Option (Nat × Bool) :=
-  let P := search m 200 [] ["go"]
+  let P := search 0 m 200 [] ["go"]
   (build P m).map fun m' => (P.workers.length, stackKept P m m')
 
 /-- The calls among the functions of the module after `passes`, each with whether it is a `musttail` call. -/
@@ -125,7 +125,7 @@ def constantStack (m : LeanNative.IR.LNIR0.Module) (passes := LeanNative.Transfo
 -- Two tags in turn, and three: the workers fit, and the stage refuses them, from the search and from any other plan.
 #guard [fun t => 1 - t, fun t => (t + 1) % 3].all fun next =>
   let m := tagged next
-  let P := { search m 200 [] ["go"] with wanted := [] }
+  let P := { search 0 m 200 [] ["go"] with wanted := [] }
   (searched m).any (fun (n, kept) => n ≥ 2 && !kept) &&
     (runModule (fun _ => P) m).decls.map (·.name) == ["go", "run"] &&
     (LeanNative.Transform.unpackLoops m).decls.map (·.name) == ["go", "run"]
@@ -150,13 +150,13 @@ def through (n : Nat) (deep : Bool := false) : LeanNative.IR.LNIR0.Module :=
 
 -- The later stages inline `hop`, and the old loop takes no stack. Workers would lead to each other through `hop`.
 #guard [through 0, through 61, through 0 true].all fun m =>
-  let P := { search m 200 [] ["go"] with wanted := [] }
+  let P := { search 0 m 200 [] ["go"] with wanted := [] }
   P.workers.length ≥ 2 && (build P m).any (!stackKept P m ·) &&
     (runModule (fun _ => P) m).decls.map (·.name) == ["go", "run", "hop", "same"] &&
     constantStack m LeanNative.Transform.optimizeModuleCore && constantStack m
 
 -- The inliner refuses a module with two functions of one name; `stackKept` must then refuse too, since it took the old one.
-#guard let P := { search loopModule 200 [] ["go"] with wanted := [] }
+#guard let P := { search 0 loopModule 200 [] ["go"] with wanted := [] }
   (build P loopModule).any fun m' => stackKept P loopModule m' && !stackKept P loopModule { m' with decls := m'.decls ++ m'.decls }
 
 /-! The later stages can remove all code after a self call. A worker for which some of that code stays would need stack in every
@@ -181,7 +181,7 @@ def branch : LeanNative.IR.LNIR0.Module := after .obj (.alloc 6 0 [] [(1, .i64)]
     .letLit 92 .obj (.imm 0) (.ret 92)] none
 
 #guard [temporaries, branch].all fun m =>
-  let P := search m 200 [] ["go"]
+  let P := search 0 m 200 [] ["go"]
   let later := LeanNative.Transform.optimizeModuleCore
   LeanNative.Analysis.ObjTypes.typed m && constantStack m later &&
     -- the search finds workers, and the graph of the calls is fine
@@ -236,7 +236,7 @@ def threeKinds : LeanNative.IR.LNIR0.Module :=
       { d with body := .cases 0 [.ctorAlt 0 [] [] down, .ctorAlt 1 [] [] (again twoObjects), .ctorAlt 2 [] [] shared] none } }
 
 #guard [recursiveRun twoObjects, threeKinds].all fun m =>
-  let P := search m 200 [] ["go"]
+  let P := search 0 m 200 [] ["go"]
   let later := LeanNative.Transform.optimizeModuleCore
   LeanNative.Analysis.ObjTypes.typed m && constantStack m later &&
     (build P m).any (fun m' => !P.workers.isEmpty && stackKept P m m' && !(losesStack (later m) (later m')).isEmpty &&

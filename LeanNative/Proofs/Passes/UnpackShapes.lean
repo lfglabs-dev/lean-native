@@ -511,7 +511,7 @@ structure Built (P : Plan) (m m' : Module) : Prop where
     m'.decls.find? (·.name == fn) = none
   worker : ∀ w ∈ P.workers, ∃ d, workerDecl P m w = .ok d ∧ m'.decls.find? (·.name == w.name) = some d
   clean : ∀ d ∈ m.decls, Clean (P.workers.map (·.name)) d.body
-  setter : m'.decls.find? (·.name == setter) = none
+  free : ∀ fn ∈ reserved, m'.decls.find? (·.name == fn) = none
 
 theorem find_map_name {f : Decl → Decl} (hf : ∀ d, (f d).name = d.name) (fn : String) : ∀ l : List Decl,
     (l.map f).find? (·.name == fn) = (l.find? (·.name == fn)).map f
@@ -567,7 +567,7 @@ theorem build_ok {P : Plan} {m m' : Module} (h : build P m = some m') : Built P 
           · obtain ⟨w', a, b⟩ := ih h.2 hd; exact ⟨w', List.mem_cons_of_mem _ a, b⟩
     obtain ⟨w, hw, e⟩ := this hall hd
     exact hfn w hw (e.symm.trans (beq_iff_eq.mp hc))
-  refine ⟨fun fn d hd => ?_, fun fn hn hfn => ?_, fun w hw => ?_, fun d hd w hw => ?_, ?_⟩
+  refine ⟨fun fn d hd => ?_, fun fn hn hfn => ?_, fun w hw => ?_, fun d hd w hw => ?_, fun fn hfn => ?_⟩
   · simp only [List.find?_append, find_map_name (newDecl_name P m), hd, Option.map_some, Option.some_or]
   · simp only [List.find?_append, find_map_name (newDecl_name P m), hn, Option.map_none, Option.none_or]
     exact hwn fun w hw e => hfn (e ▸ List.mem_map.mpr ⟨w, hw, rfl⟩)
@@ -578,12 +578,16 @@ theorem build_ok {P : Plan} {m m' : Module} (h : build P m = some m') : Built P 
     simp only [List.find?_append, find_map_name (newDecl_name P m), this, Option.map_none, Option.none_or, h2]
   · obtain ⟨w', hw', rfl⟩ := List.mem_map.mp hw
     exact (hfr w' hw' d hd).2
-  · simp only [List.all_append, Bool.and_eq_true, List.all_eq_true, List.mem_map, forall_exists_index, and_imp,
-      forall_apply_eq_imp_iff₂, bne_iff_ne, ne_eq] at hset
-    have : m.decls.find? (·.name == setter) = none := by
-      rw [List.find?_eq_none]; intro d hd hc; exact hset.1 d hd (beq_iff_eq.mp hc)
+  · have no : ∀ x ∈ m.decls.map (·.name) ++ P.workers.map (·.name), x ≠ fn := by
+      rintro x hx rfl
+      have := List.all_eq_true.mp hset x hx
+      simp [hfn] at this
+    have : m.decls.find? (·.name == fn) = none := by
+      rw [List.find?_eq_none]
+      intro d hd hc
+      exact no _ (List.mem_append_left _ (List.mem_map_of_mem hd)) (beq_iff_eq.mp hc)
     simp only [List.find?_append, find_map_name (newDecl_name P m), this, Option.map_none, Option.none_or]
-    exact hwn hset.2
+    exact hwn fun w hw => no _ (List.mem_append_right _ (List.mem_map_of_mem hw))
 
 theorem foldl_max_ge : ∀ (ps : List Param) (n : Nat), n ≤ ps.foldl (fun acc p => max acc p.id) n ∧
     ∀ p ∈ ps, p.id ≤ ps.foldl (fun acc p => max acc p.id) n

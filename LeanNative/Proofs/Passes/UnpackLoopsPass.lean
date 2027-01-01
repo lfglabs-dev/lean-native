@@ -10,7 +10,9 @@ stays as it is.
 
 What the theorem asks of the functions outside the module:
 
-* `ObjSetterSpec`: `lean_native_rt_ctor_set` stores an object in the named field of an object that nobody shares;
+* `UnpackShims`: `lean_native_rt_ctor_set` stores an object in the named field of an object that nobody shares,
+  `lean_native_rt_del_object` frees one object and does nothing else, and `RangeShimSpec` for the test, the conversions and
+  the operations on small `Nat`s;
 * `ExtRenameOn A`, which the other stages need too: a function in `A` does not depend on addresses;
 * `ObjExt`, which the last stages need too: these functions keep to their C signatures.
 -/
@@ -30,14 +32,14 @@ def unpackAdm : DeclAdmitted := fun _ ps roots env h =>
     ∀ x ∈ ps.map (·.id), ∃ v, env.lookup? x = some v
 
 /-- `N` says which addresses a caller may hold; `ExtLocal` is only needed for these. -/
-theorem build_refines_at {ext : ExtOracle} {N : Nat → Prop} (hset : SetterStep ext)
+theorem build_refines_at {ext : ExtOracle} {N : Nat → Prop} (hset : RuntimeStep ext)
     (hloc : ∀ n₀, N n₀ → ExtLocal n₀ ext) {P : Plan} {m m' : Module} (hb : build P m = some m') :
     ModRefines ext (fun f ps r e h => unpackAdm f ps r e h ∧ N h.nextAddr) m m' := by
   have B := build_ok hb
   intro fn d hd
   refine ⟨newDecl P m d, B.old fn d hd, newDecl_params .., ?_⟩
   rintro roots env h Q ⟨⟨hW, henv, hroots, hps⟩, hN₀⟩ hQ hE
-  have hs : SetterOK (progOf ext m') := ⟨hset, B.setter⟩
+  have hs : SetterOK (progOf ext m') := ⟨hset, B.free⟩
   obtain ⟨hA, hB⟩ := sim (n₀ := h.nextAddr) (progR := progOf ext m) (progO := progOf ext m') B hs (hloc _ hN₀) rfl rfl rfl hE
   have H := Rel.init hW
   have hEv := envRel_init henv
@@ -48,7 +50,7 @@ theorem build_refines_at {ext : ExtOracle} {N : Nat → Prop} (hset : SetterStep
     split
     · split
       · rename_i body n' he
-        refine hB ⟨idBelow h.nextAddr, env, [], fun _ => 0, d.maxVar + 1⟩ _ [] h _ [] [] _ _ body n'
+        refine hB ⟨idBelow h.nextAddr, env, [], fun _ => 0, d.maxVar + 1⟩ _ [] h _ [] [] _ _ _ body n'
           (.start H) ?_ jsr_nil (kok_nil hs _ _) he
         intro x sv hx
         obtain ⟨rfl, p, hp, rfl⟩ := get_params hx
@@ -69,7 +71,7 @@ theorem build_externSigs {P : Plan} {m m' : Module} (hb : build P m = some m') :
   cases hb; rfl
 
 /-- **The pass is right for every plan**, for callers that hold only addresses in `N`. -/
-theorem runModule_refines_at {ext : ExtOracle} {N : Nat → Prop} (hset : ObjSetterSpec ext)
+theorem runModule_refines_at {ext : ExtOracle} {N : Nat → Prop} (hset : UnpackShims ext)
     (hloc : ∀ n₀, N n₀ → ExtLocal n₀ ext) (plan : Module → Plan) {m : Module} (objects : ObjExt m.externSigs ext) :
     ModRefines ext (fun f ps r e h => (unpackAdm f ps r e h ∧ N h.nextAddr) ∧ objAdm f ps r e h) m
       (runModule plan m) := by
@@ -95,12 +97,12 @@ theorem runModule_refines_at {ext : ExtOracle} {N : Nat → Prop} (hset : ObjSet
     · exact ModRefines.refl _ _ _
 
 /-- **The pass is right for every plan and every module** that calls only functions with the laws. -/
-theorem runModule_refines {A : String → Bool} {ext : ExtOracle} (hset : ObjSetterSpec ext) (hA : A setter = true)
+theorem runModule_refines {A : String → Bool} {ext : ExtOracle} (hset : UnpackShims ext) (hA : ∀ fn ∈ reserved, A fn = true)
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (plan : Module → Plan) {m : Module}
     (hCalls : extCallsIn A m = true) (objects : ObjExt m.externSigs ext) :
     ModRefines ext (fun f ps r e h => unpackAdm f ps r e h ∧ objAdm f ps r e h) m (runModule plan m) :=
   modRefines_of_extOn hCalls fun fn d hd =>
-    have ⟨d', h1, h2, h3⟩ := runModule_refines_at (N := fun _ => True) (setter_extOn hA hset)
+    have ⟨d', h1, h2, h3⟩ := runModule_refines_at (N := fun _ => True) (shims_extOn hA hset)
       (fun n₀ _ => extLocal_extOn (hX n₀)) plan (objExt_extOn A objects) fn d hd
     ⟨d', h1, h2, fun roots env h Q ha => h3 roots env h Q ⟨⟨ha.1, trivial⟩, ha.2⟩⟩
 

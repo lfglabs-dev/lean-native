@@ -21,10 +21,11 @@ open LeanNative.Proofs.Passes.ObjTypes (ObjExt objAdm)
 open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec)
 open LeanNative.Proofs.Passes.ArrayShim (ArrayShimSpec)
 
-/-- What the stage `unpackLoops` asks for: nothing when it leaves `m` as it is. Otherwise the contract of the runtime's
-    setter, that the setter is in `A`, and the check that `m` calls only functions in `A`. -/
+/-- What the stage `unpackLoops` asks for: nothing when it leaves `m` as it is. Otherwise the contracts of the
+    runtime's functions that the new code calls or saves, that these are in `A`, and the check that `m` calls only functions
+    in `A`. -/
 def UnpackLawful (A : String → Bool) (ext : ExtOracle) (m : Module) : Prop :=
-  unpackLoops m = m ∨ (ObjSetterSpec ext ∧ A setter = true ∧ extCallsIn A m = true)
+  unpackLoops m = m ∨ (UnpackShims ext ∧ (∀ fn ∈ reserved, A fn = true) ∧ extCallsIn A m = true)
 
 theorem unpackLoops_externSigs (m : Module) : (unpackLoops m).externSigs = m.externSigs := runModule_externSigs _ m
 
@@ -35,7 +36,7 @@ theorem unpackLoops_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String →
   rcases hU with h | ⟨hs, hA, hCalls⟩
   · rw [h]; exact ModRefines.up (ModRefines.refl _ _ _)
   · refine ModRefinesUp.mono_adm (fun _ _ _ _ _ ha => ?_) (ModRefines.up (modRefines_of_extOn hCalls
-      (runModule_refines_at (N := (N ≤ ·)) (setter_extOn hA hs) (fun n₀ hn => extLocal_extOn (hX n₀ hn))
+      (runModule_refines_at (N := (N ≤ ·)) (shims_extOn hA hs) (fun n₀ hn => extLocal_extOn (hX n₀ hn))
         (Analysis.UnpackPlan.plan optimizeModuleCore) (objExt_extOn A objects))))
     exact ⟨⟨⟨ha.1.2.1.1, ha.1.2.1.2.1, ha.1.2.1.2.2.1, ha.1.2.2.1⟩, ha.2⟩, ha.1.2.2.2⟩
 
@@ -102,6 +103,12 @@ theorem model2_range : RangeShimSpec model2 where
       simp only [RangeSpec.sizes, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
       rcases hf with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> exact absurd h (by decide)
     rw [model2_off this]; exact model'_range.size f hi hf
+
+/-- No run of `model2` frees an object by name, so what such a call did is not in question. -/
+theorem model2_shims : UnpackShims model2 where
+  store := model2_store
+  delete a h o Q _ _ hc := by rw [model2_off (by decide)] at hc; exact hc.elim
+  range := model2_range
 
 theorem model2_setter : ScalarSetter.SetterSpec model2 := by
   intro s fn h tag os pre post old off v Q hf
@@ -225,14 +232,14 @@ theorem loop_firing :
     loopModule.decls.map (fun d => (d.name, allocs d.body)) = [("go", 1), ("run", 1)] ∧
     (UnpackLoops.runModule (fun _ => loopPlan) loopModule).decls.map (fun d => (d.name, allocs d.body)) =
       [("go", 0), ("run", 0), ("go.w", 0)] :=
-  ⟨runModule_refines model2_store rfl (extRenameOn_all model2_rename) _ (extCallsIn_all _)
+  ⟨runModule_refines model2_shims (fun _ _ => rfl) (extRenameOn_all model2_rename) _ (extCallsIn_all _)
     (model2_objExt _), by decide +kernel, by decide +kernel⟩
 
 /-- **The premises of the theorem about the build hold together**, on this loop. -/
 theorem loop_build :
     ModRefinesUp model2 startAdm loopModule (optimizeAll loopModule) :=
   optimizeAll_refinesUp (extRenameOn_all model2_rename) (extDeadOn_all model2_dead)
-    (.inr ⟨model2_store, rfl, extCallsIn_all _⟩) (.inl (extCallsIn_all _)) model2_norm model2_setter
+    (.inr ⟨model2_shims, fun _ _ => rfl, extCallsIn_all _⟩) (.inl (extCallsIn_all _)) model2_norm model2_setter
     model2_array model2_range (model2_objExt _)
 
 /-- Refused: a worker with the name of a function of the module, two workers with one name, and a module that

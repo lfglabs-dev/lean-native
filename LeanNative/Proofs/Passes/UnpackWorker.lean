@@ -26,9 +26,9 @@ def AOf (ws : List String) (progO : ProgEnv) (n₀ : Nat) (envR : VarEnv) (jpsR 
 /-- Code that `emit` makes. -/
 def BOf (P : Plan) (decls : List Decl) (progO : ProgEnv) (n₀ : Nat) (envR : VarEnv) (jpsR : JPEnv) (hR : Heap)
     (c : Code) (Q : Val → Heap → Prop) : Prop :=
-  ∀ W G s hO env jps K R f c' n', St n₀ [] W G s hR hO → EnvOK W env envR →
-    JSR P decls progO n₀ Q K R W jps jpsR → KOK P decls progO n₀ W Q K R →
-    emit P decls f W.n s env jps K c = .ok (c', n') → OmniEval progO W.env W.jo hO c' R
+  ∀ W G s hO env jps K R f g c' n', St n₀ [] W G s hR hO → EnvOK W env envR →
+    JSR P decls progO n₀ Q R W jps jpsR → KOK P decls progO n₀ W Q K R →
+    emit P decls f g W.n s env jps K c = .ok (c', n') → OmniEval progO W.env W.jo hO c' R
 
 /-- What a caller needs to know about a call. -/
 def CallOK (progO : ProgEnv) (n₀ : Nat) (fn : String) (vs : List Val) (hR : Heap) (Qm : Val → Heap → Prop) : Prop :=
@@ -98,7 +98,7 @@ theorem internal_ok (B : Built P m m') (hs : SetterOK progO) (hp : progO.decls =
     split
     · split
       · rename_i body n' he
-        refine hB ⟨ρ, cO, [], fun _ => 0, d.maxVar + 1⟩ _ [] hO _ [] [] _ _ body n'
+        refine hB ⟨ρ, cO, [], fun _ => 0, d.maxVar + 1⟩ _ [] hO _ [] [] _ _ _ body n'
           (.start H) ?_ jsr_nil (kok_nil hs _ _) he
         intro x sv hx
         obtain ⟨rfl, p, hp, rfl⟩ := get_params hx
@@ -182,8 +182,8 @@ theorem envOK_zip {W : World} {envR : VarEnv} : ∀ {xs : List VarId} {svs : Lis
   | _ :: _, [], _, _, _ => envOK_nil _ _
 
 /-- Where the code of a worker returns to. -/
-def frames : Option Tail → List SV → List Frame
-  | some t, svs => [⟨t.dst, (t.caps.map (·.1)).zip svs, [], t.k⟩]
+def frames (ty : LNIRType) : Option Tail → List SV → List Frame
+  | some t, svs => [{ dst := t.dst, ty, env := (t.caps.map (·.1)).zip svs, jps := [], k := t.k }]
   | none, _ => []
 
 def tailCaps : Option Tail → List (VarId × Pat)
@@ -195,8 +195,8 @@ theorem enter_ok (hs : SetterOK progO) {decls : List Decl} {W : World} {w : Work
     (h : enter w fn s svs K = some (svs', s', K1)) (hK : KOK P decls progO n₀ W Q K R) :
     w.fn = fn ∧ ∃ svC vC Qr, splitAll (w.pats ++ (tailCaps w.tail).map (·.2)) s (svs ++ svC) = some (svs', s') ∧
       SVsRel W svC vC ∧ svC.length = (tailCaps w.tail).length ∧ KOK P decls progO n₀ W Qr K1 R ∧
-      ∀ W2 sv2, SVsRel W2 sv2 vC →
-        KOK P decls progO n₀ W2 Q (frames w.tail sv2) (Post n₀ W2.ρ Qr) := by
+      ∀ ty W2 sv2, SVsRel W2 sv2 vC →
+        KOK P decls progO n₀ W2 Q (frames ty w.tail sv2) (Post n₀ W2.ρ Qr) := by
   unfold enter at h
   split at h
   · cases h
@@ -207,7 +207,7 @@ theorem enter_ok (hs : SetterOK progO) {decls : List Decl} {W : World} {w : Work
   · rename_i ht
     simp only [Option.map_eq_some_iff, Prod.exists, Prod.mk.injEq] at h
     obtain ⟨a, b, h1, rfl, rfl, rfl⟩ := h
-    refine ⟨[], [], Q, by simpa [ht, tailCaps] using h1, trivial, by simp [ht, tailCaps], hK, fun W2 sv2 _ => ?_⟩
+    refine ⟨[], [], Q, by simpa [ht, tailCaps] using h1, trivial, by simp [ht, tailCaps], hK, fun ty W2 sv2 _ => ?_⟩
     rw [ht]; exact kok_nil hs _ _
   · rename_i t fr K' ht
     split at h
@@ -219,22 +219,18 @@ theorem enter_ok (hs : SetterOK progO) {decls : List Decl} {W : World} {w : Work
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Prod.exists, Option.pure_def, Option.some.injEq,
       Prod.mk.injEq] at h
     obtain ⟨svC, h1, a, b, h2, rfl, rfl, rfl⟩ := h
-    obtain ⟨_, envR, Qf, k1, k2, k3⟩ := hK
+    obtain ⟨Qf, ⟨⟨envR, k1, k2⟩, -, -⟩, k3⟩ := hK
     obtain ⟨vC, e1, e2⟩ := envOK_mapM k1 h1
-    refine ⟨svC, vC, Qf, by rw [ht]; exact h2, e2, ?_, k3, fun W2 sv2 hv2 => ?_⟩
+    refine ⟨svC, vC, Qf, by rw [ht]; exact h2, e2, ?_, k3, fun ty W2 sv2 hv2 => ?_⟩
     · have := All2.length' (mapM_all2 h1)
       rw [ht]; simpa [tailCaps] using this.symm
     · rw [ht]
       have key : T1 P decls progO n₀ envR t.dst t.k Q Qf := by rw [← hc1, ← hc2]; exact k2
       have he : EnvOK W2 ((t.caps.map (·.1)).zip sv2) envR := envOK_zip e1 hv2
-      refine ⟨?_, envR, Qf, he, key, kok_nil hs _ _⟩
-      intro W3 le G s hR hO v sv f c' n' H hq hw hv hb
-      cases f with
-      | zero => simp [back] at hb
-      | succ f =>
-        simp only [back] at hb
-        exact OmniEval.mono (key v hR hq W3 G s hO _ f c' n' H (envOK_set (envOK_mono le he) _ hv) hb)
-          fun _ _ => post_mono le.rho
+      refine ⟨Qf, ⟨⟨envR, he, key⟩, ?_, fun _ _ h => by cases h⟩, kok_nil hs _ _⟩
+      rintro W3 le K3 ⟨rfl, -⟩ G s hR hO v sv f g c' n' H hq hv hb
+      exact OmniEval.mono (key v hR hq W3 G s hO _ f g c' n' H (envOK_set (envOK_mono le he) _ hv) hb)
+        fun _ _ => post_mono le.rho
   · cases h
 where
   mapM_all2 {α β : Type} {f : α → Option β} : ∀ {l : List α} {r : List β}, l.mapM f = some r →
@@ -248,7 +244,7 @@ theorem workerDecl_ok {w : Worker} {d' : Decl} (h : workerDecl P m w = .ok d') :
     ∃ d e nb, m.decls.find? (·.name == w.fn) = some d ∧
       let r := joinAll (w.pats ++ (tailCaps w.tail).map (·.2)) 0 []
       d'.params = r.2.1 ∧ bindAll d.params (r.1.take w.pats.length) [] = some e ∧
-      emit P m.decls fuel r.2.2.1 r.2.2.2 e [] (frames w.tail (r.1.drop w.pats.length)) d.body = .ok (d'.body, nb) := by
+      emit P m.decls fuel (P.start w.fn) r.2.2.1 r.2.2.2 e [] (frames d.retTy w.tail (r.1.drop w.pats.length)) d.body = .ok (d'.body, nb) := by
   unfold workerDecl at h
   obtain ⟨d, h1, h⟩ := bind_ok h
   have h1 := lift_ok h1
@@ -269,12 +265,12 @@ theorem workerDecl_ok {w : Worker} {d' : Decl} (h : workerDecl P m w = .ok d') :
 theorem worker_ok (B : Built P m m') (hs : SetterOK progO) (hp : progO.decls = m'.decls) {w : Worker}
     (hw : w ∈ P.workers) {fn : String} {d : Decl} {vs : List Val} {cEnv : VarEnv} {W : World}
     {G : Addr → Bool} {s s' s1 : Cells} {hO : Heap} {svs svs' : List SV} {K K1 : List Frame} {R : Val → Heap → Prop}
-    {ys : List VarId} {a b : List Step} {s2 : Cells} {n1 n2 n3 f : Nat} {k' : Code} {ty : LNIRType}
+    {ys : List VarId} {a b : List Step} {s2 : Cells} {n1 n2 n3 f g : Nat} {k' : Code} {ty : LNIRType}
     (hd : m.decls.find? (·.name == fn) = some d) (hb : bindParamList d.params vs [] = some cEnv)
     (hB : BOf P m.decls progO n₀ cEnv [] hR d.body Q) (h : enter w fn s svs K = some (svs', s', K1))
     (H : St n₀ [] W G s hR hO) (hvs : SVsRel W svs vs) (hK : KOK P m.decls progO n₀ W Q K R)
     (hh : holdAll 100 W.n s' svs' = some (ys, a, n1, s1))
-    (hh' : flush n1 s1 = some (b, n2, s2)) (hk : back P m.decls f (n2 + 1) s2 (.var n2) K1 = .ok (k', n3)) :
+    (hh' : flush n1 s1 = some (b, n2, s2)) (hk : back P m.decls f g (n2 + 1) s2 (.var n2) K1 = .ok (k', n3)) :
     OmniEval progO W.env W.jo hO (wrap (a ++ b) (.call n2 ty w.name ys k')) R := by
   obtain ⟨rfl, svC, vC, Qr, hsp, hvC, hlen, hK1, hfr⟩ := enter_ok hs h hK
   obtain ⟨ws, as, own, hws, L⟩ := splitAll_ok _ H hsp (hvs.append hvC)
@@ -323,17 +319,37 @@ theorem worker_ok (B : Built P m m') (hs : SetterOK progO) (hp : progO.decls = m
   rw [hlp, List.drop_left' rfl] at t2
   rw [hlp] at q3 q4
   obtain rfl := J.n
-  have body := hB Ww G2 sP hO2 e [] _ _ _ _ _ J.st (bindAll_ok q3 t1 (envOK_nil _ _) hb) jsr_nil (hfr Ww _ t2) q4
+  have body := hB Ww G2 sP hO2 e [] _ _ _ _ _ _ J.st (bindAll_ok q3 t1 (envOK_nil _ _) hb) jsr_nil (hfr _ Ww _ t2) q4
   rw [J.env, J.jo, J.rho] at body
   rw [← Z.jo]
   refine .callInternal hm (by rw [hp]; exact hw2) hbW body ?_
   rintro w' h' ⟨ρ', v, hR', e1, e2, e3, e4, e5⟩
   have le2 : W2.Le ⟨ρ', W2.env.bind W2.n w', W2.jo, W2.α, W2.n + 1⟩ :=
     ⟨e1, Nat.le_succ _, fun y hy => lookup_bind_lt _ _ hy, fun _ _ => rfl, fun _ _ => rfl⟩
-  exact kok_ret hK1 _ (Z.le.trans le2) _ s2 hR' h' v (.var W2.n) f k' n3 (Y.st.after hn le2 e5) e2 e3
+  exact kok_ret hs hK1 _ (Z.le.trans le2) _ s2 hR' h' v (.var W2.n) f g k' n3 (Y.st.after hn le2 e5) e2 e3
     ⟨Nat.lt_succ_self _, w', lookup_bind_self _ _ _, e4⟩ hk
 
 /-! ## Joins that stay -/
+
+/-- The world after a join point got the next name. -/
+def joinWorld (W : World) (ps : List Param) (body : Code) (n : Nat) : World :=
+  { W with jo := .mk W.n ps W.env W.jo body :: W.jo.filter (fun e => e.id != W.n), n }
+
+theorem find_cons_filter (n i : Nat) (hi : i < n) (ps : List Param) (env : VarEnv) (jo : JPEnv) (body : Code) :
+    (JPEntry.mk n ps env jo body :: jo.filter (fun e => e.id != n)).find? (fun x => x.id == i) =
+      jo.find? fun x => x.id == i := by
+  have e1 : (n == i) = false := by simp; omega
+  rw [List.find?_cons, show ((JPEntry.mk n ps env jo body).id == i) = false from e1, List.find?_filter]
+  show List.find? _ jo = _
+  congr 1; funext x
+  by_cases hx : x.id = i
+  · have hne : i ≠ n := Nat.ne_of_lt hi
+    simp [hx, hne]
+  · simp [hx]
+
+theorem le_joinWorld (W : World) (ps : List Param) (body : Code) {n : Nat} (hn : W.n ≤ n) :
+    W.Le (joinWorld W ps body n) :=
+  ⟨aext_refl _, hn, fun _ _ => rfl, fun _ hi => find_cons_filter _ _ hi .., fun _ _ => rfl⟩
 
 theorem svRel_move {W0 W1 Wx : World} (l1 : W0.Le W1) (l2 : W0.Le Wx) (hρ : Wx.ρ = W1.ρ) (hα : Wx.α = W1.α) {sv : SV}
     {v : Val} (hb : (∀ y, sv = .var y → y < W0.n) ∧ ∀ c, sv = .cell c → c < W0.n) (h : SVRel W1 sv v) :
@@ -396,14 +412,14 @@ theorem varParams {W : World} : ∀ (ps : List Param) (n i : Nat) {vs : List Val
   | _ :: _, _, _, [], h, _ => by simp only [List.mapIdx_cons] at h; exact h.elim
 
 theorem jump_ok {decls : List Decl} {W0 W1 : World} {G : Addr → Bool} {s0 : Cells} {hO : Heap}
-    {K : List Frame} {R : Val → Heap → Prop} {ps : List Param} {env : SEnv} {js : List SJP} {id j : JoinPointId}
+    {R : Val → Heap → Prop} {ps : List Param} {env : SEnv} {js : List SJP} {id j : JoinPointId}
     {body body' : Code} {capR envR' : VarEnv} {cjR : List JPEntry} {ys : List VarId} {vs : List Val}
-    (hk : Kept P decls progO n₀ Q K R W0 W1 ps env js id body j s0 body') (le : W0.Le W1)
+    (hk : Kept P decls progO n₀ Q R W0 W1 ps env js id body j s0 body') (le : W0.Le W1)
     (H : St n₀ [] W1 G s0 hR hO) (hys : VarsRel W1 ys vs) (hl : ys.length = ps.length) (he : EnvOK W0 env capR)
-    (hj : JSR P decls progO n₀ Q K R W0 js cjR) (hb : bindParamList ps vs capR = some envR')
+    (hj : JSR P decls progO n₀ Q R W0 js cjR) (hb : bindParamList ps vs capR = some envR')
     (hB : BOf P decls progO n₀ envR' (.mk id ps capR cjR body :: cjR.filter (fun e => e.id != id)) hR body Q) :
     OmniEval progO W1.env W1.jo hO (.jmp j ys) R := by
-  obtain ⟨rfl, hlt, entry, kok, bnd, e, f, n1, hbe, hemit⟩ := hk
+  obtain ⟨rfl, hlt, entry, bnd, K, e, f, g, n1, kok, hbe, hemit⟩ := hk
   obtain ⟨ws, hm, hv, hy⟩ := varsRel_vals hys
   have hfresh := Fresh.mapIdx (fun i (p : Param) => ({ id := W0.n + 1 + i, ty := p.ty } : Param)) (W0.n + 1) ps
     fun _ _ => rfl
@@ -419,24 +435,12 @@ theorem jump_ok {decls : List Decl} {W0 W1 : World} {G : Addr → Bool} {s0 : Ce
     · refine n1' y fun hm => ?_
       obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hm
       exact absurd (hfresh.2.2 p hp).1 (by omega)
-    · have e1 : (W0.n == i) = false := by simp; omega
-      show List.find? _ (_ :: _) = _
-      rw [List.find?_cons]
-      simp only [JPEntry.id, e1]
-      have key : ∀ l : List JPEntry, (l.filter fun x => x.id != W0.n).find? (fun x => x.id == i) =
-          l.find? fun x => x.id == i := by
-        intro l
-        rw [List.find?_filter]
-        congr 1; funext x
-        by_cases hx : x.id = i
-        · simp [hx]; omega
-        · simp [hx]
-      exact key W0.jo
+    · exact find_cons_filter _ _ hi ..
   have hbd : Bound Wx (ps.mapIdx fun k p => { id := W0.n + 1 + (0 + k), ty := p.ty }) vs := by
     simp only [Nat.zero_add]; exact bound_of n2' hv
   have hvars := varParams ps (W0.n + 1) 0 hbd (by show W0.n + 1 + (0 + ps.length) ≤ W0.n + 1 + ps.length; omega)
   simp only [Nat.zero_add] at hvars
-  exact hB Wx G s0 hO e _ K R f body' n1 (St.move H bnd le lx rfl rfl) (bindAll_ok hbe hvars (envOK_mono lx he) hb)
+  exact hB Wx G s0 hO e _ K R f g body' n1 (St.move H bnd le lx rfl rfl) (bindAll_ok hbe hvars (envOK_mono lx he) hb)
     (jsr_cons rfl (jrel_new lx he hj fun _ _ h => by cases h) (jsr_mono lx hj)) (kok_mono lx kok) hemit
 
 /-! ## `cases` that stay -/
@@ -480,32 +484,32 @@ theorem lit_rel {ρ : AMap} {v w : Val} (hv : ValRel ρ v w) (l : Lit) : (evalLi
   · rfl
 
 /-- What `emitAlts` makes of one alternative. -/
-def AltOut (P : Plan) (decls : List Decl) (f n : Nat) (s : Cells) (env : SEnv) (jps : List SJP) (K : List Frame) :
+def AltOut (P : Plan) (decls : List Decl) (f g n : Nat) (s : Cells) (env : SEnv) (jps : List SJP) (K : List Frame) :
     Alt Code → Alt Code → Nat → Prop
-  | .litAlt l b, a', n1 => ∃ b', a' = .litAlt l b' ∧ emit P decls f n s env jps K b = .ok (b', n1)
+  | .litAlt l b, a', n1 => ∃ b', a' = .litAlt l b' ∧ emit P decls f g n s env jps K b = .ok (b', n1)
   | .ctorAlt t os ss b, a', n1 => os = [] ∧ ss = [] ∧ ∃ b', a' = .ctorAlt t [] [] b' ∧
-      emit P decls f n s env jps K b = .ok (b', n1)
+      emit P decls f g n s env jps K b = .ok (b', n1)
 
 theorem emitAlts_ok {decls : List Decl} {ρ : AMap} {G : Addr → Bool} {hO : Heap} (H : Rel n₀ ρ G hR hO) {v w : Val}
     (hv : ValRel ρ v w) {s : Cells} {env : SEnv} {jps : List SJP} {K : List Frame} {envR envO : VarEnv}
-    {dR dO : Option Code} : ∀ (f n : Nat) {alts alts' : List (Alt Code)} {n' : Nat},
-      emitAlts P decls f n s env jps K alts = .ok (alts', n') → n ≤ n' ∧
+    {dR dO : Option Code} : ∀ (f g n : Nat) {alts alts' : List (Alt Code)} {n' : Nat},
+      emitAlts P decls f g n s env jps K alts = .ok (alts', n') → n ≤ n' ∧
       ∀ e b, matchCases v hR envR alts dR = some (e, b) → e = envR ∧
-        ((∃ f1 n1 b' n2, n ≤ n1 ∧ emit P decls f1 n1 s env jps K b = .ok (b', n2) ∧
+        ((∃ f1 n1 b' n2, n ≤ n1 ∧ emit P decls f1 g n1 s env jps K b = .ok (b', n2) ∧
             matchCases w hO envO alts' dO = some (envO, b')) ∨
           (dR = some b ∧ matchCases w hO envO alts' dO = dO.map (envO, ·)))
-  | 0, _, _, _, _, h => by simp [emitAlts] at h
-  | f + 1, n, [], _, _, h => by
+  | 0, _, _, _, _, _, h => by simp [emitAlts] at h
+  | f + 1, g, n, [], _, _, h => by
     simp only [emitAlts, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     refine ⟨Nat.le_refl _, fun e b hm => ?_⟩
     cases dR with
     | none => cases hm
     | some d => cases hm; exact ⟨rfl, .inr ⟨rfl, rfl⟩⟩
-  | f + 1, n, a :: r, altsN, nN, h => by
-    have key : ∃ a' n1 r', altsN = a' :: r' ∧ AltOut P decls f n s env jps K a a' n1 ∧ n ≤ n1 ∧
-        emitAlts P decls f n1 s env jps K r = .ok (r', nN) := by
-      simp only [emitAlts] at h
+  | f + 1, g, n, a :: r, altsN, nN, h => by
+    have key : ∃ a' n1 r', altsN = a' :: r' ∧ AltOut P decls f g n s env jps K a a' n1 ∧ n ≤ n1 ∧
+        emitAlts P decls f g n1 s env jps K r = .ok (r', nN) := by
+      unfold emitAlts at h
       cases a with
       | litAlt l b0 =>
         obtain ⟨⟨b1, n1⟩, h3, h⟩ := bind_ok h
@@ -532,11 +536,11 @@ theorem emitAlts_ok {decls : List Decl} {ρ : AMap} {G : Addr → Bool} {hO : He
         exact ⟨_, n1, r', rfl, ⟨rfl, rfl, b1, rfl, h3⟩, hn, h2⟩
     clear h
     obtain ⟨a', n1, r', rfl, h1, hn, h2⟩ := key
-    obtain ⟨hn2, ih⟩ := emitAlts_ok H hv (envR := envR) (envO := envO) (dR := dR) (dO := dO) f n1 h2
+    obtain ⟨hn2, ih⟩ := emitAlts_ok H hv (envR := envR) (envO := envO) (dR := dR) (dO := dO) f g n1 h2
     refine ⟨Nat.le_trans hn hn2, fun e b hm => ?_⟩
     have rest : matchCases v hR envR r dR = some (e, b) →
         matchCases w hO envO (a' :: r') dO = matchCases w hO envO r' dO → e = envR ∧
-        ((∃ f1 n3 b' n4, n ≤ n3 ∧ emit P decls f1 n3 s env jps K b = .ok (b', n4) ∧
+        ((∃ f1 n3 b' n4, n ≤ n3 ∧ emit P decls f1 g n3 s env jps K b = .ok (b', n4) ∧
             matchCases w hO envO (a' :: r') dO = some (envO, b')) ∨
           (dR = some b ∧ matchCases w hO envO (a' :: r') dO = dO.map (envO, ·))) := fun h3 h4 => by
       obtain ⟨q1, q2⟩ := ih e b h3

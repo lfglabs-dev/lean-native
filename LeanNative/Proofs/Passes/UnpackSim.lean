@@ -1,4 +1,4 @@
-import LeanNative.Proofs.Passes.UnpackWorker
+import LeanNative.Proofs.Passes.UnpackGuard
 
 /-!
 # The simulation of `UnpackLoops` (`LeanNative.Proofs.Passes.UnpackSim`)
@@ -12,9 +12,9 @@ namespace LeanNative.Proofs.Passes.UnpackSim
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics
 open LeanNative.Proofs.Passes.HeapRename LeanNative.Proofs.Passes.HiddenCells
 open LeanNative.Proofs.Passes.UnpackState LeanNative.Proofs.Passes.UnpackShapes
-open LeanNative.Proofs.Passes.UnpackCalls LeanNative.Proofs.Passes.UnpackWorker
+open LeanNative.Proofs.Passes.UnpackCalls LeanNative.Proofs.Passes.UnpackWorker LeanNative.Proofs.Passes.UnpackGuard
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
-open LeanNative.Transform.UnpackLoops
+open LeanNative.Transform.UnpackLoops hiding small
 
 /-! ## Guards -/
 
@@ -77,47 +77,21 @@ theorem scs_env {W : World} {env : SEnv} {envR : VarEnv} (he : EnvOK W env envR)
     rw [scRead_eq, h7] at h3
     exact ⟨v :: vs, ⟨h8, h5⟩, h3, h6⟩
 
-/-- The world after a join point got the next name. -/
-def joinWorld (W : World) (ps : List Param) (body : Code) (n : Nat) : World :=
-  { W with jo := .mk W.n ps W.env W.jo body :: W.jo.filter (fun e => e.id != W.n), n }
-
-theorem le_joinWorld (W : World) (ps : List Param) (body : Code) {n : Nat} (hn : W.n ≤ n) :
-    W.Le (joinWorld W ps body n) := by
-  refine ⟨aext_refl _, hn, fun _ _ => rfl, fun i hi => ?_, fun _ _ => rfl⟩
-  have e1 : (W.n == i) = false := by simp; omega
-  show List.find? _ (_ :: _) = _
-  rw [List.find?_cons]
-  simp only [JPEntry.id, e1]
-  have key : ∀ l : List JPEntry, (l.filter fun x => x.id != W.n).find? (fun x => x.id == i) =
-      l.find? fun x => x.id == i := by
-    intro l
-    rw [List.find?_filter]
-    congr 1; funext x
-    by_cases hx : x.id = i
-    · simp [hx]; omega
-    · simp [hx]
-  exact key W.jo
-
 section
 variable {P : Plan} {m m' : Module} {progR progO : ProgEnv} {n₀ : Nat}
 
-theorem push_ok (hs : SetterOK progO) {W : World} {envR : VarEnv} {jpsR : JPEnv} {x : VarId} {k : Code}
-    {Qm Q R : Val → Heap → Prop} {env : SEnv} {jps : List SJP} {K : List Frame}
+theorem push_ok (hs : SetterOK progO) {W : World} {envR : VarEnv} {jpsR : JPEnv} {x : VarId} {ty : LNIRType}
+    {k : Code} {Qm Q R : Val → Heap → Prop} {env : SEnv} {jps : List SJP} {K : List Frame}
     (hk : ∀ v h, Qm v h → OmniEval progR (envR.bind x v) jpsR h k Q)
     (hB : ∀ v h, Qm v h → BOf P m.decls progO n₀ (envR.bind x v) jpsR h k Q) (he : EnvOK W env envR)
-    (hj : JSR P m.decls progO n₀ Q K R W jps jpsR) (hK : KOK P m.decls progO n₀ W Q K R) :
-    KOK P m.decls progO n₀ W Qm (push x env jps k K) R := by
-  have full : KOK P m.decls progO n₀ W Qm (⟨x, env, jps, k⟩ :: K) R := by
-    refine ⟨?_, envR, Q, he, ?_, hK⟩
-    · intro W' le G s hR hO v sv f c' n' H hq _ hv h
-      cases f with
-      | zero => simp [back] at h
-      | succ f =>
-        simp only [back] at h
-        exact hB v hR hq W' G s hO _ jps K R f c' n' H (envOK_set (envOK_mono le he) _ hv) (jsr_mono le hj)
-          (kok_mono le hK) h
-    · intro v h hq W' G s hO e f c' n' H he' h'
-      exact hB v h hq W' G s hO e [] [] _ f c' n' H he' jsr_nil (kok_nil hs _ _) h'
+    (hj : JSR P m.decls progO n₀ Q R W jps jpsR) (hK : KOK P m.decls progO n₀ W Q K R) :
+    KOK P m.decls progO n₀ W Qm (push x ty env jps k K) R := by
+  have full : KOK P m.decls progO n₀ W Qm ({ dst := x, ty, env, jps, k } :: K) R := by
+    refine ⟨Q, ⟨⟨envR, he, fun v h hq W' G s hO e f g c' n' H he' h' =>
+      hB v h hq W' G s hO e [] [] _ f g c' n' H he' jsr_nil (kok_nil hs _ _) h'⟩, ?_, fun _ _ h => by cases h⟩, hK⟩
+    intro W' le K' hK' G s hR hO v sv f g c' n' H hq hv h
+    exact hB v hR hq W' G s hO _ jps K' R f g c' n' H (envOK_set (envOK_mono le he) _ hv) (jsr_mono le hj)
+      (kokn_kok hK') h
   unfold push
   split
   · rename_i y
@@ -153,12 +127,12 @@ theorem ite_error {α : Type} {c : Prop} [Decidable c] {e : Miss} {x : Out α} {
 theorem plain_ok (hs : SetterOK progO) {W : World} {G : Addr → Bool} {s s1 : Cells} {hR hO : Heap}
     {envR : VarEnv} {jpsR : JPEnv} {x : VarId} {ty : LNIRType} {fn : String} {k k' : Code}
     {Qm Q R : Val → Heap → Prop} {env : SEnv} {jps : List SJP} {K : List Frame} {svs : List SV} {vs : List Val}
-    {ys : List VarId} {a b : List Step} {s2 : Cells} {n1 n2 n3 f : Nat} (C : CallOK progO n₀ fn vs hR Qm)
+    {ys : List VarId} {a b : List Step} {s2 : Cells} {n1 n2 n3 f g : Nat} (C : CallOK progO n₀ fn vs hR Qm)
     (hB : ∀ v h, Qm v h → BOf P m.decls progO n₀ (envR.bind x v) jpsR h k Q) (H : St n₀ [] W G s hR hO)
-    (he : EnvOK W env envR) (hj : JSR P m.decls progO n₀ Q K R W jps jpsR) (hK : KOK P m.decls progO n₀ W Q K R)
+    (he : EnvOK W env envR) (hj : JSR P m.decls progO n₀ Q R W jps jpsR) (hK : KOK P m.decls progO n₀ W Q K R)
     (hvs : SVsRel W svs vs) (hh : holdAll 100 W.n s svs = some (ys, a, n1, s1))
     (hh' : flush n1 s1 = some (b, n2, s2))
-    (h : emit P m.decls f (n2 + 1) s2 (env.set x (.var n2)) jps K k = .ok (k', n3)) :
+    (h : emit P m.decls f g (n2 + 1) s2 (env.set x (.var n2)) jps K k = .ok (k', n3)) :
     OmniEval progO W.env W.jo hO (wrap (a ++ b) (.call n2 ty fn ys k')) R := by
   obtain ⟨W1, G1, hO1, X, hys⟩ := holdAll_ok hs _ _ _ hh H hvs
   obtain rfl := X.n
@@ -172,7 +146,7 @@ theorem plain_ok (hs : SetterOK progO) {W : World} {G : Addr → Bool} {s s1 : C
     ⟨e1, Nat.le_succ _, fun y hy => lookup_bind_lt _ _ hy, fun _ _ => rfl, fun _ _ => rfl⟩
   have le := Z.le.trans le2
   rw [← Z.jo]
-  exact hB v hR' e2 _ _ s2 h' _ jps K R f k' n3 (Y.st.after hn le2 e4)
+  exact hB v hR' e2 _ _ s2 h' _ jps K R f g k' n3 (Y.st.after hn le2 e4)
     (envOK_set (sv := .var _) (envOK_mono le he) _ ⟨Nat.lt_succ_self _, w, lookup_bind_self _ _ _, e3⟩) (jsr_mono le hj)
     (kok_mono le hK) h
 
@@ -186,7 +160,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
     · intro ρ hO envO jpsO H hE hJ hC
       obtain ⟨w, h1, h2⟩ := envRel_lookup hE (by simp) hl
       exact .ret h1 ((H.wf h2).trans hw) ⟨ρ, v, h, aext_refl _, hq, hw, h2, H⟩
-    · intro W G s hO env' jps' K R f c' n' H he hj hK h
+    · intro W G s hO env' jps' K R f g c' n' H he hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f =>
@@ -196,26 +170,26 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       obtain ⟨sv, h1, h⟩ := bind_ok h
       obtain ⟨v', h2, h3⟩ := he _ _ (lift_ok h1)
       rw [hl] at h2; cases h2
-      exact kok_ret hK W (.refl _) G s _ hO v sv f c' n' H hq hw h3 h
+      exact kok_ret hs hK W (.refl _) G s _ hO v sv f g c' n' H hq hw h3 h
   | @letLit env jps h dst ty lit k Q _ ih =>
     constructor
     · intro ρ hO envO jpsO H hE hJ hC
       exact .letLit (ih.1 ρ hO _ _ H (envRel_bind' dst (valRel_refl_nonptr (evalLit_ne_ptr lit)) hE) hJ hC)
-    · intro W G s hO env' jps' K R f c' n' H he hj hK h
+    · intro W G s hO env' jps' K R f g c' n' H he hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f =>
       simp only [emit] at h
       split at h
       · cases h
-      exact ih.2 W G s hO _ jps' K R f c' n' H (envOK_set (sv := .lit _) he _ rfl) hj hK h
+      exact ih.2 W G s hO _ jps' K R f g c' n' H (envOK_set (sv := .lit _) he _ rfl) hj hK h
   | @letOp env jps h dst ty op args argVals v k Q hm he _ ih =>
     constructor
     · intro ρ hO envO jpsO H hE hJ hC
       obtain ⟨ws, h1, h2⟩ := mapM_rel hE (by simp) hm
       obtain ⟨w, h3, h4⟩ := H.primOp h2 he
       exact .letOp h1 h3 (ih.1 ρ hO _ _ H (envRel_bind' dst h4 hE) hJ hC)
-    · intro W G s hO env' jps' K R f c' n' H hE hj hK h
+    · intro W G s hO env' jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f =>
@@ -227,7 +201,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       rw [hm] at h2; cases h2
       split at h
       · rename_i sv hf
-        exact ih.2 W G s hO _ jps' K R f c' n' H (envOK_set hE _ (fold_ok hf H (norms_ok H hvs) he)) hj hK h
+        exact ih.2 W G s hO _ jps' K R f g c' n' H (envOK_set hE _ (fold_ok hf H (norms_ok H hvs) he)) hj hK h
       · obtain ⟨⟨ys, a, n1, s1⟩, h3, h⟩ := bind_ok h
         obtain ⟨⟨k', n2⟩, h4, h⟩ := bind_ok h
         cases h
@@ -238,7 +212,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
         have le := X.le.trans (W1.le_bind w)
         refine X.goes _ _ (.letOp e1 e3 ?_)
         rw [← X.jo]
-        exact ih.2 (W1.bind w) G1 s1 hO1 _ jps' K R f k' _ (X.st.bind w)
+        exact ih.2 (W1.bind w) G1 s1 hO1 _ jps' K R f g k' _ (X.st.bind w)
           (envOK_set (sv := .var _) (envOK_mono le hE) _ ⟨Nat.lt_succ_self _, w, lookup_bind_self _ _ _, e4⟩) (jsr_mono le hj)
           (kok_mono le hK) h4
   | @alloc env jps h h' dst tag objs scalars objVals scPairs v k Q hm hsc ha _ ih =>
@@ -248,7 +222,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       obtain ⟨ρ', w, hO', h3, h4, h5, h6, h7⟩ := H.alloc h2 ha
       exact .alloc h1 (scalars_rel hE (by simp) hsc) h3 (OmniEval.mono (ih.1 ρ' hO' _ _ h6
         (envRel_bind' dst h5 (envRel_mono h4 (fun _ h => h) hE)) (ujps_mono h4 hJ) hC) fun _ _ => post_mono h4)
-    · intro W G s hO env' jps' K R f c' n' H hE hj hK h
+    · intro W G s hO env' jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f =>
@@ -263,7 +237,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       split at h
       · obtain ⟨a, G', rfl, H'⟩ := H.alloc ha hvs ⟨_, scs_join hus hrd, rfl⟩
         have le := W.le_cell a
-        exact ih.2 (W.cell a) G' _ hO _ jps' K R f c' n' H'
+        exact ih.2 (W.cell a) G' _ hO _ jps' K R f g c' n' H'
           (envOK_set (sv := .cell _) (envOK_mono le hE) _ ⟨Nat.lt_succ_self _, by simp [World.cell]⟩) (jsr_mono le hj)
           (kok_mono le hK) h
       · obtain ⟨⟨ys, a, n1, s1⟩, h3, h⟩ := bind_ok h
@@ -282,7 +256,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
         have le := Z.le.trans le2
         refine Z.goes _ _ (.alloc e1 (reads_mapM hzs hrd) e3 ?_)
         rw [← Z.jo]
-        exact ih.2 _ G2 s2 hO' _ jps' K R f k' _
+        exact ih.2 _ G2 s2 hO' _ jps' K R f g k' _
           (Z.st.step le2 e6 e7)
           (envOK_set (sv := .var _) (envOK_mono le hE) _ ⟨Nat.lt_succ_self _, w, lookup_bind_self _ _ _, e5⟩) (jsr_mono le hj)
           (kok_mono le hK) h4
@@ -294,7 +268,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       obtain ⟨ρ', w, hO', h3, h4, h5, h6, h7⟩ := H.reuse h0' h2 ha
       exact .reuse h0 h1 (scalars_rel hE (by simp) hsc) h3 (OmniEval.mono (ih.1 ρ' hO' _ _ h6
         (envRel_bind' dst h5 (envRel_mono h4 (fun _ h => h) hE)) (ujps_mono h4 hJ) hC) fun _ _ => post_mono h4)
-    · intro W G s hO env' jps' K R f c' n' H hE hj hK h
+    · intro W G s hO env' jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f => simp only [emit] at h; split at h <;> cases h
@@ -304,7 +278,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       obtain ⟨w, h1, h2⟩ := envRel_lookup hE (by simp) hl
       obtain ⟨hO', h3, h4, h5⟩ := H.rcInc h2 hi
       exact .rcInc h1 h3 (ih.1 ρ hO' _ _ h4 hE hJ hC)
-    · intro W G s hO env' jps' K R f c' n' H hE hj hK h
+    · intro W G s hO env' jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f =>
@@ -317,9 +291,9 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       cases h
       obtain ⟨v', h4, h5⟩ := hE _ _ (lift_ok h1)
       rw [hl] at h4; cases h4
-      obtain ⟨hO1, H1, g⟩ := incr_ok (prog := progO) (lift_ok h2) H h5 hi
+      obtain ⟨hO1, H1, go⟩ := incr_ok (prog := progO) (lift_ok h2) H h5 hi
       have le := W.le_skip (Nat.le_succ W.n)
-      exact g _ _ (ih.2 (W.skip (W.n + 1)) G s1 hO1 _ jps' K R f k' _ (H1.skip (Nat.le_succ _)) (envOK_mono le hE)
+      exact go _ _ (ih.2 (W.skip (W.n + 1)) G s1 hO1 _ jps' K R f g k' _ (H1.skip (Nat.le_succ _)) (envOK_mono le hE)
         (jsr_mono le hj) (kok_mono le hK) h3)
   | @rcDec env jps h h' src v n k Q hl hi _ ih =>
     constructor
@@ -327,7 +301,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       obtain ⟨w, h1, h2⟩ := envRel_lookup hE (by simp) hl
       obtain ⟨hO', h3, h4, h5⟩ := H.rcDec h2 hi
       exact .rcDec h1 h3 (ih.1 ρ hO' _ _ h4 hE hJ hC)
-    · intro W G s hO env' jps' K R f c' n' H hE hj hK h
+    · intro W G s hO env' jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f =>
@@ -343,11 +317,11 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       rw [hl] at h4; cases h4
       obtain ⟨W0, G0, hO0, X⟩ := early_ok hs (lift_ok h0) H
       obtain rfl := X.n
-      obtain ⟨hO1, H1, g⟩ := decr_ok (prog := progO) _ (lift_ok h2) X.st (svRel_mono X.le h5) hi
+      obtain ⟨hO1, H1, go⟩ := decr_ok (prog := progO) _ (lift_ok h2) X.st (svRel_mono X.le h5) hi
       have le := X.le.trans (W0.le_skip (Nat.le_succ W0.n))
-      refine (X.goes.append (by rw [← X.jo]; exact g)) _ _ ?_
+      refine (X.goes.append (by rw [← X.jo]; exact go)) _ _ ?_
       rw [← X.jo]
-      exact ih.2 (W0.skip (W0.n + 1)) G0 s1 hO1 _ jps' K R f k' _ (H1.skip (Nat.le_succ _)) (envOK_mono le hE)
+      exact ih.2 (W0.skip (W0.n + 1)) G0 s1 hO1 _ jps' K R f g k' _ (H1.skip (Nat.le_succ _)) (envOK_mono le hE)
         (jsr_mono le hj) (kok_mono le hK) h3
   | @callInternal env jps h dst ty fn args argVals d calleeEnv k Q Qmid hm hf hb hbody hk ihb ihk =>
     rw [hR] at hf
@@ -360,7 +334,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       exact OmniEval.mono ((ihk v hR' e2).1 ρ' h' _ _ e4
         (envRel_bind' dst e3 (envRel_mono e1 (fun _ h => h) hE)) (ujps_mono e1 hJ)
         (hC.sub fun _ hw => List.mem_cons_of_mem _ hw)) fun _ _ => post_mono e1
-    · intro W G s hO' env' jps' K R f c' n' H hE hj hK h
+    · intro W G s hO' env' jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f =>
@@ -372,16 +346,17 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       obtain ⟨svs, h1, h⟩ := bind_ok h
       obtain ⟨vs, h2, hvs⟩ := envOK_mapM hE (lift_ok h1)
       rw [hm] at h2; cases h2
-      have hP := push_ok hs hk (fun v h q => (ihk v h q).2) hE hj hK
+      have hP := push_ok (ty := ty) hs hk (fun v h q => (ihk v h q).2) hE hj hK
+      have inside : ¬ (m.decls.all (·.name != fn)) = true := fun e => by
+        have hn := List.find?_some hf
+        have := List.all_eq_true.mp e d (List.mem_of_find?_eq_some hf)
+        simp_all
       split at h
       · rename_i s1 hst
-        split at hst
-        · rename_i hc
-          simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, bne_iff_ne] at hc
-          have hn := List.find?_some hf
-          simp only [beq_iff_eq] at hn
-          exact absurd (hn.trans hc.1) (hc.2 d (List.mem_of_find?_eq_some hf))
-        · cases hst
+        rw [ite_eq_right fun e => inside (by simp only [Bool.and_eq_true] at e; exact e.1)] at hst; cases hst
+      split at h
+      · rename_i op hop
+        rw [ite_eq_right fun e => inside (by simp only [Bool.and_eq_true] at e; exact e.1.1)] at hop; cases hop
       split at h
       · rename_i d' hd'
         split at hd'
@@ -389,7 +364,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
         rw [hf] at hd'; cases hd'
         obtain ⟨e, h3, h⟩ := bind_ok h
         have le := W.le_skip (Nat.le_succ W.n)
-        exact ihb.2 (W.skip (W.n + 1)) G s hO' e [] _ R f c' n' (H.skip (Nat.le_succ _))
+        exact ihb.2 (W.skip (W.n + 1)) G s hO' e [] _ R f g c' n' (H.skip (Nat.le_succ _))
           (envOK_mono le (bindAll_ok (lift_ok h3) hvs (envOK_nil _ _) hb)) jsr_nil (kok_mono le hP) h
       have h := ite_error h
       split at h
@@ -421,7 +396,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       exact OmniEval.mono ((ihk v hR' e2).1 ρ' h' _ _ e4
         (envRel_bind' dst e3 (envRel_mono e1 (fun _ h => h) hE)) (ujps_mono e1 hJ)
         (hC.sub fun _ hw => List.mem_cons_of_mem _ hw)) fun _ _ => post_mono e1
-    · intro W G s hO' env' jps' K R f c' n' H hE hj hK h
+    · intro W G s hO' env' jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f =>
@@ -439,10 +414,29 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       · rename_i s1 hst
         split at hst
         case isFalse => cases hst
-        rename_i hc
-        simp only [Bool.and_eq_true, beq_iff_eq] at hc
-        obtain ⟨hR', q, H'⟩ := store_ok hs.spec hst H (norms_ok H hvs) (hc.1 ▸ hx)
-        exact (ihk _ _ q).2 W G s1 hO' _ jps' K R f c' n' H' (envOK_set (sv := .lit .unit) hE _ rfl) hj hK h
+        obtain ⟨hR', q, H'⟩ := shim_ok hs.spec hst H (norms_ok H hvs) hx
+        exact (ihk _ _ q).2 W G s1 hO' _ jps' K R f g c' n' H' (envOK_set (sv := .lit .unit) hE _ rfl) hj hK h
+      split at h
+      · rename_i op hop
+        split at hop
+        case isFalse => cases hop
+        obtain ⟨⟨ys, a, n1, s1⟩, h3, h⟩ := bind_ok h
+        dsimp only at h
+        split at h
+        case h_2 => cases h
+        obtain ⟨⟨fast, n2⟩, h4, h⟩ := bind_ok h
+        dsimp only at h
+        split at h
+        case isFalse => cases h
+        rename_i hn
+        obtain ⟨⟨b, n3, s2⟩, h5, h⟩ := bind_ok h
+        obtain ⟨⟨ts, n4, K'⟩, h6, h⟩ := bind_ok h
+        obtain ⟨⟨slow, n5⟩, h7, h⟩ := bind_ok h
+        cases h
+        refine guard_ok hs hop ?_ hx (C hnw) (fun v h q => (ihk v h q).2) H hE hj hK hvs (lift_ok h3) h4 hn (lift_ok h5) h6 h7
+        cases op with
+        | cmp _ => exact ⟨fun e => by (cases e), fun e => by cases e⟩
+        | arith o => exact bounds_fits o svs
       split at h
       · rename_i d' hd'
         split at hd'
@@ -486,7 +480,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
         unfold Code.callees
         rw [hd]
         exact List.mem_append_right _ hw
-    · intro W G s hO env2 jps' K R f c' n' H hE hj hK h
+    · intro W G s hO env2 jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f =>
@@ -498,11 +492,11 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       rw [hl] at h2; cases h2
       have hv := norm_ok H hv
       have go : ∀ {n1 f1 : Nat} {b' : Code} {n2 : Nat}, W.n ≤ n1 →
-          emit P m.decls f1 n1 s env2 jps' K branch = .ok (b', n2) → env' = env →
+          emit P m.decls f1 g n1 s env2 jps' K branch = .ok (b', n2) → env' = env →
           OmniEval progO W.env W.jo hO b' R := fun {n1 f1 b' n2} hn e1 e2 => by
         subst e2
         have le := W.le_skip hn
-        exact ih.2 (W.skip n1) G s hO _ jps' K R f1 b' n2 (H.skip hn) (envOK_mono le hE) (jsr_mono le hj)
+        exact ih.2 (W.skip n1) G s hO _ jps' K R f1 g b' n2 (H.skip hn) (envOK_mono le hE) (jsr_mono le hj)
           (kok_mono le hK) e1
       split at h
       · rename_i l hn
@@ -532,7 +526,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
         cases default? with
         | none =>
           cases h
-          obtain ⟨_, key⟩ := emitAlts_ok (envR := env) (envO := W.env) (dR := none) (dO := none) H.rel e2 f _ h3
+          obtain ⟨_, key⟩ := emitAlts_ok (envR := env) (envO := W.env) (dR := none) (dO := none) H.rel e2 f g _ h3
           obtain ⟨q1, q2⟩ := key _ _ hmc
           rcases q2 with ⟨f1, n3, b', n4, p1, p2, p3⟩ | ⟨p1, _⟩
           · exact .cases e1 p3 (go (Nat.le_trans (Nat.le_succ _) p1) p2 q1)
@@ -540,7 +534,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
         | some d =>
           obtain ⟨⟨d', n2⟩, h4, h⟩ := bind_ok h
           cases h
-          obtain ⟨p0, key⟩ := emitAlts_ok (envR := env) (envO := W.env) (dR := some d) (dO := some d') H.rel e2 f _ h3
+          obtain ⟨p0, key⟩ := emitAlts_ok (envR := env) (envO := W.env) (dR := some d) (dO := some d') H.rel e2 f g _ h3
           obtain ⟨q1, q2⟩ := key _ _ hmc
           rcases q2 with ⟨f1, n3, b', n4, p1, p2, p3⟩ | ⟨p1, p2⟩
           · exact .cases e1 p3 (go (Nat.le_trans (Nat.le_succ _) p1) p2 q1)
@@ -553,7 +547,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
         (hC.sub fun _ hw => List.mem_append_right _ hw))
       simp only [UJP, true_and]
       exact ⟨hJ, hE, hC.sub fun _ hw => List.mem_append_left _ hw⟩
-    · intro W G s hO env' jps' K R f c' n' H hE hj hK h
+    · intro W G s hO env' jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f =>
@@ -571,13 +565,13 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
         cases h
         have le := le_joinWorld W (params.mapIdx fun i p => { id := W.n + 1 + i, ty := p.ty }) body'
           (Nat.le_of_succ_le hn)
-        refine .jp (ih.2 (joinWorld W _ body' n1) G s hO env' _ K R f k' _ (H.lift le H.rel) (envOK_mono le hE)
+        refine .jp (ih.2 (joinWorld W _ body' n1) G s hO env' _ K R f g k' _ (H.lift le H.rel) (envOK_mono le hE)
           (jsr_cons rfl (jrel_new le hE hj ?_) (jsr_mono le hj)) (kok_mono le hK) h3)
         rintro j s0 e0
         cases e0
-        exact ⟨body', rfl, hn, by simp [joinWorld, JPEntry.id], hK, St.bnd H, e, f, n1, lift_ok h1, h2⟩
+        exact ⟨body', rfl, hn, by simp [joinWorld, JPEntry.id], St.bnd H, K, e, f, g, n1, hK, lift_ok h1, h2⟩
       · have le := W.le_skip (Nat.le_succ W.n)
-        exact ih.2 (W.skip (W.n + 1)) G s hO _ _ K R f c' n' (H.skip (Nat.le_succ _)) (envOK_mono le hE)
+        exact ih.2 (W.skip (W.n + 1)) G s hO _ _ K R f g c' n' (H.skip (Nat.le_succ _)) (envOK_mono le hE)
           (jsr_cons rfl (jrel_new le hE hj fun _ _ e => by cases e) (jsr_mono le hj)) (kok_mono le hK) h
   | @jmp env jps h id args argVals params capEnv capJps body env' Q hm hf hb _ ih =>
     constructor
@@ -589,7 +583,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       obtain ⟨rfl, rfl, rfl, hJc, hEc, hUc⟩ := h4
       obtain ⟨envO', h5, h6⟩ := bindParamList_rel h2 hEc hb
       exact .jmp h1 h3 h5 (ih.1 ρ hO _ _ H h6 ⟨h4', ujps_filter _ hJc⟩ hUc)
-    · intro W G s hO env2 jps' K R f c' n' H hE hj hK h
+    · intro W G s hO env2 jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f =>
@@ -609,12 +603,12 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       cases h4
       have copy : ∀ {c' n'}, (do
           let e' ← lift (bindAll params svs e)
-          emit P m.decls f (W.n + 1) s e' (.mk id params e js body none :: js.filter (·.id != id)) K body) =
+          emit P m.decls f g (W.n + 1) s e' (.mk id params e js body none :: js.filter (·.id != id)) K body) =
             Except.ok (c', n') → OmniEval progO W.env W.jo hO c' R := fun {c' n'} h => by
         obtain ⟨e', h5, h⟩ := bind_ok h
         have l2 := W.le_skip (Nat.le_succ W.n)
         have l3 := le.trans l2
-        exact ih.2 (W.skip (W.n + 1)) G s hO e' _ K R f c' n' (H.skip (Nat.le_succ _))
+        exact ih.2 (W.skip (W.n + 1)) G s hO e' _ K R f g c' n' (H.skip (Nat.le_succ _))
           (envOK_mono l2 (bindAll_ok (lift_ok h5) hvs (envOK_mono le he) hb))
           (jsr_cons rfl (jrel_new l3 he hj0 fun _ _ e => by cases e) (jsr_mono l3 hj0)) (kok_mono l2 hK) h
       split at h
@@ -630,7 +624,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
             obtain ⟨body', x⟩ := hout j s1 rfl
             refine X.goes _ _ ?_
             rw [← X.jo]
-            exact jump_ok ⟨x.num, Nat.lt_of_lt_of_le x.lt X.le.n, (X.le.jo _ x.lt).trans x.entry, x.kok, x.bnd, x.code⟩
+            exact jump_ok ⟨x.num, Nat.lt_of_lt_of_le x.lt X.le.n, (X.le.jo _ x.lt).trans x.entry, x.bnd, x.code⟩
               (le.trans X.le) X.st hys hl he hj0 hb ih.2
           · exact copy h
         · exact copy h
@@ -639,7 +633,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
     · intro ρ hO envO jpsO H hE hJ hC
       exact .guardTrue (((evalGuard_rel H.base hE cond (by simp)).trans (evalGuard_hide (envRel_vis H hE) cond)).trans hg)
         (ih.1 ρ hO _ _ H hE hJ (hC.sub fun _ hw => List.mem_append_left _ hw))
-    · intro W G s hO env' jps' K R f c' n' H hE hj hK h
+    · intro W G s hO env' jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f => simp only [emit] at h; split at h <;> cases h
@@ -648,7 +642,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
     · intro ρ hO envO jpsO H hE hJ hC
       exact .guardFalse (((evalGuard_rel H.base hE cond (by simp)).trans (evalGuard_hide (envRel_vis H hE) cond)).trans hg)
         (ih.1 ρ hO _ _ H hE hJ (hC.sub fun _ hw => List.mem_append_right _ hw))
-    · intro W G s hO env' jps' K R f c' n' H hE hj hK h
+    · intro W G s hO env' jps' K R f g c' n' H hE hj hK h
       cases f with
       | zero => simp [emit] at h
       | succ f => simp only [emit] at h; split at h <;> cases h

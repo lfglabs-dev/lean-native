@@ -1,5 +1,6 @@
 import LeanNative.Proofs.Passes.HiddenCells
 import LeanNative.Proofs.Passes.WordClamp
+import LeanNative.Proofs.Passes.RangeSpecRules
 import LeanNative.Transform.UnpackLoops
 
 /-!
@@ -18,6 +19,8 @@ open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
 open LeanNative.Proofs.Passes.WordClamp (clamp_toNat)
 open LeanNative.Semantics.ScalarLayout
 open LeanNative.Transform.UnpackLoops
+open LeanNative.Transform.RangeSpec (Arith cmpSym)
+open LeanNative.Proofs.Passes.RangeFactsProofs (word64)
 
 /-! ## Lists -/
 
@@ -501,6 +504,18 @@ theorem St.after (H : St n₀ E W G s hR hO) (hn : NoVirt s) (le : W.Le W')
   apart c _ _ _ _ h := absurd h (hn _ _ _ _ _)
   tight _ _ h := by cases h
 
+/-- Where nothing is virtual, the state says the same of fewer cells. -/
+theorem St.drop {s0 : Cells} (H : St n₀ E W G s hR hO) (hn : NoVirt s) (hs : ∀ c o, s0.get c = some o → s.get c = some o) :
+    St n₀ E W G s0 hR hO where
+  rel := H.rel
+  lt c o h := H.lt c o (hs _ _ h)
+  virt c _ _ _ _ h := absurd (hs _ _ h) (hn _ _ _ _ _)
+  real c y h := H.real c y (hs _ _ h)
+  inj c _ _ _ _ _ _ _ _ _ h := absurd (hs _ _ h) (hn _ _ _ _ _)
+  taken := H.taken
+  apart c _ _ _ _ h := absurd (hs _ _ h) (hn _ _ _ _ _)
+  tight a o hg hl := (H.tight a o hg hl).imp_left fun ⟨_, _, _, _, _, h, _⟩ => absurd h (hn _ _ _ _ _)
+
 theorem noVirt_nil : NoVirt [] := fun _ _ _ _ _ h => by simp [Cells.get] at h
 
 /-- The start of a function. -/
@@ -525,10 +540,26 @@ def SetterStep (ext : String → List Val → Heap → (Val → Heap → Prop) �
     h.lookup? a = some o → o.rc = 1 → w.toNat < o.objs.length → o.tag < 244 → o.objs.length < 256 →
     (ext setter [.ptr a, .word .i32 w, v] h Q ↔ Q .unit (h.writeCell a { o with objs := o.objs.set w.toNat v }))
 
-/-- The program calls the runtime's setter, and its contract holds. -/
+/-- What the simulation uses of the runtime. `del`, `arith` and `cmp` say what a call of the old code gave; `test`, `word`
+    and `box` are for calls that the new code makes. `test` speaks of every value, as `store` does; the assumption about the
+    C function is only about objects (`UnpackExt.wide`). -/
+structure RuntimeStep (ext : String → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop where
+  store : SetterStep ext
+  del : ∀ (a : Addr) (h : Heap) (o : HeapObj) (Q : Val → Heap → Prop), h.lookup? a = some o → o.pers = false →
+    ext deleter [.ptr a] h Q → Q .unit (h.eraseCell a)
+  test : ∀ (v : Val) (h : Heap) (Q : Val → Heap → Prop),
+    Q (.word .i8 (if NatCountdownSpecProofs.small v then 1 else 0)) h → ext scalarSym [v] h Q
+  word : ∀ n, n < 2 ^ 63 → ∀ (h : Heap) (Q : Val → Heap → Prop), Q (word64 n) h → ext wordSym [.imm n] h Q
+  box : ∀ n, n < 2 ^ 63 → ∀ (h : Heap) (Q : Val → Heap → Prop), Q (.imm n) h → ext boxSym [word64 n] h Q
+  arith : ∀ (op : Arith) n m, n < 2 ^ 63 → m < 2 ^ 63 → op.eval n m < 2 ^ 63 → ∀ (h : Heap) (Q : Val → Heap → Prop),
+    ext op.sym [.imm n, .imm m] h Q → Q (.imm (op.eval n m)) h
+  cmp : ∀ op n m, n < 2 ^ 63 → m < 2 ^ 63 → ∀ (h : Heap) (Q : Val → Heap → Prop),
+    ext (cmpSym op) [.imm n, .imm m] h Q → Q (.word .i8 (if op.eval n m then 1 else 0)) h
+
+/-- The program calls the functions of the runtime by these names, and their contracts hold. -/
 structure SetterOK (prog : ProgEnv) : Prop where
-  spec : SetterStep prog.extCall
-  free : prog.decls.find? (·.name == setter) = none
+  spec : RuntimeStep prog.extCall
+  free : ∀ fn ∈ reserved, prog.decls.find? (·.name == fn) = none
 
 section
 variable {prog : ProgEnv}
@@ -596,7 +627,7 @@ theorem fill_ok (hs : SetterOK prog) {jo : JPEnv} {h : Heap} {b : Addr} {tag N :
     have e1 := h3 k R (by simpa using e)
     simp only [wrap]
     refine .letLit (.callExtern (argVals := [.ptr b, w1, w]) (Qmid := fun v h' => v = .unit ∧
-      h' = built h b tag scs N ((pre ++ [w]) ++ xs.map fun _ => .imm 0)) ?_ hs.free ?_ ?_)
+      h' = built h b tag scs N ((pre ++ [w]) ++ xs.map fun _ => .imm 0)) ?_ (hs.free setter (by simp [reserved])) ?_ ?_)
     · have a1 : (env.bind n w1).lookup? y = some (.ptr b) := (lookup_bind_lt _ _ hy).trans hb
       have a2 : (env.bind n w1).lookup? n = some w1 := lookup_bind_self _ _ _
       have a3 : (env.bind n w1).lookup? x = some w := (lookup_bind_lt _ _ hx).trans hxw
@@ -604,7 +635,7 @@ theorem fill_ok (hs : SetterOK prog) {jo : JPEnv} {h : Heap} {b : Addr} {tag N :
       simp [List.mapM_cons, a1, a2, a3]
     · have hi : (ScalarTy.i32.clamp (BitVec.ofNat 64 i)).toNat = i := clamp32_small (by omega)
       let os0 : List Val := pre ++ (x :: xs).map fun _ => .imm 0
-      refine (hs.spec b _ w (built h b tag scs N os0) ⟨1, tag, os0, scs, false⟩ _
+      refine (hs.spec.store b _ w (built h b tag scs N os0) ⟨1, tag, os0, scs, false⟩ _
         (lookup_writeCell_self h b ⟨1, tag, os0, scs, false⟩ (Nat.le_refl 1)) rfl (by rw [hi]; simp [os0, hp]) ht (by simp [os0]; omega)).2 ?_
       refine ⟨rfl, ?_⟩
       show Heap.writeCell _ _ ⟨1, tag, os0.set _ w, scs, false⟩ = _
@@ -1271,6 +1302,34 @@ theorem store_ok {s s' : Cells} {svs : List SV} {hR hO : Heap} {vs : List Val} {
         simpa only [hrc] using this
     · cases h
   · cases h
+
+theorem delete_ok {s s' : Cells} {svs : List SV} {hR hO : Heap} {vs : List Val} {Q : Val → Heap → Prop}
+    (hs : RuntimeStep prog.extCall) (h : delete s svs = some s') (H : St n₀ E W G s hR hO) (hvs : SVsRel W svs vs)
+    (hx : prog.extCall deleter vs hR Q) : ∃ hR', Q .unit hR' ∧ St n₀ E W G s' hR' hO := by
+  unfold delete at h
+  split at h
+  · rename_i c
+    split at h
+    · rename_i rc tag os ss hg
+      cases h
+      match vs, hvs with
+      | [_], ⟨⟨_, e1⟩, _⟩ =>
+        subst e1
+        obtain ⟨-, o, hl, -, -, -, -, hpers⟩ := H.virt _ _ _ _ _ hg
+        exact ⟨_, hs.del _ _ o Q hl hpers hx, H.del hg⟩
+    · cases h
+  · cases h
+
+/-- A call of the runtime that only changes a virtual object. -/
+theorem shim_ok {fn : String} {s s' : Cells} {svs : List SV} {hR hO : Heap} {vs : List Val} {Q : Val → Heap → Prop}
+    (hs : RuntimeStep prog.extCall) (h : shim fn s svs = some s') (H : St n₀ E W G s hR hO) (hvs : SVsRel W svs vs)
+    (hx : prog.extCall fn vs hR Q) : ∃ hR', Q .unit hR' ∧ St n₀ E W G s' hR' hO := by
+  unfold shim at h
+  split at h
+  · rename_i e; exact store_ok hs.store h H hvs (beq_iff_eq.mp e ▸ hx)
+  · split at h
+    · rename_i e; exact delete_ok hs h H hvs (beq_iff_eq.mp e ▸ hx)
+    · cases h
 end
 
 end

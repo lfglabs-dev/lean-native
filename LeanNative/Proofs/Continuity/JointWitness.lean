@@ -130,7 +130,7 @@ theorem stage_laws (m : Module) : RuntimeLawsFrom (fun _ => true) joint 0 m wher
   range := joint_range
   objects := joint_objExt _
 
-theorem program_unpack : UnpackLawful (fun _ => true) joint program := .inr ⟨joint_obj, rfl, extCallsIn_all _⟩
+theorem program_unpack : UnpackLawful (fun _ => true) joint program := .inr ⟨joint_unpack, fun _ _ => rfl, extCallsIn_all _⟩
 
 /-- All functions of the optimized module. -/
 def emitted : List String := ["go", "run", "pair", "build", "look", "f", "main", "go._unpacked0"]

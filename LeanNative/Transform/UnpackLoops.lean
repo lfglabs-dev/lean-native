@@ -1,6 +1,7 @@
 import LeanNative.Analysis.ObjTypes
 import LeanNative.Transform.InlineGuard
 import LeanNative.Transform.ParCheck
+import LeanNative.Transform.RangeSpec
 
 /-!
 # Loops whose state travels in registers (`LeanNative.Transform.UnpackLoops`)
@@ -19,6 +20,10 @@ plan gives to a worker are checked by `LLVMLower`, which refuses a call, jump or
 namespace LeanNative.Transform.UnpackLoops
 
 open LeanNative.IR LeanNative.IR.LNIR0
+open LeanNative.Analysis.RangeFacts (Cmp)
+open LeanNative.Transform.RangeSpec (Arith cmp? arith? cmpOp i64)
+
+abbrev i8 : LNIRType := .scalar .i8
 
 /-- A symbolic value: a variable of the new code, a literal, or a virtual object. -/
 inductive SV where
@@ -59,12 +64,15 @@ def shared : List SJP → List (JoinPointId × List Bool)
   | .mk i ps _ _ _ (some _) :: r => (i, ps.map fun _ => false) :: shared r
   | _ :: r => shared r
 
-/-- Where an inlined body returns to. -/
+/-- Where an inlined body returns to. `out` is the join point of the new code that stands for it, if there is one, and the
+    objects that its body was made for. The join point has one parameter of the type `ty`. -/
 structure Frame where
   dst : VarId
+  ty  : LNIRType
   env : SEnv
   jps : List SJP
   k   : Code
+  out : Option (JoinPointId × Cells) := none
 
 /-- The shape of an argument: any value, or an unshared object of which only the fields are passed. -/
 inductive Pat where
@@ -110,6 +118,13 @@ structure Plan where
   early   : Cells → SV → Nat → Code → Bool := fun _ _ _ _ => false
   /-- Whether the code after a call should move into the worker: what the call binds, the code, and what it sees. -/
   fuse    : VarId → Code → List VarId → Option (List VarId) := fun _ _ _ => none
+  /-- With 0 every call of the runtime is made, and every object is built before it. Otherwise a virtual object is deleted
+      without a call, and one less than this many operations on `Nat`s on one path may get a test for small operands. -/
+  guards  : Nat := 0
+  /-- Functions for which `guards` is 0. -/
+  plain   : List String := []
+
+def Plan.start (P : Plan) (f : String) : Nat := if P.plain.contains f then 0 else P.guards
 
 /-- Why there is no new code; only the search reads it. -/
 inductive Miss where
@@ -310,6 +325,72 @@ def store (s : Cells) (vs : List SV) : Option Cells :=
     | _ => none
   | _ => none
 
+def deleter : String := "lean_native_rt_del_object"
+def scalarSym : String := "lean_native_rt_is_scalar"
+def wordSym : String := "lean_native_rt_unbox"
+def boxSym : String := "lean_native_rt_box"
+
+/-- The parts of the runtime that the new code calls. No function of the module may have such a name. -/
+def reserved : List String := [setter, scalarSym, wordSym, boxSym]
+
+/-- `lean_native_rt_del_object` on a virtual object: the cell goes, its fields stay. -/
+def delete (s : Cells) (vs : List SV) : Option Cells :=
+  match vs with
+  | [.cell c] => match s.get c with
+    | some (.virt ..) => some (s.del c)
+    | _ => none
+  | _ => none
+
+/-- The calls of the runtime that change a virtual object. -/
+def shim (fn : String) (s : Cells) (vs : List SV) : Option Cells :=
+  if fn == setter then store s vs else if fn == deleter then delete s vs else none
+
+/-! ## `Nat` operations while objects wait
+
+A call of the runtime needs every object. An operation on two small `Nat`s does not need the runtime: after a test the
+fast path does it in a register, and its objects stay virtual. The other path builds them and makes the call. -/
+
+inductive NatOp where
+  | cmp (op : Cmp)
+  | arith (op : Arith)
+  deriving Repr, Inhabited, DecidableEq
+
+def natOp? (fn : String) : Option NatOp := ((cmp? fn).map .cmp).or ((arith? fn).map .arith)
+
+/-- Operands below these bounds have a sum, or a product, below `2^63`. A literal operand leaves the other more room. -/
+def bounds (op : Arith) (vs : List SV) : Nat × Nat :=
+  match op, vs with
+  | .mul, [_, .lit (.imm c)] => (2 ^ 63 / (c + 1), c + 1)
+  | .mul, [.lit (.imm c), _] => (c + 1, 2 ^ 63 / (c + 1))
+  | .mul, _ => (2 ^ 31, 2 ^ 31)
+  | _, _ => (2 ^ 62, 2 ^ 62)
+
+/-- `op` on the words `a` and `b`, which are below `2^63`. The names from `n` are free; the result is in `n + 6`. `miss` runs
+    where the result may be too large for a small `Nat`. -/
+def wordOp (op : NatOp) (L : Nat × Nat) (n : Nat) (a b : VarId) (miss k : Code) : Code :=
+  let box (w : VarId) : Code := .call (n + 6) .obj boxSym [w] k
+  let bounded (o : PrimOp) : Code :=
+    .letLit n i64 (.word .i64 (BitVec.ofNat 64 L.1)) <| .letLit (n + 1) i64 (.word .i64 (BitVec.ofNat 64 L.2)) <|
+    .letOp (n + 2) (.scalar .i1) (.ult .i64) [a, n] <| .letOp (n + 3) (.scalar .i1) (.ult .i64) [b, n + 1] <|
+    .letOp (n + 4) (.scalar .i1) (.band .i1) [n + 2, n + 3] <|
+    .cases (n + 4) [.litAlt (.word .i1 1) (.letOp (n + 5) i64 o [a, b] (box (n + 5)))] (some miss)
+  match op with
+  | .cmp o => .letOp n (.scalar .i1) (cmpOp o .i64) [a, b] <| .letOp (n + 6) i8 (.zext .i1 .i8) [n] k
+  | .arith .add => bounded (.add .i64)
+  | .arith .mul => bounded (.mul .i64)
+  | .arith .div => .letOp n i64 (.udiv .i64) [a, b] (box n)
+  | .arith .mod => .letOp n i64 (.urem .i64) [a, b] (box n)
+  | .arith .sub =>
+    .letLit n i64 (.word .i64 0) <| .letOp (n + 1) (.scalar .i1) (.ult .i64) [a, b] <|
+    .letOp (n + 2) i64 (.sub .i64) [a, b] <| .letOp (n + 3) i64 (.select .i64) [n + 1, n, n + 2] (box (n + 3))
+
+/-- `fast` with the result of `op` in `n + 12` if `a` and `b` are small `Nat`s and so is the result. Otherwise `slow`. -/
+def small (op : NatOp) (L : Nat × Nat) (n : Nat) (a b : VarId) (fast slow : Code) : Code :=
+  .jp n [] slow <| .call (n + 1) i8 scalarSym [a] <| .call (n + 2) i8 scalarSym [b] <|
+  .letOp (n + 3) i8 (.band .i8) [n + 1, n + 2] <|
+  .cases (n + 3) [.litAlt (.word .i8 1) (.call (n + 4) i64 wordSym [a] <| .call (n + 5) i64 wordSym [b] <|
+    wordOp op L (n + 6) (n + 4) (n + 5) (.jmp n []) fast)] (some (.jmp n []))
+
 /-- The branch for an object with this tag. Alternatives that bind fields are refused. -/
 def pick (tag : Nat) : List (Alt Code) → Option Code → Option Code
   | [], d => d
@@ -399,10 +480,10 @@ def coversAll : List Pat → List Pat → Bool
 end
 
 /-- `x := call; ret x` returns to where the caller returns to. -/
-def push (x : VarId) (env : SEnv) (jps : List SJP) (k : Code) (K : List Frame) : List Frame :=
+def push (x : VarId) (ty : LNIRType) (env : SEnv) (jps : List SJP) (k : Code) (K : List Frame) : List Frame :=
   match k with
-  | .ret y => if x == y then K else ⟨x, env, jps, k⟩ :: K
-  | _ => ⟨x, env, jps, k⟩ :: K
+  | .ret y => if x == y then K else { dst := x, ty, env, jps, k } :: K
+  | _ => { dst := x, ty, env, jps, k } :: K
 
 /-- Whether `v` is still used after a call that returns to `K`, when `tail` moves into the worker. -/
 def usedAfter (K : List Frame) (tail : Option Tail) (v : SV) : Bool :=
@@ -429,6 +510,18 @@ def enter (w : Worker) (fn : String) (s : Cells) (vs : List SV) (K : List Frame)
     return (vs, s, K)
   | some _, [] => none
 
+/-- A jump with `v` to the join point `j` that stands for a frame, if the objects `s0` are as they were where it is. -/
+def arrive (n : Nat) (s : Cells) (v : SV) : JoinPointId × Cells → Option (List Step × JoinPointId × VarId × Nat)
+  | (j, s0) => do
+    let (y, a, n, s) ← hold 100 n s v
+    let (b, n, s) ← flush n s
+    if s0.all fun (c, _) => s.get c = s0.get c then some (a ++ b, j, y, n) else none
+
+/-- `k` after the join points of `tails`. -/
+def joins : List (Nat × LNIRType × Code) → Code → Code
+  | [], k => k
+  | (j, ty, body) :: r, k => .jp j [{ id := j + 1, ty }] body (joins r k)
+
 /-! ## The new code of a body -/
 
 def lift {α : Type} (o : Option α) : Out α := match o with | some a => .ok a | none => .error .stop
@@ -436,53 +529,69 @@ def lift {α : Type} (o : Option α) : Out α := match o with | some a => .ok a 
 mutual
 /-- The new code for `c`. `n` is the next free name, `s` the virtual objects, `env` and `jps` what the old code
     sees, `K` the inlined calls that `c` returns to. -/
-def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → List SJP → List Frame → Code → Out (Code × Nat)
-  | 0, _, _, _, _, _, _ => .error .stop
-  | f + 1, n, s, env, jps, K, c =>
+def emit (P : Plan) (decls : List Decl) : Nat → Nat → Nat → Cells → SEnv → List SJP → List Frame → Code → Out (Code × Nat)
+  | 0, _, _, _, _, _, _, _ => .error .stop
+  | f + 1, g, n, s, env, jps, K, c =>
     if P.limit < n then .error .stop else
     match c with
-    | .letLit x _ l k => emit P decls f n s (env.set x (.lit l)) jps K k
+    | .letLit x _ l k => emit P decls f g n s (env.set x (.lit l)) jps K k
     | .letOp x ty op args k => do
       let vs ← lift (args.mapM env.get)
       match fold s op (vs.map (norm s)) with
-      | some v => emit P decls f n s (env.set x v) jps K k
+      | some v => emit P decls f g n s (env.set x v) jps K k
       | none =>
         let (ys, a, n, s) ← lift (holdAll 100 n s vs)
-        let (k', n') ← emit P decls f (n + 1) s (env.set x (.var n)) jps K k
+        let (k', n') ← emit P decls f g (n + 1) s (env.set x (.var n)) jps K k
         return (wrap a (.letOp n ty op ys k'), n')
     | .alloc x tag os ss k => do
       let vs ← lift (os.mapM env.get)
       let ws ← lift ((ss.map (·.1)).mapM env.get)
       if P.keep (!K.isEmpty) (shared jps) k x then
-        emit P decls f (n + 1) (s.set n (.virt 1 tag vs ((ss.map (·.2)).zip ws))) (env.set x (.cell n)) jps K k
+        emit P decls f g (n + 1) (s.set n (.virt 1 tag vs ((ss.map (·.2)).zip ws))) (env.set x (.cell n)) jps K k
       else
         let (ys, a, n, s) ← lift (holdAll 100 n s vs)
         let (zs, b, n, s) ← lift (holdAll 100 n s ws)
-        let (k', n') ← emit P decls f (n + 1) s (env.set x (.var n)) jps K k
+        let (k', n') ← emit P decls f g (n + 1) s (env.set x (.var n)) jps K k
         return (wrap (a ++ b) (.alloc n tag ys (zs.zip (ss.map (·.2))) k'), n')
     | .rcInc x m k => do
       let v ← lift (env.get x)
       let (a, s) ← lift (incr s v m)
-      let (k', n') ← emit P decls f (n + 1) s env jps K k
+      let (k', n') ← emit P decls f g (n + 1) s env jps K k
       return (wrap a k', n')
     | .rcDec x m k => do
       let v ← lift (env.get x)
       let (b, n, s) ← lift (if P.early s v m k then flush n s else some ([], n, s))
       let (a, s) ← lift (decr 100 s v m)
-      let (k', n') ← emit P decls f (n + 1) s env jps K k
+      let (k', n') ← emit P decls f g (n + 1) s env jps K k
       return (wrap (b ++ a) k', n')
     | .call x ty fn args k => do
       if P.workers.any (·.name == fn) then .error .stop else
       let vs ← lift (args.mapM env.get)
-      match (if fn == setter && decls.all (·.name != setter) then store s (vs.map (norm s)) else none) with
-      | some s => emit P decls f n s (env.set x (.lit .unit)) jps K k
+      let outside := decls.all (·.name != fn)
+      match (if outside && (0 < g || fn == setter) then shim fn s (vs.map (norm s)) else none) with
+      | some s => emit P decls f g n s (env.set x (.lit .unit)) jps K k
+      | none =>
+      match (if outside && 1 < g && !(virtuals s).isEmpty then natOp? fn else none) with
+      | some op => do
+        let (ys, a, n, s) ← lift (holdAll 100 n s vs)
+        match ys with
+        | [y, z] => do
+          let L := match op with | .arith o => bounds o vs | .cmp _ => (0, 0)
+          let (fast, n1) ← emit P decls f (g - 1) (n + 13) s (env.set x (.var (n + 12))) jps K k
+          if n + 13 ≤ n1 then do
+            let (b, n2, s) ← lift (flush n1 s)
+            let (ts, n3, K') ← tails P decls f n2 s K
+            let (slow, n4) ← emit P decls f 0 (n3 + 1) s (env.set x (.var n3)) jps K' k
+            return (wrap a (small op L n y z fast (wrap b (joins ts (.call n3 ty fn ys slow)))), n4)
+          else .error .stop
+        | _ => .error .stop
       | none =>
       match (if P.inline.contains fn then decls.find? (·.name == fn) else none) with
       | some d => do
         let e ← lift (bindAll d.params vs [])
-        emit P decls f (n + 1) s e [] (push x env jps k K) d.body
+        emit P decls f g (n + 1) s e [] (push x ty env jps k K) d.body
       | none =>
-      let K' := push x env jps k K
+      let K' := push x ty env jps k K
       let tail := match K' with
         | [] => none
         | fr :: _ => (P.fuse fr.dst fr.k (fr.env.map (·.1))).map fun xs =>
@@ -498,32 +607,32 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → Lis
       | some (w, vs, s, K') => do
         let (ys, a, n, s) ← lift (holdAll 100 n s vs)
         let (b, n, s) ← lift (flush n s)
-        let (k', n') ← back P decls f (n + 1) s (.var n) K'
+        let (k', n') ← back P decls f g (n + 1) s (.var n) K'
         return (wrap (a ++ b) (.call n (w.retTy.getD ty) w.name ys k'), n')
       | none => do
         let (ys, a, n, s) ← lift (holdAll 100 n s vs)
         let (b, n, s) ← lift (flush n s)
-        let (k', n') ← emit P decls f (n + 1) s (env.set x (.var n)) jps K k
+        let (k', n') ← emit P decls f g (n + 1) s (env.set x (.var n)) jps K k
         return (wrap (a ++ b) (.call n ty fn ys k'), n')
     | .cases x alts d? => do
       let v ← lift (env.get x)
       match norm s v with
       | .lit l =>
         match pickLit l alts d? with
-        | some b => emit P decls f (n + 1) s env jps K b
+        | some b => emit P decls f g (n + 1) s env jps K b
         | none => .error .stop
       | .cell c =>
         match s.get c with
         | some (.virt _ tag _ _) =>
           let b ← lift (pick tag alts d?)
-          emit P decls f (n + 1) s env jps K b
+          emit P decls f g (n + 1) s env jps K b
         | _ => .error .stop
       | .var y => do
-        let (alts, n) ← emitAlts P decls f (n + 1) s env jps K alts
+        let (alts, n) ← emitAlts P decls f g (n + 1) s env jps K alts
         match d? with
         | none => return (.cases y alts none, n)
         | some d => do
-          let (d', n') ← emit P decls f (n + 1) s env jps K d
+          let (d', n') ← emit P decls f g (n + 1) s env jps K d
           return (.cases y alts (some d'), n')
     | .jp id ps body k => do
       let jps' := jps.filter (·.id != id)
@@ -531,12 +640,12 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → Lis
         let vs := ps.mapIdx fun i _ => SV.var (n + 1 + i)
         let e ← lift (bindAll ps vs env)
         let j := SJP.mk id ps env jps body none
-        let (body', n1) ← emit P decls f (n + 1 + ps.length) s e (j :: jps') K body
+        let (body', n1) ← emit P decls f g (n + 1 + ps.length) s e (j :: jps') K body
         if n + 1 ≤ n1 then do
-          let (k', n2) ← emit P decls f n1 s env (.mk id ps env jps body (some (n, s)) :: jps') K k
+          let (k', n2) ← emit P decls f g n1 s env (.mk id ps env jps body (some (n, s)) :: jps') K k
           return (.jp n (ps.mapIdx fun i p => { id := n + 1 + i, ty := p.ty }) body' k', n2)
         else .error .stop
-      else emit P decls f (n + 1) s env (.mk id ps env jps body none :: jps') K k
+      else emit P decls f g (n + 1) s env (.mk id ps env jps body none :: jps') K k
     | .jmp id args => do
       let vs ← lift (args.mapM env.get)
       match jps.find? (·.id == id) with
@@ -544,7 +653,7 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → Lis
         -- a function, so that a jump to a join point that stays does not make a copy only to throw it away
         let copy : Unit → Out (Code × Nat) := fun _ => do
           let e' ← lift (bindAll ps vs e)
-          emit P decls f (n + 1) s e' (.mk i ps e js body none :: js.filter (·.id != id)) K body
+          emit P decls f g (n + 1) s e' (.mk i ps e js body none :: js.filter (·.id != id)) K body
         match out with
         | none => copy ()
         | some (j, s0) =>
@@ -554,36 +663,49 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → Lis
       | none => .error .stop
     | .ret x => do
       let v ← lift (env.get x)
-      back P decls f n s v K
+      back P decls f g n s v K
     | .unreachable => return (.unreachable, n)
     | .reuse .. | .guard .. => .error .stop
 
 /-- The new code that returns `v` to `K`. -/
-def back (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SV → List Frame → Out (Code × Nat)
-  | 0, _, _, _, _ => .error .stop
-  | f + 1, n, s, v, ⟨y, e, js, k⟩ :: K => emit P decls f n s (e.set y v) js K k
-  | _ + 1, n, s, v, [] => do
+def back (P : Plan) (decls : List Decl) : Nat → Nat → Nat → Cells → SV → List Frame → Out (Code × Nat)
+  | 0, _, _, _, _, _ => .error .stop
+  | f + 1, g, n, s, v, fr :: K =>
+    match fr.out.bind (arrive n s v) with
+    | some (a, j, y, n) => .ok (wrap a (.jmp j [y]), n)
+    | none => emit P decls f g n s (fr.env.set fr.dst v) fr.jps K fr.k
+  | _ + 1, _, n, s, v, [] => do
     let (y, a, n, s) ← lift (hold 100 n s v)
     let (b, n, _) ← lift (flush n s)
     return (wrap (a ++ b) (.ret y), n)
 
+/-- A join point for every frame, so that the code after an operation that needed the runtime has each of them once. The
+    objects `s` are all built. -/
+def tails (P : Plan) (decls : List Decl) : Nat → Nat → Cells → List Frame → Out (List (Nat × LNIRType × Code) × Nat × List Frame)
+  | 0, _, _, _ => .error .stop
+  | _ + 1, n, _, [] => .ok ([], n, [])
+  | f + 1, n, s, fr :: K => do
+    let (ts, n1, K') ← tails P decls f n s K
+    let (body, n2) ← back P decls f 0 (n1 + 2) s (.var (n1 + 1)) (fr :: K')
+    if n1 + 2 ≤ n2 then return (ts ++ [(n1, fr.ty, body)], n2, { fr with out := some (n1, s) } :: K') else .error .stop
+
 /-- The alternatives of a `cases` that stays. Every one takes its names after those of the one before. -/
-def emitAlts (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → List SJP → List Frame → List (Alt Code) →
+def emitAlts (P : Plan) (decls : List Decl) : Nat → Nat → Nat → Cells → SEnv → List SJP → List Frame → List (Alt Code) →
     Out (List (Alt Code) × Nat)
-  | 0, _, _, _, _, _, _ => .error .stop
-  | _ + 1, n, _, _, _, _, [] => .ok ([], n)
-  | f + 1, n, s, env, jps, K, a :: r => do
+  | 0, _, _, _, _, _, _, _ => .error .stop
+  | _ + 1, _, n, _, _, _, _, [] => .ok ([], n)
+  | f + 1, g, n, s, env, jps, K, a :: r => do
     let (a', n1) ← match a with
       | .litAlt l b => do
-        let (b, n) ← emit P decls f n s env jps K b
+        let (b, n) ← emit P decls f g n s env jps K b
         pure (Alt.litAlt l b, n)
       | .ctorAlt t os ss b => do
         if os.isEmpty && ss.isEmpty then
-          let (b, n) ← emit P decls f n s env jps K b
+          let (b, n) ← emit P decls f g n s env jps K b
           pure (Alt.ctorAlt t [] [] b, n)
         else .error .stop
     if n ≤ n1 then do
-      let (r', n2) ← emitAlts P decls f n1 s env jps K r
+      let (r', n2) ← emitAlts P decls f g n1 s env jps K r
       return (a' :: r', n2)
     else .error .stop
 end
@@ -595,7 +717,7 @@ def fuel : Nat := 100000
 /-- `d` with new code, or as it is. -/
 def newDecl (P : Plan) (m : Module) (d : Decl) : Decl :=
   if P.decls.contains d.name then
-    match emit P m.decls fuel (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
+    match emit P m.decls fuel (P.start d.name) (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
     | .ok (body, _) => { d with body }
     | .error _ => d
   else d
@@ -606,9 +728,9 @@ def workerDecl (P : Plan) (m : Module) (w : Worker) : Out Decl := do
   let (vs, params, n, s) := joinAll (w.pats ++ caps.map (·.2)) 0 []
   let e ← lift (bindAll d.params (vs.take w.pats.length) [])
   let K := match w.tail with
-    | some t => [⟨t.dst, (caps.map (·.1)).zip (vs.drop w.pats.length), [], t.k⟩]
+    | some t => [{ dst := t.dst, ty := d.retTy, env := (caps.map (·.1)).zip (vs.drop w.pats.length), jps := [], k := t.k }]
     | none => []
-  let (body, _) ← emit P m.decls fuel n s e [] K d.body
+  let (body, _) ← emit P m.decls fuel (P.start w.fn) n s e [] K d.body
   return { name := w.name, params, retTy := w.retTy.getD d.retTy, body, recursive := true }
 
 /-- A worker's name is new: no function, no function or constant from outside and no part of the runtime has it, and
@@ -621,7 +743,7 @@ def free (m : Module) (name : String) : Bool :=
 def build (P : Plan) (m : Module) : Option Module := do
   if !(P.workers.all fun w => free m w.name) then none else
   if !(P.workers.map (·.name)).Nodup then none else
-  if !((m.decls.map (·.name) ++ P.workers.map (·.name)).all (· != setter)) then none else
+  if !((m.decls.map (·.name) ++ P.workers.map (·.name)).all (!reserved.contains ·)) then none else
   let ws ← (P.workers.mapM (workerDecl P m)).toOption
   return { m with decls := m.decls.map (newDecl P m) ++ ws }
 

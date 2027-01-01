@@ -91,7 +91,7 @@ theorem loop_own :
     ModRefinesOn (· ∈ loopFns) model2 (fun f ps r e h => pipeOwnAdm f ps r e h ∧ objAdm f ps r e h) loopModule
       (optimizeAll loopModule) :=
   have h : pipeOwnOK (tableSig []) (unpackLoops loopModule) loopFns = true := by decide +kernel
-  ⟨h, optimizeAll_modRefinesOn_own _ (extRenameOn_all model2_rename) (.inr ⟨model2_store, rfl, extCallsIn_all _⟩)
+  ⟨h, optimizeAll_modRefinesOn_own _ (extRenameOn_all model2_rename) (.inr ⟨model2_shims, fun _ _ => rfl, extCallsIn_all _⟩)
     (extCallsIn_all _) model2_norm (.inl model2_setter) (extOwnSig_empty _) model2_det (model2_objExt _) h⟩
 
 end LeanNative.Proofs.Passes.UnpackLoopsPass

@@ -13,12 +13,15 @@ a constructor.
   `ExternSerial` (`setter_of_oset`).
 * For a pointer to an object that is gone, or to the object itself, it does not follow (`setter_adds`). `UnpackLoops`
   needs the first: a field that the old code never reads again may hold such a pointer when the object is built again.
+
+`ObjDeleteSpec`, about `lean_native_rt_del_object`, adds nothing: it follows from `ShimAgreeOn.del`, `ExternDet` and
+`ExternSerial` (`delete_of_shims`).
 -/
 
 namespace LeanNative.Proofs.Continuity.SetterContract
 
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Transform.UnpackLoops
-open LeanNative.Semantics.Wave1Specs LeanNative.Proofs.Passes
+open LeanNative.Semantics.Wave1Specs LeanNative.Proofs.Passes LeanNative.Semantics.LCNFImpure
 open LeanNative.Proofs.Ingest LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.UnpackExt
 
 /-- **`ObjSetterSpec` for values that `heapObjSet` takes** follows from premises that were there before. -/
@@ -37,6 +40,15 @@ theorem setter_of_oset {ok : HeapObj → Prop} {ext : ExtOracle} {m : Module} (S
   refine ⟨fun hq => ?_, k Q⟩
   obtain ⟨u, h', h1, h2, h3⟩ := E _ _ _ _ (D _ _ _ _ _ hq (k (fun u h' => u = .unit ∧
     h' = h.writeCell a { o with objs := o.objs.set w.toNat v }) ⟨rfl, rfl⟩))
+  rw [h2, h3] at h1; exact h1
+
+/-- **`ObjDeleteSpec`** follows from premises that were there before. -/
+theorem delete_of_shims {ok : HeapObj → Prop} {ext : ExtOracle} {m : Module} (S : ShimAgreeOn ok (progOf ext m))
+    (D : ExternDet (progOf ext m)) (E : ExternSerial (progOf ext m)) : ObjDeleteSpec ext := by
+  intro a h o Q hl hp hq
+  have hd : heapDelShallow h (.ptr a) = some (h.eraseCell a) := by simp [heapDelShallow, hl, hp]
+  obtain ⟨u, h', h1, h2, h3⟩ := E _ _ _ _ (D _ _ _ _ _ hq (S.del h _ (.ptr a)
+    (fun u h' => u = .unit ∧ h' = h.eraseCell a) hd ⟨rfl, rfl⟩))
   rw [h2, h3] at h1; exact h1
 
 /-- `ext`, with a setter that stops when it gets a pointer to an object that is gone. -/
