@@ -19,7 +19,7 @@
     "lcnf"
    ],
    "laws": [],
-   "statement": "A metaprogram gives the compiled code of `f` with a declaration `f._unsafe_rec`, and changes the record that Lean keeps of the source of `f` to agree with it. Without the change of the record the build stops, also if source text alone declares `f._unsafe_rec`.",
+   "statement": "A metaprogram gives the compiled code of `f` with a declaration `f._unsafe_rec`, and changes the record that Lean keeps of the source of `f` to agree with it. Without the change of the record the build stops, also if source text alone declares `f._unsafe_rec`. Beside an `opaque` `f` for which Lean keeps no such record a body of the same type passes; no theorem knows more of that `f` than its type.",
    "input": "`noncomputable def f : Nat → Nat | 0 => 1 | n+1 => f n`; a `run_cmd` adds the `partial`-marked `f._unsafe_rec := fun _ => 99`, writes this body into `Lean.Elab.Structural.eqnInfoExt` for `f` and compiles `f`; `@[implemented_by f] def h (n : Nat) : Nat := f n`, `def main : IO Unit := IO.println s!\"{h 0}\"`; `h 0 = 1` is a theorem",
    "seen": "The program prints 99. `isForgedRec` compares the body with that record. Built by hand on 2027-01-01 with `--backend=hybrid`.",
    "outcome": "wrong value",
@@ -41,7 +41,7 @@
    "laws": [],
    "statement": "A user declaration named `f._redArg` would be called in place of the part of that name that the compiler makes of `f`. The build stops.",
    "input": "`@[noinline] def f (n : Nat) (_ : Unit) : Nat := n + 1`, then `@[noinline] def f._redArg (_ : Nat) : Nat := 666`, `def main : IO Unit := IO.println (f 0 ())`; `f 0 () = 1` holds by `rfl`",
-   "seen": "The build stops before code is made: the declaration has a name that the compiler gives to parts of `f` (`UserCode.takenAs?`). The names of the other parts (`_boxed`, `_lam_N`, `_elam_N`, `_closed_N`, `_boxed_const_N`, `_at_…spec_N`) stop it too.",
+   "seen": "The build stops before code is made: the declaration has a name that the compiler gives to parts of `f` (`UserCode.rivals`). The names of the other parts (`_boxed`, `_lam_N`, `_elam_N`, `_closed_N`, `_boxed_const_N`, `_at_…spec_N`) stop it too. A proof with such a name gives no code and passes, unless it is `extern` or `export`.",
    "outcome": "refused build",
    "stock": "Wrong value: its C prints 666, with an assertion violation in `getImpureDeclIndices` on stderr. If `f._redArg` stands before `f`, clang refuses the C text.",
    "theorem": "only an assumption",
@@ -61,7 +61,7 @@
    "laws": [],
    "statement": "A user declaration with the name of a part that the compiler made of a library function (`List.lengthTR._redArg`) would be compiled as a call of that part. The build stops.",
    "input": "`noncomputable def List.lengthTR._redArg (_ : @& List Nat) : Nat := 666`, `def main : IO Unit := IO.println s!\"{List.lengthTR._redArg [1]}\"`; `List.lengthTR._redArg [1] = 666` holds by `rfl`",
-   "seen": "The build stops before code is made: the compiler already knows the name from another module (`UserCode.takenAs?`).",
+   "seen": "The build stops before code is made: the compiler already knows the name from another module (`UserCode.rivals`).",
    "outcome": "refused build",
    "stock": "Wrong value: its C prints 1, with an assertion violation in `TagDeclarationExtension.tag` on stderr.",
    "theorem": "only an assumption",
@@ -549,7 +549,7 @@
      ]
     },
     {
-     "what": "A constant of the program or of a library that the compiler can take for one of its own or of another module, or a library that cannot be read for such names",
+     "what": "A constant of the program or of a library that the compiler can take for one of its own or of another module, if both are of one package or some file can mean both by the name; no proof, unless it is `extern` or `export`. A library that cannot be read for such names",
      "then": "the build stops",
      "where": [
       {
@@ -1632,7 +1632,7 @@
       "file": "LeanNative/IR/IngestValidate.lean",
       "symbol": "ingestValidatedModule"
      },
-     "note": "stops the build on a constant outside the toolchain that the compiler can take for another (`UserCode.takenAs?`): a `f._unsafe_rec` that is not `partial`-marked beside an `f` of the same type, or is not the recorded source of a definition `f` up to proofs, or beside an `opaque` `f` names another `partial`-marked definition than such a one; and, unless it is a proof, a name that the compiler gives to a part of an existing constant or knows from another module, where a constant that another package hides counts only if visible code names it. It stops also if a library cannot be read. It goes by names and by the record that Lean keeps of a source, and does not establish what Lean generated"
+     "note": "stops the build on a constant outside the toolchain that the compiler can take for another. First, a `f._unsafe_rec` (`isForgedRec`) that is not `partial`-marked, or not beside an `f` of the same module and type that is neither `unsafe` nor `partial`-marked, or whose type is no proposition and which is not the source that Lean keeps of `f`, up to proofs; if Lean keeps none, `f` must be `opaque` and the body name no other `partial`-marked definition than an `_unsafe_rec`. Second, a name that the compiler gives to a part of an existing constant or knows from another module (`UserCode.rivals`), if both are of one package or some file outside the toolchain can mean both by it (`UserCode.clash`): what another package hides from a file counts there only if code that the file can see names it. A proof passes the second test, unless it is `extern` or `export`. It stops also if a library cannot be read. It goes by names and by the record that Lean keeps of a source, and does not establish what Lean generated"
     },
     {
      "file": "LeanNative/IR/LCNFIngest.lean",
