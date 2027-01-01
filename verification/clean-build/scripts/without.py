@@ -1,5 +1,5 @@
 # without.py <copy of this directory> <new work directory> [regular expression: only the rows whose label it finds]: takes one check out at a time, in the copy, and runs the step 1 files. A test
-# that still passes without its check tests nothing. Then the same with the forged files of `forge.sh`, with `forged.sh vote3` and `forged.sh gaps`,
+# that still passes without its check tests nothing. Then the same with the forged files of `forge.sh`, with `forged.sh vote3`, `forged.sh gaps` and `forged.sh effects`,
 # with `units.lean`, with the comparison of the decoder and with `around.py`. Fails if a row marked as `needed` has no test that fails, or if a row could not be measured. Also changes a digest, and puts a symbolic link into a copy of the library.
 import pathlib,re,shutil,subprocess,sys
 D,W=map(pathlib.Path,sys.argv[1:3]); only=re.compile(sys.argv[3] if len(sys.argv)>3 else '')
@@ -25,6 +25,7 @@ def listed(command,work,size):
     return [['honest','as expected' if not honest else 'refused','','']],through+(['; refused, and it should not be, or for another reason:']+reason if reason else [])
 def vote3(work): return listed([str(D/'scripts/forged.sh'),'vote3',str(exe),work],work,33)
 def gaps(work): return listed([str(D/'scripts/forged.sh'),'gaps',str(exe),work],work,60)
+def effects(work): return listed([str(D/'scripts/forged.sh'),'effects',str(exe),work],work,39)
 def source(work):
     one=work+'.expected'; pathlib.Path(one).write_text(''.join(l for l in open(D/'attacks/expected.txt') if l.startswith('src_macro_attr ')))
     return listed(['bash','-c','"$0"/scripts/programs.sh "$1" "$0"/attacks/src_macro_attr.lean > "$1".rows; python3 -I "$0"/scripts/expect.py "$1".rows "$2"',str(D),work,one],work,1)
@@ -138,6 +139,19 @@ need('gap 5, a statement of another shape: passed over',(CL,'let some (_, .const
 need('gap 5, names of the entry not compared with the theorem',(CL,"unless f == f' && g == g' do stop","unless true || f == f' && g == g' do stop"),gaps)
 need('gap 5, axioms of the theorem not looked at',(CL,'unless (← collectAxioms n).all allowedAxioms.contains do stop','unless true || (← collectAxioms n).all allowedAxioms.contains do stop'),gaps)
 gate='../../../LeanNative/Driver/ReplaceGate.lean'
+AG='Again.lean'
+run('effects, as it is',[],effects)
+need('point 8, the term not made again',(CL,'| .error why => stop "REC"','| .error _ => if false then stop "REC" "" else pure ()\n    | .error why => stop "REC"'),effects)
+need('point 8, what was made not compared with the term',(AG,'alike a.value (b.value.instantiateLevelParams','if false then alike a.value (b.value.instantiateLevelParams'),effects)
+need('point 8, an argument that the term does not have',(AG,'unless ← plain x do bad "the term does not have this','unless true || (← plain x) do bad "the term does not have this'),effects)
+need('point 8, a variable of `let` in such an argument',(AG,'| some v => plain v | none => return true','| some _ => return true | none => return true'),effects)
+need('point 8, a function that is applied at once',(AG,'if f.isLambda then','if false && f.isLambda then'),effects)
+need('point 8, a function made for each element',(AG,'unless ← plainFunction (f.lowerLooseBVars 1 1) do','unless true || (← plainFunction (f.lowerLooseBVars 1 1)) do'),effects)
+need('point 8, a function made once',(AG,'unless ← plainFunction x do bad','unless true || (← plainFunction x) do bad'),effects)
+need('point 8, a call without all arguments',(AG,'if xs.size < arity then','if false && xs.size < arity then'),effects)
+need('point 8, effects of a csimp pair',(CL,'if let some e := Again.shows.find?','if let some e := ([] : List Name).find?'),effects)
+need('point 10, `Init` not asked for',('Base.lean','unless imports.any (·.module == `Init) do','unless true || imports.any (·.module == `Init) do'),effects)
+need('point 11, recursion that the term does not have',(CL,'if Again.callsOnlyInCode (← getEnv) group f d then','if false && Again.callsOnlyInCode (← getEnv) group f d then'),effects)
 run('around, as it is',[],around)
 run('around, sha256sum from PATH',[(gate,'cmd := "/usr/bin/sha256sum", args := #["--"] ++ part, inheritEnv := false','cmd := "sha256sum", args := #["--"] ++ part')],around)
 run('around, the toolchain that the environment names',[('Base.lean','let lib ← guardIO "BASE" (IO.FS.realPath ((sysroot% : System.FilePath) / "lib" / "lean"))','let lib ← guardIO "BASE" (do IO.FS.realPath (((← IO.getEnv "LEAN_SYSROOT").map System.FilePath.mk |>.getD sysroot%) / "lib" / "lean"))')],around)

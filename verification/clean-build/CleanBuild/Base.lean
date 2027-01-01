@@ -46,6 +46,8 @@ unsafe def load (imports : Array Import) : G Environment := do
         (.ofArrays #[#[file ".olean", file ".olean.server", file ".olean.private"], #[file ".ir.sig", file ".ir"]])
   for i in imports do
     unless arts.contains i.module do refuse "TABLE" s!"imports {i.module}, which is no module of `Init` or `Std`"
+  -- without `Init` the file could bring its own `Nat`, with which the kernel computes as if it were the one it knows
+  unless imports.any (·.module == `Init) do refuse "TABLE" "does not import `Init`"
   for (_, rel) in files do
     unless (← guardIO "BASE" (IO.FS.realPath (lib / rel))) == lib / rel do refuse "BASE" s!"{rel} is a symbolic link"
   for (want, rel) in files, got in ← guardIO "BASE" (digests (files.map fun f => lib / f.2)) do

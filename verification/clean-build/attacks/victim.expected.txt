@@ -44,7 +44,7 @@ name_spec | OK | C same as honest | 2 12 3 12 7 3 5 666 rc=0 # a name that no co
 name_toolchain | KERNEL Nat.gcd is a constant of the toolchain # the constant of the toolchain would be replaced
 name_twice | KERNEL plain is there twice # which of the two counts is ambiguous
 name_unsafe_rec_only | CLEAN KERNEL no constant nothing # recursion code for nothing
-open_unsafe_rec_loops | OK | C differs | rc=124 # KNOWN GAP, point 7: the equation holds and the code never ends; a value is never wrong
+open_unsafe_rec_loops | CLEAN REC plain calls itself in plain._unsafe_rec, and its term has no recursion # the equation holds and the code never ends; refused since point 11
 pass | CLEAN ATTR 1 entries of Lean.Compiler.LCNF.passManagerExt # a compiler pass of the user would rewrite code
 projection_entry | CLEAN KERNEL Pt.y is not what Lean makes # what Lean makes for a type is made again and compared
 projection_swapped | CLEAN KERNEL Pt.x is not what Lean makes # what Lean makes for a type is made again and compared

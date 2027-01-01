@@ -1,4 +1,5 @@
 import CleanBuild.Claims
+import CleanBuild.Again
 import LeanNative.Driver.KernelRoute
 import Lean.Elab.PreDefinition.Structural.Eqns
 import Lean.Elab.PreDefinition.PartialFixpoint.Eqns
@@ -10,7 +11,7 @@ import Lean.Util.CollectAxioms
 Every constant of the file goes through Lean's kernel. The constructions whose names the compiler treats in a special way
 (`casesOn`, `noConfusion`, `ctorIdx`, projections, `match` functions) are made or marked by Lean here and compared with the file.
 A recursive function is compiled from `f._unsafe_rec`, about which the kernel says nothing, so the equation between both is
-proved here. The claims that are used, and the reason, are at each use. Everything else is refused or left out. -/
+proved here, and `Again.lean` makes the term of `f` from it, because effects are nothing to an equation. The claims that are used, and the reason, are at each use. Everything else is refused or left out. -/
 
 namespace CleanBuild
 open Lean Meta LeanNative LeanNative.Driver LeanNative.Replace.Gate
@@ -439,6 +440,11 @@ partial def ensure (n : Name) : M Unit := do
     if c.claims.csimp.any (·.2.2 == n) then
       -- the entry is computed from the statement; everything the theorem speaks about is compiled already
       unless (← collectAxioms n).all allowedAxioms.contains do stop "ATTR" m!"csimp {n} rests on an axiom"
+      -- equal for the kernel, and a run of one of them shows more
+      let env ← getEnv
+      for f in info.type.getUsedConstants do
+        if let some e := Again.shows.find? (closure (fun m => (env.find? m).filter (!· matches .thmInfo _)) f).1.contains then
+          stop "ATTR" m!"csimp {n} is about {f}, which uses {e}"
       Compiler.CSimp.add n .global
   | .defnInfo _ | .opaqueInfo _ => code info
 
@@ -521,6 +527,13 @@ partial def code (info : ConstantInfo) : M Unit := do
         | _ => none
       -- proved at the end: the proof may use lemmas that come later in the file
       modify fun s => { s with equations := s.equations.push (f, d.levelParams, value) }
+    for (f, d) in group do
+      if Again.callsOnlyInCode (← getEnv) group f d then stop "REC" m!"{f} calls itself in {d.name}, and its term has no recursion"
+    -- now, and not at the end: of what Lean derives when it is asked (`f.match_1.splitter`, `g.congr_simp`) the file may have the constants,
+    -- and Lean would look for its notes about them
+    match ← Again.comesFrom group with
+    | .ok way => for (f, _) in group do note s!"made again: {way}" f
+    | .error why => stop "REC" m!"{", ".intercalate (group.map (·.1.toString))}: the term does not come from what is compiled for it, so a run may show other effects{why}"
     if group.any fun (f, _) => c.compiled.contains f then compile n own.toArray else note "recursive, and has no code" n
   | some _ => stop "REC" m!"{u} is no definition"
   | none =>

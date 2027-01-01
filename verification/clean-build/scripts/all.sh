@@ -15,6 +15,7 @@ part decoder "" "$D/scripts/decode_toolchain.sh"
 part step1 "$D/attacks/step1/expected.txt" "$D/scripts/step1.sh" "$B" "$W/step1"
 part vote3 "" "$D/scripts/vote3.sh" "$B" "$W/vote3"
 part gaps "" "$D/scripts/forged.sh" gaps "$B" "$W/gaps"
+part effects "" "$D/scripts/forged.sh" effects "$B" "$W/effects"
 part around "" python3 -I "$D/scripts/around.py" "$B" "$W/vote3" "$W/around"
 part forge "$D/attacks/victim.expected.txt" bash "$D/scripts/forge.sh" "$W/forge"
 part source "$D/attacks/expected.txt" "$D/scripts/programs.sh" "$W/source" "$D"/attacks/src_*.lean
