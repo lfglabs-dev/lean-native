@@ -1100,7 +1100,7 @@ def isForgedRec (env : Environment) (info : ConstantInfo) : Bool := Option.isSom
     let .defnInfo d := info | none
     let owner ← env.find? f
     guard (d.safety == .partial && env.getModuleIdxFor? f == env.getModuleIdxFor? d.name)
-    guard (owner.levelParams == d.levelParams && owner.type == plain d.type)
+    guard (owner.levelParams == d.levelParams && owner.type == d.type)
     if isProposition env d.type then return true
     if owner matches .opaqueInfo _ then
       return d.value.getUsedConstants.all fun n => (Compiler.isUnsafeRecName? n).isSome || !(env.find? n).any (·.isPartial)
@@ -1119,7 +1119,7 @@ def namesInCode (env : Environment) (fn : Name) : Bool :=
 
 /-- Why the compiler can take the constant `info` for another. `module?` is the number in `env` of its module, `none` for the file of
     the program. A proof gives no code, so its name can stand for none of the compiler's; Lean itself also lets two modules
-    declare a theorem or an axiom with the same type. What other packages hide from the file of the program does not count for it:
+    declare one such name with one type. What other packages hide from the file of the program does not count for it:
     the symbols of a package have a prefix, and the compiler does not find such a name, unless `namesInCode` holds. -/
 def UserCode.takenAs? (user : UserCode) (env : Environment) (module? : Option ModuleIdx) (info : ConstantInfo) :
     Option String := do
@@ -1152,20 +1152,26 @@ def UserCode.isUnsafe (user : UserCode) (fn : Name) : Bool :=
   let found := user.find fn
   found.isEmpty || found.any fun (env, info, _) => isUnsafeInfo env info
 
+/-- The environment of a file with these imports, into which `read` has the modules that are read already. -/
+def environmentOf (read : ImportState) (imports : Array Import) (level := OLeanLevel.private) : IO Environment := do
+  let (_, all) ← (importModulesCore imports level).run read
+  finalizeImport all imports {} (leakEnv := false) (loadExts := false) (level := level)
+
 /-- The library `m` and those that it imports, in environments that hide nothing of them, with the modules not to read there. Two
     packages can hide constants with one name from each other, so that no environment shows both; then `m` stands in the one that
     it was compiled in. Fails if a part of a library is missing. The state holds the libraries that were met. -/
-partial def libraryViews (m : Name) : StateT NameSet IO (List (Environment × Option (Array Bool))) := do
+partial def libraryViews (read : ImportState) (m : Name) : StateT NameSet IO (List (Environment × Option (Array Bool))) := do
   if (← get).contains m || (← isToolchainModule m) then return []
-  modify (·.insert m)
   try
-    let full ← importModules #[{ module := m }] {}
+    let full ← environmentOf read #[{ module := m }]
+    modify fun met => full.header.moduleNames.foldl (·.insert ·) met
     return [(full, some (← full.header.moduleNames.mapM (isToolchainModule ·)))]
   catch _ =>
-    let own ← importModules #[{ module := m, importAll := true }] {} (level := .exported)
+    modify (·.insert m)
+    let own ← environmentOf read #[{ module := m, importAll := true }] .exported
     let some i := own.getModuleIdx? m | return []
     let imports := own.header.moduleData[i]!.imports
-    return (own, some (own.header.moduleNames.map (· != m))) :: (← imports.toList.flatMapM (libraryViews ·.module))
+    return (own, some (own.header.moduleNames.map (· != m))) :: (← imports.toList.flatMapM (libraryViews read ·.module))
 
 def UserCode.read (env : Environment) : IO UserCode := do
   let env := env.setExporting false
@@ -1173,13 +1179,15 @@ def UserCode.read (env : Environment) : IO UserCode := do
   let own ← toolchain env
   let mut user : UserCode := { views := [(env, some own)] }
   if env.header.isModule && !own.all (·) then
+    -- once for all environments, since each time takes as much memory as its files have
+    let (_, read) ← (importModulesCore ((env.header.moduleNames.zip own).filterMap fun (m, toolchain) => if toolchain then some { module := m } else none)).run
     try -- fails also if two libraries hide constants with one name
-      let full ← importModules env.header.imports {}
+      let full ← environmentOf read env.header.imports
       user := { views := [(env, none), (full, some (← toolchain full))] }
     catch _ =>
       user := { user with refuseAll := true }
       try
-        let libraries ← (env.header.imports.toList.flatMapM (libraryViews ·.module)).run' {}
+        let libraries ← (env.header.imports.toList.flatMapM (libraryViews read ·.module)).run' {}
         user := { user with views := (env, none) :: libraries }
       catch e => user := { user with taken := some (.anonymous, s!"a library cannot be checked for names of the compiler: {e}") }
   let add (env : Environment) (module? : Option ModuleIdx) (user : UserCode) (info : ConstantInfo) : UserCode := Id.run do
