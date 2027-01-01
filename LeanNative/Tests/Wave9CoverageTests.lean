@@ -141,7 +141,7 @@ private def onMiss (b : Code) : LNIR0.Decl :=
   { RangeSpecWitness.countdown id with body := .cases 1 [.litAlt (.word .i64 0) (.ret 1)] (some (.jp 7 [⟨20, "x", .obj, false⟩, ⟨21, "w", .scalar .i64, false⟩] b (.jmp 7 [0, 1]))) }
 #guard (Outline.cut 7 (onMiss (.call 9 (.scalar .i64) "h" [20, 21] (.ret 9)))).isSome
 #guard (Outline.cut 7 (onMiss (.call 9 (.scalar .i64) "f" [20, 21] (.ret 9)))).isNone
--- LLVM is told that the second function seldom runs, so it does not copy it back, and only that one. The parser reads the mark.
+-- LLVM is told that the second function seldom runs, as a hint not to copy it back, and only that one. The parser reads the mark.
 #guard match Backend.LLVMLower.emitModuleLLVM? (RangeSpec.runModule RangePlan.plan counted) with
   | some t =>
     let heads := (t.splitOn "\n").filter (·.startsWith "define ")
@@ -152,6 +152,12 @@ private def onMiss (b : Code) : LNIR0.Decl :=
 #guard (ranged { counted with decls := counted.decls ++ [{ RangeSpecWitness.countdown id with name := "f._slow", body := .ret 1 }] }).map
   (fun d => (d.name, loops d.body)) == [("f", 2), ("g", 0), ("f._slow", 0)]
 #guard together (RangeSpecWitness.countdown id) (ranged { counted with externSigs := [("g._slow", [], .obj)] })
+-- A call of a name that nothing declares stops the whole pass before that (`typed`); `Outline.run` refuses it by itself too.
+#guard Outline.unused counted && !Outline.unused { counted with decls := counted.decls ++ [{ RangeSpecWitness.countdown id with
+    name := "h", body := .call 3 (.scalar .i64) "f._slow" [0, 1] (.ret 3) }] }
+-- The new function gets the parameters and nothing else.
+#guard (Outline.cut 7 (onMiss (.call 9 (.scalar .i64) "h" [20, 1] (.ret 9)))).isSome
+#guard (Outline.cut 7 (let d := onMiss (.call 9 (.scalar .i64) "h" [30, 21] (.ret 9)); { d with body := .letLit 30 .obj (.imm 1) d.body })).isNone
 
 -- `f x acc = if x == 0 then acc else f (g (f1 x 2) 1) x.toUInt64`
 private def shrinking (f1 g : String) : LNIR0.Decl :=

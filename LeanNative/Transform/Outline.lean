@@ -8,7 +8,8 @@ import LeanNative.IR.ColdName
 point `i` that is entered at once from the parameters of `d`, a loop for instance. That default becomes the body of a new
 function with the parameters of `d`, and `d` calls it. Join points in front of the tests, which both arms may enter, stand in
 both functions. What is left in `d` is the code for tests that hold, which LLVM then compiles as if there were nothing else.
-`recursive` keeps the new function from being copied back. `cut` fails unless the new function reads nothing but the
+The mark `cold` asks LLVM not to copy the new function back. Like every function of the module it is a global symbol of the
+object file; `unused` looks for its name in this module only. `cut` fails unless the new function reads nothing but the
 parameters and never calls `d`: a round that went through both functions would need stack.
 `Proofs/Passes/OutlineProofs.lean` proves the step for every module and every choice of `i`.
 -/

@@ -569,11 +569,13 @@ def counted (calls : List (String × List Bool)) (d : Decl) : Bool :=
   let first := (d.params.map (·.id)).map (readFirst d.body).contains
   first.contains true && calls.any fun (f, lits) => f == d.name && (first.zip lits).all fun (x, l) => !x || l
 
-/-- The loop around the tests, which `Outline` moves to a function of its own where the loop is `counted`. What stays is so
-    small that LLVM copies it into the caller and sees one way into the fast loop. Elsewhere the caller learns nothing from
-    that, and has more to keep in registers, so the loop stays in `d`. -/
+/-- The loop around the tests, which `Outline` moves to a function of its own where the loop is `counted`. What stays is
+    small, and has one way into the fast loop: LLVM can copy it into the caller and count the rounds, if it decides to.
+    Elsewhere the caller learns nothing from that, and has more to keep in registers, so the loop stays in `d`. -/
 def site (calls : List (String × List Bool)) (d : Decl) (p : Option Plan) : Option JoinPointId :=
-  if counted calls d then (p.bind (·.cfg.loop)).map (·.outer.id) else none
+  match p.bind (·.cfg.loop) with
+  | some L => if counted calls d then some L.outer.id else none
+  | none => none
 
 /-- The pass. `plan` is untrusted: `trDecl` checks all it uses. `typed` makes sure that a variable declared `.obj`,
     which `trDecl` may test, holds an object. The loop around the tests becomes a function of its own where `site` says so. -/
