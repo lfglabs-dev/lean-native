@@ -300,12 +300,14 @@ run_cmd withHarness fun h => do
       unless isRefused w == isRefused fn || !names.contains fn do h.fail s!"{label}, {how}: {w} differs from its function"
     unless ((names.filter fun n => isRefused n && !wrappers.contains n).map (s!"{·}: {policy}")).mergeSort == (refused.map (s!"{·}: {policy}")).mergeSort &&
         native.all (lines.contains s!"{·}: native") do h.fail s!"{label}, {how}: {"\n".intercalate lines}"
-  -- without the private part of a library everything is refused; Lean itself does not read the part here
+  -- without the private part of a library its names cannot be checked; Lean itself does not read the part here
   IO.FS.writeFile (h.path "Whole.lean") mainFile
   let whole ← run ["source", "Whole"]
   IO.FS.removeFile (h.path "Bare.olean.private")
-  let part ← run ["source", "Whole"]
-  unless whole.contains "Whole good: native" && part.contains s!"Whole good: {policy}" do h.fail s!"private part: {whole} {part}"
+  let part ← IO.Process.output { cmd := h.lean, env := h.env, cwd := some h.dir, args := #["--run", "Judge.lean", "source", "Whole"] }
+  unless whole.contains "Whole good: native" && part.exitCode != 0 &&
+      (part.stderr.splitOn "[lean-native] fail-closed: a library cannot be checked for names of the compiler").length > 1 do
+    h.fail s!"private part: {whole} {part.stdout}{part.stderr}"
   for ((label, text, name, why), i) in forged.zipIdx do
     h.compile s!"Forged{i}" text
     for how in ["source", "olean"] do

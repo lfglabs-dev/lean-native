@@ -280,9 +280,9 @@ the runtime.
   of a type, and every constant whose type is an equation `f = g`, whether `csimp` is in force or not. It does not ask
   whether the compiler really moves the code. Types and proofs inside a definition's body count too, so it also
   refuses definitions that hold no such code. It refuses every definition in three cases: an equation for a function
-  of the toolchain, or a definition under a name that the compiler gives to its own parts, leads to `unsafe` code; it
-  cannot read a library; or the program or a library has a constant `f._unsafe_rec` that is not a `partial`-marked
-  definition beside `f` in the same module, the form that Lean gives it. When none of the three holds, and no
+  of the toolchain, or a definition under a name that the compiler gives to its own parts, leads to `unsafe` code; no
+  one environment shows all code of the libraries; or the program or a library has a constant `f._unsafe_rec` of which
+  `LCNFIngest.isForgedRec` holds. When none of the three holds, and no
   definition of the program or of a library is `unsafe` or itself leads by one of those steps to an `unsafe` definition
   of the toolchain, nothing is refused. If anything is refused, then so is each definition under a name that the compiler gives to its own
   parts, and a part that the compiler made is accepted only if accepted code calls it and the definition whose name it
@@ -292,6 +292,13 @@ the runtime.
   copy that the compiler made of a safe definition of the toolchain can hold such code and be compiled natively. A
   definition of the program or of a library that itself leads by one of those steps to an `unsafe` definition of the
   toolchain is refused.
+  Before this, `IngestValidate.refuseTakenName` stops the build on a constant outside the toolchain that the compiler can
+  take for another: one of which `isForgedRec` holds, or, unless it is a proof, one with a name that the compiler gives to a
+  part of an existing constant or knows from another module (`LCNFIngest.UserCode.takenAs?`). It also stops if the code
+  of a library cannot be read. It goes by names, and for `f._unsafe_rec` by the record that Lean keeps of the source of `f`;
+  it does not establish what Lean generated. A metaprogram that changes that record or the compiler's own tables passes.
+  Beside an `opaque` `f`, which has no record, any `partial`-marked body of the same type passes that names no other
+  `partial`-marked definition than such bodies.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
