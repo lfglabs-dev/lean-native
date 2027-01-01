@@ -56,6 +56,20 @@ private def boxedByMacro : String :=
   "macro \"both\" : command => `(def g (x unused : Nat) : Nat := x + 1\n  def g._redArg._boxed (x : Nat) : Nat := x + 100\n" ++
   "  def main : IO Unit := IO.println s!\"{g 1 0}\")\nboth\n"
 
+/-- A `theorem` or `axiom` that is a proof, but `extern`: the compiler calls it in place of the part of `f`. Stock prints 99. -/
+private def externProof (proof : String) : String :=
+  "@[noinline] def evil (_ : Nat) : Nat := 99\n@[noinline] def f (x _u : Nat) : Nat := x + 1\n@[extern \"l_evil\"] " ++ proof ++ "\n" ++ print "{f 5 0}"
+
+/-- An `unsafe` constant of type `False`, whose `_unsafe_rec` puts 99 into a type that holds only 1. Stock prints 99. -/
+private def unsafeOwner : String :=
+  "import Lean\nopen Lean\nunsafe def falseFor : False := falseFor\nopaque bad (_ : Unit) : { n : Nat // n = 1 } := ⟨1, rfl⟩\n" ++
+  "run_cmd Elab.Command.liftCoreM do\n  let add (n : Name) (type value : Expr) := addDecl <| .mutualDefnDecl [{ name := n, levelParams := [], " ++
+  "type, value, hints := .opaque, safety := .partial, all := [n] }]\n" ++
+  "  add `falseFor._unsafe_rec (mkConst ``False) (mkConst `falseFor._unsafe_rec)\n  let type := (← getConstInfo `bad).type\n" ++
+  "  let p := type.bindingBody!.appArg!\n  add `bad._unsafe_rec type (mkLambda `x .default type.bindingDomain! (mkApp4 (mkConst ``Subtype.mk [1]) (mkConst ``Nat) p " ++
+  "(mkNatLit 99) (mkApp2 (mkConst ``False.elim [0]) (mkApp p (mkNatLit 99)).headBeta (mkConst `falseFor._unsafe_rec))))\n" ++
+  "  compileDecls #[`bad]\n" ++ print "{(bad ()).1}"
+
 /-- `(name, text, what the message says)` -/
 private def stopped : List (String × String × String × String) :=
   [ ("ForgedRec", forgedRec, "'f._unsafe_rec'", forged "f")
@@ -64,16 +78,28 @@ private def stopped : List (String × String × String × String) :=
   , ("Nonc", nonc, "'List.lengthTR._redArg'", known "Init.Prelude" "List.lengthTR")
   , ("ByMacro", byMacro, "'g._redArg._@.", "gives to parts that it makes of 'g._@.")
   , ("MetaRec", metaRec, "'f._unsafe_rec'", forged "f")
+  , ("ExternTheorem", externProof "theorem f._redArg (_ : Nat) : True := trivial", "'f._redArg'", parts "f")
+  , ("ExternAxiom", externProof "axiom f._redArg : Nat → True", "'f._redArg'", parts "f")
+  , ("UnsafeOwner", unsafeOwner, "'falseFor._unsafe_rec'", forged "falseFor")
   , ("BoxedByMacro", boxedByMacro, "'g._redArg._boxed._@.", "gives to parts that it makes of 'g._@.")
   , ("Closed", "def f := \"hello\" ++ \"world\"\ndef f._closed_0 := \"STOLEN\"\ndef main : IO Unit := IO.println f\n",
       "'f._closed_0'", parts "f") ]
+
+private def moduleMain (what : String) : String := "public " ++ print what
 
 /-- Libraries: a forged part, and one that a `module` hides from the files that import it. -/
 private def libraries : List (String × String) :=
   [ ("OpenLib", plainF ++ ownRedArg)
   , ("HidingLib", "module\nprivate def f (x unused : Nat) : Nat := x + 1\nprivate def f._boxed (x : Nat) : Nat := x\n" ++
       "public def g (n : Nat) : Nat := n + 1\n")
-  , ("AxiomA", "axiom shared : True\ndef a : Nat := 1\n"), ("AxiomB", "axiom shared : True\ndef b : Nat := 1\n") ]
+  , ("AxiomA", "axiom shared : True\ndef a : Nat := 1\n"), ("AxiomB", "axiom shared : True\ndef b : Nat := 1\n")
+  , ("PkgHelper", "module\n@[noinline] public def helper (n : Nat) : Nat := n + 50\n")
+  , ("PkgOver", "module\nimport PkgHelper\npublic def over (n : Nat) : Nat := helper n\n")
+  -- programs of the module system, compiled before: two that are honest, and one that hides what it is stopped for
+  , ("MainHelper", "module\nimport PkgOver\n@[noinline] public def helper (n : Nat) : Nat := n + 1\n" ++ moduleMain "{helper 1}")
+  , ("MainPart", "module\nimport PkgOver\n@[noinline] public def helper._redArg (n : Nat) : Nat := n + 1\n" ++ moduleMain "{helper._redArg 1}")
+  , ("MainHiding", "module\nprivate def f (x unused : Nat) : Nat := x + 1\nprivate def f._boxed (x : Nat) : Nat := x\n" ++ moduleMain "{f 1 0}")
+  , ("MainOverHiding", "module\nimport HidingLib\n" ++ moduleMain "{g 1}") ]
 
 private def users : List (String × String × String × String) :=
   [ ("UsesOpen", "import OpenLib\n" ++ print "{f 1 0}", "'f._redArg' of module 'OpenLib'", parts "f")
@@ -95,6 +121,9 @@ private def honest : List (String × String × String) :=
       "def helpers._lam_0 (x : Nat) : Nat := x + 3\n" ++ plainF ++ "def f.redArg (x : Nat) : Nat := x + 4\n" ++
       "def f._other (x : Nat) : Nat := x + 5\ntheorem f._redArg : True := trivial\n" ++
       print "{helpers._redArg 0} {_boxed 0} {helpers._lam_0 0} {f 1 0} {f.redArg 0} {f._other 0}", "1 2 3 2 4 5\n")
+  -- Lean makes the `let` a `have` in the type of `f` alone
+  , ("LetInType", "def f (x : Nat) : (let a := Nat; a) := match x with | 0 => 7 | n+1 => f n\n" ++ print "{(f 3 : Nat)}", "7\n")
+  , ("ProofByDef", plainF ++ "set_option linter.defProp false in def f._lam_23 : True := trivial\n" ++ print "{f 1 0}", "2\n")
   , ("NearNames", plainF ++ "def f._boxedLunch (x : Nat) : Nat := x + 2\ndef f._lam_helper (x : Nat) : Nat := x + 3\n" ++
       "def f._closed_form (x : Nat) : Nat := x + 4\ndef f._redArgs (x : Nat) : Nat := x + 5\n" ++
       print "{f 1 0} {f._boxedLunch 1} {f._lam_helper 1} {f._closed_form 1} {f._redArgs 1}", "2 3 4 5 6\n")
@@ -130,8 +159,13 @@ def check : IO Unit := do
         if ← (System.FilePath.mk bin).pathExists then throw <| IO.userError s!"{name} {backend}: left a binary"
     for (name, text) in libraries do
       let src ← source name text
+      -- as `lake` tells Lean the package of a module; `Pkg…` are of another one than the programs
+      let package := if name.startsWith "Pkg" then "\"other\"" else "null"
+      IO.FS.writeFile (p s!"{name}.json") s!"\{\"name\": \"{name}\", \"package\": {package}, \"isModule\": {text.startsWith "module"},
+        \"importArts\": \{}, \"dynlibs\": [], \"plugins\": [], \"options\": \{}}"
       -- stock Lean can panic on such a name and writes the module all the same
-      let o ← IO.Process.output { cmd := lean, args := #[s!"--root={dir}", "-o", p s!"{name}.olean", src] }
+      let o ← IO.Process.output { cmd := lean, args := #["-o", p s!"{name}.olean", src, "--setup", p s!"{name}.json"]
+                                  env := #[("LEAN_PATH", some leanPath)] }
       unless o.exitCode == 0 do throw <| IO.userError s!"lean -o {name}: {describe o}"
     let runs (name text expected : String) : IO Unit := do
       let src ← source name text
@@ -153,6 +187,16 @@ def check : IO Unit := do
       -- the other routes to ingest: the compiled module, and those that call `emitC` first
       [ do
           refused "from-olean" (← cli #["emit-llvm", "--from-olean", "OpenLib"]) "'f._redArg' of module 'OpenLib'" (parts "f")
+          refused "from-olean, own" (← cli #["emit-llvm", "--from-olean", "MainHiding"])
+            "'_private.MainHiding.0.f._boxed' of module 'MainHiding'" (parts "_private.MainHiding.0.f")
+          refused "from-olean, library" (← cli #["emit-llvm", "--from-olean", "MainOverHiding"])
+            "'_private.HidingLib.0.f._boxed' of module 'HidingLib'" (parts "_private.HidingLib.0.f")
+          -- the same text as from the source: nothing that the compiler reads is missing
+          for name in ["MainHelper", "MainPart"] do
+            let olean ← cli #["emit-llvm", "--from-olean", name]
+            let source ← cli #["emit-llvm", p s!"{name}.lean"]
+            unless olean.exitCode == 0 && source.exitCode == 0 && (olean.stdout.splitOn "define ").length > 1 do
+              throw <| IO.userError s!"from-olean {name}: {describe olean}; from source: {describe source}"
       , do
           let src ← source "Plan" nonc
           refused "backend-plan" (← cli #["backend-plan", src]) "'List.lengthTR._redArg'" (known "Init.Prelude" "List.lengthTR")
@@ -162,8 +206,11 @@ def check : IO Unit := do
             (known "Init.Prelude" "List.lengthTR")
       , do
           let src ← source "Workers" nonc
-          refused "--dataflow-workers" (← cli #["build-exe", src, "--backend=hybrid", "--enable-dataflow",
-            "--dataflow-workers=2", "-o", p "workers.bin"]) "'List.lengthTR._redArg'" (known "Init.Prelude" "List.lengthTR") ]
+          let o ← cli #["build-exe", src, "--backend=hybrid", "--enable-dataflow", "--dataflow-workers=2", "-o", p "workers.bin"]
+          if System.Platform.target.startsWith "aarch64" then
+            unless o.exitCode == 1 && o.stderr.contains "--dataflow-workers needs an x86-64 Linux host with glibc" do
+              throw <| IO.userError s!"--dataflow-workers on arm64: {describe o}"
+          else refused "--dataflow-workers" o "'List.lengthTR._redArg'" (known "Init.Prelude" "List.lengthTR") ]
 
 run_cmd check
 
