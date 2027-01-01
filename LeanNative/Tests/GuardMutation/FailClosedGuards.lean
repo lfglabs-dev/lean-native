@@ -482,6 +482,7 @@ def packages : List (String × String) :=
   , ("CHelper", over ["AImplemented"] "@[noinline] public def helper (n : Nat) : Nat := n.add 80\n")
   -- a library can use a name that another package hides from it, but not one that it sees
   , ("CPart", over ["AOverHelper"] "public def helper._redArg (n : Nat) : Nat := n.add 1\n")
+  , ("COwnHelper", over ["AOverHelper"] "@[noinline] public def helper (n : Nat) : Nat := n.add 1\n")
   , ("CSeesPart", over ["AHelper"] "public def helper._redArg (n : Nat) : Nat := n.add 1\n")
   , ("COverPart", over ["AOverHelper", "CPart"] "public def overPart (n : Nat) : Nat := n\n")
   -- code that names the `helper` of its own package, and code that names a hidden one and is hidden
@@ -491,6 +492,9 @@ def packages : List (String × String) :=
   -- code with the artificial `cases` of `Code.toExpr`
   , ("ACases", "module\nprelude\npublic import Init.Prelude\n@[noinline] public def cases (n : Nat) : Nat := n.add 60\n")
   , ("APick", over ["ACases"] "public def short (b : Bool) : Nat := match b with | true => 1 | false => 2\n@[expose] public def pick (b : Bool) : Nat := short b\n")
+  -- with `import all` and `meta import` Lean reads more, also of a module that it has met
+  , ("EAll", over ["AOverHelper"] "import all AOverHelper\n"), ("EMeta", over ["AOverHelper"] "meta import AOverHelper\n")
+  , ("EOver", "module\nprelude\npublic import EAll\npublic import EMeta\n"), ("EPlain", "prelude\nimport EOver\n")
   , ("AxiomA", "prelude\nimport Init.Prelude\naxiom shared : True\n"), ("AxiomB", "prelude\nimport Init.Prelude\naxiom shared : True\n")
   , ("GuardAxioms", "module\nprelude\npublic import Init.Prelude\npublic axiom proof : True\n@[extern \"one\"] public axiom code (n : Nat) : Nat\n")
   , ("GuardOverAxioms", over ["GuardAxioms"] "public def overAxioms (n : Nat) : Nat := n\n") ]
@@ -514,6 +518,8 @@ def imported : List (Lean.OLeanLevel × Array Lean.Name × String × Option (Str
   , (.exported, #[`CPart], "", none), (.exported, #[`COverPart], "", none)
   , (.exported, #[`CSeesPart], "", some ("'helper._redArg' of module 'CSeesPart'", "parts that it makes of 'helper'"))
   , (.private, #[`CSeesPart], "", some ("'helper._redArg' of module 'CSeesPart'", "parts that it makes of 'helper'"))
+  -- a file that is no `module` sees what each library hides from the other
+  , (.private, #[`COverPart], "", some ("'helper._redArg' of module 'CPart'", "parts that it makes of 'helper'"))
   , (.exported, #[`DCode, `AOverHelper], "", none), (.exported, #[`AUses], own, none)
   , (.exported, #[`APick], "@[noinline] public def cases (n : Nat) : Nat := n.add 1", none)
   , (.exported, #[`AFirst], "@[noinline] public def unused (n _m : Nat) : Nat := n", some ("'unused' has", "already knows from module 'AUnused'"))
@@ -570,6 +576,22 @@ public def good (n : Nat) : Nat := n + 1" [`usesRec, `good] []
       let check : Lean.CoreM Unit := match taken with | some (start, why) => takenIs start why | none => nothingTaken
       try discard <| check.toIO { fileName := "program", fileMap := default } { env }
       catch e => Lean.logError m!"{imports}, {text}: {e.toMessageData}"
+    -- a compiled program is the one module that is imported, all of it (`BuildExe.withImportedOlean`)
+    for (main, taken) in [(`CPart, none), (`COwnHelper, none), (`CSeesPart, some "'helper._redArg' of module 'CSeesPart'")] do
+      discard <| elaborated own "run_cmd unsafe Lean.enableInitializersExecution"
+      let env := (← Lean.importModules #[{ module := main, importAll := true }] {} (loadExts := true) (level := .exported)).setMainModule main
+      let check : Lean.CoreM Unit := match taken with | some start => takenIs start "parts that it makes of 'helper'" | none => nothingTaken
+      discard <| check.toIO { fileName := "program", fileMap := default } { env }
+      unless !(← UserCode.read env).refuseAll do throwError "{main}: all refused"
+    -- the modules that `readFor` finds for a module are those that Lean reads when it compiles it
+    let full ← Lean.importModules #[{ module := `EPlain }, { module := `ACode }] {} (level := .private)
+    let dataOf (m : Lean.Name) := (full.getModuleIdx? m).map (full.header.moduleData[·]!)
+    for m in [`EAll, `EMeta, `EOver, `EPlain, `AOverHelper, `ACode] do
+      let some data := dataOf m | throwError "{m}"
+      let env ← Lean.importModules data.imports {} (level := if data.isModule then .exported else .private)
+      let (_, reads) := (readFor dataOf (if data.isModule then 1 else 2) data.imports).run {}
+      let (got, want) := (reads.toList.map (·.1) |>.mergeSort Lean.Name.quickLt, env.header.moduleNames.toList.mergeSort Lean.Name.quickLt)
+      unless got == want do throwError "{m}: {got}, {want}"
     IO.FS.removeFile (dir / "GuardLibrary.olean.private")
     check `GuardOver "public def good (n : Nat) : Nat := n + 1" [`good] []
     let env ← Lean.importModules #[{ module := `Init }, { module := `GuardOver }] {} (level := .exported)

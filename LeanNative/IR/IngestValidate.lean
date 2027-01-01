@@ -25,10 +25,11 @@ The `LCNF (.impure) -> LNIR0` translation validator run by the compiler driver. 
   replaces no stock body, turns that off. On every backend it refuses a
   `toolchainSymbolCollision?`.
 * On every backend the build stops on a constant outside the toolchain that the compiler can take
-  for another (`LCNFIngest.UserCode.takenAs?`): a `f._unsafe_rec` that can give other values than `f`
-  (`LCNFIngest.isForgedRec`), or, unless it is a proof, a name that the compiler knows from another
-  module or gives to a part that it makes of an existing constant. It also stops if a library cannot be
-  read for this. This does not show that Lean generated a constant. `ingestValidatedModule` and the
+  for another: a `f._unsafe_rec` that can give other values than `f` (`LCNFIngest.isForgedRec`), or a
+  name that the compiler knows from another module or gives to a part that it makes of an existing
+  constant (`LCNFIngest.UserCode.rivals`), where both can be meant (`LCNFIngest.UserCode.clash`). A
+  proof passes unless it is `extern` or `export`. The build also stops if a library cannot be read for
+  this. This does not show that Lean generated a constant. `ingestValidatedModule` and the
   drivers, which do so before `emitC`, call `refuseTakenName`.
 
 Validation is `false` outside the supported subset (see `IngestCert`).

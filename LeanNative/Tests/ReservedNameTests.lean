@@ -8,7 +8,7 @@ import LeanNative.Tests.StockCodegenPrograms
 # Constants with names that the compiler keeps for itself
 
 The compiler finds the code of a definition, and the parts that it makes of it, by names. A program can declare such a name itself,
-and stock Lean then runs other code than the theorems say. `LCNFIngest.UserCode.takenAs?` stops the build. These checks drive the
+and stock Lean then runs other code than the theorems say. `IngestValidate.refuseTakenName` stops the build. These checks drive the
 real CLI through `lean --run`: every backend gives the same message, exits with 1 and leaves no binary; honest programs that come
 close to such names build and print what stock Lean prints.
 -/

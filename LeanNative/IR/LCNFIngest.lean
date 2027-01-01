@@ -1147,7 +1147,7 @@ partial def UserCode.clash (user : UserCode) (read : ImportState) (fn : Name) (o
   let at? {α} (m : Name) (get : Environment → ModuleIdx → α) : Option α := user.views.findSome? fun (v, _) => (v.getModuleIdx? m).map (get v)
   let (program, _) :: _ := user.views | return true
   let package (file : Option Name) := file.elim program.getModulePackage? fun m => (at? m (·.getModulePackageByIdx? ·)).join
-  if one == other || package one == package other then return true
+  if package one == package other then return true
   let dataOf (m : Name) := at? m (·.header.moduleData[·]!)
   let modules := user.views.flatMap fun (v, toolchain) => (v.header.moduleNames.zip toolchain).toList
   let naming := (modules.filter fun (m, _) => user.views.any fun (v, _) => namesInCode v m fn).map (·.1)
@@ -1204,7 +1204,7 @@ def UserCode.read (env : Environment) : IO UserCode := do
   let own ← names.mapM (isToolchainModule ·)
   let mut user : UserCode := { views := [(env, own.map some)] }
   let mut (_, read) ← (importModulesCore #[]).run
-  -- `BuildExe.withImportedOlean` imports all of the program's own module, and it alone
+  -- `BuildExe.withImportedOlean` imports the program's own module, and it alone. The libraries can hide constants with its names.
   let compiled := env.header.imports.size == 1 && env.header.imports.all fun i => i.importAll && i.module == env.mainModule
   let mine := names.map fun m => if compiled && m == env.mainModule then some false else none
   if env.header.isModule && (own.zip mine).any (· == (false, none)) then
