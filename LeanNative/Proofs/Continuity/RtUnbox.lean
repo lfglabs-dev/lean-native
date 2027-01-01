@@ -4,7 +4,7 @@ import LeanNative.Proofs.Continuity.RtWitness
 # `unbox` of a pointer: one law of the optimizer and one of the emitted code (`LeanNative.Proofs.Continuity.RtUnbox`)
 
 `lean_unbox` shifts its argument, so for a pointer it returns a word that comes from the address. An LNIR0 heap has no
-addresses, and the same heap stands for memories with different ones (`two_maps`). `RangeShimSpec.unbox` therefore lets the
+machine addresses, and the same heap stands for memories with different ones (`two_maps`). `RangeShimSpec.unbox` therefore lets the
 word be any; the range pass asks for the word of a value before it tests the value.
 
 The law was once that some word `w` is the answer for a value and a heap (`FixedUnbox`). `fixed_refused`: that law and
