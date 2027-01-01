@@ -288,7 +288,7 @@ output with stock's; `verification/par-threads` and `verification/par-bytes` are
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1383 lines\
+`LeanNative/IR/LCNFIngest.lean`, 1395 lines\
 `LeanNative/Driver/BuildExe.lean`, 1519 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
@@ -346,14 +346,15 @@ output with stock's; `verification/par-threads` and `verification/par-bytes` are
   constant or knows from another module (`LCNFIngest.UserCode.rivals`), if the two are of one package or some file outside the
   toolchain can mean both by that name (`LCNFIngest.UserCode.clash`). A name that a library of another package hides from a
   file is therefore ignored there, unless code or an `implemented_by` that the file can see names it. A proof passes this test
-  by names, however it is declared, unless it is `extern` or `export`; for `isForgedRec` see below. The build also stops if the
-  code of a library cannot be read.
+  by names, however it is declared, and counts as a constant without parts, unless it is `extern` or `export`; for
+  `isForgedRec` see below. The build also stops if the code of a library cannot be read.
   The check goes by names; it does not establish what Lean generated. `isForgedRec` accepts a `partial`-marked `f._unsafe_rec`
-  only beside an `f` of the same module and type that is neither `unsafe` nor marked `partial`. Then it relies on a record: if
+  only beside an `f` of the same module and type that is neither `unsafe` nor marked `partial`. If that type is a proposition,
+  any body passes: both are proofs, and Lean's compiler erases these. For any other type it relies on a record: if
   `Lean.Elab.Structural.eqnInfoExt`, `Lean.Elab.WF.eqnInfoExt` or `Lean.Elab.PartialFixpoint.eqnInfoExt` has an entry for `f`,
   the body must be the one in the entry, up to proofs. A metaprogram that changes this entry or the compiler's own tables
-  passes. Lean keeps an entry also for a recursive `opaque` `f`. Beside an `opaque` `f` without an entry any body passes that
-  names no other `partial`-marked definition than an `_unsafe_rec`, and any body passes if the type is a proposition.
+  passes. Lean keeps an entry also for an `opaque` `f` that is recursive by itself. Beside an `opaque` `f` without an entry any
+  body passes that names no other `partial`-marked definition than an `_unsafe_rec`.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
   `LCNFIngest.importCompiled` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`): this imports the program's module with all that it holds itself and,

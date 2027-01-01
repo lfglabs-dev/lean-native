@@ -370,6 +370,7 @@ def owners : List (List Lean.Name × Lean.Name × Option Lean.Name) :=
   [ ([f], `f._at_.g.spec_0, some f), ([f], `f._at_.h._at_.g.spec_2.spec_1, some f), ([`g._at_.h], `g._at_.h._at_.f.spec_0, some `g._at_.h)
   -- a part of a part, also of one that the program declares
   , ([f], `f._lam_0._redArg._boxed, some f), ([f, `f._redArg], `f._redArg._boxed, some `f._redArg)
+  , ([f], `f._at_.g._at_.spec_0, some f), ([f], `f._at_._at_.spec_0, some f)
   -- a number in the name of the function
   , ([.num f 3], .str (.num f 3) "_redArg", some (.num f 3)), ([f], .str (.num f 3) "_redArg", none)
   -- the marks of a macro behind the part, and before the last one
@@ -377,7 +378,7 @@ def owners : List (List Lean.Name × Lean.Name × Option Lean.Name) :=
   , ([m f], .str (((m `f._elam_0).str "_at_").appendCore (m `h)) "spec_1", some (m f)), ([f], m `f._redArg, none), ([m f], `f._redArg, none) ] ++
   -- names of the program's own
   ([`f._redArgs, `f._redArg.x, `f._boxedLunch, `f._lam_helper, `f._lam_, `f._lam_00, `f._elam_x, `f._closed_form, `f._boxed_const_x, `f._at_, `f._at_.g, `f._at_x.g.spec_0,
-    `f._at_.g.spec_x, `f.spec_0, `f._redArg.g, `g._redArg, `_redArg].map ([f], ·, none))
+    `f._at_.g.spec_x, `f._at_.spec_0, `f.spec_0, `f._redArg.g, `g._redArg, `_redArg].map ([f], ·, none))
 
 run_cmd for (constants, name, want) in owners do Lean.Elab.Command.liftCoreM <| Lean.withoutModifyingEnv do
   for n in constants do Lean.addDecl <| .axiomDecl { name := n, levelParams := [], type := .sort 0, isUnsafe := false }
@@ -393,11 +394,13 @@ run_cmd
   let bind (type : Lean.Expr) (value : LetValue .pure) : Code .pure := .let ⟨v, `x, type, value⟩ done
   let fn (type : Lean.Expr) (value : Code .pure) : FunDecl .pure := ⟨v, `x, #[], type, value⟩
   let alt (type : Name) (ctor : Name) (field : Lean.Expr) : Code .pure := .cases ⟨type, other, v, #[.alt ctor #[⟨v, `x, field, false⟩] done, .default done]⟩
-  let named : List (Code .pure) := [ bind other (.const n [] #[]), bind (.const n []) .erased, bind other (.proj n 0 v), bind other (.const `f [] #[.type (.const n [])])
+  let named : List (Code .pure) := [ bind other (.const n [] #[]), bind (.const n []) .erased, bind (.proj n 0 other) .erased, bind other (.proj n 0 v), bind other (.const `f [] #[.type (.const n [])])
     , .fun (fn (.const n []) done) done, .jp (fn (.const n []) done) done, .fun (fn other (bind other (.const n [] #[]))) done
-    , alt n `c other, alt `t n other, alt `t `c (.const n []) ]
+    , alt n `c other, alt `t n other, alt `t `c (.const n []), .cases ⟨`t, .const n [], v, #[.default done]⟩
+    , bind other (.fvar v #[.type (.const n [])]), .jmp v #[.type (.const n [])], .unreach (.const n []) ]
   for (code, i) in named.zipIdx do unless codeNames n code && !codeNames `absent code do Lean.logError m!"code {i}"
-  if codeNames `cases (alt `t `c other) then Lean.logError "cases"
+  for (name, code) in [(`cases, alt `t `c other), (``UInt8.ofNat, bind other (.lit (.uint8 1))), (``lcErased, bind other .erased)] do
+    if codeNames name code then Lean.logError m!"{name}"
 
 /-! ## `UserCode.read`: constants that the compiler can take for another -/
 
@@ -429,7 +432,13 @@ def f.«_redArg» (n : Nat) : Nat := n + 1" ++ takenCheck "f._redArg" "gives to 
 @[extern \"other\"] theorem f.«_redArg» (_ : Nat) : True := trivial" ++ takenCheck "f._redArg" "gives to parts that it makes of 'f'"
   , "def f (n : Nat) : Nat := n
 @[export other] theorem f.«_redArg» (_ : Nat) : True := trivial" ++ takenCheck "f._redArg" "gives to parts that it makes of 'f'"
-  , "def f (n : Nat) : Nat := n
+  -- nor has it parts, with the same exception
+  , "@[extern \"other\"] theorem f (_ : Nat) : True := trivial
+def f.«_boxed» (n : Nat) : Nat := n" ++ takenCheck "f._boxed" "gives to parts that it makes of 'f'"
+  , "theorem proof : True := trivial
+def proof.«_redArg» : Nat := 7
+def f (n : Nat) : Nat := n
+def f.«_at_».spec_0 : Nat := 7
 theorem f.«_redArg» : True := trivial
 axiom f.«_boxed» : True
 set_option linter.defProp false in def f.«_lam_23» : True := trivial
@@ -596,6 +605,10 @@ public def good (n : Nat) : Nat := n + 1" [`usesRec, `good] []
       let (_, reads) := (readFor dataOf (if data.isModule then 1 else 2) data.imports).run {}
       let (got, want) := (reads.toList.map (·.1) |>.mergeSort Lean.Name.quickLt, env.header.moduleNames.toList.mergeSort Lean.Name.quickLt)
       unless got == want do throwError "{m}: {got}, {want}"
+      -- 0 is what Lean reads for the program that runs alone, and 1 only what it reads all of
+      for i in env.header.modules do
+        let how := reads[i.module]!
+        unless (how == 0) == (i.irPhases == .runtime) && (how != 1 || i.importAll) do throwError "{m}: {i.module} is read as {how}"
     IO.FS.removeFile (dir / "GuardLibrary.olean.private")
     check `GuardOver "public def good (n : Nat) : Nat := n + 1" [`good] []
     let env ← Lean.importModules #[{ module := `Init }, { module := `GuardOver }] {} (level := .exported)
