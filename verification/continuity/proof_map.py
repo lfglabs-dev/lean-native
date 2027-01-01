@@ -8,8 +8,8 @@
 
 `--check-premises` reads the hypotheses out of the compiled theorems and compares them with the map, both ways. It also
 looks at the axioms of each theorem: `AxiomAudit` cannot see the packages outside the main one.
-`report.py` takes its theorem lists from the same file. The register of runtime laws, `runtime_laws.py`, has no command of its own:
-these check and write it too."""
+`report.py` takes its theorem lists from the same file. The register of runtime laws, `runtime_laws.py`, and the categories,
+`levels.py`, have no command of their own: these check and write them too."""
 from __future__ import annotations
 
 import argparse
@@ -27,7 +27,6 @@ ROOT = Path(__file__).resolve().parents[2]
 MAP = Path(__file__).resolve().with_name('map.json')
 PAGE = 'docs/proof-continuity-map.md'
 SCHEMA = 'continuity.map.v1'
-CLASSES = ('proved', 'conditionally proved', 'validated', 'tested', 'trusted')
 # Who gives a premise. The first four are open assumptions of a theorem; the last two are not.
 GIVERS = {
     'runtime law': 'a statement about the runtime or other outside code; nothing proves it of the linked code',
@@ -663,6 +662,10 @@ def runtime_laws_module():
     return module_beside('runtime_laws')
 
 
+levels = module_beside('levels')
+CLASSES = tuple(levels.CATEGORIES)
+
+
 def ownership_errors(root: Path) -> list[str]:
     """The table that the law `ext-own-sig` names (`ownership.py --check`)."""
     module = ownership_module()
@@ -773,6 +776,7 @@ def check(root: Path, data: dict) -> list[str]:
                if e['class'] in ('trusted', 'tested') and e['id'] not in with_rows]
     errors += ownership_errors(root)
     errors += runtime_laws_errors(root, data)
+    errors += levels.check(root, data, runtime_laws_module().load()['rows'], Source)
     if not errors:
         page = root / PAGE
         if not page.is_file() or page.read_text(encoding='utf-8') != render(data):
@@ -782,13 +786,7 @@ def check(root: Path, data: dict) -> list[str]:
 
 # ---- the page
 
-def cell(text: str) -> str:
-    return text.replace('|', '\\|').replace('\n', ' ')
-
-
-def table(head: list[str], rows: list[list[str]]) -> list[str]:
-    return ['| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)] + \
-        ['| ' + ' | '.join(cell(c) for c in r) + ' |' for r in rows] + ['']
+table = levels.table
 
 
 def render(data: dict) -> str:
@@ -798,13 +796,8 @@ def render(data: dict) -> str:
            'From a Lean declaration to the bytes that run. This page is generated: change '
            '`verification/continuity/map.json`, then run `python3 -I verification/continuity/proof_map.py --write`.', '']
     out += [line for line in data['intro']] + ['']
-    out += ['## Classes', '',
-            '- **proved**: a theorem for all inputs; no premise is open.',
-            '- **conditionally proved**: a theorem, and premises that are open or an assumption beside it. Each is named below.',
-            '- **validated**: a checker looks at each program or build.',
-            '- **tested**: only tests.',
-            '- **trusted**: assumed.', '',
-            'Who gives a premise:', '']
+    out += levels.categories() + levels.violations(data) + levels.unsupported(data)
+    out += ['## Who gives a premise', '']
     out += [f'- **{k}**: {v}.' for k, v in GIVERS.items()] + ['']
     out += ['## Routes', '']
     out += table(['Route', 'How to get it', 'CI', 'Edges in order'],
@@ -879,7 +872,7 @@ def render(data: dict) -> str:
                 'new theorem or checker over existing definitions, L needs a new semantics or a new proof of outside code. '
                 'These are sizes, not times.', '']
         out += table(['Assumption', 'Where used', 'If false', 'Support today', 'Cheapest next step', 'Effort'],
-                     [[f"**{r['id']}**: {r['statement']}", r['where'], r['if_false'], r['today'], r['close'], r['effort']]
+                     [[f"<a id=\"trust-{r['id']}\"></a>**{r['id']}**: {r['statement']}", r['where'], r['if_false'], r['today'], r['close'], r['effort']]
                       for r in data['trust']])
     if data.get('measure'):
         out += ['## A measure per program', ''] + data['measure'] + ['']

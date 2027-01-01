@@ -605,6 +605,61 @@ class ProofMapTests(unittest.TestCase):
         self.edge('lcnf')['assumes'] += ' Changed.'
         self.expect('is not what map.json gives')
 
+    def violation(self, key):
+        return next(v for v in self.data['violations'] if v['id'] == key)
+
+    def test_violation_names_what_exists(self):
+        v = self.violation('reserved-unsafe-rec')
+        for field, old in (('edges', v['edges']), ('laws', v['laws'])):
+            v[field] = old + ['no-such']
+            self.expect(f'violation reserved-unsafe-rec: unknown {field[:-1]} no-such')
+            v[field] = old
+        v['outcome'] = 'fine'
+        self.expect('violation reserved-unsafe-rec: unknown outcome fine')
+
+    def test_violation_has_a_test_or_says_that_it_has_none(self):
+        v = self.violation('reserved-unsafe-rec')
+        for tests in ([], '', 'none yet', None):
+            v['tests'] = tests
+            self.expect('violation reserved-unsafe-rec: has no test and does not say "no test"')
+        v['tests'] = [{'file': 'LeanNative/Tests/RuntimeLawTests.lean', 'symbol': 'noSuchTest', 'what': 'x'}]
+        self.expect('violation reserved-unsafe-rec: test: 0 definitions of noSuchTest')
+
+    def test_violation_told_elsewhere_is_told_there(self):
+        for key, field in (('stream-address', 'outside'), ('write-to-persistent', 'text'), ('musttail-riscv', 'text')):
+            ref = self.violation(key)['told'][0]
+            old, ref[field] = ref[field], 'no such words'
+            self.expect('no such words')
+            ref[field] = old
+        self.violation('stream-address')['told'][0]['law'] = 'NoSuchLaw'
+        self.expect('violation stream-address: 0 rows NoSuchLaw in the register')
+        self.violation('musttail-riscv')['statement'] = 'told a second time'
+        self.expect('violation musttail-riscv: needs either statement, input and what was seen')
+
+    def test_law_called_false_needs_a_violation(self):
+        law = next(k for k in self.data['laws'] if not any(k in v['laws'] for v in self.data['violations']))
+        self.data['laws'][law]['states'] += ' The register names a function for which it is false.'
+        self.expect(f'law {law}: called false for some input')
+
+    def test_unsupported_names_what_exists_once_per_edge(self):
+        item = self.data['unsupported'][0]['items'][0]
+        item['then'] = 'ignored'
+        self.expect('unknown outcome ignored')
+        item['where'] = [{'file': 'LeanNative/Driver/BuildExe.lean', 'symbol': 'noSuchGuard'}]
+        self.expect('0 definitions of noSuchGuard in LeanNative/Driver/BuildExe.lean')
+        item['where'] = []
+        self.expect('does not say where the code decides it')
+        gone = self.data['unsupported'].pop()['edge']
+        self.expect(f'unsupported: edge {gone} stands 0 times, not once')
+        self.data['nothing_refused']['edges'] += [gone, gone, 'no-such']
+        self.expect(f'unsupported: edge {gone} stands 2 times, not once')
+        self.expect('unsupported: unknown edge no-such')
+
+    def test_category_of_an_edge_is_one_of_the_five(self):
+        for name in ('unsupported fragment', 'known contract violation', 'nearly proved'):
+            self.edge('lcnf')['class'] = name
+            self.expect(name)
+
     def test_call_path_is_the_one_in_the_code(self):
         for step, symbol in enumerate(('unpackLoops', 'optimizeWith')):
             self.edge('opt')['steps'][step]['called_from'] = {'file': 'LeanNative/Driver/BuildExe.lean', 'symbol': 'closeNativeCone'}
