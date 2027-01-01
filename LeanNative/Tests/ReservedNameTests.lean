@@ -198,13 +198,16 @@ def check : IO Unit := do
           refused "from-olean, library" (← cli #["emit-llvm", "--from-olean", "MainOverHiding"])
             "'_private.HidingLib.0.f._boxed' of module 'HidingLib'" (parts "_private.HidingLib.0.f")
           -- the same functions as from the source, with the same signatures. Their code can differ, also in a file without `module`:
-          -- from the source, `main` asks for a constant that Lean moved out of it, and from the olean it computes the value itself.
+          -- from the source, `main` asks for a constant that Lean moved out of it, and from the olean it computes the value itself. The code
+          -- of the program's own `helper` is the same. `MainAlone` below is also run.
           let signatures (o : IO.Process.Output) := o.stdout.splitOn "\n" |>.filter (·.startsWith "define ")
+          let helpers (o : IO.Process.Output) := o.stdout.splitOn "\ndefine " |>.filter (fun f => ((f.splitOn "(").head!.splitOn "helper").length > 1)
+            |>.map fun f => (f.splitOn "\n}").head!
           for name in ["MainHelper", "MainPart"] do
             let olean ← cli #["emit-llvm", "--from-olean", name]
             let source ← cli #["emit-llvm", p s!"{name}.lean"]
             unless olean.exitCode == 0 && source.exitCode == 0 && !(signatures olean).isEmpty &&
-                signatures olean == signatures source do
+                signatures olean == signatures source && !(helpers olean).isEmpty && helpers olean == helpers source do
               throw <| IO.userError s!"from-olean {name}: {describe olean}; from source: {describe source}"
       , do
           for backend in ["hybrid", "lake-llvm"] do

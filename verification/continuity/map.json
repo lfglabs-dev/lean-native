@@ -549,7 +549,7 @@
      ]
     },
     {
-     "what": "A constant of the program or of a library that the compiler can take for one of its own or of another module, if both are of one package or some file can mean both by the name; no proof, unless it is `extern`, `export` or a forged `f._unsafe_rec`. A library that cannot be read for such names",
+     "what": "A constant of the program or of a library that the compiler can take for one of its own or of another module, if both are of one package or some file can mean both by the name. A proof stops the build only if it is `extern`, `export` or a forged `f._unsafe_rec`. A library that cannot be read for such names",
      "then": "the build stops",
      "where": [
       {

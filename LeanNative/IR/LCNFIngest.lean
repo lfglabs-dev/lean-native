@@ -1130,7 +1130,7 @@ def codeNames (fn : Name) (code : Lean.Compiler.LCNF.Code .pure) : Bool := Id.ru
     | .fun d _ _ | .jp d _ => names d.type
     | .jmp _ args => anyArg args
     | .unreach type => names type
-    | .cases c => c.typeName == fn || c.alts.any fun | .alt n ps _ _ => n == fn || ps.any (names ·.type) | _ => false
+    | .cases c => c.typeName == fn || names c.resultType || c.alts.any fun | .alt n ps _ _ => n == fn || ps.any (names ·.type) | _ => false
     | _ => false)
 
 /-- Whether code of module `m`, as `env` has it, or an `implemented_by` there names `fn`. -/

@@ -161,6 +161,7 @@ CATALOG: tuple[Mutant, ...] = (
     Mutant("ingest-taken-code-argument-unread", INGEST, "| .const n _ args _ => n == fn || anyArg args", "| .const n .. => n == fn"),
     Mutant("ingest-taken-code-projection-unread", INGEST, "      | .proj n .. => n == fn\n", ""),
     Mutant("ingest-taken-code-local-argument-unread", INGEST, "      | .fvar _ args => anyArg args\n", ""),
+    Mutant("ingest-taken-code-result-type-unread", INGEST, " || names c.resultType || c.alts.any", " || c.alts.any"),
     Mutant("ingest-taken-code-jump-unread", INGEST, "    | .jmp _ args => anyArg args\n", ""),
     Mutant("ingest-taken-code-unreachable-unread", INGEST, "    | .unreach type => names type\n", ""),
     Mutant("ingest-taken-code-let-type-unread", INGEST, "| .let d _ => names d.type || match", "| .let d _ => match"),

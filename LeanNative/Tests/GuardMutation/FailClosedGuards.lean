@@ -396,7 +396,7 @@ run_cmd
   let alt (type : Name) (ctor : Name) (field : Lean.Expr) : Code .pure := .cases ⟨type, other, v, #[.alt ctor #[⟨v, `x, field, false⟩] done, .default done]⟩
   let named : List (Code .pure) := [ bind other (.const n [] #[]), bind (.const n []) .erased, bind (.proj n 0 other) .erased, bind other (.proj n 0 v), bind other (.const `f [] #[.type (.const n [])])
     , .fun (fn (.const n []) done) done, .jp (fn (.const n []) done) done, .fun (fn other (bind other (.const n [] #[]))) done
-    , alt n `c other, alt `t n other, alt `t `c (.const n [])
+    , alt n `c other, alt `t n other, alt `t `c (.const n []), .cases ⟨`t, .const n [], v, #[.default done]⟩
     , bind other (.fvar v #[.type (.const n [])]), .jmp v #[.type (.const n [])], .unreach (.const n []) ]
   for (code, i) in named.zipIdx do unless codeNames n code && !codeNames `absent code do Lean.logError m!"code {i}"
   for (name, code) in [(`cases, alt `t `c other), (``UInt8.ofNat, bind other (.lit (.uint8 1))), (``lcErased, bind other .erased)] do
