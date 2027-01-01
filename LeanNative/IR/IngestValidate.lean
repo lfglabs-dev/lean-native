@@ -461,10 +461,10 @@ def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     unless o.exitCode == 0 && complaints.isEmpty && ((!dynamic && a.extension != some "a") || !o.stdout.isEmpty) do
       throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {a}: {o.stderr}"
     -- For few names it is faster to look first whether the text contains one at all.
-    if exported.length ≤ 3 && exported.all fun (s, _) => !s.isEmpty && (o.stdout.splitOn s).length == 1 then return none
+    if exported.length ≤ 3 && exported.all fun (s, _) => !s.isEmpty && !o.stdout.contains s then return none
     -- A shared library's table gives a version after the name: `read@@GLIBC_2.2.5`.
     return (o.stdout.splitOn "\n").findSome? fun line => wanted[((line.splitOn " ").getLast!.splitOn "@").head!]?
-  return (← found.mapM fun t => IO.ofExcept t.get).findSome? id
+  return (← found.mapM fun t => MonadExcept.ofExcept t.get).findSome? id
 
 /-- Declarations that call a local declaration which has compiled code and an `extern` entry that is C
     text: `EmitC` prints the text in place of the call, and native code would call the compiled code. -/
