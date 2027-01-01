@@ -3224,7 +3224,8 @@ private theorem f2_fastBody_loop {progO : ProgEnv} {nv0 : Nat} {nj0 : JoinPointI
 
 /-- **`OmniEval` Refinement for `matchF2ShiftXor?`**:
 every certified cyclic-`.jp` `𝔽₂`-linear shift-XOR countdown loop is refined by
-`buildF2ShiftXor4Loop nv0 nj0 cert` (4-bit parallel `𝔽₂`-basis loop + `< 4`-trip `.jp` epilogue). -/
+`buildF2ShiftXor4Loop nv0 nj0 cert`: a trip of four steps XORs four products of a bit of the state and a constant, and the
+trips that are left, fewer than four, go to the original `.jp`. -/
 theorem f2ShiftXor4_refine {progO : ProgEnv} {nv0 : VarId} {nj0 : JoinPointId}
     {c : Code} {cert : F2ShiftXorCert}
     {env : VarEnv} {jps : JPEnv} {h : Heap} {Q : Val → Heap → Prop}

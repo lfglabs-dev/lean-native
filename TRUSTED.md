@@ -127,8 +127,9 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     `RuntimeShimLLVMProofs`. `ParsedObjRuntime` models the 8-byte `HeapMemS` header (unconstrained
     `m_cs_sz`), fresh allocation and single-threaded RC fast path. Heap stays L2: C forwarders
     delegate to the linked Lean runtime; linked allocation, shallow constructor cell deletion
-    `lean_del_object` (`ShimAgree.del`: no-op on tagged scalars, `lean_free_object` on exclusive
-    constructor cells without decrementing fields), and recursive `lean_dec` / `lean_dec_ref` remain trusted.
+    `lean_del_object` (field `del` of `ShimAgreeOn`: where `heapDelShallow` has a result, that is for a
+    tagged scalar, which stays, and for a live cell of any kind and count that is not marked persistent,
+    which is freed without decrementing its fields), and recursive `lean_dec` / `lean_dec_ref` remain trusted.
 - **Not tested:** Concurrent multi-threaded `m_rc < 0` (`MT`) atomic reference-count transitions
   inside `OmniEval`, which models single-threaded positive reference counts (`rc ≥ 1`).
 
