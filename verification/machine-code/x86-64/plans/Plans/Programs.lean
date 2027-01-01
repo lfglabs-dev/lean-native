@@ -1,4 +1,5 @@
 import Entry.Example
+import Image.Bytes
 import Plans.Computes
 
 /-!
@@ -76,8 +77,7 @@ def filterReport : Image.Report := tailReport 0x2c6
 
 /-- `Image.check` accepts the program: the code is at 0x4000c0, and the one `jmp` at 0x4000b0 goes there. -/
 theorem filter_program : Image.check filterProgram tailName (bytesOf 518 filterNumber) [passName] [passObject] = .ok filterReport := by
-  unfold Image.check
-  simp only [same_eq]
+  shift_bytes
   exact report_eq (by decide +kernel)
 
 /-- The program with the code that always refuses. -/
@@ -106,8 +106,7 @@ def refusalReport : Image.Report := tailReport 0xcb
 
 /-- `Image.check` accepts the program: the code is at 0x4000c0, and the one `jmp` at 0x4000b0 goes there. -/
 theorem refusal_program : Image.check refusalProgram tailName (bytesOf 11 refusalNumber) [passName] [passObject] = .ok refusalReport := by
-  unfold Image.check
-  simp only [same_eq]
+  shift_bytes
   exact report_eq (by decide +kernel)
 
 /-- The number is the code that the checker of the entry accepts (`entry_accepted`). -/

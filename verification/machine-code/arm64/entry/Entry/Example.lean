@@ -1,6 +1,7 @@
 import Entry.Rule
 import Entry.FilterProof
 import Entry.User
+import Image.Bytes
 
 /-!
 # A linked program
@@ -127,44 +128,9 @@ theorem report_eq {x : Image.Read Image.Report} {r : Image.Report}
   | error => cases h
   | ok y => exact congrArg _ (of_decide_eq_true h)
 
-/-- The bytes as one number: the first byte is the lowest one. -/
-def number (f : ByteArray) : Nat := f.data.toList.foldr (fun b n => n * 256 + b.toNat) 0
-
-/-- One byte from the number. For `f.get! i` the kernel of Lean walks over `i` bytes of the list, each time; the number it makes once,
-and then a byte is one shift. -/
-theorem get_eq (f : ByteArray) (i : Nat) : f.get! i = UInt8.ofNat (number f >>> (8 * i)) := by
-  have walk (l : List UInt8) (i : Nat) :
-      l[i]?.getD 0 = UInt8.ofNat (l.foldr (fun b n => n * 256 + b.toNat) 0 >>> (8 * i)) := by
-    induction l generalizing i with
-    | nil => simp
-    | cons b l ih =>
-      cases i with
-      | zero => simp [UInt8.ofNat_add, UInt8.ofNat_mul]
-      | succ i =>
-        have : (l.foldr (fun b n => n * 256 + b.toNat) 0 * 256 + b.toNat) >>> 8 = l.foldr (fun b n => n * 256 + b.toNat) 0 := by
-          have := b.toNat_lt
-          rw [Nat.shiftRight_eq_div_pow]
-          omega
-        rw [List.getElem?_cons_succ, ih, List.foldr_cons, show 8 * (i + 1) = 8 + 8 * i by omega, Nat.shiftRight_add, this]
-  rw [number, ← walk]
-  show f.data[i]! = _
-  rw [getElem!_def, Array.getElem?_toList]
-  cases f.data[i]? <;> rfl
-
-theorem byteAt_eq (f : ByteArray) (i : Nat) :
-    Image.byteAt f i = if i < f.size then some (UInt8.ofNat (number f >>> (8 * i))) else none := by
-  unfold Image.byteAt
-  split
-  · next h => rw [← get_eq]; exact congrArg some (getElem!_pos f.data i h).symm
-  · rfl
-
 /-- `Image.check` accepts the program: the entry is at 0x4000d0, and the one call at 0x4000bc goes there. -/
 theorem program_accepted : Image.check program entryName entryCode [callerName] [callerObject] = .ok report := by
-  -- The parts of the checker that read bytes. Without one of them the kernel has more work, and the proof says the same.
-  delta Image.check Image.view Image.header Image.segment Image.section' Image.num Image.symtab Image.symbols Image.function Image.named
-    Image.sameBytes Image.startWrites Image.startPlaces Image.startSymbols Image.names Image.callSites Image.callerAt Image.uses
-    Image.usesIn Image.useAt Image.relocs Image.detour Image.goodSite Image.Caller.byte Image.definers
-  simp only [get_eq, byteAt_eq]
+  shift_bytes
   exact report_eq (by decide +kernel)
 
 end Entry

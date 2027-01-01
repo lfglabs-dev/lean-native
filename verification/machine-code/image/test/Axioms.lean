@@ -1,3 +1,4 @@
+import Image.Bytes
 import Image.Caller
 import Image.Check
 import Image.Complete
@@ -21,3 +22,5 @@ open Image
 #print axioms kernel_undefined
 #print axioms kernel_named_once
 #print axioms loaded_exists
+#print axioms Bytes.get_eq
+#print axioms Bytes.byteAt_eq

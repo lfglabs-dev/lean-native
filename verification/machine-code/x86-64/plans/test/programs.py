@@ -25,13 +25,13 @@ def {name}Report : Image.Report := tailReport {0xc0 + len(code):#x}
 
 /-- `Image.check` accepts the program: the code is at 0x4000c0, and the one `jmp` at 0x4000b0 goes there. -/
 theorem {name}_program : Image.check {name}Program tailName (bytesOf {len(code)} {name}Number) [passName] [passObject] = .ok {name}Report := by
-  unfold Image.check
-  simp only [same_eq]
+  shift_bytes
   exact report_eq (by decide +kernel)
 '''
 
 
 print(f'''import Entry.Example
+import Image.Bytes
 import Plans.Computes
 
 /-!
