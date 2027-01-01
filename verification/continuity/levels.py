@@ -119,7 +119,7 @@ def violations(data: dict) -> list[str]:
 
     out = ['## Known violations', '',
            'Each row contradicts an edge or a law as it stands here. A case that a law excludes by a condition is no violation; the register of '
-           'runtime laws lists those. Where another page or row tells the case, the table only links to it. "An assumption": no theorem of this '
+           'runtime laws lists those; stock Lean calls the same C functions and has no such laws. Where another page or row tells the case, the table only links to it. "An assumption": no theorem of this '
            'project is false by the row, but those with this premise say nothing about such a program.', '']
     rows = []
     for v in data['violations']:
@@ -197,11 +197,11 @@ CONDITIONS = [
     ('ingest', '**ingestion only**: `ingest_sound_closed_world`', has('native', 'ingest')),
     ('opt', '`callsLawful`, laws `ext-rename` and `ext-dead`', module('opt')),
     ('opt', '`callsLawful`, laws with `-from`', module('opt_from')),
-    ('opt', 'the same, `apply_*` and `l_*` refused', module('opt_from_strict')),
+    ('opt', 'laws with `-from`, `apply_*` and `l_*` refused', module('opt_from_strict')),
     ('opt', '`pipeOwnFrontOK`, rows of `ownership.json`', has('native', 'ownership, loop passes may act')),
-    ('opt', 'the same, empty table', has('native', 'ownership, loop passes may act, empty table')),
+    ('opt', '`pipeOwnFrontOK`, empty table', has('native', 'ownership, loop passes may act, empty table')),
     ('opt', '`pipeOwnOK`, rows of `ownership.json`', has('native', 'ownership')),
-    ('opt', 'the same, empty table', has('native', 'ownership, empty table')),
+    ('opt', '`pipeOwnOK`, empty table', has('native', 'ownership, empty table')),
     ('lower', 'words only', has('native', 'words')),
     ('heap', 'the theorems with `HeapMem`', has('native', 'objects')),
     ('heap', '`rtEmitOK`', has('native', 'rtEmitOK')),
@@ -244,8 +244,11 @@ def functions(data: dict, measured: dict) -> list[str]:
 
 def kernels(data: dict, measured: dict) -> list[str]:
     loops = [main for p in measured['programs'].values() for _, main in p['loops']]
+    rows = coverage_rows(measured, lambda f: f['kernel'])
+    none = [r[0] for r in rows if r[1] == '0 (0)']
     return ['### Computational kernels', '', *data['coverage']['kernels'], ''] + \
-        table(['Condition', 'kernels (size)', *REACHED], coverage_rows(measured, lambda f: f['kernel'])) + \
+        table(['Condition', 'kernels (size)', *REACHED], [r for r in rows if r[0] not in none]) + \
+        ['No kernel meets these conditions: ' + '; '.join(none) + '.', ''] * bool(none) + \
         [f'In the optimized modules {len(loops)} functions reach themselves, with those that `unpackLoops` made; `main` reaches {sum(loops)} of them there.', '']
 
 
@@ -275,9 +278,9 @@ BLOCKS = {
     'f': ('opt', 'it holds with these only because they are assumed for `apply_*` or `l_*`',
           whole(lambda p: not p['fails_for_module']['opt_from'] and bool(p['fails_for_module']['opt_from_strict']))),
     'g': ('lower', 'a native function that `main` reaches in the optimized module is outside the fragment of words', not_all('optimized', 'words')),
-    'h': ('heap', 'one of these fails `rtEmitOK`', not_all('optimized', 'rtEmitOK')),
-    'i': ('heap', 'one of these fails `countsOK`, also with bounds read in C', not_all('optimized', 'countsOK with bounds read in C')),
-    'j': ('heap', 'one of these fails `readsOK`', not_all('optimized', 'readsOK')),
+    'h': ('heap', 'such a function fails `rtEmitOK`', not_all('optimized', 'rtEmitOK')),
+    'i': ('heap', 'such a function fails `countsOK`, also with bounds read in C', not_all('optimized', 'countsOK with bounds read in C')),
+    'j': ('heap', 'such a function fails `readsOK`', not_all('optimized', 'readsOK')),
 }
 
 
@@ -375,7 +378,7 @@ def pass_errors(root: Path, data: dict, source) -> list[str]:
             text = statement(source.of(root / ref['file']).find(ref['symbol'])[0][2])
             laws, adm = premises(text)
             named, entry = named | laws, entry | adm
-            binders += re.findall(r'[({]\s*[^(){}:]+:\s*(\w+)', text.split(') :\n')[0])
+            binders += re.findall(r'[({]\s*[^(){}:]+:\s*(\w+|\S)', text.split(') :\n')[0])
         if r['edge'] == 'opt' and (named != set(r['laws']) or entry != set(r['entry'])):
             errors.append(f"{at}: its theorems name the laws {sorted(named)} and the entry conditions {sorted(entry)}, "
                           f"the row {sorted(r['laws'])} and {sorted(r['entry'])}")

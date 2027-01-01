@@ -636,6 +636,92 @@ class ProofMapTests(unittest.TestCase):
         self.violation('musttail-riscv')['statement'] = 'told a second time'
         self.expect('violation musttail-riscv: needs either statement, input and what was seen')
 
+    def row(self, name):
+        return next(r for r in self.data['coverage']['passes'] if r['pass'] == name)
+
+    def test_row_of_a_pass_names_what_exists(self):
+        r = self.row('fold-scalar-init')
+        for field, text in (('class', 'unknown category no-such'), ('edge', 'unknown edge no-such'), ('runs', 'the pipeline runs')):
+            kept, r[field] = r[field], 'no-such'
+            self.expect(f'pass fold-scalar-init: {text}')
+            r[field] = kept
+        r['theorems'][0]['symbol'] = 'noSuchTheorem'
+        self.expect('pass fold-scalar-init: theorem: 0 definitions of noSuchTheorem')
+
+    def test_rows_of_the_passes_are_the_pipeline(self):
+        rows = self.data['coverage']['passes']
+        rows[3], rows[4] = rows[4], rows[3]
+        self.expect('passes: the rows are not the passes of the build in their order')
+        del rows[5]
+        self.expect('passes: the rows are not the passes of the build in their order')
+        self.data['coverage']['stages'].pop()
+        self.expect('coverage: stages is not the list of defaultPasses')
+
+    def test_row_of_a_pass_has_the_premises_of_its_theorem(self):
+        r = self.row('fold-scalar-init')
+        r['laws'] = []
+        self.expect("pass fold-scalar-init: its theorems name the laws ['SetterSpec']")
+        r['class'] = 'proved'
+        self.expect('pass fold-scalar-init: called proved, but its theorem has a premise')
+        r['theorems'] = []
+        self.expect('pass fold-scalar-init: called proved, with 0 theorems')
+        self.row('const-fold')['class'] = 'proved'
+        self.expect('pass const-fold: called proved, but its edge fold is conditionally proved')
+
+    def test_row_of_a_route_says_what_is_checked_and_by_what(self):
+        rows = self.data['coverage']['executables']
+        r = next(r for r in rows if 'kernel' in r['routes'])
+        r['receipt']['by'][0]['symbol'] = 'noSuchCheck'
+        self.expect('executables, kernel, receipt: 0 definitions of noSuchCheck')
+        r['receipt']['by'] = []
+        self.expect('executables, kernel, receipt: needs what is checked and by what')
+        r['routes'] = ['no-such']
+        self.expect('executables: unknown route no-such')
+        self.expect('executables: route kernel stands 0 times, not once')
+
+    def measured(self, change, text):
+        """An error for a change of levels.json. The files count as those of the measure: the test is about the data."""
+        data = proof_map.levels.load()
+        data['inputs'] = proof_map.levels.inputs(report.ROOT)
+        change(data)
+        found = proof_map.check(report.ROOT, self.data, data)
+        self.assertTrue(any(text in e for e in found), found)
+
+    def test_measured_row_names_what_exists(self):
+        name = 'bit_count'
+        first = lambda d: d['programs'][name]['functions'][0]
+        self.measured(lambda d: first(d)['holds'].append('no-such'), 'unknown condition no-such')
+        self.measured(lambda d: first(d)['main'].append('no-such'), 'main reaches it in no-such, which is no column')
+        self.measured(lambda d: d['programs'][name]['fails_for_module'].pop('opt'), f'levels.json, {name}: unknown condition opt of a module')
+        self.measured(lambda d: d['programs'][name]['passes'].pop(), f'levels.json, {name}: the passes are not those of')
+        self.measured(lambda d: d['programs'].update(nosuch=d['programs'][name]), 'levels.json: no program nosuch')
+        self.measured(lambda d: d['programs'].pop(name), f'levels.json: program {name} is not measured')
+
+    def test_page_is_what_the_measured_rows_give(self):
+        self.measured(lambda d: d['programs']['bit_count']['functions'].pop(), 'is not what map.json and levels.json give')
+        self.measured(lambda d: d.update(commit='0' * 40), 'is not what map.json and levels.json give')
+        kept = self.data['violations'].pop()
+        self.expect('is not what map.json and levels.json give')
+        self.data['violations'].append(kept)
+        self.data['unsupported'].pop()
+        self.expect('is not what map.json and levels.json give')
+
+    def test_old_measure_is_said_and_does_not_fail(self):
+        levels, data = proof_map.levels, proof_map.levels.load()
+        data['inputs'] = levels.inputs(report.ROOT)
+        self.assertEqual(levels.changed_since(report.ROOT, data), [])
+        for group in data['inputs']:
+            old = copy.deepcopy(data)
+            old['inputs'][group] = '0' * 64
+            self.assertEqual(levels.changed_since(report.ROOT, old), [group])
+            self.assertIn(f'changed since: {group}.', levels.status(report.ROOT, old))
+            self.assertEqual(proof_map.check(report.ROOT, self.data, old), [])
+
+    def test_no_number_joins_ingestion_and_the_later_edges_unsaid(self):
+        """A row with conditions of both sides begins with the words that say so."""
+        for edges, says, _ in proof_map.levels.CONDITIONS:
+            self.assertEqual('ingest' in edges.split() and len(edges.split()) > 1, says.startswith('**both sides**'), says)
+
     def test_law_called_false_needs_a_violation(self):
         law = next(k for k in self.data['laws'] if not any(k in v['laws'] for v in self.data['violations']))
         self.data['laws'][law]['states'] += ' The register names a function for which it is false.'

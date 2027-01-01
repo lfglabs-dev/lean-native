@@ -790,6 +790,20 @@ def check(root: Path, data: dict, measured: dict | None = None) -> list[str]:
 # ---- the page
 
 table = levels.table
+PROOFS = 'LeanNative/Proofs/'
+
+
+def difference(has: list[str], before: dict[str, list[str]], shown) -> str:
+    """The open premises of a theorem: all, or what it has more and less than an earlier one, if that is shorter."""
+    best = ', '.join(map(shown, has))
+    short, text = len(has), f'Open premises: {best}.'
+    for name, old in before.items():
+        more, less = [x for x in has if x not in old], [x for x in old if x not in has]
+        if len(more) + len(less) + 3 < short:
+            short = len(more) + len(less) + 3
+            text = f'Open premises: those of `{name}`' + (', and ' + ', '.join(map(shown, more)) if more else '') + \
+                (', without ' + ', '.join(less) if less else '') + '.'
+    return text
 
 
 def render(data: dict, measured: dict, root: Path = ROOT) -> str:
@@ -818,10 +832,11 @@ def render(data: dict, measured: dict, root: Path = ROOT) -> str:
                                ['none; one assumption beside the theorems'] * bool(e['class'] == 'conditionally proved' and e.get('assumes')))
                      or '-'])
     out += table(['Edge', 'From → to', 'Class', 'Open premises of its general theorems'], rows)
-    out += ['Below, a theorem that is not general has the number of its open premises, or nothing if it has none; `map.json` has their text.', '']
+    out += [f'Below, a path of a theorem without a folder of the repository at its front starts at `{PROOFS}`. A general theorem has its open '
+            'premises, also as a difference to another one of the edge. Any other has their number, or nothing if it has none; `map.json` has '
+            'their text. Tests run in CI unless the page says otherwise.', '']
     for e in data['edges']:
-        out += [f"### {e['id']}", '', f"{e['from']} → {e['to']}. **{e['class']}**. Routes: "
-                + ', '.join(f'`{r}`' for r in e['routes']) + '.', '']
+        out += [f"### {e['id']}", '', f"{e['from']} → {e['to']}. **{e['class']}**.", '']
         out += ['Done by:']
         for s in e['steps']:
             by = s.get('called_from')
@@ -838,22 +853,26 @@ def render(data: dict, measured: dict, root: Path = ROOT) -> str:
             out += ['Theorems:']
             groups: dict[tuple, list[str]] = {}
             met: set[str] = set()
+            before: dict[str, list[str]] = {}
             for r in e['theorems']:
                 t = theorems[r['name']]
                 has = [x for x in dict.fromkeys(p['law'] for p in t['premises']) if laws[x]['by'] not in CLOSED]
                 # A name is a link where the edge has it first.
-                tail = ' Open premises: ' + ', '.join(x if x in met else f'[{x}](#law-{x})' for x in has) + '.' if has and r['role'] == 'general' else \
-                    f' Open premises: {len(has)}.' if has else ' No open premise.' if r['role'] == 'general' else ''
-                met |= set(has) if r['role'] == 'general' else set()
+                if r['role'] == 'general':
+                    tail = ' ' + difference(has, before, lambda x: x if x in met else f'[{x}](#law-{x})') if has else ' No open premise.'
+                    met |= set(has)
+                    before[r['name'].split('.')[-1]] = has
+                else:
+                    tail = f' Open premises: {len(has)}.' if has else ''
                 tail += f" Not in AxiomAudit: {t['not_audited']}" if t.get('not_audited') else ''
                 groups.setdefault((r['role'], t['file'], r.get('note', ''), tail), []).append(r['name'].split('.')[-1])
             for (role, file, note, tail), names in groups.items():
-                out.append(f"- {role}, `{file}`: " + ', '.join(f'`{n}`' for n in names) + '.' + (f' {note}' if note else '') + tail)
+                out.append(f"- {role}, `{file.removeprefix(PROOFS)}`: " + ', '.join(f'`{n}`' for n in names) + '.' + (f' {note}' if note else '') + tail)
             out.append('')
         if e.get('not_covered'):
             out += ['Not covered:'] + [f'- {x}' for x in e['not_covered']] + ['']
         if e.get('tests'):
-            out += ['Tests: ' + '; '.join(f"`{t['file']}` ({'in CI' if t['ci'] else 'not in CI'})" +
+            out += ['Tests: ' + '; '.join(f"`{t['file']}`" + ('' if t['ci'] else ' (not in CI)') +
                                           (f" {t['what']}" if t.get('what') else '') for t in e['tests']) + '.', '']
     out += ['## Premises', '',
             'Every hypothesis of every theorem above belongs to one of these. The exact Lean text of each is in '

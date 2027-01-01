@@ -56,8 +56,51 @@ and refuses a map whose list is not the one in `REQUIRED`.
 python3 -I verification/continuity/proof_map.py --check            # no compiler; also in test_report.py
 python3 -I verification/continuity/proof_map.py --check-premises   # needs `lake build LeanNativeProofs`; also reads the axioms
 python3 -I verification/continuity/proof_map.py --check-premises --package x86   # also `arm64`, `arm64-plans`, `image`: build that package first
-python3 -I verification/continuity/proof_map.py --write            # after a change of map.json
+python3 -I verification/continuity/proof_map.py --write            # after a change of map.json or levels.json
 ```
+
+### What the checks of the map say
+
+- `--check` (Python only): each function of the call path exists and its caller names it; each theorem exists once, and is in
+  `AxiomAudit` or has a written reason why not (the packages outside the main one, and single steps); the class of an edge
+  agrees with the premises of its theorems; the page is what the data gives.
+- `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the
+  definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.
+  Where a theorem asks for a structure of `BUNDLES` (`RuntimeLawsFrom`, `RtLawsOn`), each field of it is read as a premise of its own.
+- A premise that is called closed (given by `step` or `run`) must have, letter by letter, one of the texts in `CLOSED_FORMS` in `proof_map.py`.
+  So a law of the runtime or a condition on the program cannot be called closed by a change of this data alone.
+- Tables in `proof_map.py` fix what the premise check looks into: `RESULT_SHAPES`, the definitions that describe a
+  result and are not entered; `PACKAGES`, where Lean runs, what it imports, where the sources stand and which modules count as ours;
+  `DATA_TYPES`, the types that an argument may have without being listed as a premise; `CARRIERS`, the types of data that hold a
+  condition, so that an argument of such a type is a premise; `OUTSIDE`, the names in what a theorem gives that are not looked into. The name of a
+  theorem gives its package, and its file must be a source of that package. So a condition cannot be hidden in one of these ways by a
+  change of this data alone.
+- No check: whether the sentence for a premise is a good description of its Lean text, which of the open laws it belongs to,
+  whether a theorem speaks about the function that production runs, and which theorems of an edge are its general ones. Only the
+  premises of the general ones are listed as open. These were done by reading. `report.py` pins this data, so a change is seen.
+  An edge may be called proved only with the general theorems that `PROVED` in `proof_map.py` names.
+- No check in the map: what a definition inside a premise or an equation means. When `validateDecl` accepts more, the text of the
+  theorems stays the same. Such a change is in the sources, whose digests `report.py` compares: `TREE` for the main package and
+  `MACHINE_TREE` for the packages in `verification/machine-code`. The CPU models that `fetch.sh` loads are fixed by the manifests
+  there. A changed digest says that somebody must look, not what changed in meaning.
+
+### The five tables of the coverage
+
+[`levels.py`](levels.py) makes the tables "Coverage at five levels" and "Known violations" and "Unsupported, by edge" of the page.
+The sentences and the list of passes, routes and violations are in `map.json`; the numbers are in [`levels.json`](levels.json), one row for
+each function of each program. [`MeasureLevels.lean`](MeasureLevels.lean) finds which pass changes what, which functions `main` reaches,
+and which functions have a loop; `Measure.lean` and `MeasureRuntimeCalls.lean` decide the conditions of the theorems.
+
+```sh
+lake build LeanNativeProofs
+python3 -I verification/continuity/levels.py --measure              # what is missing, or everything again; one program at a time
+python3 -I verification/continuity/levels.py --measure bit_count    # one program again
+python3 -I verification/continuity/proof_map.py --write
+```
+
+`levels.json` has the commit, the date and a digest for each group of files on which the numbers depend. When one of them changes,
+`--check` prints a warning and the page says which; it does not fail. The next `--measure` then starts from nothing. To add a violation,
+add a row to `violations` in `map.json`: link to the register if it tells the case, and name a test or write "no test".
 
 When `--check-premises` says that the map forgets a premise, add it to the theorem in `map.json` with its law. Do not
 change the theorem to fit the map. A premise can be called closed only when its text is, letter by letter, in
