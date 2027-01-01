@@ -67,12 +67,15 @@ private def allocLoopDecl : LNIR0.Decl := allocLoop "lean_native_rt_nat_add"
   | none => false
 
 -- After each round the slow arm goes back to the tests, by a jump, with one exception: a test that has failed will fail
--- in every later round.
+-- in every later round. By `RangeSpecBack.trDecl_back` code that starts with the shared fast loop has the slow arm `slow`
+-- below in the loop `L.outer` around the tests; a loop that the body had before does not count.
 private def backToTests (d : LNIR0.Decl) : Option Bool :=
-  (RangePlan.plan d).bind fun p => match RangeSpec.trDecl p d with
-    | .ok (.jp _ _ _ k) => some (countCallsTo d.name k == 0 && RangePlan.hasCyclicJp k)
-    | .ok _ => some false
-    | .error _ => none
+  (RangePlan.plan d).bind fun p => p.cfg.loop.bind fun L =>
+    match RangeSpec.trDecl p d, RangeSpec.tr (p.cfg.slow L) false [] [] d.body with
+    | .ok (.jp i _ _ k), .ok slow =>
+      some (i == L.shared.id && countCallsTo d.name k == 0 && RangePlan.reachesJp L.outer.id [] slow)
+    | .ok _, .ok _ => some false
+    | _, _ => none
 -- This loop counts up to a bound that it passes on, so a counter or a bound that is too large stays too large.
 #guard backToTests allocLoopDecl == some false
 -- A countdown may come below the limit. That it then ends soon is tested by programs in the self-test of the driver.
@@ -116,7 +119,7 @@ private def grow (d a b : VarId) : Code → Code := .call d .obj "lean_native_rt
 -- A call of `f` that is not returned at once does not go to the next round.
 #guard stays [.small 0 7] (.call 9 .obj "f" [8, 8, 8] <| grow 5 0 9 <| next [5, 1, 2])
 
--- The time to look for a way back is about linear in the code: a chain of sums or copies, and nested loops.
+-- The time to look for a way back does not double with each link of a chain of sums or copies.
 private def chain (n : Nat) (k : Code) : Code :=
   (List.range n).foldr (fun i k => grow (12 + i) (11 + i) (10 + i) (.letOp (1000 + i) .obj .copy [12 + i] k)) k
 #guard stays [.small 0 7] (grow 10 0 0 <| grow 11 0 0 <| chain 900 <| next [1899, 1, 2])

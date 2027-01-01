@@ -456,7 +456,9 @@ def Ups.copy (U : Ups) (d v : VarId) : Ups := (U.filter (·.1 == v)).map (fun (_
 def Ups.above (U : Ups) (d : VarId) (vs : List VarId) : Ups :=
   ((U.filter fun u => vs.contains u.1).map fun (_, x, _) => (d, x, false)).eraseDups ++ U.drop d
 
-/-- If the test fails for a round, does it fail for the next one too, where the parameter `x` is `arg x`? -/
+/-- If the test fails for a round, does it fail for the next one too, where the parameter `x` is `arg x`? For the test of a
+    field this asks for the same object only. If the round writes to the field the test may hold later, and then only the
+    fast loop is missed. -/
 def Test.stays (U : Ups) (arg : VarId → VarId) : Test → Bool
   | .small x _ | .upto x _ => U.any fun (v, y, _) => v == arg x && y == x
   | .least x _ | .field x _ _ => U.contains (arg x, x, true)
@@ -464,7 +466,8 @@ def Test.stays (U : Ups) (arg : VarId → VarId) : Test → Bool
 
 mutual
 /-- Does each entry test that fails for a round fail for all later ones, on every path to a returned call of `fn`
-    itself? Then the way back to the tests is of no use. `false` where this is not seen. -/
+    itself? Then the way back to the tests is of no use. `false` where this is not seen. Writes to a tested field are not
+    looked for (`Test.stays`). -/
 def stay (fn : String) (ps : List Param) (ts : List Test) (U : Ups) : Code → Bool
   | .letLit d _ _ k | .alloc d _ _ _ k | .reuse d _ _ _ _ k => stay fn ps ts (U.drop d) k
   | .letOp d _ .copy [x] k => stay fn ps ts (U.copy d x) k

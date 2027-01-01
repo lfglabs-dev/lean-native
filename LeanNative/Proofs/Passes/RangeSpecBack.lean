@@ -11,8 +11,8 @@ planner does:
   loop, the tests, and a loop around a second copy of them.
 * `slow_back`: in that loop a returned call of the declaration itself is a jump to that second copy.
 * `stay_ok`: if `stay` accepts, then on every path from the start of a round to such a call (`reach`) the arguments are
-  such that a test which fails for this round fails for the next one too (`Later`, `Later.passes`). So nothing is lost
-  there. `reach_runs` ties `reach` to the semantics: a call it finds is run, in the heap it says.
+  such that a test which fails for this round fails for the next one too (`Later`, `Later.passes`), a test of a field as
+  long as nobody writes to that field. So nothing is lost there. `reach_runs` ties `reach` to the semantics: a call it finds is run, in the heap it says.
 
 **What this does not say.** It is no bound on time: how many rounds the slow arm needs until the tests hold is up to the
 program, and so is what the fast loop then does. For the test of a field, `Later` says that the next round gets the same
@@ -205,14 +205,14 @@ theorem reach_runs {P : ProgEnv} {D : Decl} {fn : String} (hD : P.decls.find? (�
 /-! ## Tests that keep failing -/
 
 /-- If `w` is a small number, so is `v`, and `v ≤ w`. -/
-def Up (v w : Val) : Prop := ∀ n, n < 2 ^ 63 → w = .imm n → ∃ m, m ≤ n ∧ v = .imm m
+def Up (v w : Val) : Prop := ∀ n, n < 2 ^ 63 → w = .imm n → ∃ m, v = .imm m ∧ m ≤ n
 
-theorem Up.refl (v : Val) : Up v v := fun n _ h => ⟨n, Nat.le_refl n, h⟩
+theorem Up.refl (v : Val) : Up v v := fun n _ h => ⟨n, h, Nat.le_refl n⟩
 
 theorem Up.trans {u v w : Val} (h : Up u v) (h' : Up v w) : Up u w := fun n hn hw =>
-  let ⟨m, hm, hv⟩ := h' n hn hw
-  let ⟨l, hl, hu⟩ := h m (Nat.lt_of_le_of_lt hm hn) hv
-  ⟨l, Nat.le_trans hl hm, hu⟩
+  let ⟨m, hv, hm⟩ := h' n hn hw
+  let ⟨l, hu, hl⟩ := h m (Nat.lt_of_le_of_lt hm hn) hv
+  ⟨l, hu, Nat.le_trans hl hm⟩
 
 /-- **A law of the runtime that only `stay_ok` uses.** A sum that is a small number has small summands, none above it.
     `RangeShimSpec.arith` speaks of small summands only. -/
@@ -226,23 +226,25 @@ def Passes (e : VarEnv) (h : Heap) : Test → Prop
   | .le x y => ∃ n m, e.lookup? x = some (.imm n) ∧ e.lookup? y = some (.imm m) ∧ m < 2 ^ 63 ∧ n ≤ m
   | .field x i hi => ∃ v n, e.lookup? x = some v ∧ evalPrimOp (.projObj i) [v] h = some (.imm n) ∧ n < 2 ^ 63 ∧ n ≤ hi
 
-/-- From the parameters `e` of a round to those of the next, `e'`: what the test looks at is the same, or not smaller. -/
+/-- From the parameters `e` of a round to those of the next, `e'`: what the test looks at is the same, or not smaller. For
+    the test of a field that is the object; what stands in it is up to the heap. -/
 def Later (e e' : VarEnv) : Test → Prop
   | .small x _ | .upto x _ => ∃ a b, e.lookup? x = some a ∧ e'.lookup? x = some b ∧ Up a b
   | .least x _ | .field x _ _ => e'.lookup? x = e.lookup? x
   | .le x y => (∃ a b, e.lookup? x = some a ∧ e'.lookup? x = some b ∧ Up a b) ∧ e'.lookup? y = e.lookup? y
 
-/-- A test that fails for a round fails for the next, in the same heap. -/
+/-- A test that fails for a round fails for the next, in the same heap `h`. Only the test of a field looks at the heap: if the
+    round writes to the field, this says nothing about it. -/
 theorem Later.passes {e e' : VarEnv} {h : Heap} : ∀ {t : Test}, Later e e' t → Passes e' h t → Passes e h t
   | .small .., ⟨_, _, ha, hb, hu⟩, ⟨n, hn, h1, h2⟩ | .upto .., ⟨_, _, ha, hb, hu⟩, ⟨n, hn, h1, h2⟩ => by
     rw [hb] at hn; cases hn
-    obtain ⟨m, hm, rfl⟩ := hu n h1 rfl
+    obtain ⟨m, rfl, hm⟩ := hu n h1 rfl
     exact ⟨m, ha, Nat.lt_of_le_of_lt hm h1, Nat.le_trans hm h2⟩
   | .least .., hl, hp => by simpa only [Passes, show _ = _ from hl] using hp
   | .field .., hl, hp => by simpa only [Passes, show _ = _ from hl] using hp
   | .le .., ⟨⟨_, _, ha, hb, hu⟩, hy⟩, ⟨n, m, hn, hm, h1, h2⟩ => by
     rw [hb] at hn; cases hn
-    obtain ⟨l, hl, rfl⟩ := hu n (Nat.lt_of_le_of_lt h2 h1) rfl
+    obtain ⟨l, rfl, hl⟩ := hu n (Nat.lt_of_le_of_lt h2 h1) rfl
     exact ⟨l, m, ha, hy ▸ hm, h1, Nat.le_trans hl h2⟩
 
 /-- What `U` says is true: `e₀` holds the parameters `ids` of the round, `e` the variables now. -/
@@ -478,7 +480,8 @@ theorem reach_later {P : ProgEnv} (hS : SumLaw P.extCall) (hN : P.decls.find? (�
 
 /-- **No way back is lost where `stay` accepts.** `e` holds the parameters of a round of `d`, which gets to a returned call
     of `d` with the arguments `us`; `e'` holds the parameters of the next round. Then for each entry test `Later e e'`, so
-    one that fails for this round fails for the next (`Later.passes`). -/
+    one that fails for this round fails for the next (`Later.passes`), for the test of a field only if the field still holds
+    the same. -/
 theorem stay_ok {ext : ExtOracle} {m : Module} (hS : SumLaw ext) (hm : clear m = true) {d : Decl} {ts : List Test}
     (hn : noDup (d.params.map (·.id)) = true)
     (hs : stay d.name d.params ts (d.params.map fun q => (q.id, q.id, true)) d.body = true)
