@@ -760,6 +760,12 @@ class ProofMapTests(unittest.TestCase):
                 self.assertIn(part, line(name))
         for part in ('[ext-dead-from](#law-ext-dead-from)', '(`startsFrom n₀ perceusAdm`)', '[obs-up](#law-obs-up)'):
             self.assertIn(part, line('perceus-reuse'))
+        # `obs-up` is narrower than the contract, so only `obs-closed` is marked as a part of it. A pass called proved has nothing else.
+        self.assertNotIn('of the contract', line('perceus-reuse'))
+        called = [r['pass'] for r in self.data['coverage']['passes'] if r['edge'] == 'opt' and r['class'] == 'proved']
+        self.assertTrue(called)
+        for name in called:
+            self.assertEqual(line(name).split(' | ')[4], '[obs-closed](#law-obs-closed) (of the contract)')
         for part in ('obj-setter', 'calls-in', 'ext-rename', 'adm-start'):
             self.assertIn(f'[{part}](#law-{part})', line('unpack-loops'))
         self.registered('fold-scalar-init')['premises'][0]['law'] = 'range-shim'
