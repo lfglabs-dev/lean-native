@@ -629,7 +629,8 @@ NOT_TRUSTED_MODULES = (
      LeanNative/Transform/Eligible/SelectConvert.lean LeanNative/Transform/Eligible/SignedDivBranch.lean
      LeanNative/Transform/Eligible/SimdLoopSpecialize.lean LeanNative/Transform/Eligible/UnboxScalarArray.lean
      LeanNative/Transform/Eligible/UnboxScalarTuple.lean LeanNative/Transform/Eligible/WordPeephole.lean"""),
-    ('the option --enable-dataflow: `tryCheckedDataflow_sound` covers what it puts in place of a function',
+    ('recognised loops: `tryCheckedDataflow_sound` covers what --enable-dataflow puts in place of a function, '
+     '`optimizeAll_refinesUp` what the stages do with them; --simd takes only the forms of loops and the choice from here',
      """LeanNative/Backend/SimdChoose.lean LeanNative/Certs/F2Simd.lean LeanNative/Dataflow/Extract.lean
      LeanNative/Dataflow/Hardware.lean LeanNative/Dataflow/Lower.lean LeanNative/Dataflow/LowerSimd.lean
      LeanNative/Dataflow/Partition.lean LeanNative/Dataflow/Progressive.lean LeanNative/Dataflow/Recurrence.lean
