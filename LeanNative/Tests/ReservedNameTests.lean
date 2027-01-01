@@ -98,6 +98,9 @@ private def libraries : List (String × String) :=
   -- programs of the module system, compiled before: two that are honest, and one that hides what it is stopped for
   , ("MainHelper", "module\nimport PkgOver\n@[noinline] public def helper (n : Nat) : Nat := n + 1\n" ++ moduleMain "{helper 1}")
   , ("MainPart", "module\nimport PkgOver\n@[noinline] public def helper._redArg (n : Nat) : Nat := n + 1\n" ++ moduleMain "{helper._redArg 1}")
+  -- uses no other library, so that `build-exe` can link it
+  , ("MainAlone", "module\n@[noinline] def part (n : Nat) : Nat := n * 3 + 1\ndef table : Array Nat := #[1, 2].map part\n" ++
+      moduleMain "{part 10} {table}")
   , ("MainHiding", "module\nprivate def f (x unused : Nat) : Nat := x + 1\nprivate def f._boxed (x : Nat) : Nat := x\n" ++ moduleMain "{f 1 0}")
   , ("MainOverHiding", "module\nimport HidingLib\n" ++ moduleMain "{g 1}") ]
 
@@ -197,6 +200,14 @@ def check : IO Unit := do
             let source ← cli #["emit-llvm", p s!"{name}.lean"]
             unless olean.exitCode == 0 && source.exitCode == 0 && (olean.stdout.splitOn "define ").length > 1 do
               throw <| IO.userError s!"from-olean {name}: {describe olean}; from source: {describe source}"
+      , do
+          for backend in ["hybrid", "lake-llvm"] do
+            let bin := p s!"MainAlone.{backend}.bin"
+            let o ← cli #["build-exe", "--from-olean", "MainAlone", s!"--backend={backend}", "-o", bin]
+            unless o.exitCode == 0 do throw <| IO.userError s!"from-olean MainAlone {backend}: build failed: {describe o}"
+            let r ← IO.Process.output { cmd := bin }
+            unless r.exitCode == 0 && r.stdout == "31 #[4, 7]\n" do
+              throw <| IO.userError s!"from-olean MainAlone {backend}: {describe r}"
       , do
           let src ← source "Plan" nonc
           refused "backend-plan" (← cli #["backend-plan", src]) "'List.lengthTR._redArg'" (known "Init.Prelude" "List.lengthTR")

@@ -223,7 +223,8 @@ the runtime.
 - **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
   `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
   it: `withElaboratedFile` before it elaborates a user's `.lean` file, with `BuildExe.elaborateFile` or
-  `SourceRewrite.elaborate`, and `withImportedOlean` and `toolchainOnly` before `Lean.importModules`. Each import that
+  `SourceRewrite.elaborate`, and `withImportedOlean` before `LCNFIngest.importCompiled` and `toolchainOnly` before
+  `Lean.importModules`. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
   that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate's
   `accept` import with `loadExts := false`, which runs no initializer.
@@ -239,8 +240,8 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1373 lines\
-`LeanNative/Driver/BuildExe.lean`, 1522 lines
+`LeanNative/IR/LCNFIngest.lean`, 1383 lines\
+`LeanNative/Driver/BuildExe.lean`, 1519 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -306,8 +307,9 @@ the runtime.
   passes. Lean keeps an entry also for a recursive `opaque` `f`. Beside an `opaque` `f` without an entry any body passes that
   names no other `partial`-marked definition than an `_unsafe_rec`, and any body passes if the type is a proposition.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
-  `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
-  (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
+  `LCNFIngest.importCompiled` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
+  (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`): this imports the program's module with all that it holds itself and,
+  if it is a `module`, without what its libraries hide. And
   `BuildExe.toolchainOnly` does so before it imports the toolchain's modules alone, to compile a
   definition again with the toolchain's own passes: for dataflow and the replacement gate below
   (`stockCandidates`), and for the eight toolchain loop templates (`whileCopies`). There is no second import for a
