@@ -293,6 +293,10 @@ opaque badAxiom : Nat
 axiom badAxiom._unsafe_rec : Nat
 instance : Nonempty { n : Nat // n = 1 } := ⟨1, rfl⟩
 noncomputable opaque badFalse : { n : Nat // n = 1 }
+-- Lean keeps a source for this one
+noncomputable opaque badRecord (n : Nat) : Nat := match n with | 0 => 1 | n + 1 => badRecord n
+-- the owner is no safe constant: with the first of these the kernel takes a body of type `False`
+unsafe def badUnsafe : False := badUnsafe
 theorem goodProof : True := trivial
 opaque goodOpaque : Nat
 run_cmd Elab.Command.liftCoreM do
@@ -311,6 +315,9 @@ run_cmd Elab.Command.liftCoreM do
   let type := (← getConstInfo `badFalse).type
   addPartial `badFalse._unsafe_rec type (mkApp4 (mkConst ``Subtype.mk [1]) N type.appArg! (mkNatLit 99)
     (mkApp2 (mkConst ``False.elim [0]) (mkApp type.appArg! (mkNatLit 99)).headBeta (mkConst `falseFor)))
+  addPartial `badRecord._unsafe_rec NN (on (mkNatLit 99))
+  addPartial `badUnsafe._unsafe_rec (mkConst ``False) (mkConst `badUnsafe._unsafe_rec)
+  addPartial `falseFor._unsafe_rec (mkConst ``False) (mkConst `falseFor._unsafe_rec)
   addPartial `goodProof._unsafe_rec (mkConst ``True) (mkConst ``True.intro)
   addPartial `goodOpaque._unsafe_rec N (mkNatLit 99)
 def goodHalf (n : Nat) : Nat := if h : n = 0 then 0 else goodHalf (n / 2) + 1
@@ -325,13 +332,16 @@ partial_fixpoint
 def goodAt (xs : Array Nat) (i : Nat) (h : i ≤ xs.size) : Nat :=
   if h' : i < xs.size then xs[i]'(by omega) + goodAt xs (i + 1) (by omega) else 0
 termination_by xs.size - i
+-- Lean makes the `let` in the type of the function a `have`, and not in that of its `_unsafe_rec`
+def goodLet (x : Nat) : (let a := Nat; a) := match x with | 0 => let b := Nat; (0 : b) | n + 1 => goodLet n
+opaque goodRecord (n : Nat) : Nat := match n with | 0 => 1 | n + 1 => goodRecord n
 partial def goodClimb (n : Nat) : Nat := if n > 100 then n else goodClimb (n * 2 + 1)
 run_cmd Elab.Command.liftCoreM do
   let env ← getEnv
   let recs := env.constants.map₂.toList.filter fun (n, _) => (Compiler.isUnsafeRecName? n).isSome && n.getPrefix.getRoot != `LeanNative
   for (n, info) in recs do
     unless isForgedRec env info == !(toString n).startsWith "good" do throwError "{n}: forged is {isForgedRec env info}"
-  unless recs.length == 17 do throwError "{recs.map (·.1)}"
+  unless recs.length == 22 do throwError "{recs.map (·.1)}"
 "#
 
 run_cmd discard <| elaborated (← Lean.getEnv) recProgram
@@ -346,6 +356,8 @@ run_cmd Lean.Elab.Command.liftCoreM do
   for (form, i) in forms.zipIdx do
     unless (← same (form q) (form p)) && !(← same (form p) (form q)) && !(← same (form x) (form y)) do throwError "form {i}"
   unless (← same q (.mdata {} p)) && (← same (.app (.mdata {} x) q) (.app x p)) && (← same q (.app p x)) do throwError "marks, arguments"
+  for (a, b) in [(.lit (.natVal 1), .lit (.natVal 2)), (.lit (.strVal "a"), .lit (.strVal "b")), (.const ``List [0], .const ``List [1]), (.sort 0, .sort 1)] do
+    if (← same a b) || (← same (.app a q) (.app b p)) || !(← same (.app a q) (.app a p)) then throwError "{a}, {b}"
   if (← same (.proj ``Prod 0 q) (.proj ``Prod 1 p)) || (← same (.proj ``Prod 0 q) (.proj ``Sigma 0 p)) then throwError "another field"
 
 /-! ## `madeOwner?` -/
@@ -372,6 +384,21 @@ run_cmd for (constants, name, want) in owners do Lean.Elab.Command.liftCoreM <| 
   let got := madeOwner? (← Lean.getEnv) name
   unless got == want do throwError "{constants}, {name}: {got}"
 
+open Lean (Name) in
+open Lean.Compiler.LCNF (Code LetValue FunDecl) in
+-- `codeNames`: one code for each place where a constant can stand, also inside a function, and one that names none
+run_cmd
+  let (v, n, other) := (Lean.FVarId.mk `v, `hidden, Lean.mkConst `other)
+  let done : Code .pure := .return v
+  let bind (type : Lean.Expr) (value : LetValue .pure) : Code .pure := .let ⟨v, `x, type, value⟩ done
+  let fn (type : Lean.Expr) (value : Code .pure) : FunDecl .pure := ⟨v, `x, #[], type, value⟩
+  let alt (type : Name) (ctor : Name) (field : Lean.Expr) : Code .pure := .cases ⟨type, other, v, #[.alt ctor #[⟨v, `x, field, false⟩] done, .default done]⟩
+  let named : List (Code .pure) := [ bind other (.const n [] #[]), bind (.const n []) .erased, bind other (.proj n 0 v), bind other (.const `f [] #[.type (.const n [])])
+    , .fun (fn (.const n []) done) done, .jp (fn (.const n []) done) done, .fun (fn other (bind other (.const n [] #[]))) done
+    , alt n `c other, alt `t n other, alt `t `c (.const n []) ]
+  for (code, i) in named.zipIdx do unless codeNames n code && !codeNames `absent code do Lean.logError m!"code {i}"
+  if codeNames `cases (alt `t `c other) then Lean.logError "cases"
+
 /-! ## `UserCode.read`: constants that the compiler can take for another -/
 
 /-- The message starts with `start` and has `why` in it. -/
@@ -395,9 +422,18 @@ def f.«_redArg» (n : Nat) : Nat := n + 1" ++ takenCheck "f._redArg" "gives to 
   -- an axiom can have code
   , "def f (n : Nat) : Nat := n
 @[extern \"other\"] axiom f.«_boxed» (n : Nat) : Nat" ++ takenCheck "f._boxed" "gives to parts that it makes of 'f'"
+  -- a proof gives no code, unless it is `extern` or `export`
+  , "def f (n : Nat) : Nat := n
+@[extern \"other\"] axiom f.«_redArg» : Nat → True" ++ takenCheck "f._redArg" "gives to parts that it makes of 'f'"
+  , "def f (n : Nat) : Nat := n
+@[extern \"other\"] theorem f.«_redArg» (_ : Nat) : True := trivial" ++ takenCheck "f._redArg" "gives to parts that it makes of 'f'"
+  , "def f (n : Nat) : Nat := n
+@[export other] theorem f.«_redArg» (_ : Nat) : True := trivial" ++ takenCheck "f._redArg" "gives to parts that it makes of 'f'"
   , "def f (n : Nat) : Nat := n
 theorem f.«_redArg» : True := trivial
 axiom f.«_boxed» : True
+set_option linter.defProp false in def f.«_lam_23» : True := trivial
+opaque f.«_elam_1» : True := trivial
 def helpers.«_boxed» (n : Nat) : Nat := n
 def f.redArg (n : Nat) : Nat := n
 def f.«_boxedLunch» (n : Nat) : Nat := n
@@ -444,6 +480,17 @@ def packages : List (String × String) :=
   , ("COverBoth", over ["AOverHelper", "BOverHelper"] "public def overBoth (n : Nat) : Nat := n\n")
   , ("COwnTaken", over ["AOverHelper", "BOverHelper"] "public def k (n : Nat) : Nat := n\npublic def k._redArg (n : Nat) : Nat := n.add 1\n")
   , ("CHelper", over ["AImplemented"] "@[noinline] public def helper (n : Nat) : Nat := n.add 80\n")
+  -- a library can use a name that another package hides from it, but not one that it sees
+  , ("CPart", over ["AOverHelper"] "public def helper._redArg (n : Nat) : Nat := n.add 1\n")
+  , ("CSeesPart", over ["AHelper"] "public def helper._redArg (n : Nat) : Nat := n.add 1\n")
+  , ("COverPart", over ["AOverHelper", "CPart"] "public def overPart (n : Nat) : Nat := n\n")
+  -- code that names the `helper` of its own package, and code that names a hidden one and is hidden
+  , ("DHelper", helper 90)
+  , ("DCode", "module\nprelude\npublic import DHelper\npublic def short (n : Nat) : Nat := helper n\n@[expose] public def code (n : Nat) : Nat := short n\n")
+  , ("AUses", over ["AHelper"] "public def uses (n : Nat) : Nat := helper n\n")
+  -- code with the artificial `cases` of `Code.toExpr`
+  , ("ACases", "module\nprelude\npublic import Init.Prelude\n@[noinline] public def cases (n : Nat) : Nat := n.add 60\n")
+  , ("APick", over ["ACases"] "public def short (b : Bool) : Nat := match b with | true => 1 | false => 2\n@[expose] public def pick (b : Bool) : Nat := short b\n")
   , ("AxiomA", "prelude\nimport Init.Prelude\naxiom shared : True\n"), ("AxiomB", "prelude\nimport Init.Prelude\naxiom shared : True\n")
   , ("GuardAxioms", "module\nprelude\npublic import Init.Prelude\npublic axiom proof : True\n@[extern \"one\"] public axiom code (n : Nat) : Nat\n")
   , ("GuardOverAxioms", over ["GuardAxioms"] "public def overAxioms (n : Nat) : Nat := n\n") ]
@@ -464,6 +511,11 @@ def imported : List (Lean.OLeanLevel × Array Lean.Name × String × Option (Str
   , (.exported, #[`GuardOverHelper], part, some ("'helper._redArg' has", "parts that it makes of 'helper'"))
   , (.exported, #[`AOverHelper], own, none), (.exported, #[`AOverHelper], part, none)
   , (.exported, #[`AImplemented], own, known), (.exported, #[`ACode], own, known)
+  , (.exported, #[`CPart], "", none), (.exported, #[`COverPart], "", none)
+  , (.exported, #[`CSeesPart], "", some ("'helper._redArg' of module 'CSeesPart'", "parts that it makes of 'helper'"))
+  , (.private, #[`CSeesPart], "", some ("'helper._redArg' of module 'CSeesPart'", "parts that it makes of 'helper'"))
+  , (.exported, #[`DCode, `AOverHelper], "", none), (.exported, #[`AUses], own, none)
+  , (.exported, #[`APick], "@[noinline] public def cases (n : Nat) : Nat := n.add 1", none)
   , (.exported, #[`AFirst], "@[noinline] public def unused (n _m : Nat) : Nat := n", some ("'unused' has", "already knows from module 'AUnused'"))
   , (.exported, #[`ASecond], "@[noinline] public def unused._redArg (n : Nat) : Nat := n", some ("'unused._redArg' has", "already knows from module 'AUnused'"))
   , (.exported, #[`AHelper], part, some ("'helper._redArg' has", "parts that it makes of 'helper'"))
@@ -472,7 +524,7 @@ def imported : List (Lean.OLeanLevel × Array Lean.Name × String × Option (Str
   , (.exported, #[`AOverHelper, `BOverHelper, `COverTaken], "", some ("'g._redArg' of module 'CTaken'", "parts that it makes of 'g'"))
   , (.exported, #[`COverAll], "", some ("'g._redArg' of module 'CTaken'", "parts that it makes of 'g'"))
   , (.exported, #[`COwnTaken], "", some ("'k._redArg' of module 'COwnTaken'", "parts that it makes of 'k'"))
-  , (.exported, #[`CHelper], "", some ("'helper' of module 'AHelper'", "already knows from module 'CHelper'")) ]
+  , (.exported, #[`CHelper], "", some ("'helper' of module 'CHelper'", "already knows from module 'AHelper'")) ]
 
 run_cmd do
   let dir ← IO.FS.createTempDir
