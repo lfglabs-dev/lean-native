@@ -551,7 +551,8 @@ def page(register: dict) -> str:
            '**Each row is an assumption. No row is proved of the linked C code.** The theorems of the package `main` in the [map](proof-continuity-map.md) take '
            'statements about the C runtime, and about other code outside the module, as premises. This page has one row for each of these that is known. Of a structure of laws each field '
            f'that is an assumption has its own row, and the map points to it. {len(DATA)} fields are no assumption, but what the others speak about, and have no row: {fields}. The {spare} rows of '
-           f'`NatShimSpec` are laws that no theorem of the map takes: they belong to a pass that the pipeline does not run.', '',
+           f'`NatShimSpec` are laws that no theorem of the map takes: they belong to a pass that the pipeline does not run. No theorem of the map takes `SumLaw` either: '
+           'it is a premise of `RangeSpecBack.stay_ok`, which has no entry there.', '',
            '**Whether a statement is missing here is checked only by a search by the form of types, which can miss a premise.** What counts are the hypotheses of the theorem itself: '
            '`map.json` lists them, also those inside the definitions that the statement unfolds, and `--check-premises` compares each, and a hash of the whole statement, with the compiled theorem. '
            'That comparison does not use this search.', '',
