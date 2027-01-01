@@ -275,8 +275,10 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
   Lean.initSearchPath sysroot extra
   unsafe Lean.enableInitializersExecution
   let opts : Lean.Options := {}
+  -- what Lean showed the module when it compiled it: a `module` does not see what the libraries hide
+  let isModule := (← Lean.readModuleData (← Lean.findOLean modName)).1.isModule
   let env ← keepingFolder <| Lean.importModules #[{ module := modName, importAll := true }] opts
-    (loadExts := true) (level := .private)
+    (loadExts := true) (level := if isModule then .exported else .private)
   let some modIdx := env.getModuleIdx? modName
     | throw <| IO.userError s!"[lean-native] imported module '{modName}' missing from environment index"
   let some modData := env.header.moduleData[modIdx.toNat]?
