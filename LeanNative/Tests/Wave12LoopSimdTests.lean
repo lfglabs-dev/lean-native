@@ -335,7 +335,7 @@ private def wave12AuditedRoots : List Name :=
   , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.kwayLoopReassoc_passSound
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.popcountSwar64_eq_popSum64
   , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_basis
-  , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_select_chain
+  , ``LeanNative.Proofs.Passes.Wave12SimdRules.f2ShiftXorStep4_products
   , ``LeanNative.Proofs.Passes.Wave12SimdOmni.kernighanDecl_refine
   , ``LeanNative.Proofs.Passes.Wave12SimdOmni.ctzDecl_refine
   , ``LeanNative.Proofs.Passes.Wave12SimdOmni.ctzOpt_zero_diverges
