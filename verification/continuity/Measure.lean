@@ -290,6 +290,6 @@ def Answer.json (a : Answer) : Json :=
 def main (args : List String) : IO UInt32 := do
   let [file] := args | IO.eprintln "Measure.lean FILE.lean"; return 2
   let table ← IO.ofExcept (readTable (← IO.FS.readFile "verification/continuity/ownership.json"))
-  let a ← Driver.BuildExe.withElaboratedFile file `Main (ofFile table file "")
+  let a ← Driver.BuildExe.withElaboratedFile file `Main (ofFile table file "") (rewrites := some (← IO.mkRef []))
   IO.println a.json.pretty
   return 0

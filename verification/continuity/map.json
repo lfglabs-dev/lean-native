@@ -14618,7 +14618,7 @@
    "`main` and what it reaches, per program. The category is the weakest class of an edge on the way from the source to the file; the numbers say how far the theorems between LCNF and LLVM text get. A letter in the last column is a reason from the second table, with the number of functions where it is about functions. The reasons overlap; repairing one frees no program."
   ],
   "executables_intro": [
-   "What is checked of the file that runs, by route. No row proves a relation between the file and the LLVM text: the edges `object`, `lto` and `link` are trusted. **No route of `build-exe` validates the bytes of the linked file against a theorem**, so the number of the 24 programs for which a build does that is 0. A hash in a receipt says which file it was, not that it is right."
+   "What is checked of the file that runs, by route. No row proves a relation between the file and the LLVM text: the edges `object`, `lto` and `link` are trusted. **No route of `build-exe` validates the bytes of the linked file against a theorem**, so the number of the 24 programs for which a build does that is 0. A hash in a receipt says which file it was, not that it is right. Tests that compile and run programs are named at the edges; they are not listed here."
   ],
   "executables": [
    {

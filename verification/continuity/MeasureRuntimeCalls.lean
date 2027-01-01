@@ -227,7 +227,7 @@ def main (args : List String) : IO UInt32 := do
   if args.isEmpty then IO.eprintln "MeasureRuntimeCalls.lean FILE.lean ..."; return 2
   let mut rows := []
   for file in args do
-    rows := rows ++ (← Driver.BuildExe.withElaboratedFile file `Main (ofFile file))
+    rows := rows ++ (← Driver.BuildExe.withElaboratedFile file `Main (ofFile file) (rewrites := some (← IO.mkRef [])))
   for r in rows do IO.println (toJson r).compress
   for way in ["native", "source", "raw", "optimized"] do IO.println (summary rows way).pretty
   return 0
