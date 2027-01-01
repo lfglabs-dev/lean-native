@@ -19,17 +19,17 @@
     "lcnf"
    ],
    "laws": [],
-   "statement": "A user declaration named `f._unsafe_rec` gives the compiled code of `f`.",
-   "input": "`def f (n : Nat) : Nat := n`, `def f._unsafe_rec (_ : Nat) : Nat := 666`, `def main : IO Unit := IO.println (f 1)`; `f 1 = 1` holds by `rfl`",
-   "seen": "The program prints 666. `policyDecls` gives every function to stock C, so no native function is wrong; the program is.",
+   "statement": "A metaprogram gives the compiled code of `f` with a declaration `f._unsafe_rec`, and changes the record that Lean keeps of the source of `f` to agree with it. Without the change of the record the build stops, also if source text alone declares `f._unsafe_rec`.",
+   "input": "`noncomputable def f : Nat → Nat | 0 => 1 | n+1 => f n`; a `run_cmd` adds the `partial`-marked `f._unsafe_rec := fun _ => 99`, writes this body into `Lean.Elab.Structural.eqnInfoExt` for `f` and compiles `f`; `@[implemented_by f] def h (n : Nat) : Nat := f n`, `def main : IO Unit := IO.println s!\"{h 0}\"`; `h 0 = 1` is a theorem",
+   "seen": "The program prints 99. `isForgedRec` compares the body with that record. Built by hand on 2027-01-01 with `--backend=hybrid`.",
    "outcome": "wrong value",
-   "stock": "The same: its C prints 666. While compiling it writes an assertion violation in `getImpureDeclIndices` to stderr and ends with exit code 0.",
+   "stock": "The same: it prints 99.",
    "theorem": "only an assumption",
    "tests": [
     {
-     "file": "LeanNative/Tests/GuardMutation/FailClosedGuards.lean",
-     "symbol": "forgedRecs",
-     "what": "ingestion refuses each function of such a program; no test looks at what the program prints"
+     "file": "LeanNative/Tests/ReservedNameTests.lean",
+     "symbol": "stopped",
+     "what": "(`ForgedRec`, `MetaRec`) without the change of the record all three backends stop the build; no test has the change"
     }
    ]
   },
@@ -39,13 +39,19 @@
     "lcnf"
    ],
    "laws": [],
-   "statement": "A user declaration named `f._redArg` is called in place of the part of that name that the compiler makes of `f`.",
+   "statement": "A user declaration named `f._redArg` would be called in place of the part of that name that the compiler makes of `f`. The build stops.",
    "input": "`@[noinline] def f (n : Nat) (_ : Unit) : Nat := n + 1`, then `@[noinline] def f._redArg (_ : Nat) : Nat := 666`, `def main : IO Unit := IO.println (f 0 ())`; `f 0 () = 1` holds by `rfl`",
-   "seen": "The program prints 666, and the receipt lists `l_f` and `l_f___redArg` as native.",
-   "outcome": "wrong value",
-   "stock": "The same: its C prints 666, with the same message on stderr. If `f._redArg` stands before `f`, clang refuses the C text, in both.",
+   "seen": "The build stops before code is made: the declaration has a name that the compiler gives to parts of `f` (`UserCode.takenAs?`). The names of the other parts (`_boxed`, `_lam_N`, `_elam_N`, `_closed_N`, `_boxed_const_N`, `_at_…spec_N`) stop it too.",
+   "outcome": "refused build",
+   "stock": "Wrong value: its C prints 666, with an assertion violation in `getImpureDeclIndices` on stderr. If `f._redArg` stands before `f`, clang refuses the C text.",
    "theorem": "only an assumption",
-   "tests": "no test"
+   "tests": [
+    {
+     "file": "LeanNative/Tests/ReservedNameTests.lean",
+     "symbol": "stopped",
+     "what": "(`AfterF`, `BeforeF`, `ByMacro`, `BoxedByMacro`, `Closed`) all three backends stop the build and leave no executable"
+    }
+   ]
   },
   {
    "id": "library-redarg",
@@ -53,13 +59,19 @@
     "lcnf"
    ],
    "laws": [],
-   "statement": "A user declaration with the name of a part that the compiler made of a library function (`List.lengthTR._redArg`) is compiled as a call of that part. With `noncomputable` the definition itself gets no code, so nothing collides at the link.",
+   "statement": "A user declaration with the name of a part that the compiler made of a library function (`List.lengthTR._redArg`) would be compiled as a call of that part. The build stops.",
    "input": "`noncomputable def List.lengthTR._redArg (_ : @& List Nat) : Nat := 666`, `def main : IO Unit := IO.println s!\"{List.lengthTR._redArg [1]}\"`; `List.lengthTR._redArg [1] = 666` holds by `rfl`",
-   "seen": "The program prints 1, and the receipt leaves only `main` itself to stock C. The compiler writes an assertion violation in `TagDeclarationExtension.tag` to stderr and ends with exit code 0. Built by hand on 2027-01-01 with `--backend=hybrid`; `--backend=lnir` refuses the program.",
-   "outcome": "wrong value",
-   "stock": "The same: its C prints 1.",
+   "seen": "The build stops before code is made: the compiler already knows the name from another module (`UserCode.takenAs?`).",
+   "outcome": "refused build",
+   "stock": "Wrong value: its C prints 1, with an assertion violation in `TagDeclarationExtension.tag` on stderr.",
    "theorem": "only an assumption",
-   "tests": "no test"
+   "tests": [
+    {
+     "file": "LeanNative/Tests/ReservedNameTests.lean",
+     "symbol": "stopped",
+     "what": "(`Nonc`) all three backends stop the build and leave no executable"
+    }
+   ]
   },
   {
    "id": "world-given-back",
@@ -537,6 +549,16 @@
      ]
     },
     {
+     "what": "A constant of the program or of a library that the compiler can take for one of its own or of another module, or a library that cannot be read for such names",
+     "then": "the build stops",
+     "where": [
+      {
+       "file": "LeanNative/IR/IngestValidate.lean",
+       "symbol": "refuseTakenName"
+      }
+     ]
+    },
+    {
      "what": "A C name that the toolchain, another function of the file or the runtime has too",
      "then": "the build stops",
      "where": [
@@ -597,7 +619,7 @@
    "edge": "ingest",
    "items": [
     {
-     "what": "Code from which `unsafe` can be reached. The whole file, if it has a name `f._unsafe_rec` that is not in the form which Lean gives to a recursive `f` (`isForgedRec`), or if a part of a library cannot be read. Any other forged name has no such effect: see [reserved-redarg](#violation-reserved-redarg)",
+     "what": "Code from which `unsafe` can be reached. The whole file, if no one environment shows all code of the libraries",
      "then": "stock C",
      "where": [
       {
@@ -1608,6 +1630,15 @@
      }
     },
     {
+     "file": "LeanNative/IR/IngestValidate.lean",
+     "symbol": "refuseTakenName",
+     "called_from": {
+      "file": "LeanNative/IR/IngestValidate.lean",
+      "symbol": "ingestValidatedModule"
+     },
+     "note": "stops the build on a constant outside the toolchain that the compiler can take for another (`UserCode.takenAs?`): a `f._unsafe_rec` that is not `partial`-marked beside an `f` of the same type, or is not the recorded source of a definition `f` up to proofs, or beside an `opaque` `f` names another `partial`-marked definition than such a one; and, unless it is a proof, a name that the compiler gives to a part of an existing constant or knows from another module, where a constant that another package hides counts only if visible code names it. It stops also if a library cannot be read. It goes by names and by the record that Lean keeps of a source, and does not establish what Lean generated"
+    },
+    {
      "file": "LeanNative/IR/LCNFIngest.lean",
      "symbol": "ingestLocalImpureModule",
      "called_from": {
@@ -1623,7 +1654,7 @@
       "file": "LeanNative/IR/LCNFIngest.lean",
       "symbol": "ingestLocalImpureModule"
      },
-     "note": "marks what ingestion refuses: each definition from which an `unsafe` one can be reached, also when Lean marks it safe; if there is one, each part that the compiler made, unless accepted code calls it and its owner is not refused (a part that accepted code calls is still refused when its owner is) or it is the direct `_boxed` wrapper of an accepted function (accepted also when nothing calls it); every definition, if a library cannot be read or a constant `f._unsafe_rec` is not a `partial`-marked definition beside `f` in the same module"
+     "note": "marks what ingestion refuses: each definition from which an `unsafe` one can be reached, also when Lean marks it safe; if there is one, each part that the compiler made, unless accepted code calls it and its owner is not refused (a part that accepted code calls is still refused when its owner is) or it is the direct `_boxed` wrapper of an accepted function (accepted also when nothing calls it); every definition, if no one environment shows all code of the libraries or `isForgedRec` holds of a constant `f._unsafe_rec`; `refuseTakenName` has stopped the build before in the second case, and if a library cannot be read"
     },
     {
      "file": "LeanNative/Driver/BuildExe.lean",
