@@ -255,7 +255,8 @@ where
     | c :: cs => (if c == `_at_ then [cs.foldl (·.appendCore ·) .anonymous] else []) ++ behind cs
 
 /-- Notes who made the code that is new: `own` are the constants whose code this is. Code under another name of the file, or that has
-code already, could take the place of the other. Every other name has to be one that Lean's compiler gives to a part of `own`. -/
+code already, could take the place of the other. Every other name has to be one that Lean's compiler gives to a part of `own`. It can be a name
+of the toolchain all the same: `X._at_.Y` specialized for `Z.spec_0` is called as `X` specialized in two steps. -/
 def record (label : Name) (own : List Name) : M Unit := do
   let c ← read
   let made := (Compiler.LCNF.declOrderExt.getState (← getEnv)).1
@@ -264,10 +265,12 @@ def record (label : Name) (own : List Name) : M Unit := do
   for n in fresh do
     if let some other := (← get).madeBy.find? n then stop "NAME" m!"{n}: code from {label} and from {other}"
     if c.consts.contains n && !own.contains n then stop "NAME" m!"{label} makes code for {n}, which is a constant of the file"
-    if (IR.findEnvDecl c.base n).isSome then stop "NAME" m!"{n} has code in the toolchain"
+    if (c.base.getModuleIdxFor? n).isSome then stop "NAME" m!"{n} has code in the toolchain"
     unless ofOwn own n do stop "NAME" m!"{label} makes code for {n}, which is no name that Lean gives to a part of it"
     modify fun s => { s with madeBy := s.madeBy.insert n label }
 
+/-- Lean decides what gets code. `compiled` only chooses for what it is asked: Lean gives none to the helpers of a recursion, which are definitions
+too. A function that calls a constant without code does not compile, and its name is none of the toolchain (`Main.lean`), so it has no other code. -/
 def compile (label : Name) (names : Array Name) : M Unit := do
   Lean.compileDecls names (logErrors := false)
   record label (names.toList.map fun m => (Compiler.isUnsafeRecName? m).getD m)
@@ -561,6 +564,10 @@ def everything : M Unit := do
     let some (_, .const f' _, .const g' _) := i.type.eq? | stop "ATTR" m!"csimp {t}: its statement is not that a constant equals a constant"
     unless f == f' && g == g' do stop "ATTR" m!"csimp {t} for {f} and {g}, and the theorem is about {f'} and {g'}"
     unless positions.contains t do follow := follow.insert f ((follow.find? f).getD #[] |>.push t)
+  -- The world that an `IO` or `ST` action is given is a value for the kernel, and nothing in a run. A term that runs an action and gives the old one back equals
+  -- a term that runs none, and a program could compare what both leave in a reference. Who never names its type cannot write such a term
+  for (n, i) in c.consts do
+    if (mentions i).any (`ST.Internal).isPrefixOf then stop "WORLD" m!"{n} takes the world of `IO` or `ST` apart"
   for (n, _) in placed do
     ensure n
     for t in (follow.find? n).getD #[] do ensure t

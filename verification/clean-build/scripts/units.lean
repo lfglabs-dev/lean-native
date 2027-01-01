@@ -9,6 +9,22 @@ def own := [`f, `T.ctorElim]
 #guard [`g, `f.g, `f._redArg.g, `f._closed_, `f._closed_x, `f._closed, `f._override, `f._impl, `f._unsafe_rec, `T.casesOn, `T.ctorElim.x, `T,
   `f._at_.g.spec_0, `List.map._at_.g.spec_0, `List.map._at_.f.spec_, `List.map._at_.f, `spec_0, `_redArg, .num `f 1, .anonymous].all (!ofOwn own ·)
 
+/-! The symbol in C can be read back to the name, so another name is another symbol, and `Main.lean` has to compare names alone. Measured for all code of
+this Lean, and on names made of what is special in symbols. -/
+def readBack (n : Name) : Bool := Name.demangle? (n.mangle "") == some n
+run_cmd do
+  let env ← getEnv
+  let mut k : Nat := 0
+  for i in [0:env.header.moduleNames.size] do
+    for d in IR.declMapExt.getModuleEntries env i ++ IR.declMapExt.getModuleIREntries env i do
+      k := k + 1
+      unless readBack d.name do throwError "the symbol of {d.name} can be read as another name"
+  let parts : List (Name → Name) := (["", "a", "_", "__", "0", "00", "_0", "a_", "_a", "x", "_x41", "u", "_u", "é", "0a", "_boxed", "00a", ".", "a_0", "_00", "_U", "𝔸"].map
+    fun s n => .str n s) ++ [0, 1, 10].map fun i n => .num n i
+  for f in parts do for g in parts do for h in parts do
+    for n in [f .anonymous, g (f .anonymous), h (g (f .anonymous))] do unless readBack n do throwError "the symbol of {repr n} can be read as another name"
+  logInfo m!"{k} functions with code"
+
 /-! The comparison of constants: one difference at a time. -/
 def u := mkLevelParam `u
 def ty (n : Name) (i : BinderInfo) (d : MData) (l : Level) : Expr := .forallE n (.mdata d (.sort l)) (.sort l) i

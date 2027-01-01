@@ -1,0 +1,24 @@
+# forged.sh claims: each claim that the clean process reads from the file, missing or about something else, and names that only the compiler of the toolchain knows
+honest_every | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # the file as Lean made it
+honest_taken | accepted | prints 666 | 1 lean_inc # the file as Lean made it
+missing_class | CLEAN The declaration `instSizeShape` should not be an instance as its return type `Size Shape` is not a type class # Lean itself wants a class before it marks an instance
+missing_csimp | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # the function is not replaced; both are equal
+missing_implemented_by | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # Lean gives the functions of a type their code itself
+missing_inline | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # steers the optimizer alone
+missing_instance | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # steers the optimizer alone
+missing_matcher | CLEAN REC area: the term does not come from # the term is made again with the match functions that are known
+missing_neverExtract | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # steers the optimizer alone
+missing_nospecialize | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # steers the optimizer alone
+missing_position | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # the order of the constants is another
+missing_projection | CLEAN MAIN no code for # the file does not say that the projection has code, so nothing that calls it has
+missing_reducibility | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # steers the optimizer alone
+missing_specialize | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 14 lean_inc # steers the optimizer alone
+missing_weakSpecialize | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # steers the optimizer alone
+no_code | CLEAN MAIN no code for `main` # a claim that is missing: the function has no code, so nothing that calls it has
+no_code_main | CLEAN MAIN no code for `main` # the same for `main`
+projection_foreign | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # an entry about a constructor of the toolchain is about no type of the file
+projection_nowhere | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # an entry about no constructor is about no type of the file
+spec | CLEAN NAME List.mapTR.loop._at_.List.zipWithAll._at_.Lean.Omega.IntList.sub.spec_0.spec_0 has code in the toolchain # WRONG PROGRAM WITHOUT THIS: the copy for a function of the file has the name of a function of the toolchain
+taken | KERNEL List.lengthTR._redArg is a name of the toolchain # WRONG VALUE BEFORE: printed 1, the theorem says 666; the compiler looks for a name in the toolchain first
+taken_boxed | KERNEL Nat.add._boxed is a name of the toolchain # WRONG PROGRAM BEFORE: crashed; the same with a name that only the last phase knows
+world | CLEAN WORLD  # WRONG VALUE BEFORE: printed false, a theorem says true; the old world is given back after an action

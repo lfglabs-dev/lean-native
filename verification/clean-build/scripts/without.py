@@ -1,5 +1,5 @@
 # without.py <copy of this directory> <new work directory> [regular expression: only the rows whose label it finds]: takes one check out at a time, in the copy, and runs the step 1 files. A test
-# that still passes without its check tests nothing. Then the same with the forged files of `forge.sh`, with `forged.sh vote3`, `forged.sh gaps` and `forged.sh effects`,
+# that still passes without its check tests nothing. Then the same with the forged files of `forge.sh`, with `forged.sh vote3`, `forged.sh gaps`, `forged.sh claims` and `forged.sh effects`,
 # with `units.lean`, with the comparison of the decoder and with `around.py`. Fails if a row marked as `needed` has no test that fails, or if a row could not be measured. Also changes a digest, and puts a symbolic link into a copy of the library.
 import pathlib,re,shutil,subprocess,sys
 D,W=map(pathlib.Path,sys.argv[1:3]); only=re.compile(sys.argv[3] if len(sys.argv)>3 else '')
@@ -25,7 +25,8 @@ def listed(command,work,size):
     return [['honest','as expected' if not honest else 'refused','','']],through+(['; refused, and it should not be, or for another reason:']+reason if reason else [])
 def vote3(work): return listed([str(D/'scripts/forged.sh'),'vote3',str(exe),work],work,33)
 def gaps(work): return listed([str(D/'scripts/forged.sh'),'gaps',str(exe),work],work,60)
-def effects(work): return listed([str(D/'scripts/forged.sh'),'effects',str(exe),work],work,54)
+def claims(work): return listed([str(D/'scripts/forged.sh'),'claims',str(exe),work],work,23)
+def effects(work): return listed([str(D/'scripts/forged.sh'),'effects',str(exe),work],work,55)
 def recursion(work): return listed(['bash','-c','\"$0\"/scripts/programs.sh \"$1\" \"$0\"/programs/recursion/*.lean > \"$1\".rows; python3 -I \"$0\"/scripts/expect.py \"$1\".rows \"$0\"/programs/recursion/expected.txt',str(D),work],work,36)
 def reasons(work): return listed(['bash','-c','bash "$0"/scripts/forge.sh "$1" > "$1".rows; python3 -I "$0"/scripts/expect.py "$1".rows "$0"/attacks/victim.expected.txt',str(D),work],work,60)
 def source(work):
@@ -140,6 +141,10 @@ need('gap 5, a csimp entry without a theorem of the file: passed over',(CL,'let 
 need('gap 5, a statement of another shape: passed over',(CL,'let some (_, .const f\' _, .const g\' _) := i.type.eq? | stop "ATTR" m!"csimp {t}: its statement is not that a constant equals a constant"','let some (_, .const f\' _, .const g\' _) := i.type.eq? | continue'),gaps)
 need('gap 5, names of the entry not compared with the theorem',(CL,"unless f == f' && g == g' do stop","unless true || f == f' && g == g' do stop"),gaps)
 need('gap 5, axioms of the theorem not looked at',(CL,'unless (← collectAxioms n).all allowedAxioms.contains do stop','unless true || (← collectAxioms n).all allowedAxioms.contains do stop'),gaps)
+run('claims, as it is',[],claims)
+need('claims, names that only the compiler of the toolchain knows',('Main.lean','if (base.getModuleIdxFor? c.name).isSome then','if (base.find? c.name).isSome then'),claims)
+need('claims, code under a name of the toolchain',(CL,'if (c.base.getModuleIdxFor? n).isSome then stop','if false && (c.base.getModuleIdxFor? n).isSome then stop'),claims)
+need('claims, the world of an action',(CL,'if (mentions i).any (`ST.Internal).isPrefixOf then stop','if false && (mentions i).any (`ST.Internal).isPrefixOf then stop'),claims)
 gate='../../../LeanNative/Driver/ReplaceGate.lean'
 AG='Again.lean'
 run('effects, as it is',[],effects)

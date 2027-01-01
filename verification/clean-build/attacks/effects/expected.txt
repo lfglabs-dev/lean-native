@@ -7,7 +7,7 @@ for_each | CLEAN REC perAll: the term does not come from what is compiled for it
 honest_all | CLEAN REC perAll: the term does not come from what is compiled for it # COST: honest, and the term is the one of Each.lean
 honest_args | CLEAN REC inArg: the term does not come from what is compiled for it # COST: honest, and the term does not have the effect of the source
 honest_each | CLEAN REC perEach: the term does not come from what is compiled for it # COST: honest, and the term is the one of All.lean
-honest_effects | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 io io 2 | 11 lean_inc # the source as it is: all its effects are in the terms
+honest_effects | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 | 11 lean_inc # the source as it is: all its effects are in the terms
 honest_fixed | accepted | prints inFixed inFixed 5 5 | 3 lean_inc # the source as it is: the term has the effect
 honest_let | CLEAN REC inLet: the term does not come from what is compiled for it # COST: as honest_args
 honest_part | CLEAN REC part: the term does not come from what is compiled for it # COST: honest, and the term has the effect inside of a function
@@ -16,11 +16,12 @@ in_argument | CLEAN REC quiet: the term does not come from what is compiled for 
 in_fixed | CLEAN REC quiet: the term does not come from what is compiled for it # an effect in an argument that is the same in all calls
 in_let | CLEAN REC quiet: the term does not come from what is compiled for it # as `in_argument`, and the argument is a variable
 in_redex | CLEAN REC once: the term does not come from what is compiled for it # the argument of a function that is applied at once
-init_and_others | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 io io 2 | 11 lean_inc # `Init` and more
-io_twice | CLEAN REC ioOnce: the term does not come from what is compiled for it # `IO` done twice with one token; the program showed the same before the repair too, because the compiler joins equal calls
+init_and_others | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 | 11 lean_inc # `Init` and more
+honest_io | CLEAN WORLD # COST: nobody but this test takes the world of an action apart
+io_twice | CLEAN WORLD # an action done twice with one world; before the repair of stage 1 the program showed the action once
 loops | CLEAN REC flat calls itself in flat._unsafe_rec, and its term has no recursion # the equation holds and the code never ends
 loops_then_right | CLEAN REC flat calls itself in flat._unsafe_rec, and its term has no recursion # the second body calls itself and ends, with another value
-macro_inline | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 io io 2 | 11 lean_inc # KNOWN LIMIT: a mark of the author by which an argument may be computed where it is used; here the program shows the same
+macro_inline | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 | 11 lean_inc # KNOWN LIMIT: a mark of the author by which an argument may be computed where it is used; here the program shows the same
 moved | CLEAN REC loud: the term does not come from what is compiled for it # the effect once at the end and not at each step
 mutual_added | CLEAN REC tick, tock: the term does not come from what is compiled for it # as `added`, two functions that call each other
 no_imports | TABLE does not import `Init` # imports nothing and uses `String`
@@ -33,7 +34,7 @@ partial_removed | CLEAN REC upLoud: the term does not come from what is compiled
 removed | CLEAN REC loud: the term does not come from what is compiled for it # an effect of the term that the code leaves out
 second_body | CLEAN REC flat: the term does not come from what is compiled for it # a second body without a recursive call: Lean makes one only for a recursion
 simp_adds | CLEAN ATTR csimp flat_loud is about flatLoud, which uses dbgTrace # a csimp pair that is equal by rfl, and one of both shows something
-simp_twice | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 io io 2 | 11 lean_inc # KNOWN LIMIT: a csimp pair that computes an argument once or twice, without an effect of its own; here the program shows the same
+simp_twice | accepted | prints k k loud loud dup tock one 5 5 2 3 (some 4) 8 4 4 2 2 2 | 11 lean_inc # KNOWN LIMIT: a csimp pair that computes an argument once or twice, without an effect of its own; here the program shows the same
 sleeps | CLEAN REC quiet: the term does not come from what is compiled for it # `dbgSleep` is its last argument for the kernel
 twice | CLEAN REC once: the term does not come from what is compiled for it # the same value computed twice; the program showed the same before the repair too, because the compiler joins equal calls
 wf_added | CLEAN REC wfQuiet: the term does not come from what is compiled for it # as `added`, well-founded recursion

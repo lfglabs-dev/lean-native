@@ -29,3 +29,4 @@ std_data | (some 1) [(1, y), (2, x)] 2 3 3.000000 ABC 0x08 8 rc=0 | accepted, ru
 types | [1, 2] 1 2 { x := 3, y := 3 } { toPoint := { x := 3, y := 3 }, z := 4 | REFUSED CLEAN REC instOrdTree.ord is opaque, and its code is instOrdTree.ord._unsafe_rec # EXPECTED REFUSAL (choice 1): Lean derives Ord of a recursive type as a partial function
 unsafe_fn | 5 true rc=0 | accepted, runs the same # supported
 unsafe_implemented | true rc=0 | REFUSED CLEAN ATTR same: implemented_by sameImpl # EXPECTED REFUSAL: other code than the kernel's term
+names_of_types | 7 3 green 5 7 1.500000 rc=0 | accepted, runs the same # supported; the compiler has these names for the ways to store a value

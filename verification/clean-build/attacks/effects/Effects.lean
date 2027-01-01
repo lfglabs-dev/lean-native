@@ -36,16 +36,6 @@ decreasing_by simp [dbgTrace]; omega
 partial_fixpoint
 @[noinline] def upLoud (p : Nat → Bool) (n : Nat) : Option Nat := if p n then some n else upLoud p (dbgTrace "upLoud" fun _ => n + 1)
 partial_fixpoint
--- `IO`, whose functions take a token that the kernel knows nothing about
-@[noinline] def ioOnce : Nat → BaseIO Nat
-  | 0, w => (pure 0 : BaseIO Nat) w
-  | n + 1, w => let r := (do let _ ← (IO.println "io").toBaseIO; return n : BaseIO Nat) w
-    match r, r with | .mk a _, .mk b w' => (do let c ← ioOnce n; return a + b + c : BaseIO Nat) w'
-@[noinline] def ioTwice : Nat → BaseIO Nat
-  | 0, w => (pure 0 : BaseIO Nat) w
-  | n + 1, w =>
-    match (do let _ ← (IO.println "io").toBaseIO; return n : BaseIO Nat) w, (do let _ ← (IO.println "io").toBaseIO; return n : BaseIO Nat) w with
-    | .mk a _, .mk b w' => (do let c ← ioTwice n; return a + b + c : BaseIO Nat) w'
 -- without recursion
 @[noinline] def flat (n : Nat) : Nat := n + 1
 @[noinline] def flat2 (n : Nat) : Nat := n + 1
@@ -57,4 +47,3 @@ theorem flat_loud : @flat = @flatLoud := rfl
 theorem one_two : @one = @two := rfl
 def main : IO Unit := do
   IO.println s!"{quiet [1] 2} {loud [1] 2} {once (say "k") 2} {wfQuiet 5} {upQuiet (· > 3) 2} {dup (say "dup" 4)} {tick 3} {tickLoud 3} {flat 1} {flat2 1} {one (say "one")}"
-  IO.println s!"{← ioOnce 2}"

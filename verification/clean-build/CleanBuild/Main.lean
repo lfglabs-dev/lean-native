@@ -30,7 +30,8 @@ unsafe def clean (olean out : System.FilePath) (label : String) : G Unit := do
   time "toolchain imported"
   let mut consts := {}
   for c in d.constants do
-    if (base.find? c.name).isSome then refuse "KERNEL" s!"{c.name} is a constant of the toolchain"
+    -- also a name that only the compiler knows, as `List.lengthTR._redArg`: it looks there first, and would call the code of the toolchain
+    if (base.getModuleIdxFor? c.name).isSome then refuse "KERNEL" s!"{c.name} is a name of the toolchain"
     if consts.contains c.name then refuse "KERNEL" s!"{c.name} is there twice"
     consts := consts.insert c.name c
   let ctx : Ctx := {
