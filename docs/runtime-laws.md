@@ -38,14 +38,14 @@
 | [`ArrayShimSpec.fsetPost`](#ArrayShimSpec.fsetPost) | domain clause | `array_fset` | 6 | 19 | #529 |
 | [`ArrayShimSpec.fsetReplaceImm`](#ArrayShimSpec.fsetReplaceImm) | behaviour of C | `array_fset` | 8 | 19 | #529 |
 | [`ArrayShimSpec.usetExclImm`](#ArrayShimSpec.usetExclImm) | domain clause | `array_uset` | 7 | 19 | #529 |
-| [`ArrayShimSpec.arraySize`](#ArrayShimSpec.arraySize) | behaviour of C | `array_size` | 8 | 17 | #529 |
+| [`ArrayShimSpec.arraySize`](#ArrayShimSpec.arraySize) | behaviour of C | `array_size` | 8 | 19 | #529 |
 | [`ArrayShimSpec.arrayGetSize`](#ArrayShimSpec.arrayGetSize) | behaviour of C | `array_get_size` | 8 | 19 | #529 |
 | [`ArrayShimSpec.pureQuery`](#ArrayShimSpec.pureQuery) | behaviour of C | `array_fget_borrowed`, `array_size`, `array_get_size` | 7 | 19 | #529 |
 | [`RangeShimSpec.test`](#RangeShimSpec.test) | behaviour of C | `is_scalar` | 5 | 20 | #433 |
 | [`RangeShimSpec.unbox`](#RangeShimSpec.unbox) | behaviour of C | `unbox` | 5 | 20 | #433 |
 | [`RangeShimSpec.box`](#RangeShimSpec.box) | behaviour of C | `box` | 6 | 20 | #433 |
-| [`RangeShimSpec.arith`](#RangeShimSpec.arith) | behaviour of C | `nat_add`, `nat_sub`, `nat_mul`, `nat_div`, `nat_mod` | 5 | 19 | #433 |
-| [`RangeShimSpec.cmp`](#RangeShimSpec.cmp) | behaviour of C | `nat_dec_lt`, `nat_dec_le`, `nat_dec_eq` | 5 | 19 | #433 |
+| [`RangeShimSpec.arith`](#RangeShimSpec.arith) | behaviour of C | `nat_add`, `nat_sub`, `nat_mul`, `nat_div`, `nat_mod` | 5 | 20 | #433 |
+| [`RangeShimSpec.cmp`](#RangeShimSpec.cmp) | behaviour of C | `nat_dec_lt`, `nat_dec_le`, `nat_dec_eq` | 5 | 20 | #433 |
 | [`RangeShimSpec.ofNat`](#RangeShimSpec.ofNat) | behaviour of C | `uint8_of_nat`, `uint32_of_nat`, `uint64_of_nat`, `usize_of_nat` | 5 | 20 | #433 |
 | [`RangeShimSpec.toNat`](#RangeShimSpec.toNat) | domain clause | `uint8_to_nat`, `uint16_to_nat`, `uint32_to_nat`, `uint64_to_nat`, `usize_to_nat` | 5 | 20 | #433 |
 | [`RangeShimSpec.size`](#RangeShimSpec.size) | domain clause | `array_get_size`, `byte_array_size`, `string_utf8_byte_size` | 5 | 20 | #433 |
@@ -442,7 +442,7 @@ If the call has a result, it is the length of the array as a `USize`, and the he
 - **C functions:** `lean_native_rt_array_size`.
 - **Domain:** A live array with fewer than 2^63 elements, also shared or persistent.
 - **Used by:** `arr_spec`, `arrayShimSpec_extOn`, `cFsetMixedExt_spec`, `joint_array`, `model2_array`, `packRegion_sound`, `rewrite_sim`, `withHeld_array`.
-- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`.
+- **Final theorems:** `bitpackArray_contractFrom`, `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `unboxScalarArray_contractFrom`.
 - **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.BitpackArray`, `LeanNative.Transform.Decision.UnboxScalarArray`, `LeanNative.Transform.Eligible.UnboxScalarArray`, `LeanNative.Transform.Replace.ArrayWrapper`, `LeanNative.Transform.UnboxScalarArray`.
 - **Test:** `arrayShimCheck` in `LeanNative/Tests/RuntimeLawTests.lean`: the word, and that nothing changed.
 - **Since:** #529.
@@ -534,7 +534,7 @@ If an arithmetic function on two small numbers has a result, and the exact resul
 - **C functions:** `lean_native_rt_nat_add`, `lean_native_rt_nat_sub`, `lean_native_rt_nat_mul`, `lean_native_rt_nat_div`, `lean_native_rt_nat_mod`.
 - **Domain:** Both operands and the result are immediates below 2^63.
 - **Used by:** `anyWord_range`, `callRule_ok`, `model2_range`, `strExt_range`, `withHeld_range`.
-- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`.
 - **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: all five functions, compared with `Arith.eval`.
 - **Since:** #433.
@@ -548,7 +548,7 @@ If a comparison of two small numbers has a result, it is 1 or 0 as the numbers s
 - **C functions:** `lean_native_rt_nat_dec_lt`, `lean_native_rt_nat_dec_le`, `lean_native_rt_nat_dec_eq`.
 - **Domain:** Both operands are immediates below 2^63.
 - **Used by:** `anyWord_range`, `callRule_ok`, `model2_range`, `strExt_range`, `withHeld_range`.
-- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`.
 - **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: all three functions, compared with `Cmp.eval`.
 - **Since:** #433.
