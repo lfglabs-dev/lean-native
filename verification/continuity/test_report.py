@@ -428,6 +428,26 @@ class ContinuityTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'twice in NOT_TRUSTED_MODULES'):
                 report.validate(report.report())
 
+    def test_imports_of_the_compiler_are_read_or_refused(self):
+        for source, names in (
+                ('', []),
+                ('import A.B\nimport C -- import D\n\ndef x := "\nimport E\n"', ['A.B', 'C']),
+                ('/- a /- import B -/ c --/ module\nprelude\npublic import A\nmeta import all C\n  import\n\tD', ['A', 'C', 'D']),
+                ('/-- import B -/\npublic def x := 1', []), ('private import A', ['A']), ("import A'.Bé_1", ["A'.Bé_1"])):
+            with self.subTest(source):
+                self.assertEqual(report.header_imports('X.lean', source), names)
+        for source in ('import LeanNative.«Extra--Probe»', 'import «Wave3Dogfood».X', 'import A.«B»', 'import A\nimport /- -/ B',
+                       'public /- -/ import B', 'import A--c', 'import A/- -/', 'import', 'import all\nimport B', 'public import A.'):
+            with self.subTest(source), self.assertRaisesRegex(ValueError, 'X.lean has an import that cannot be read'):
+                report.header_imports('X.lean', source)
+        with self.assertRaisesRegex(ValueError, 'without an end'):
+            report.header_imports('X.lean', '/- /- -/ import A')
+        # A module in the folder of another library has a name without the folder: it is not passed over.
+        sources = report.lean_sources()
+        for line in 'import\tWave3Dogfood.X', 'import\nWave3Dogfood.X':
+            with self.assertRaisesRegex(ValueError, 'imports Wave3Dogfood.X, which is neither'):
+                report.reachable_modules({**sources, report.MAIN: f'{line}\n{sources[report.MAIN]}'})
+
     def test_both_sizes_are_shown(self):
         """The size of all trusted files, and beside it that of the files that matter without an option."""
         sizes = report.trusted_size()

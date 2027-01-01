@@ -3,10 +3,10 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 35 files with 16,810 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 39 files with 18,751 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
-**Without any option 29 files with 15,201 lines of these matter.** The others act only with an option, which stands beside them
+**Without any option 32 files with 15,648 lines of these matter.** The others act only with an option, which stands beside them
 in the table below. `--backend`, which chooses the route, does not count as an option here.
 
 ## In use by the product
@@ -50,7 +50,10 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Backend/SimdFnLower.lean` | 1 | 683 | `--simd` |
 | `LeanNative/Backend/SimdLower.lean` | 1 | 448 | `--simd` |
 | `LeanNative/Backend/TargetIR.lean` | 1 | 912 |  |
+| `LeanNative/Driver/BackendMode.lean` | 1 | 230 |  |
+| `LeanNative/Driver/BucketLaws.lean` | 1 | 84 |  |
 | `LeanNative/Driver/BucketTable.lean` | 1 | 216 |  |
+| `LeanNative/Driver/Carried.lean` | 1 | 133 |  |
 | `LeanNative/Driver/CpuLevel.lean` | 1 | 117 | `--cpu` |
 | `LeanNative/Driver/FoldFusion.lean` | 1 | 371 |  |
 | `LeanNative/Driver/KernelBase.lean` | 1 | 35 |  |
@@ -70,9 +73,10 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Transform/ParCheck.lean` | 1 | 323 |  |
 | `LeanNative/Transform/Replace/Decode.lean` | 1 | 285 |  |
 | `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |  |
-| **Total** | **30** | **11,638** | |
-| **Entries and named files** | **35** | **16,810** | |
-| **The same without any option** | **29** | **15,201** | |
+| `LeanNative/Transform/SimdLoopSpecialize.lean` | 1 | 1,494 | `--simd` |
+| **Total** | **34** | **13,579** | |
+| **Entries and named files** | **39** | **18,751** | |
+| **The same without any option** | **32** | **15,648** | |
 
 Not counted, although `TRUSTED.md` names them:
 

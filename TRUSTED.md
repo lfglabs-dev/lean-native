@@ -24,16 +24,19 @@ go with it:
 - A theorem is such a check also if it assumes laws about the C file. The laws are then trusted with the C file.
 - A definition that only stands between two theorems is not trusted: what one says about it the other one uses. A
   definition at the end of the chain is: what LLVM code means, how it is written, what a term of Lean means.
-- A program that stops early, because the stack is used up for example, does not count as computing something else.
+- A program that runs out of stack or memory and is stopped does not count as computing something else. One that ends
+  early as if it were finished, leaves out an effect or gives another exit code does.
 - That Lean compiles this compiler as its source says is trusted for all files alike.
 
 An entry is a duty, not a file. Five files have a line with their count above "Not trusted"; the other files that
-carry a part of a duty are named where it is described. In all these are 35 files of this repository, the C file among
-them. 29 of them matter without any option but `--backend`, which chooses the route (`lnir` if it is not given). The
-other 6 matter only with `--simd`, `--cpu` or `--dataflow-workers`. `TRUSTED_SIZE.md` in `verification/continuity`
+carry a part of a duty are named where it is described. In all these are 39 files of this repository, the C file among
+them. 32 of them matter without any option but `--backend`, which chooses the route (`lnir` if it is not given). The
+other 7 matter only with `--simd`, `--cpu` or `--dataflow-workers`. `TRUSTED_SIZE.md` in `verification/continuity`
 lists them with their lines. `report.py` there fails if the compiler has a module that is neither named above "Not
-trusted" nor in its own list of modules that are not trusted, with a reason for each. Whether a reason is true, only a
-reader can tell. Three modules of the package lean-sys are also part of the compiler, because
+trusted" nor in its own list of modules that are not trusted, with a reason for each. It reads the imports at the top of
+each file that git tracks, starting at `LeanNative/Driver/Main.lean`, and refuses an import that it cannot read. It does
+not look into the packages that it knows by the first part of a name (Lean's own and lean-sys), nor at what Lake builds
+besides, and whether a reason is true, only a reader can tell. Three modules of the package lean-sys are also part of the compiler, because
 `LeanNative/IR/Types.lean` imports `LeanSys.Par`; no code of the compiler uses what they define.
 
 ## Trusted by every Lean program and native build
@@ -51,7 +54,7 @@ an inlined runtime C function is dead when that function returns (C semantics, n
 Optimization may eliminate the call before instruction selection.
 A program built with `--cpu` runs correctly only on a CPU of that level: glibc 2.37 or newer refuses to
 start it on a lower x86-64 level (2.33 to 2.36 may overlook missing BMI1 and BMI2); elsewhere it can end with an illegal instruction.
-`LeanNative/Driver/CpuLevel.lean` makes the flags for `--cpu`. Trusted: `-ffp-contract=off` goes with every level, without which
+`LeanNative/Driver/CpuLevel.lean` makes the flags for `--cpu`. Trusted: `-ffp-contract=off` goes with every level but the default `x86-64`, which passes no flag; without it
 clang may compute `a * b + c` with one rounding instead of two, and the level and the features that it passes on are those
 that clang resolved. `CpuLevelTests` and CI build programs at each level of the machine at hand; other processors are not tested.
 On the static link `leanc` chooses what is linked: the toolchain's start-up objects, `libleancpp`,
@@ -242,13 +245,13 @@ Not covered: other targets, and workers that allocate, count references, write s
 the runtime.
 
 These files make that code, only with `--dataflow-workers`. The last check of the module, `threadsOk`, has a theorem;
-what it does not see is trusted here. CI does not run the option; `verification/par-threads` and `verification/par-bytes`
-do, by hand.
+what it does not see is trusted here. `StockCodegenWorkerTests` builds programs with the option in CI and compares their
+output with stock's; `verification/par-threads` and `verification/par-bytes` are run by hand.
 
 - `LeanNative/Backend/ParLower.lean` lowers the module with the worker and turns the thread operations into calls of
   three fixed functions. Trusted: it leaves every other function of the module as the lowering made it. `threadsOk`
-  compares the parallel function, its sequential form, the worker and the three fixed functions with fresh ones, and of
-  the others only the names that they use.
+  compares the parallel function, its sequential form, the worker and the three fixed functions with fresh ones. Of
+  the others it checks only which names they use, and the form and the types of each call of the parallel function.
 - `LeanNative/Driver/ParHeads.lean` gives the library loops from which a sum is written back, each as a term for the
   kernel and as a value for the proof. Trusted: the two are the same (`both%`). The proof takes this from how they are made.
 - `LeanNative/Driver/ParStack.lean` reads the finished program with `objdump` and bounds the stack of a worker.
@@ -256,8 +259,9 @@ do, by hand.
   the code writes no lower than the red zone allows; it sees a breach only at `rsp` plus a constant. It does not count
   signal handlers.
 - `LeanNative/Driver/Par.lean` and `LeanNative/Driver/ParRecognise.lean` choose the function, call the checks above
-  and look at the symbols of the linked program. Trusted: that all of this is asked, and that the code of the chosen
-  function calls only functions without effects (`quiet`). Both files matter without the option too, see "Replacement
+  and look at the symbols of the linked program. Trusted: that all of this is asked. The code of the chosen function may
+  call only functions without effects (`quiet`), but this is not asked about a function that `markPar` recognises by its
+  definition alone. Both files matter without the option too, see "Replacement
   gate".
 
 ## Compiler CLI driver
@@ -413,6 +417,8 @@ tested by programs whose output is compared with that of stock Lean, which is no
 
 - `LeanNative/Driver/Main.lean` reads the command line and chooses the route. Trusted: that the checks of the chosen
   route run and that options that exclude each other are refused. Not tested: most pairs of options.
+- `LeanNative/Driver/BackendMode.lean` reads `--backend`. Trusted: that the route is the one that was asked for, for each route
+  rests on other files of this list.
 - `LeanNative/IR/IngestValidate.lean` reads the code of each function a second time and drops a function whose ingested
   form differs. Trusted: the tables that it shares with `LCNFIngest` (types, primitives, names, callees), for which it is no
   second opinion; and the refusal of two functions with one symbol (`exportSymbolCollision?`, not for `lake-llvm`, and
@@ -431,18 +437,22 @@ tested by programs whose output is compared with that of stock Lean, which is no
   files and the pinned version, and does not build that proof. Not compared with it: floating point, vectors, calls
   and branches.
 - `LeanNative/Backend/LLVMAst/PP.lean` writes the LLVM text. `ppModule_roundtrip` shows that our own parser reads the
-  same module back. Trusted: that LLVM reads it as we do. clang refuses a text with wrong syntax, but not one with
+  same module back if it is `WellFormed`, and the build compares the two itself. Trusted: that LLVM reads it as we do. clang refuses a text with wrong syntax, but not one with
   another meaning.
 - `LeanNative/Backend/ExtAttrs.lean` marks narrow unsigned arguments and results `zeroext` where the C calling convention
   of the target extends them. Trusted: the table of targets (`extendsNarrowArgs`). Our semantics does not see these marks.
 - `LeanNative/Backend/SimdFnLower.lean` and `LeanNative/Backend/SimdLower.lean`, only with `--simd`, replace the loops of a
   function that they recognise by vector code. Trusted: that this code computes the same. Theorems cover some instruction
   sequences and example functions, not every function that is replaced; for the counting of bits
-  (`swarPopcount64VecInstrs`) only one example. `Wave8SimdSelectTests` and `Wave12LoopSimdTests` test some loops. CI builds
-  no program with the option otherwise.
+  (`swarPopcount64VecInstrs`) only one example. They compare the loop with the forms in
+  `LeanNative/Transform/SimdLoopSpecialize.lean`. Trusted: that each form is the loop that the vector code stands for.
+  `Wave8SimdSelectTests` and `Wave12LoopSimdTests` test the choice and the vector code of loops that they write down
+  themselves. CI builds no program with the option.
 
-Known to be wrong: with `--backend=lnir` the program does not run the `initialize` and `builtin_initialize` actions of
-its own modules, and the build gives no warning. Compiled by stock Lean or with `--backend=hybrid` it runs them.
+Known to be wrong: with `--backend=lnir`, if all declarations are lowered natively, the program does not run the
+`initialize` and `builtin_initialize` actions of its module, and the build gives no warning. If such an action prints, or
+there is a constant with `[init]`, this route refuses the build. Compiled by stock Lean or with `--backend=hybrid` or
+`--backend=lake-llvm` the program runs them.
 
 ### Rewrites of definitions
 
@@ -467,6 +477,7 @@ its own modules, and the build gives no warning. Compiled by stock Lean or with 
   together they stand for the loop over the buckets; what a bucket starts with is counted. On the shortest way this loop has no round by the
   count, but a table has 128 buckets or more, so there the functions of the library are not compared if there is a table. `Array.set` counts
   as a small step, although it copies an array that is shared.
+  The two are `started` and `listed` in `LeanNative/Driver/BucketLaws.lean`.
   A walk (`TreeWalk`) is not compared inside of `f._fused`. For the checks above, each loop that it replaces is a function of its own in
   `f._fused`, and the walk is compared with this function alone (`Silent.longer?`), where no other call that goes away can hide one: for each constructor
   of the tree alone, by the name of each called function, also the small ones, on the longest way and in all branches together. In both, what the
@@ -503,6 +514,11 @@ its own modules, and the build gives no warning. Compiled by stock Lean or with 
     Beside a table it has to be one loop more, because the loop over the buckets is gone. A test that could decide without the
     key gets no table (`compares`), for the table computes the key of each element. Nor does one that Lean leaves out: `f` is compiled once
     more with a name for the key, and has to call it in both loops (`inBothLoops`).
+  - `started` and `listed` do what `Silent` takes them for: one loop over the buckets that calls only the function that it gets, and
+    one conversion to a list.
+  - `LeanNative/Driver/Carried.lean` writes the definitions and theorems of these rules into the program's environment, where the
+    kernel checks them again, and compiles `f._fused` and the other new functions. Trusted: a name that it finds there already is the same
+    definition, and each new function keeps the marks `noinline` and `nospecialize`, without which Lean could make other code of it in a caller.
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. The count of the calls is no proof of
   the cost: it does not know how often a loop runs or how much work an argument makes.
 

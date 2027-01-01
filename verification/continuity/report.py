@@ -573,6 +573,7 @@ NOT_TRUSTED_FILES = (
 ONLY_WITH_OPTION = {
     'LeanNative/Backend/SimdFnLower.lean': '--simd',
     'LeanNative/Backend/SimdLower.lean': '--simd',
+    'LeanNative/Transform/SimdLoopSpecialize.lean': '--simd',
     'LeanNative/Driver/CpuLevel.lean': '--cpu',
     'LeanNative/Backend/ParLower.lean': '--dataflow-workers',
     'LeanNative/Driver/ParHeads.lean': '--dataflow-workers',
@@ -601,7 +602,7 @@ NOT_TRUSTED_MODULES = (
      LeanNative/Transform/JoinSink.lean LeanNative/Transform/KWayLoopReassoc.lean LeanNative/Transform/Outline.lean
      LeanNative/Transform/PerceusReuse.lean LeanNative/Transform/Pipeline.lean LeanNative/Transform/RangeSpec.lean
      LeanNative/Transform/ScalarJoinArgs.lean LeanNative/Transform/SelectConvert.lean LeanNative/Transform/SignedDivBranch.lean
-     LeanNative/Transform/SimdLoopSpecialize.lean LeanNative/Transform/SinkBoxDrop.lean LeanNative/Transform/UnboxScalarArray.lean
+     LeanNative/Transform/SinkBoxDrop.lean LeanNative/Transform/UnboxScalarArray.lean
      LeanNative/Transform/UnboxScalarTuple.lean LeanNative/Transform/UnpackLoops.lean LeanNative/Transform/WordAlg.lean
      LeanNative/Transform/WordPeephole.lean"""),
     ('an analysis, a plan or rules that only these stages use: the same theorem `optimizeAll_refinesUp` holds for their result',
@@ -648,18 +649,16 @@ NOT_TRUSTED_MODULES = (
      """LeanNative/IR/LNIR0.lean LeanNative/Semantics/HeapAndPrim.lean LeanNative/Transform/ParFold.lean
      LeanNative/Transform/ParSum.lean LeanNative/Transform/Replace/Kernel.lean"""),
     ('the code of a proved kernel: `lower_ok`', 'LeanNative/Transform/Replace/Lower.lean'),
-    ('operations on signed words: LeanNative/Proofs/Ingest/SignedAgree.lean proves that each gives what the function of Lean gives',
+    ('operations on signed words: `signed_lookup` says that each gives what the function of Lean gives',
      'LeanNative/IR/SignedPrim.lean'),
-    ('theorems, and the code that hands them to the kernel, which checks them again in every program that uses them',
-     'LeanNative/Driver/BucketLaws.lean LeanNative/Driver/Carried.lean LeanNative/Driver/WalkLaws.lean'),
+    ('theorems only; the kernel checks them again in every program that uses them',
+     'LeanNative/Driver/WalkLaws.lean'),
     ('reports and times; the output of the second run of clang is thrown away',
      'LeanNative/Driver/ClangRemarks.lean LeanNative/Driver/OptFacts.lean LeanNative/Driver/Telemetry.lean'),
-    ('reads the option --backend and writes the receipt; the mode is a route, and each route has its own trusted files',
-     'LeanNative/Driver/BackendMode.lean'),
     ('only the command optimize, which writes a source file with theorems that Lean checks when it is compiled',
      """LeanNative/Driver/Optimize.lean LeanNative/Transform/CongruenceDag.lean LeanNative/Transform/DagEmbed.lean
      LeanNative/Transform/DagLand.lean LeanNative/Certs/WordCertLemmas.lean"""),
-    ('only the census and the self-test', 'LeanNative/Driver/Census.lean LeanNative/Driver/Wave1Rows.lean'),
+    ('only the census, the command backend-plan and the self-test', 'LeanNative/Driver/Census.lean LeanNative/Driver/Wave1Rows.lean'),
     ('code for graphics processors; build-exe makes none',
      """LeanNative/CUDA/Eval.lean LeanNative/CUDA/Syntax.lean LeanNative/GPU/DSL.lean LeanNative/GPU/Ref.lean
      LeanNative/GPU/Tile/Syntax.lean LeanNative/Metal/Syntax.lean LeanNative/SPIRV/Binary.lean LeanNative/SPIRV/Eval.lean
@@ -676,7 +675,7 @@ NOT_TRUSTED_MODULES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '09bb09b31300b314c168b798b67ee050ecb550d9aea9e1adca90545c04e5d53c'
+TRUSTED_TEXT = 'ad6b2ae0d7d7b25ae791e63b0d00de2dd9794745b64ca3c04cca73dd9e9b559f'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -854,21 +853,52 @@ def check_manifests():
 FILE_NAME_RE = re.compile(r'`([\w./-]+/[\w.-]+\.[a-z]+)`')
 
 
+HEADER_IMPORT_RE = re.compile(r"(?:(?:public|private|meta)\s+)*import\s+(?:all\s+)?([^\W\d][\w']*(?:\.[^\W\d][\w']*)*)(?=\s|$)")
+HEADER_START_RE = re.compile(r'(?:(?:public|private|meta)\s+)*(?:import\b|/-|--)')
+
+
+def header_imports(rel, source):
+    """The imports at the top of a file; Lean takes none after the first other command. An import in a form that is not
+    read here, such as a name in `«»` or a comment inside of it, is an error."""
+    names, pos = [], 0
+    while True:
+        pos = re.compile(r'\s*').match(source, pos).end()
+        if source.startswith('--', pos):
+            end = source.find('\n', pos)
+            pos = len(source) if end < 0 else end
+        elif source.startswith('/-', pos):
+            depth, pos = 1, pos + 2
+            while depth:
+                mark = re.compile(r'/-|-/').search(source, pos)
+                if not mark:
+                    raise ValueError(f'TRUST_RATCHET: {rel} has a comment without an end')
+                depth, pos = depth + (1 if mark[0] == '/-' else -1), mark.end()
+        elif word := re.compile(r'(?:module|prelude)(?=\s|$)').match(source, pos):
+            pos = word.end()
+        elif (found := HEADER_IMPORT_RE.match(source, pos)) and found[1] not in ('import', 'all'):
+            names.append(found[1])
+            pos = found.end()
+        elif HEADER_START_RE.match(source, pos):
+            raise ValueError(f'TRUST_RATCHET: {rel} has an import that cannot be read: {source[pos:pos + 60]!r}')
+        else:
+            return names
+
+
 def reachable_modules(sources):
     """The modules that the program `lean-native` is made of: MAIN and all that it imports from this repository.
-    `sources` maps the path of each Lean file to its text. A line that imports something neither here nor in
-    OUTSIDE is an error; `imported_modules` also gives names that stand in a string, so these are not asked for."""
+    `sources` maps the path of each Lean file to its text. An import of something neither here nor in OUTSIDE is an
+    error, also of a module that a library of lakefile.lean keeps in another folder."""
     found, todo = set(), [MAIN]
     while todo:
         rel = todo.pop()
         if rel in found:
             continue
         found.add(rel)
-        for name in imported_modules(sources[rel]):
+        for name in header_imports(rel, sources[rel]):
             path = name.replace('.', '/') + '.lean'
             if path in sources:
                 todo.append(path)
-            elif name.split('.')[0] not in OUTSIDE and re.search(rf'^[a-z ]*\bimport .*{re.escape(name)}', sources[rel], re.M):
+            elif name.split('.')[0] not in OUTSIDE:
                 raise ValueError(f'TRUST_RATCHET: {rel} imports {name}, which is neither in this repository nor in OUTSIDE')
     return found
 
