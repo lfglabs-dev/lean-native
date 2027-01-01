@@ -448,7 +448,7 @@ def function (decls : Std.HashMap String (Array Name)) (f : String) : MetaM Fn :
 /-! ## The laws -/
 
 inductive Law where
-  | rename | dead | norm | objExt | setter | objSetter | delShallow | natShim | rangeShim | arrayShim
+  | rename | dead | norm | objExt | setter | objSetter | delShallow | natShim | rangeShim | sum | arrayShim
   /-- `Frame`, for the objects with the persistent mark: they stay as they are. -/
   | frame
   /-- No law: the memory of the test's allocator is as it left it. -/
@@ -459,7 +459,7 @@ inductive Law where
 
 def laws : List (Law × String) := [(.rename, "Rename"), (.dead, "Dead"), (.norm, "Norm"), (.objExt, "ObjExt"),
   (.setter, "Setter"), (.objSetter, "ObjSetter"), (.delShallow, "DelShallow"), (.natShim, "NatShim"),
-  (.rangeShim, "RangeShim"), (.arrayShim, "ArrayShim"), (.frame, "Frame"), (.memory, "memory"), (.stops, "stops")]
+  (.rangeShim, "RangeShim"), (.sum, "Sum"), (.arrayShim, "ArrayShim"), (.frame, "Frame"), (.memory, "memory"), (.stops, "stops")]
 
 /-- What a law says of a call: the result, and that the heap is as before. -/
 inductive Want where
@@ -471,6 +471,10 @@ inductive Want where
 
 private def small : V → Option Nat
   | .nat _ n => if n < 2 ^ 63 then some n else none
+  | _ => none
+
+private def number : V → Option Nat
+  | .nat _ n => some n
   | _ => none
 
 private def bool (b : Bool) : Want := .word (if b then "w1" else "w0")
@@ -601,6 +605,7 @@ def speaks : Law → String → Bool
   | .delShallow, f => f == "lean_native_rt_del_object"
   | .natShim, f => (natShim f [.nat 'X' 0, .nat 'X' 0]).isSome
   | .rangeShim, f => LeanNative.Transform.RangeSpec.shims.contains f
+  | .sum, f => f == "lean_native_rt_nat_add"
   | .arrayShim, f => arrayShimSyms.contains f
   | .frame, f => ["inc", "dec", "inc_ref", "dec_ref", "is_exclusive_obj"].any (f == "lean_native_rt_" ++ ·)
   | _, _ => false
@@ -873,6 +878,9 @@ def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict :
           (d.intact, .memory)]
   | .natShim => wanted (natShim f.law args)
   | .rangeShim => wanted (rangeShim f.law args)
+  | .sum => if !speaks .sum f.law then none else each fun d =>
+      let above (r : String) := !r.startsWith "i" || (r.drop 1).toNat?.any fun r => (args.filterMap number).all (· ≤ r)
+      all [(d.result.all above, .result)]
   | .arrayShim => (arrayShimCheck f.law args).bind each
   | .frame => if done.all (·.kept.isNone) then none else each fun d =>
       -- The law `exclusive` of `RtLawsOn`: LNIR0 calls no marked cell exclusive.
@@ -909,6 +917,7 @@ exclusive constructor while every heap-allocated child cell survives live with u
 NatShim, RangeShim: the result, and the heap as before (also for the sizes, where the law leaves it open). A call without
 a result breaks NatShim, and RangeShim for `is_scalar`, `unbox` and `box`. For the other functions RangeShim says
 something only of a call with a result, so there a stop does not count.
+Sum: `SumLaw` of `RangeSpecBack`. If the result of `nat_add` is a small number, no summand is above it.
 ArrayShim: the 11 array shims of `ArrayShimSpec` (`mk_empty_array_with_capacity`, `mk_array`, `array_push` across both
 spare-capacity in-place append and zero-capacity relocation freeing `#0`, `array_fget`, `array_fget_borrowed`,
 `array_uget`, `array_uget_borrowed`, `array_fset` across all-immediate and mixed arrays, `array_uset`, `array_size`
@@ -957,6 +966,7 @@ private def cType : Char → String
 def faults : List (String × String × List (Law × List Why)) := [
   ("nat_sub", "nat_sub", [(.natShim, [.result]), (.rangeShim, [.result])]),
   ("nat_sub_exit", "nat_sub", [(.natShim, [.stop]), (.stops, [.message])]),
+  ("nat_add", "nat_add", [(.sum, [.result])]),
   ("nat_dec_lt", "nat_dec_lt", [(.rangeShim, [.result])]),
   ("box_exit", "box", [(.rangeShim, [.stop]), (.stops, [.message])]),
   ("box_memory", "box", [(.rangeShim, [.stop])]),

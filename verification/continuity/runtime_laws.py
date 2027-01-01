@@ -38,6 +38,7 @@ STRUCTURES = {
 # The fields that are no assumption, but what the others speak about.
 DATA = {'ThreadRules.LL.Runtime.Room', 'ThreadRules.LL.Runtime.Own', 'ThreadRules.LL.Threads.Live', 'ThreadRules.LL.Threads.cost'}
 DEFINITIONS = {
+    'LeanNative.Proofs.Passes.RangeSpecBack.SumLaw': 'LeanNative/Proofs/Passes/RangeSpecBack.lean',
     'LeanNative.Proofs.Passes.ScalarSetter.SetterSpec': 'LeanNative/Proofs/Passes/ScalarSetter.lean',
     'LeanNative.Proofs.Passes.UnpackExt.ObjSetterSpec': 'LeanNative/Proofs/Passes/UnpackExt.lean',
     'LeanNative.Proofs.Passes.UnpackLoopsPass.UnpackLawful': 'LeanNative/Proofs/Passes/UnpackWitness.lean',

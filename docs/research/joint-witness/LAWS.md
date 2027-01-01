@@ -26,6 +26,7 @@ Short names of final theorems: `build_emit_llvm_rt_from` is the strongest theore
 | `RangeShimSpec.ofNat` | 19 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from`, `pipeline_emit_llvm_rt_counts` | `RangeSpecWitness.model` | none |
 | `RangeShimSpec.toNat` | 19 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from`, `pipeline_emit_llvm_rt_counts` | `RangeSpecWitness.model` | none |
 | `RangeShimSpec.size` | 19 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from`, `pipeline_emit_llvm_rt_counts` | only without an answer | With `ArrayShimSpec.arraySize`, `arrayGetSize`: see there |
+| `SumLaw` | 0 | no final theorem; `stay_ok`, which says when a loop needs no way back | none before `joint` | none: a sum of numbers points to nothing |
 | `SetterSpec` | 30 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn`, `pipeline_emit_llvm_rt_counts` | `ScalarSetter.model`; `model2` only without an answer | With `ShimAgreeOn.sset`: both give the heap after the same store, one by fields, one by bytes. |
 | `ObjSetterSpec` | 8 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from` (through `UnpackLawful`) | `UnpackWitness.model2` | With `ShimAgreeOn.oset`: same call, the one law is "if and only if". |
 | `UnpackLawful` | 7 | `build_emit_llvm_rt_from`, `lcnf_build_emit_llvm_sim_fn_from` | `UnpackWitness.model2` | none |
@@ -70,10 +71,11 @@ Short names of final theorems: `build_emit_llvm_rt_from` is the strongest theore
 
 ## What the joint model meets
 
-`Joint.joint_together` (`LeanNative/Proofs/Continuity/JointTogether.lean`) proves the laws of the table above, except two, for one model of the
+`Joint.joint_together` (`LeanNative/Proofs/Continuity/JointTogether.lean`) proves the laws of the table above, except three, for one model of the
 outside functions, `joint`, and one module, `program`. It shows that these laws are consistent. It does not show that the C code
-of the runtime obeys them. The two: `RowLaw` is not shown for `joint` and any row; `ExtDeadOn` is not in the theorem, which has
-`ExtDeadOnFrom`, but `joint_dead` (`JointModel.lean`) proves the same property for `joint` and every function.
+of the runtime obeys them. The three: `RowLaw` is not shown for `joint` and any row; `ExtDeadOn` is not in the theorem, which has
+`ExtDeadOnFrom`, but `joint_dead` (`JointModel.lean`) proves the same property for `joint` and every function;
+`SumLaw` is no premise of a final theorem, and `joint_sum` (`JointModel.lean`) proves it for `joint`.
 
 - **The functions answer.** `array_calls`, `nat_calls` and `store_calls` (`JointCalls.lean`) give one call with a result for each
   function that the laws of the stages and of the stores name, except `byte_array_size` and `string_utf8_byte_size`.
