@@ -2444,6 +2444,7 @@
    "statement": "a60189ad990260f584fe78d4fa209b56dc56de5691c0e25306a0155cdc3cacee",
    "source": "6a7857b067a49100370e1909b75518bab3b76be4f821daae793d3f699c311ace",
    "users": {
+    "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.joint_sum"],
     "LeanNative.Proofs.Passes.RangeSpecBack": ["LeanNative.Proofs.Passes.RangeSpecBack.reach_later", "LeanNative.Proofs.Passes.RangeSpecBack.stay_ok"]
    },
    "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.RangeSpec"],

@@ -85,7 +85,7 @@
 | [`Contracts.empty`](#Contracts.empty) | domain clause | `mk_empty_array_with_capacity` | 1 | 1 | #405 |
 | [`Contracts.cpuWord`](#Contracts.cpuWord) | domain clause | the function `cpuWord` of the wrapper | 1 | 1 | #405 |
 | [`Contracts.entry`](#Contracts.entry) | behaviour of C | the function `entry` of the wrapper | 1 | 1 | #405 |
-| [`SumLaw`](#SumLaw) | behaviour of C | `nat_add` | 2 | 0 | #554 |
+| [`SumLaw`](#SumLaw) | behaviour of C | `nat_add` | 3 | 0 | #554 |
 | [`SetterSpec`](#SetterSpec) | behaviour of C | `ctor_set_uint8`, `ctor_set_uint16`, `ctor_set_uint32`, `ctor_set_uint64` | 96 | 30 | #327, #426, #519, #531 |
 | [`ObjSetterSpec`](#ObjSetterSpec) | behaviour of C | `ctor_set` | 25 | 8 | #527 |
 | [`UnpackLawful`](#UnpackLawful) | domain clause | `ctor_set` | 17 | 7 | #527 |
@@ -1159,7 +1159,7 @@ If an addition has a result and this is an immediate below 2^63, each operand is
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_nat_add`.
 - **Domain:** Calls with two `Nat` objects, also big numbers. The statement has no condition on the operands, so it also speaks of calls with another number of operands, or with one that is no such object (a word, an immediate of 2^63 or more): if such a call has a run whose result is an immediate below 2^63, each operand must be an immediate that is not above it. The C function takes two `Nat` objects and is not meant for those calls, and no test covers them. The law says nothing where the result is anything else than an immediate below 2^63, and not that the sum is right.
-- **Used by:** `reach_later`, `stay_ok`.
+- **Used by:** `joint_sum`, `reach_later`, `stay_ok`.
 - **Final theorems:** none in the map.
 - **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `faults` in `LeanNative/Tests/RuntimeLawTests.lean`: `Sum`, over small and big numbers; the planted `nat_add`, which cuts off large sums, must break this law and no other.
