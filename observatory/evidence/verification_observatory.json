@@ -277,8 +277,6 @@
       "GPU.spirvSubMutant_disagrees": 1,
       "GPU.vecAdd_crossBackend_agrees": 1,
       "IR.IngestValidate": 1,
-      "IR.coldName_inj": 1,
-      "IR.isCold_coldName": 1,
       "LL.names_of_check": 1,
       "LL.seq_ok": 1,
       "LL.threads_ok": 1,
@@ -286,11 +284,11 @@
       "LL.threads_ok_fold": 1,
       "LL.threads_ok_orc": 1,
       "Loop.Mach": 3,
-      "Proofs.Continuity": 343,
+      "Proofs.Continuity": 392,
       "Proofs.Equivalence": 6,
       "Proofs.Ingest": 286,
       "Proofs.Lowering": 135,
-      "Proofs.Passes": 1382,
+      "Proofs.Passes": 1362,
       "Proofs.Persistent": 44,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
@@ -1084,7 +1082,7 @@
       "Semantics.threePlane_sum8_collides_zero_and_eight": 1,
       "Tests.RV32Anf": 13,
       "Transform.CopyForward": 1,
-      "Transform.Decision": 19,
+      "Transform.Decision": 18,
       "Transform.Eligible": 16,
       "Transform.FoldScalarInit": 2,
       "Transform.InlineCases": 1,
@@ -1122,8 +1120,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 3934,
-    "pure_kernel_theorem_unique": 3934,
+    "pure_kernel_theorem_entries": 3960,
+    "pure_kernel_theorem_unique": 3960,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1143,7 +1141,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "5ac2a5f4f574b0e54c61af262cb1392999cdb16b1e34fa5db632c5b40522b6f6",
+  "continuity_tree_sha256": "3fa72ad486616d6bbe9fffe4860deb92cc3f1fd8d81a43cd4727be322857a900",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -2168,7 +2166,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "b03a48d996264e46830243b82fcf57965905b2be02f2e3faa935c7f643b21446",
+  "evidence_tree_sha256": "e51d418fec76d762db78b87de973587b3361fc3661ecc473f3f42bff1aec88ba",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2377,7 +2375,7 @@
       }
     ]
   },
-  "git_revision": "6d7e2735436444bc7b9dc221c9f2d398afdf9206",
+  "git_revision": "ca24ca856c19bcccb9ee5bba9d3e3e88d4fec7ce",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {

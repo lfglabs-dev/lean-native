@@ -10,8 +10,9 @@ word be any; the range pass asks for the word of a value before it tests the val
 The law was once that some word `w` is the answer for a value and a heap (`FixedUnbox`). `fixed_refused`: that law and
 `RtLawsOn.ext` contradict each other for the oracle `shifts`, the relation `Holds 2`, a table that declares `lean_unbox`, and
 a `Safe` that admits the heap of the example. A relation with one address map for each heap would allow both. With the law of
-today both hold together for this oracle and this relation (`unbox_laws`). That the other laws of the final theorems also
-hold for the meaning `anyWord` is not shown here.
+today both hold together for this oracle and this relation (`unbox_laws`). The other laws of the final theorems are not
+shown here for the meaning `anyWord`. Another model, in which `unbox` of a pointer is any word too, meets them together with
+these two (`Joint.joint_together` in `JointTogether.lean`).
 -/
 
 namespace LeanNative.Proofs.Continuity.RtUnbox
