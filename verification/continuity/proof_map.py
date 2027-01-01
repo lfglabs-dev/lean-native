@@ -791,6 +791,8 @@ def check(root: Path, data: dict, measured: dict | None = None) -> list[str]:
 
 table = levels.table
 PROOFS = 'LeanNative/Proofs/'
+# Said once for the page, not at each theorem.
+ELSEWHERE = '`AxiomAudit` covers the main package only; `--check-premises --package {}` looks at its axioms.'
 
 
 def difference(has: list[str], before: dict[str, list[str]], shown) -> str:
@@ -834,7 +836,8 @@ def render(data: dict, measured: dict, root: Path = ROOT) -> str:
     out += table(['Edge', 'From → to', 'Class', 'Open premises of its general theorems'], rows)
     out += [f'Below, a path of a theorem without a folder of the repository at its front starts at `{PROOFS}`. A general theorem has its open '
             'premises, also as a difference to another one of the edge. Any other has their number, or nothing if it has none; `map.json` has '
-            'their text. Tests run in CI unless the page says otherwise.', '']
+            'their text. Tests run in CI unless the page says otherwise. `AxiomAudit` covers the main package only: a theorem in a file of '
+            '`verification/` is not in it, and `--check-premises --package` looks at its axioms.', '']
     for e in data['edges']:
         out += [f"### {e['id']}", '', f"{e['from']} → {e['to']}. **{e['class']}**.", '']
         out += ['Done by:']
@@ -864,7 +867,7 @@ def render(data: dict, measured: dict, root: Path = ROOT) -> str:
                     before[r['name'].split('.')[-1]] = has
                 else:
                     tail = f' Open premises: {len(has)}.' if has else ''
-                tail += f" Not in AxiomAudit: {t['not_audited']}" if t.get('not_audited') else ''
+                tail += f" Not in AxiomAudit: {t['not_audited']}" if t.get('not_audited', usual := ELSEWHERE.format(t['package'])) != usual else ''
                 groups.setdefault((r['role'], t['file'], r.get('note', ''), tail), []).append(r['name'].split('.')[-1])
             for (role, file, note, tail), names in groups.items():
                 out.append(f"- {role}, `{file.removeprefix(PROOFS)}`: " + ', '.join(f'`{n}`' for n in names) + '.' + (f' {note}' if note else '') + tail)
