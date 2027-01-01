@@ -3,8 +3,11 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 20 files with 8,824 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 35 files with 16,810 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
+
+**Without any option 29 files with 15,201 lines of these matter.** The others act only with an option, which stands beside them
+in the table below. `--backend`, which chooses the route, does not count as an option here.
 
 ## In use by the product
 The entries of `TRUSTED.md`.
@@ -35,25 +38,46 @@ definitions in the statements of the theorems, such as the meaning of the loop l
 ## Named in `TRUSTED.md` without an entry
 Its text relies on these files, but they do not count for the limit of entries. They count for the size of the product.
 
-| File | Files | Lines |
-|---|---:|---:|
-| `LeanNative/Backend/RuntimeAbi.lean` | 1 | 207 |
-| `LeanNative/Driver/BucketTable.lean` | 1 | 216 |
-| `LeanNative/Driver/FoldFusion.lean` | 1 | 371 |
-| `LeanNative/Driver/KernelBase.lean` | 1 | 35 |
-| `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |
-| `LeanNative/Driver/KernelRoute.lean` | 1 | 220 |
-| `LeanNative/Driver/ParRecognise.lean` | 1 | 472 |
-| `LeanNative/Driver/SourceRewrite.lean` | 1 | 317 |
-| `LeanNative/Driver/TreeWalk.lean` | 1 | 388 |
-| `LeanNative/IR/LNIR0.lean` | 1 | 407 |
-| `LeanNative/IR/ToolchainOrigin.lean` | 1 | 158 |
-| `LeanNative/Transform/Replace/Decode.lean` | 1 | 285 |
-| `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |
-| `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` | 1 | 93 |
-| `scripts/check_runtime_abi_sync.py` | 1 | 180 |
-| **Total** | **15** | **3,652** |
-| **Entries and named files** | **20** | **8,824** |
+| File | Files | Lines | Only with |
+|---|---:|---:|---|
+| `LeanNative/Backend/ExtAttrs.lean` | 1 | 120 |  |
+| `LeanNative/Backend/LLVMAst/Eval.lean` | 1 | 1,472 |  |
+| `LeanNative/Backend/LLVMAst/PP.lean` | 1 | 571 |  |
+| `LeanNative/Backend/LLVMAst/Syntax.lean` | 1 | 360 |  |
+| `LeanNative/Backend/LLVMLower.lean` | 1 | 1,240 |  |
+| `LeanNative/Backend/ParLower.lean` | 1 | 126 | `--dataflow-workers` |
+| `LeanNative/Backend/RuntimeAbi.lean` | 1 | 207 |  |
+| `LeanNative/Backend/SimdFnLower.lean` | 1 | 683 | `--simd` |
+| `LeanNative/Backend/SimdLower.lean` | 1 | 448 | `--simd` |
+| `LeanNative/Backend/TargetIR.lean` | 1 | 912 |  |
+| `LeanNative/Driver/BucketTable.lean` | 1 | 216 |  |
+| `LeanNative/Driver/CpuLevel.lean` | 1 | 117 | `--cpu` |
+| `LeanNative/Driver/FoldFusion.lean` | 1 | 371 |  |
+| `LeanNative/Driver/KernelBase.lean` | 1 | 35 |  |
+| `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |  |
+| `LeanNative/Driver/KernelRoute.lean` | 1 | 220 |  |
+| `LeanNative/Driver/Main.lean` | 1 | 729 |  |
+| `LeanNative/Driver/Par.lean` | 1 | 339 |  |
+| `LeanNative/Driver/ParHeads.lean` | 1 | 81 | `--dataflow-workers` |
+| `LeanNative/Driver/ParRecognise.lean` | 1 | 472 |  |
+| `LeanNative/Driver/ParStack.lean` | 1 | 154 | `--dataflow-workers` |
+| `LeanNative/Driver/SourceRewrite.lean` | 1 | 317 |  |
+| `LeanNative/Driver/TreeWalk.lean` | 1 | 388 |  |
+| `LeanNative/IR/ConstFold.lean` | 1 | 230 |  |
+| `LeanNative/IR/IngestValidate.lean` | 1 | 594 |  |
+| `LeanNative/IR/ToolchainOrigin.lean` | 1 | 158 |  |
+| `LeanNative/IR/Types.lean` | 1 | 167 |  |
+| `LeanNative/Transform/ParCheck.lean` | 1 | 323 |  |
+| `LeanNative/Transform/Replace/Decode.lean` | 1 | 285 |  |
+| `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |  |
+| **Total** | **30** | **11,638** | |
+| **Entries and named files** | **35** | **16,810** | |
+| **The same without any option** | **29** | **15,201** | |
+
+Not counted, although `TRUSTED.md` names them:
+
+- `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md`: text: names the functions for which two laws are false.
+- `scripts/check_runtime_abi_sync.py`: a check in CI: if it is wrong, an error stays unseen, but it makes none.
 
 ## Trusted without a size here
 These are not in this repository. They are far larger than everything above.
