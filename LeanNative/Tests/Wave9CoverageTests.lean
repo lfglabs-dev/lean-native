@@ -82,6 +82,77 @@ private def backToTests (d : LNIR0.Decl) : Option Bool :=
 #guard backToTests (RangeSpecWitness.countdown id) == some true
 #guard backToTests (allocLoop "lean_native_rt_nat_sub") == some true
 #guard backToTests (allocLoop "lean_native_rt_nat_div") == some true
+
+-- **The fast loop has one way in, where that helps.** A caller that passes literals for all that the loop reads up to its first choice
+-- lets LLVM count the rounds, if the loop it copies has no second way in. So there the loop is two functions. The first is the
+-- tests, one loop, and one call of the second. The second is the loop around the tests, and calls neither of the two: the
+-- stack does not grow with the rounds.
+private def calledWith (x : Code → Code) (d : LNIR0.Decl) (acc : Code → Code := (.letLit 1 (.scalar .i64) (.word .i64 7) ·)) : LNIR0.Module :=
+  let caller := { name := "g", params := [⟨2, "n", .obj, false⟩, ⟨3, "w", .scalar .i64, false⟩], retTy := .scalar .i64
+                  body := x <| acc <| .call 9 (.scalar .i64) d.name [0, 1] (.ret 9) }
+  { RangeSpecWitness.alone d with decls := [d, caller] }
+private def rounds (x : Nat) : Code → Code := (.letLit 0 .obj (.imm x) ·)
+private def ranged (m : LNIR0.Module) : List LNIR0.Decl := (RangeSpec.runModule RangePlan.plan m).decls
+mutual
+-- The loops made of join points.
+private def loops : Code → Nat
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => loops k
+  | .cases _ as df => loopsAlts as + loopsOpt df
+  | .jp i _ b k => (if RangePlan.reachesJp i [] b then 1 else 0) + loops b + loops k
+  | .guard _ a b => loops a + loops b
+  | .ret _ | .jmp .. | .unreachable => 0
+private def loopsAlts : List (Alt Code) → Nat
+  | [] => 0
+  | .ctorAlt _ _ _ b :: as | .litAlt _ b :: as => loops b + loopsAlts as
+private def loopsOpt : Option Code → Nat
+  | none => 0
+  | some c => loops c
+end
+private def splits (d : LNIR0.Decl) (ds : List LNIR0.Decl) : Bool :=
+  match ds with
+  | [f, _, slow] =>
+    f.name == d.name && slow.name == d.name ++ "._slow" && slow.params == d.params && slow.retTy == d.retTy &&
+    loops f.body == loops d.body + 1 && countCallsTo slow.name f.body == 1 && countCallsTo f.name f.body == 0 &&
+    loops slow.body == 2 * loops d.body + 2 && countCallsTo slow.name slow.body == 0 && countCallsTo f.name slow.body == 0
+  | _ => false
+-- One function, in which the fast loop has two ways in: from the first tests, and from the loop around the second ones.
+private def together (d : LNIR0.Decl) (ds : List LNIR0.Decl) : Bool :=
+  (ds.find? (·.name == d.name)).any (fun f => loops f.body == 2 * loops d.body + 2 && countCallsTo f.name f.body == 0) &&
+  !ds.any (isCold ·.name)
+private def counted : LNIR0.Module := calledWith (rounds 8) (RangeSpecWitness.countdown id)
+#guard splits (RangeSpecWitness.countdown id) (ranged counted)
+-- The form before, which is what `rewrite` alone gives, does not pass.
+#guard !splits (RangeSpecWitness.countdown id) (RangeSpec.rewrite RangePlan.plan counted).decls
+#guard together (RangeSpecWitness.countdown id) (RangeSpec.rewrite RangePlan.plan counted).decls
+-- The accumulator is not read before the first choice, so it may be anything.
+#guard splits (RangeSpecWitness.countdown id) (ranged (calledWith (rounds 8) (RangeSpecWitness.countdown id) (.letOp 1 (.scalar .i64) (.add .i64) [3, 3] ·)))
+-- Where no caller says how many rounds follow, the second function would only cost a call: no caller at all, a number from
+-- elsewhere, a literal for the accumulator only. A call of the loop by itself does not count.
+#guard together (RangeSpecWitness.countdown id) (ranged (RangeSpecWitness.alone (RangeSpecWitness.countdown id)))
+#guard together (RangeSpecWitness.countdown id) (ranged (calledWith (.call 0 .obj "lean_native_rt_nat_add" [2, 2] ·) (RangeSpecWitness.countdown id)))
+#guard (RangeSpec.outerCalls (RangeSpecWitness.alone (RangeSpecWitness.countdown id))).filter (·.1 == "f") == []
+#guard (RangeSpec.outerCalls counted).filter (·.1 == "f") == [("f", [true, true])]
+-- A loop without a way back has no loop around its tests, and nothing to move.
+#guard (ranged { RangeSpecWitness.alone allocLoopDecl with
+    decls := [allocLoopDecl, { RangeSpecWitness.countdown id with
+      name := "g", body := .letLit 2 .obj (.imm 8) <| .call 3 .obj "allocLoop" [2, 2, 2] (.ret 1) }] }).map (·.name) == ["allocLoop", "g"]
+-- The second function may not call the first one, or the stack would grow.
+private def onMiss (b : Code) : LNIR0.Decl :=
+  { RangeSpecWitness.countdown id with body := .cases 1 [.litAlt (.word .i64 0) (.ret 1)] (some (.jp 7 [⟨20, "x", .obj, false⟩, ⟨21, "w", .scalar .i64, false⟩] b (.jmp 7 [0, 1]))) }
+#guard (Outline.cut 7 (onMiss (.call 9 (.scalar .i64) "h" [20, 21] (.ret 9)))).isSome
+#guard (Outline.cut 7 (onMiss (.call 9 (.scalar .i64) "f" [20, 21] (.ret 9)))).isNone
+-- LLVM is told that the second function seldom runs, so it does not copy it back, and only that one. The parser reads the mark.
+#guard match Backend.LLVMLower.emitModuleLLVM? (RangeSpec.runModule RangePlan.plan counted) with
+  | some t =>
+    let heads := (t.splitOn "\n").filter (·.startsWith "define ")
+    heads.map (fun l => ((l.splitOn "@f._slow(").length, l.endsWith ") cold {")) == [(1, false), (1, false), (2, true)] &&
+    (Backend.LLVMAst.parseModule t).map Backend.LLVMAst.PP.ppModule == some t
+  | none => false
+-- Where the name is taken, by a function or by a call, the loop stays in one piece.
+#guard (ranged { counted with decls := counted.decls ++ [{ RangeSpecWitness.countdown id with name := "f._slow", body := .ret 1 }] }).map
+  (fun d => (d.name, loops d.body)) == [("f", 2), ("g", 0), ("f._slow", 0)]
+#guard together (RangeSpecWitness.countdown id) (ranged { counted with externSigs := [("g._slow", [], .obj)] })
+
 -- `f x acc = if x == 0 then acc else f (g (f1 x 2) 1) x.toUInt64`
 private def shrinking (f1 g : String) : LNIR0.Decl :=
   { RangeSpecWitness.countdown id with
@@ -138,6 +209,7 @@ where deep : Nat → Code
   | 0 => .call 9 (.scalar .i64) "f" [5, 1] (.ret 9)
   | n + 1 => .jp n [] (.cases 1 [.litAlt (.word .i64 0) (.jmp n [])] (some (deep n))) (.jmp n [])
 #guard backToTests (nestedCountdown 5) == some true
+#guard splits (nestedCountdown 5) (ranged (calledWith (rounds 8) (nestedCountdown 5)))
 -- The ids of the loops, `L.id` and `L.id + 1`, may not be ids of join points of the body: this one has the join point 7.
 -- `L.id + 2`, the shared fast loop, may be one: no jump to it is in the scope of the body.
 private def joined : LNIR0.Decl :=

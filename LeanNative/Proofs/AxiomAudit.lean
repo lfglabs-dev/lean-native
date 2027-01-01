@@ -4256,8 +4256,26 @@ def pureKernelTheoremsWayBack : List Name :=
   , ``LeanNative.Proofs.Passes.RangeSpecBack.stay_ok
   ]
 
+/-- The part of `pureKernelTheorems` on the slow part of a range loop as a function of its own. -/
+def pureKernelTheoremsSlowFunction : List Name :=
+  [ ``LeanNative.IR.isCold_coldName
+  , ``LeanNative.IR.coldName_inj
+  , ``LeanNative.Proofs.Passes.OutlineProofs.cutCode_run
+  , ``LeanNative.Proofs.Passes.OutlineProofs.cutCode_ok
+  , ``LeanNative.Proofs.Passes.OutlineProofs.cut_form
+  , ``LeanNative.Proofs.Passes.OutlineProofs.cut_calls
+  , ``LeanNative.Proofs.Passes.OutlineProofs.run_modRefines
+  , ``LeanNative.Proofs.Passes.OutlineProofs.run_externSigs
+  , ``LeanNative.Proofs.Passes.OutlineProofs.run_idle
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.rewrite_modRefines
+  , ``LeanNative.Proofs.Passes.RangeSpecBack.jumpLoop_outer
+  , ``LeanNative.Proofs.Passes.RangeSpecBack.testSteps_dst
+  , ``LeanNative.Proofs.Passes.RangeSpecBack.cut_back
+  , ``LeanNative.Transform.Decision.RangeSpec.trace_fst
+  ]
+
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12 ++ pureKernelTheoremsWayBack
+def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12 ++ pureKernelTheoremsWayBack ++ pureKernelTheoremsSlowFunction
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/

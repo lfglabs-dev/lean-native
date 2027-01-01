@@ -10,6 +10,9 @@ planner does:
 * `trDecl_back`: the slow arm is a loop of its own only if `stay` accepts the body. Otherwise the code is the shared fast
   loop, the tests, and a loop around a second copy of them.
 * `slow_back`: in that loop a returned call of the declaration itself is a jump to that second copy.
+* `cut_back`: where `site` names that loop, it becomes a function of its own behind the shared fast loop, if its name is free, it
+  reads only the parameters and it does not call the declaration. What is left of the declaration is the fast loop, the tests
+  and one call, so the fast loop has one way in. `OutlineProofs.cut_calls`: a cut function never calls back.
 * `stay_ok`: if `stay` accepts, then on every path from the start of a round to such a call (`reach`) the arguments are
   such that a test which fails for this round fails for the next one too (`Later`, `Later.passes`), a test of a field as
   long as nobody writes to that field. So nothing is lost there. `reach_runs` ties `reach` to the semantics: a call it finds is run, in the heap it says.
@@ -66,6 +69,46 @@ theorem keptArgs_all {L : Loop} (hd : L.dropped = []) : ∀ {ps : List Param} {a
     have := keptArgs_all hd (ps := ps) (args := args) (Nat.succ.inj h)
     simp only [keptArgs, hd] at this ⊢
     simpa using this
+
+/-- The loop around the tests gets its arguments as they are. -/
+theorem jumpLoop_outer {M : Nat} {Γ : Facts} {L : Loop} {args : List VarId} {c : Code}
+    (hj : jumpLoop M Γ L.outer args = .ok c) : c = .jmp L.outer.id args := by
+  unfold jumpLoop at hj
+  split at hj <;> try contradiction
+  rename_i hl
+  simp only [Bool.and_eq_true, beq_iff_eq] at hl
+  have hK : keptArgs L.outer args = args := keptArgs_all (L := L.outer) rfl hl.1
+  simp only [Loop.outer] at hK hj
+  simp only [missing, natsOf, hK] at hj
+  simpa [Loop.outer] using hj.symm
+
+/-- Tests bind no variable below `M`. -/
+theorem testSteps_dst {M : Nat} {t : Test} {s : Transform.Guarded.Instr} (hs : s ∈ testSteps M t) : M ≤ OutlineProofs.dst s := by
+  suffices h : (testSteps M t).all (fun s => decide (M ≤ OutlineProofs.dst s)) = true from of_decide_eq_true (List.all_eq_true.mp h s hs)
+  cases t <;> simp only [testSteps, OutlineProofs.dst, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] <;>
+    (repeat' apply And.intro) <;> exact decide_eq_true (by show @LE.le Nat _ _ _; omega)
+
+/-- **The fast loop of a cut declaration has one way in.** `c` is the code of `trDecl_back`. The loop around the tests and the
+    shared fast loop become the body of the new function, and the declaration keeps the fast loop, the tests and a call. -/
+theorem cut_back {M : Nat} {ts : List Test} {d : Decl} {L : Loop} {fast enter slow start back : Code}
+    (hst : jumpLoop M [] L.outer (d.params.map (·.id)) = .ok start)
+    (hb : back = .jp L.outer.id (keptParams L.outer ++ wordParams M []) (branch M ts enter slow) start)
+    (hd : d.body = .jp L.shared.id (keptParams L.shared ++ wordParams M L.cert) fast (branch M ts enter back))
+    (hM : ∀ x ∈ d.params.map (·.id), x < M)
+    (hr : Transform.Outline.readsOnly (d.params.map (·.id)) (.jp L.shared.id (keptParams L.shared ++ wordParams M L.cert) fast back) = true)
+    (hf : d.name ∉ (Code.jp L.shared.id (keptParams L.shared ++ wordParams M L.cert) fast back).callees) :
+    Transform.Outline.cut L.outer.id d = some
+      ({ d with body := .jp L.shared.id (keptParams L.shared ++ wordParams M L.cert) fast (branch M ts enter
+                 (.call (d.maxVar + 1) d.retTy (coldName d.name) (d.params.map (·.id)) (.ret (d.maxVar + 1)))) },
+       { d with name := coldName d.name, body := .jp L.shared.id (keptParams L.shared ++ wordParams M L.cert) fast back,
+                recursive := true }) := by
+  refine OutlineProofs.cut_form (by rw [hb, jumpLoop_outer hst]) hd (fun t ht hx => ?_) hr hf
+  have := hM _ hx
+  rcases List.mem_cons.mp ht with rfl | ht
+  · simp only [OutlineProofs.dst] at this; omega
+  · obtain ⟨_, _, ht⟩ := List.mem_flatMap.mp ht
+    have := testSteps_dst ht
+    omega
 
 /-- Wherever the slow arm of `trDecl_back` was made from a returned call of the declaration itself, with one argument for
     each parameter, it jumps to the tests: `tr` passes its settings on unchanged, and no fact is needed. -/

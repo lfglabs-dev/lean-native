@@ -45,21 +45,18 @@ theorem choose_accepted {d : Decl} {p : Plan} (h : RangePlan.choose d = .ok p) :
 def refused (m : Module) : Option Reason :=
   if !clear m then some .runtimeRedefined else if !Analysis.ObjTypes.typed m then some .untyped else none
 
-def traceDecl (refused : Option Reason) (d : Decl) : Decl × Log Reason :=
-  match refused with
+/-- The pass with its records. A function that the pass adds is no site: it is a part of the declaration it came from. -/
+def trace (m : Module) : Module × List Record :=
+  match refused m with
   | none =>
-    let v := RangePlan.choose d
-    (match v with | .ok p => runDecl (fun _ => some p) d | .error _ => d, [judged .declaration 0 (v.mapError .kept)])
-  | some why => (d, [⟨.declaration, 0, some why⟩])
+    let vs := m.decls.map fun d => (d, RangePlan.choose d)
+    let calls := outerCalls m
+    (Transform.Outline.run (vs.map fun (d, v) => (runDecl (fun _ => v.toOption) d, site calls d v.toOption)) m,
+      vs.map fun (d, v) => record d.name (judged .declaration 0 (v.mapError Reason.kept)))
+  | some why => (m, m.decls.map fun d => record d.name ⟨.declaration, 0, some why⟩)
 
-theorem traceDecl_fst (d : Decl) : (traceDecl none d).1 = runDecl RangePlan.plan d := by
-  simp only [traceDecl, runDecl, RangePlan.plan]
-  cases RangePlan.choose d <;> rfl
-
-theorem trace_fst (m : Module) : (overDecls (traceDecl (refused m)) m).1 = runModule RangePlan.plan m := by
-  unfold runModule refused
-  cases clear m <;> cases Analysis.ObjTypes.typed m
-  case true.true => exact overDecls_fst traceDecl_fst m
-  all_goals simp [overDecls, traceDecl, Function.comp_def]
+theorem trace_fst (m : Module) : (trace m).1 = runModule RangePlan.plan m := by
+  unfold trace runModule refused
+  cases clear m <;> cases Analysis.ObjTypes.typed m <;> simp [Function.comp_def, RangePlan.plan]
 
 end LeanNative.Transform.Decision.RangeSpec

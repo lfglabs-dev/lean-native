@@ -1,3 +1,4 @@
+import LeanNative.Proofs.Passes.OutlineProofs
 import LeanNative.Proofs.Passes.RangeSpecJumps
 import LeanNative.Proofs.Passes.ObjTypesProofs
 
@@ -342,20 +343,17 @@ theorem dec_imm {a n : Nat} {h h' : Heap} (hh : heapRcDec h (.imm a) n = some h'
 
 variable {ext : ExtOracle} {m : Module} {plan : Decl → Option Plan}
 
-theorem find_run (hc : (clear m && typed m) = true) (fn : String) : (runModule plan m).decls.find? (·.name == fn) =
+theorem run_name (d : Decl) : (runDecl plan d).name = d.name := by
+  unfold runDecl; split
+  · split <;> rfl
+  · rfl
+
+theorem find_run (fn : String) : (rewrite plan m).decls.find? (·.name == fn) =
     (m.decls.find? (·.name == fn)).map (runDecl plan) := by
-  have hn : ∀ d, (runDecl plan d).name = d.name := fun d => by
-    unfold runDecl; split
-    · split <;> rfl
-    · rfl
-  simp only [runModule, hc, ↓reduceIte]
-  induction m.decls with
-  | nil => rfl
-  | cons d ds ih =>
-    simp only [List.map_cons, List.find?_cons, hn]
-    split
-    · rfl
-    · exact ih
+  rw [rewrite, List.find?_map]
+  congr 2
+  funext d
+  exact congrArg (· == fn) (run_name d)
 
 theorem run_params (d : Decl) : (runDecl plan d).params = d.params := by
   unfold runDecl; split
@@ -494,10 +492,10 @@ theorem enterLoop_ok {d : Decl} (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.l
 /-- A declaration as a loop does what its body does, for every certificate that `Γ` establishes. -/
 theorem loopOf_ok {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
     (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v)
-    (H : Sim ext m (runModule plan m) e [] h d.body Q) {cfg : Cfg} {split : Bool} {L : Loop} {c : Code}
+    (H : Sim ext m (rewrite plan m) e [] h d.body Q) {cfg : Cfg} {split : Bool} {L : Loop} {c : Code}
     (hfn : L.fn = d.name) (hps : L.params = d.params) (hC : certOk cfg.M d.params L.cert = true)
     (hb : loopOf cfg split L Γ d = .ok c) (i : Inv cfg.M Γ e o h) :
-    OmniEval (progOf ext (runModule plan m)) o ks h c Q := by
+    OmniEval (progOf ext (rewrite plan m)) o ks h c Q := by
   unfold loopOf at hb
   dsimp only at hb
   obtain ⟨J, hJ, hb⟩ := ok_bind hb
@@ -532,26 +530,26 @@ theorem TestsOk.ready {d : Decl} {ts : List Test} (hts : TestsOk M ts d) (ho : O
 /-- The jump to the shared fast loop does what the body of the declaration does. -/
 theorem shared_ok {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
     (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v)
-    (H : Sim ext m (runModule plan m) e [] h d.body Q) {cfg : Cfg} {L : Loop} {fast enter : Code} {co : VarEnv} {cj : JPEnv}
+    (H : Sim ext m (rewrite plan m) e [] h d.body Q) {cfg : Cfg} {L : Loop} {fast enter : Code} {co : VarEnv} {cj : JPEnv}
     (hfn : L.fn = d.name) (hps : L.params = d.params) (hC : certOk cfg.M d.params L.cert = true)
     (hf : loopOf cfg true L L.cert d = .ok fast) (he : jumpLoop cfg.M Γ L.shared (d.params.map (·.id)) = .ok enter)
     (hk : ks.find? (fun e => e.id == L.shared.id) =
       some (.mk L.shared.id (keptParams L.shared ++ wordParams cfg.M L.cert) co cj fast))
     (hco : ∀ x, x < cfg.M → x ∉ d.params.map (·.id) → ∀ v, e.lookup? x = some v → co.lookup? x = some v)
-    (i : Inv cfg.M Γ e o h) : OmniEval (progOf ext (runModule plan m)) o ks h enter Q := by
+    (i : Inv cfg.M Γ e o h) : OmniEval (progOf ext (rewrite plan m)) o ks h enter Q := by
   obtain ⟨args', ws, o_kept, o_full, rfl, h1, h2, hEk, j⟩ := enterLoop_ok (L := L.shared) hv hps hC he i hco
   exact .jmp h1 hk h2 (OmniEvalUnused.omniEval_drop_list_unused hEk (fun x hx => by cases hx)
     (loopOf_ok hd hv H hfn hps hC hf j))
 
 /-- One round of a loop does what the body of the declaration does. `hco`: the variables that are no parameters had the
     same values where the shared fast loop was bound. -/
-theorem loopBody_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
+theorem loopBody_ok (S : Shims (progOf ext (rewrite plan m))) {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
     (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v) (ho : Objs (objParams d.params) e)
-    (H : Sim ext m (runModule plan m) e [] h d.body Q) {cfg : Cfg} {L : Loop} {J : Head} (hloop : cfg.loop = some L)
+    (H : Sim ext m (rewrite plan m) e [] h d.body Q) {cfg : Cfg} {L : Loop} {J : Head} (hloop : cfg.loop = some L)
     (hL : LoopOk m cfg J) (hJ : LoopBody cfg L d J) (i : Inv cfg.M L.cert e o h) {cl : VarEnv}
     (hco : ∀ i ps co cj b, J.2.find? (fun e => e.id == i) = some (.mk i ps co cj b) →
       ∀ x, x < cfg.M → x ∉ d.params.map (·.id) → ∀ v, e.lookup? x = some v → co.lookup? x = some v) :
-    OmniEval (progOf ext (runModule plan m)) o
+    OmniEval (progOf ext (rewrite plan m)) o
       (.mk L.id (keptParams L ++ wordParams cfg.M L.cert) cl J.2 J.1 :: J.2.filter (fun e => e.id != L.id)) h J.1 Q := by
   have base : Stack cfg J [] (.mk L.id (keptParams L ++ wordParams cfg.M L.cert) cl J.2 J.1 :: J.2.filter (fun e => e.id != L.id)) [] := by
     unfold Stack Base; rw [hloop]; exact ⟨rfl, _, _, rfl⟩
@@ -569,10 +567,10 @@ theorem loopBody_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd :
       (fun o' i => H.sim _ _ _ _ _ _ _ _ hL hs i (hJ ▸ base))
 
 /-- A rewritten declaration does what the original does, given the simulation for its body. -/
-theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
+theorem enter_ok (S : Shims (progOf ext (rewrite plan m))) {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
     (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v) (ho : Objs (objParams d.params) e)
-    (H : Sim ext m (runModule plan m) e [] h d.body Q) :
-    OmniEval (progOf ext (runModule plan m)) e [] h (runDecl plan d).body Q := by
+    (H : Sim ext m (rewrite plan m) e [] h d.body Q) :
+    OmniEval (progOf ext (rewrite plan m)) e [] h (runDecl plan d).body Q := by
   obtain ⟨A, C, B⟩ := H
   unfold runDecl
   split
@@ -646,8 +644,8 @@ theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.
       (OmniEvalUnused.omniEval_drop_list_unused hEk (fun x hx => by cases hx)
         (loopBody_ok S hd hv ho ⟨A, C, B⟩ rfl ok hJ j hco)))
 
-theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m && typed m) = true) :
-    Rules (progOf ext m) (Sim ext m (runModule plan m)) := by
+theorem simulation (S : Shims (progOf ext (rewrite plan m))) :
+    Rules (progOf ext m) (Sim ext m (rewrite plan m)) := by
   constructor
   case ret =>
     intro e js h x v Q hx hw hq
@@ -740,7 +738,7 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
     intro e js h d ty fn args vs D ce k Q Qmid ha hf hp hce ihb ho ihk
     have hname : (D.name == fn) = true := by have := List.find?_some hf; exact this
     have hf' : m.decls.find? (·.name == D.name) = some D := by rw [eq_of_beq hname]; exact hf
-    have hfind := find_run (plan := plan) hc fn
+    have hfind := find_run (m := m) (plan := plan) fn
     rw [show m.decls.find? (·.name == fn) = some D from hf, Option.map_some] at hfind
     have hbody' := enter_ok S hf' (params_bound hp) hce ihb
     have hp' : bindParamList (runDecl plan D).params vs [] = some ce := by rw [run_params]; exact hp
@@ -753,12 +751,12 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
       | none => rfl
       | some st =>
         have := S.free _ (callRule_shim hr)
-        rw [show (progOf ext (runModule plan m)).decls = (runModule plan m).decls from rfl, hfind] at this
+        rw [show (progOf ext (rewrite plan m)).decls = (rewrite plan m).decls from rfl, hfind] at this
         cases this
     have hafter : after cfg.M Γ d ty fn args = calm Γ := by simp [after, hnone]
     simp only [hnone, hafter, Option.getD_none, List.nil_append] at ht
     have plain : ∀ {k'}, gate cfg split (kill (calm Γ) d) (if ty == .obj then [d] else []) (fun s Γ => tr cfg s Δ Γ k) = .ok k' →
-        OmniEval (progOf ext (runModule plan m)) o ks h (.call d ty fn args k') Q := by
+        OmniEval (progOf ext (rewrite plan m)) o ks h (.call d ty fn args k') Q := by
       intro k' hg
       refine .callInternal (i.args hb.2 ha) hfind hp' hbody' fun v h' hq => gate_ok S hg (i.calm.both hb.1) ?_ ?_
       · intro x hx
@@ -767,7 +765,7 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
         · cases hx
       · exact fun s Γ' c' o' ht j => (ihk v h' hq).sim cfg J _ _ _ _ _ _ hL ht j hS
     have plain' : ∀ {c'}, (do return (Code.call d ty fn args) (← gate cfg split (kill (calm Γ) d) (if ty == .obj then [d] else []) fun s Γ => tr cfg s Δ Γ k) : Out Code)
-        = .ok c' → OmniEval (progOf ext (runModule plan m)) o ks h c' Q := by
+        = .ok c' → OmniEval (progOf ext (rewrite plan m)) o ks h c' Q := by
       intro c' hg
       obtain ⟨k', hk', hg⟩ := ok_bind hg
       cases hg; exact plain hk'
@@ -812,14 +810,14 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
     · exact plain' ht
   case callExtern =>
     intro e js h d ty fn args vs k Q Qmid ha hf hx ho ihk
-    have hfind := find_run (plan := plan) hc fn
+    have hfind := find_run (m := m) (plan := plan) fn
     rw [show m.decls.find? (·.name == fn) = none from hf, Option.map_none] at hfind
     refine ⟨.callExtern ha hfind hx fun v h' hq => (ihk v h' hq).1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     rw [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at hb
     have go : ∀ {fs k'} v h', Qmid v h' → gate cfg split (fs ++ kill (after cfg.M Γ d ty fn args) d) (if ty == .obj then [d] else []) (fun s Γ => tr cfg s Δ Γ k) = .ok k' →
-        ∀ o', Inv cfg.M (fs ++ kill (after cfg.M Γ d ty fn args) d) (e.bind d v) o' h' → OmniEval (progOf ext (runModule plan m)) o' ks h' k' Q := by
+        ∀ o', Inv cfg.M (fs ++ kill (after cfg.M Γ d ty fn args) d) (e.bind d v) o' h' → OmniEval (progOf ext (rewrite plan m)) o' ks h' k' Q := by
       intro fs k' v h' hq hg o' j
       refine gate_ok S hg j ?_ ?_
       · intro x hx
@@ -829,7 +827,7 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
       · exact fun s Γ' c' o' ht j => (ihk v h' hq).sim cfg J _ _ _ _ _ _ hL ht j hS
     have plain : ∀ {c'}, (do
           return ((callRule cfg.M Γ d ty fn args).getD (.call d ty fn args, [])).1 (← gate cfg split (((callRule cfg.M Γ d ty fn args).getD (.call d ty fn args, [])).2 ++ kill (after cfg.M Γ d ty fn args) d) (if ty == .obj then [d] else [])
-            fun s Γ => tr cfg s Δ Γ k) : Out Code) = .ok c' → OmniEval (progOf ext (runModule plan m)) o ks h c' Q := by
+            fun s Γ => tr cfg s Δ Γ k) : Out Code) = .ok c' → OmniEval (progOf ext (rewrite plan m)) o ks h c' Q := by
       intro c' hg
       obtain ⟨k', hk', hg⟩ := ok_bind hg
       cases hg
@@ -919,43 +917,58 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
 def entryAdm : DeclAdmitted := fun fn ps roots e h =>
   (∀ x ∈ ps.map (·.id), ∃ v, e.lookup? x = some v) ∧ objAdm fn ps roots e h
 
+/-- The planner is asked once for each declaration. -/
+theorem runModule_eq (plan : Decl → Option Plan) (m : Module) : runModule plan m =
+    if clear m && typed m then Transform.Outline.run (m.decls.map fun d => (runDecl plan d, site (outerCalls m) d (plan d))) m else m := rfl
+
+/-- Without the cuts the pass is `rewrite`. -/
+theorem decls_fst (plan : Decl → Option Plan) (m : Module) :
+    { m with decls := (m.decls.map fun d => (runDecl plan d, site (outerCalls m) d (plan d))).map (·.1) } = rewrite plan m := by
+  simp only [rewrite, List.map_map, Function.comp_def]
+
 /-- The rewriting changes no signature. -/
 theorem runModule_externSigs (plan : Decl → Option Plan) (m : Module) : (runModule plan m).externSigs = m.externSigs := by
-  unfold runModule; split <;> rfl
+  unfold runModule; split
+  · exact OutlineProofs.run_externSigs _ _
+  · rfl
+
+/-- The declarations rewritten, each still in one piece. -/
+theorem rewrite_modRefines (spec : RangeShimSpec ext) (plan : Decl → Option Plan) (hc : clear m = true) (ht : typed m = true)
+    (X : ObjExt m.externSigs ext) : ModRefines ext entryAdm m (rewrite plan m) := by
+  have S : Shims (progOf ext (rewrite plan m)) := ⟨spec, fun f hf => by
+    change (rewrite plan m).decls.find? _ = none
+    rw [find_run, Option.map_eq_none_iff, List.find?_eq_none]
+    intro d hd hn
+    have := List.all_eq_true.mp hc d hd
+    rw [eq_of_beq hn] at this
+    simp [hf] at this⟩
+  intro fn d hd
+  refine ⟨runDecl plan d, by rw [find_run, hd]; rfl, run_params d, fun roots e h Q hA _ H => ?_⟩
+  have hname : (d.name == fn) = true := by have := List.find?_some hd; exact this
+  exact (enter_ok S (by rw [eq_of_beq hname]; exact hd) hA.1 hA.2.1
+    (typed_run (simulation S) ht X (List.mem_of_find?_eq_some hd) hA.2 H)).mono fun _ _ hq => hq.1
 
 /-- **The pass is sound for every planner.** `ObjExt`: the functions outside the module keep to their signatures. -/
 theorem runModule_passSound (spec : RangeShimSpec ext) (plan : Decl → Option Plan) :
     PassSound ext entryAdm (fun m => ObjExt m.externSigs ext) (runModule plan) := by
   refine fun m X => ⟨by show ObjExt (runModule plan m).externSigs ext; rw [runModule_externSigs]; exact X, ?_⟩
-  by_cases hc : (clear m && typed m) = true
-  · have hc' := Bool.and_eq_true _ _ ▸ hc
-    have S : Shims (progOf ext (runModule plan m)) := ⟨spec, fun f hf => by
-      change (runModule plan m).decls.find? _ = none
-      rw [find_run hc, Option.map_eq_none_iff, List.find?_eq_none]
-      intro d hd hn
-      have := List.all_eq_true.mp hc'.1 d hd
-      rw [eq_of_beq hn] at this
-      simp [hf] at this⟩
-    intro fn d hd
-    refine ⟨runDecl plan d, by rw [find_run hc, hd]; rfl, run_params d, fun roots e h Q hA _ H => ?_⟩
-    have hname : (d.name == fn) = true := by have := List.find?_some hd; exact this
-    exact (enter_ok S (by rw [eq_of_beq hname]; exact hd) hA.1 hA.2.1
-      (typed_run (simulation S hc) hc'.2 X (List.mem_of_find?_eq_some hd) hA.2 H)).mono fun _ _ hq => hq.1
-  · have : runModule plan m = m := by unfold runModule; rw [ite_eq_right hc]
-    rw [this]; exact ModRefines.refl _ _ _
+  rw [runModule_eq]
+  split
+  · rename_i hc
+    rw [Bool.and_eq_true] at hc
+    exact (rewrite_modRefines spec plan hc.1 hc.2 X).trans (decls_fst plan m ▸ OutlineProofs.run_modRefines ext entryAdm _ m)
+  · exact ModRefines.refl _ _ _
 
 /-- No declaration has a plan, so the pass changes nothing. -/
 def idle (plan : Decl → Option Plan) (m : Module) : Bool := m.decls.all fun d => (plan d).isNone
 
 theorem runModule_idle (h : idle plan m = true) : runModule plan m = m := by
-  have same : m.decls.map (runDecl plan) = m.decls := by
-    refine (List.map_congr_left fun d hd => ?_).trans (List.map_id _)
-    have := List.all_eq_true.mp h d hd
-    rw [Option.isNone_iff_eq_none] at this
-    simp [runDecl, this]
-  unfold runModule
-  split
-  · rw [same]
-  · rfl
+  have same : (m.decls.map fun d => (runDecl plan d, site (outerCalls m) d (plan d))) = m.decls.map (·, none) :=
+    List.map_congr_left fun d hd => by
+      have := List.all_eq_true.mp h d hd
+      rw [Option.isNone_iff_eq_none] at this
+      simp [runDecl, site, this]
+  rw [runModule_eq, same, OutlineProofs.run_idle]
+  split <;> rfl
 
 end LeanNative.Proofs.Passes.RangeSpecRules

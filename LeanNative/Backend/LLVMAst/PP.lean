@@ -1,8 +1,10 @@
 import LeanNative.Backend.LLVMAst.Syntax
+import LeanNative.IR.ColdName
 
 namespace LeanNative.Backend.LLVMAst
 
 open LeanNative.Backend.TargetIR
+open LeanNative.IR (isCold)
 
 namespace PP
 
@@ -412,9 +414,12 @@ def ppParam (p : LLVMParam) : String :=
   let attrs := if p.attrs.isEmpty then "" else " " ++ String.intercalate " " (p.attrs.map ppAttr)
   ppType p.ty ++ attrs ++ " %" ++ p.name
 
+/-- LLVM's mark for a function that seldom runs (`IR.ColdName`). -/
+def ppCold (name : String) : String := if isCold name then " cold" else ""
+
 def ppFn (fn : LLVMFn) : String :=
   "define " ++ ppCC fn.cc ++ " " ++ ppRetExtAttr fn.retExtAttr ++ ppType fn.retTy ++ " @" ++ fn.name ++ "(" ++
-    String.intercalate ", " (fn.params.map ppParam) ++ ") {\n" ++
+    String.intercalate ", " (fn.params.map ppParam) ++ ")" ++ ppCold fn.name ++ " {\n" ++
     String.intercalate "\n" (fn.blocks.map ppBlock) ++ "\n}"
 
 def ppGlobal (g : LLVMGlobal) : String :=
@@ -483,7 +488,7 @@ private def emitFn (s : String) (f : LLVMFn) : String :=
   let s := s ++ "define " ++ PP.ppCC f.cc ++ " " ++ PP.ppRetExtAttr f.retExtAttr ++
     PP.ppType f.retTy ++ " @" ++ f.name ++ "("
   let s := joined ", " (fun a p => a ++ PP.ppParam p) s f.params
-  joined "\n" emitBlock (s ++ ") {\n") f.blocks ++ "\n}"
+  joined "\n" emitBlock (s ++ ")" ++ PP.ppCold f.name ++ " {\n") f.blocks ++ "\n}"
 
 def ppModuleFast (m : LLVMModule) : String :=
   let s := "target datalayout = \"" ++ m.dataLayout ++ "\"" ++ "\n" ++

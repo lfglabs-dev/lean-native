@@ -94,7 +94,7 @@
 | [`ExtDeadOn`](#ExtDeadOn) | behaviour of C | each function in the set `A` of the theorem | 17 | 2 | #405 |
 | [`ExtDeadOnFrom`](#ExtDeadOnFrom) | behaviour of C | each function in the set `A` of the theorem | 20 | 14 | #502 |
 | [`ExtNorm`](#ExtNorm) | domain clause | each outside function | 121 | 31 | #69 |
-| [`ObjExt`](#ObjExt) | behaviour of C | each outside function | 42 | 21 | #433 |
+| [`ObjExt`](#ObjExt) | behaviour of C | each outside function | 43 | 21 | #433 |
 | [`ExternDet`](#ExternDet) | domain clause | each outside function | 64 | 15 | #7 |
 | [`ExternSerial`](#ExternSerial) | domain clause | each outside function | 16 | 2 | #7 |
 | [`ExtOwnSig`](#ExtOwnSig) | behaviour of C | each function to which the table `extSig` gives a row | 58 | 14 | #133 |
@@ -1355,7 +1355,7 @@ An outside function returns an object where its signature says object, and leave
 - **Kind:** behaviour of C.
 - **C functions:** each outside function.
 - **Domain:** Functions outside the module with a signature, arguments that are objects where it says so, and a heap in which every object field is an object.
-- **Used by:** 42 declarations in 16 modules, named in `verification/continuity/runtime-laws.json`.
+- **Used by:** 43 declarations in 16 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_refines`.
 - **Compiler code:** the law names no C function.
 - **Test:** `laws` in `LeanNative/Tests/RuntimeLawTests.lean`: results and fields that must be objects. Each function runs in three states of memory; `judge` compares the runs.

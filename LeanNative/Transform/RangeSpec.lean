@@ -1,6 +1,7 @@
 import LeanNative.Analysis.ObjTypes
 import LeanNative.Analysis.RangeFacts
 import LeanNative.Transform.Guarded
+import LeanNative.Transform.Outline
 
 /-!
 # Machine arithmetic for `Nat`s with a proved range (`LeanNative.Transform.RangeSpec`)
@@ -529,9 +530,57 @@ def runDecl (plan : Decl → Option Plan) (d : Decl) : Decl :=
 
 def clear (m : Module) : Bool := m.decls.all fun d => !shims.contains d.name
 
+/-- Every declaration rewritten. -/
+def rewrite (plan : Decl → Option Plan) (m : Module) : Module := { m with decls := m.decls.map (runDecl plan) }
+
+/-- What a body reads up to its first choice. In a loop this choice says whether a round follows. -/
+def readFirst : Code → List VarId
+  | .letLit _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .jp _ _ _ k => readFirst k
+  | .letOp _ _ _ xs k | .call _ _ _ xs k => xs ++ readFirst k
+  | .cases x _ _ => [x]
+  | _ => []
+
+mutual
+/-- The calls in `c`, each with a mark for every argument: is it a literal of `c` or one of `lits`? -/
+def litCalls (lits : List VarId) : Code → List (String × List Bool)
+  | .letLit d _ _ k => litCalls (d :: lits) k
+  | .call _ _ f xs k => (f, xs.map lits.contains) :: litCalls lits k
+  | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => litCalls lits k
+  | .cases _ as df => litCallsAlts lits as ++ litCallsOpt lits df
+  | .jp _ _ a b | .guard _ a b => litCalls lits a ++ litCalls lits b
+  | .jmp .. | .ret _ | .unreachable => []
+
+def litCallsAlts (lits : List VarId) : List (Alt Code) → List (String × List Bool)
+  | [] => []
+  | .ctorAlt _ _ _ b :: as | .litAlt _ b :: as => litCalls lits b ++ litCallsAlts lits as
+
+def litCallsOpt (lits : List VarId) : Option Code → List (String × List Bool)
+  | none => []
+  | some c => litCalls lits c
+end
+
+/-- The calls of `litCalls` in the whole module, without those of a function by itself. -/
+def outerCalls (m : Module) : List (String × List Bool) :=
+  m.decls.flatMap fun d => (litCalls [] d.body).filter (·.1 != d.name)
+
+/-- Does one of the `calls` pass literals for all parameters that `d` reads up to its first choice? Then LLVM can know how
+    many rounds follow, once it has copied the loop into this caller. -/
+def counted (calls : List (String × List Bool)) (d : Decl) : Bool :=
+  let first := (d.params.map (·.id)).map (readFirst d.body).contains
+  first.contains true && calls.any fun (f, lits) => f == d.name && (first.zip lits).all fun (x, l) => !x || l
+
+/-- The loop around the tests, which `Outline` moves to a function of its own where the loop is `counted`. What stays is so
+    small that LLVM copies it into the caller and sees one way into the fast loop. Elsewhere the caller learns nothing from
+    that, and has more to keep in registers, so the loop stays in `d`. -/
+def site (calls : List (String × List Bool)) (d : Decl) (p : Option Plan) : Option JoinPointId :=
+  if counted calls d then (p.bind (·.cfg.loop)).map (·.outer.id) else none
+
 /-- The pass. `plan` is untrusted: `trDecl` checks all it uses. `typed` makes sure that a variable declared `.obj`,
-    which `trDecl` may test, holds an object. -/
+    which `trDecl` may test, holds an object. The loop around the tests becomes a function of its own where `site` says so. -/
 def runModule (plan : Decl → Option Plan) (m : Module) : Module :=
-  if clear m && typed m then { m with decls := m.decls.map (runDecl plan) } else m
+  if clear m && typed m then
+    let calls := outerCalls m
+    Outline.run (m.decls.map fun d => let p := plan d; (runDecl (fun _ => p) d, site calls d p)) m
+  else m
 
 end LeanNative.Transform.RangeSpec

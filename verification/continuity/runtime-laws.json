@@ -2960,7 +2960,7 @@
     "LeanNative.Proofs.Passes.PipelineInline": ["LeanNative.Proofs.Passes.PipelineInline.inlModule_refinesUp", "LeanNative.Proofs.Passes.PipelineInline.typeModule_run"],
     "LeanNative.Proofs.Passes.PipelineRefines": ["LeanNative.Proofs.Passes.PipelineRefines.afterCountdown_contract", "LeanNative.Proofs.Passes.PipelineRefines.afterCountdown_refines", "LeanNative.Proofs.Passes.PipelineRefines.joint_firing", "LeanNative.Proofs.Passes.PipelineRefines.model'_objExt", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineRefines.optimizeThenLandDag_refines", "LeanNative.Proofs.Passes.PipelineRefines.range_firing"],
     "LeanNative.Proofs.Passes.PipelineUp": ["LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.PipelineUp.optimizeThenLandDag_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.projModule_refinesUp"],
-    "LeanNative.Proofs.Passes.RangeSpecProofs": ["LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound"],
+    "LeanNative.Proofs.Passes.RangeSpecProofs": ["LeanNative.Proofs.Passes.RangeSpecRules.rewrite_modRefines", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound"],
     "LeanNative.Proofs.Passes.RangeSpecWitness": ["LeanNative.Proofs.Passes.RangeSpecWitness.count_modRefines", "LeanNative.Proofs.Passes.RangeSpecWitness.model_objExt"],
     "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.objExt_extOn", "LeanNative.Proofs.Passes.UnpackExt.wide_objExt"],
     "LeanNative.Proofs.Passes.UnpackLoopsPass": ["LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines_at"],
