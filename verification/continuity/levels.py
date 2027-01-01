@@ -34,7 +34,9 @@ CONSTRUCTS = ('call of a closure outside the rule for it', 'closure made', 'stri
 
 # The seven categories, from strong to weak. The first five are the classes of an edge; `proof_map.CLASSES` has the same order.
 CATEGORIES = {
-    'proved': ('proved for all inputs', 'a theorem covers all inputs, and no premise of it is open.'),
+    'proved': ('proved for all inputs', 'a theorem covers all inputs. Of an edge, no premise is open. Of a pass, no premise is open but the one that its contract '
+               '`PassSound` always has: what the caller observes is in `ObsClosed` ([obs-closed](#law-obs-closed)). Nobody proves that of a caller; '
+               'the table of the passes marks it "of the contract", and it stands at every pass whose theorem gives this contract.'),
     'conditionally proved': ('conditionally proved', 'a theorem covers all inputs that meet its premises, and at least one premise is open, '
                              'or an assumption stands beside the theorem. Each is named at the edge.'),
     'validated': ('translation validation', 'a checker looks at each program or build, and what it does not accept is not used. '
@@ -293,7 +295,7 @@ def kernels(data: dict, measured: dict) -> list[str]:
     return ['### Computational kernels', '', *data['coverage']['kernels'], ''] + \
         table(['Condition', 'kernels (size)', *REACHED], [r for r in rows if r[0] not in none]) + \
         ['No kernel meets these conditions: ' + '; '.join(none) + '.', ''] * bool(none) + \
-        [f'In the optimized modules {len(loops)} functions are on a cycle of direct calls, with those that `unpackLoops` made; direct calls lead from `main` to {sum(loops)} of them.', '']
+        [f'In the optimized modules {len(loops)} functions are on a cycle of direct calls, with those that a pass added; direct calls lead from `main` to {sum(loops)} of them.', '']
 
 
 # ---- complete programs
@@ -449,12 +451,13 @@ def pass_errors(root: Path, data: dict, source) -> list[str]:
 
 
 def asked(data: dict, name: str) -> list[str]:
-    """The open premises of a theorem about a pass, as links; the condition at entry also by its Lean name."""
+    """The open premises of a theorem about a pass, as links; the condition at entry also by its Lean name. `ONLY` has the one of the contract."""
     out = []
     for p in data['theorems'][name]['premises']:
         if data['laws'][p['law']]['by'] not in ('step', 'run'):
             entry = re.findall(r'(?:startsFrom \S+ )?\b[a-z]\w*Adm\b', re.sub(r'\b(?:\w+\.)+(?=\w)', '', p['type']))
-            out.append(f"[{p['law']}](#law-{p['law']})" + (f" (`{' ∧ '.join(entry)}`)" if entry else ''))
+            out.append(f"[{p['law']}](#law-{p['law']})" + (f" (`{' ∧ '.join(entry)}`)" if entry else '') +
+                       (' (of the contract)' if p['law'] == 'obs-closed' else ''))
     return list(dict.fromkeys(out))
 
 

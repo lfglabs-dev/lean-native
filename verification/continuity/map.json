@@ -15442,7 +15442,7 @@
     "theorems": [
      "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound"
     ],
-    "note": "for every plan; where a caller enters the loop with literals, the pass adds a function `f._slow`, which it does in none of these programs"
+    "note": "for every plan. If a loop `f` has a way back from its slow part, and another function calls `f` with literals for the parameters that the loop reads up to its first choice, the pass may put the slow part into a function `f._slow` of its own; its checks must succeed"
    },
    {
     "pass": "kway-loop-reassoc",
@@ -15502,7 +15502,7 @@
    }
   ],
   "functions": [
-   "A function is a declaration of the program with a body in Lean's LCNF and at least one parameter. Size: LCNF steps of its source body (`Code.size`), kept through all edges. The last two columns use two different graphs of syntax, and neither says what a run reaches. Source graph: an edge to each function of the program that the LCNF body calls or makes a closure of (`fap` and `pap`). Optimized module: direct calls only, taken before `closeNativeCone` chooses the native functions; the address of a function and what `lean_native_rt_apply_*` runs make no edge. Calls inside code outside the program make no edge in either. A function that two programs contain counts twice; one that `unpackLoops` adds does not count. All rows but the first count native functions only."
+   "A function is a declaration of the program with a body in Lean's LCNF and at least one parameter. Size: LCNF steps of its source body (`Code.size`), kept through all edges. The last two columns use two different graphs of syntax, and neither says what a run reaches. Source graph: an edge to each function of the program that the LCNF body calls or makes a closure of (`fap` and `pap`). Optimized module: direct calls only, taken before `closeNativeCone` chooses the native functions; the address of a function and what `lean_native_rt_apply_*` runs make no edge. Calls inside code outside the program make no edge in either. A function that two programs contain counts twice; one that a pass adds (`unpackLoops`, `range-spec`) does not count. All rows but the first count native functions only."
   ],
   "functions_notes": [
    "- Three things are kept apart. **The body itself** (local): a check looks at this function only. **All it reaches** (transitive): every row for `ingest`, `lower`, `heap`, `pipeOwnOK` and `pipeOwnFrontOK` counts a function only if the check accepts it and all functions of the program or module that it reaches; the rows of `callsLawful` need the whole module. **Behaviour assumed of outside functions**: a name in a list, a bound in `readBounds` or a row in `ownership.json` lets a call through, and the law about that function stays assumed. The [appendix](#appendix-where-the-conditions-stop) says where the first and the second differ.",
