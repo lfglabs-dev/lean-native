@@ -14577,7 +14577,7 @@
    "statement": "Where Lean's compiler sets the flag `persistent` on an `inc` or `dec`, the value is a persistent object or a boxed scalar, and the heap of the model has the mark `pers` on that object.",
    "where": "`ingest` and `fold`: each function that has or reaches a flagged `inc` or `dec`. It is inside the premise that the source has a run: the rules for flagged operations ask for a persistent value.",
    "if_false": "The source has no run, so the theorem says nothing about the call. The C of `EmitC` leaves the operation out, which leaks the object or frees it too early; our code counts as if there were no flag (read, not proved).",
-   "today": "Read in the toolchain, not proved and not tested: `ExplicitRC.withLetDecl` sets the flag for a variable that is bound to a constant, and `EmitC.emitMarkPersistent` marks the value of a constant when its module is initialized.",
+   "today": "Read in the toolchain, not proved and not tested: `ExplicitRC.withLetDecl` sets the flag for a variable that is bound to a constant, and a constant is persistent in C in one of three ways: the initializer of its module marks it (`EmitC.emitMarkPersistent`), it is static data with count 0 (`EmitC.emitGroundDecl`), or `lean_obj_once` marks it at the first read.",
    "close": "Let `ingest` check that each flagged variable is bound to a constant, and state as a law that the read of a constant returns a marked value.",
    "effort": "S for the check, M for the law"
   },

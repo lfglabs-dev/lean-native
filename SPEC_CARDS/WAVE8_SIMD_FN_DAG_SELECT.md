@@ -38,7 +38,7 @@
 - `SimdFnLowerProofs.false_goal_select_differing_obj_jmp_rejected`: differing `.obj` `.jmp` arguments evaluate cleanly in the original branching `OmniEval` join, are refused by `SelectConvert` (`runDecl = id`), and trap in `evalPrimOp (.select .i64)` (`= none`).
 - `Wave4UnboxSelectRules.false_goal_veir_select_speculate_udiv_ub_refuted` & `Wave8SimdSelectTests.dominatedBinArmDecl`: integer division (`udiv`/`sdiv`) with dominated `.i64` operands is refused by `SelectConvert` while the identical `.add .i64` control arm converts cleanly.
 
-### Unchecked (Caller Obligations & TCB — unchanged in `TRUSTED.md` at `4/6` entries, `4,147` LOC)
+### Unchecked (Caller Obligations & TCB — unchanged in `TRUSTED.md`)
 - General parametric `OmniEval ↔ LLVMAst.execFn` simulation quantified over all accepted `SimdFnPlan`s and all trip counts `n : UInt64` is not yet proved (`OPT-LOWER-SIMDFNLOWER` records `pass_soundness: none`); `vecRemEval_eq_foldl_range` proves parametric list-fold partition equivalence, and `SimdFnLowerProofs` proves concrete kernel-checked `OmniEval ↔ execFn` witnesses across all four supported SIMD loop families.
 - Default `build-exe` and `optimize` (`realOptimizeBench`) continue to emit scalar IR via `ExtAttrs.emitModuleLLVMExtAttr?`; `SimdFnLower.emitModuleLLVMSimdExtAttr?` is explicitly opted into via `emit-llvm --simd` and `build-exe --simd`.
 - Backend LLVM → native machine-code instruction selection (`clang -O2` / `-O3` lowering `<4 x i64>` / `<16 x i8>` / `<32 x i8>` `.vbin` and `.shufflevector` to AVX2/SSE/NEON instructions) remains inside the external `clang` TCB boundary.
