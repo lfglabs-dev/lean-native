@@ -783,7 +783,7 @@ def check(root: Path, data: dict, measured: dict | None = None) -> list[str]:
         page = root / PAGE
         # The line about changed files may be older than the files: that is a warning of `main`.
         if not page.is_file() or levels.STATUS.sub('', page.read_text(encoding='utf-8')) != levels.STATUS.sub('', render(data, measured, root)):
-            errors.append(f'{PAGE} is not what map.json and levels.json give; run proof_map.py --write')
+            errors.append(f'{PAGE} is not what map.json gives with levels.json; run proof_map.py --write')
     return errors
 
 

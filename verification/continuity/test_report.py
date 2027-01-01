@@ -698,13 +698,13 @@ class ProofMapTests(unittest.TestCase):
         self.measured(lambda d: d['programs'].pop(name), f'levels.json: program {name} is not measured')
 
     def test_page_is_what_the_measured_rows_give(self):
-        self.measured(lambda d: d['programs']['bit_count']['functions'].pop(), 'is not what map.json and levels.json give')
-        self.measured(lambda d: d.update(commit='0' * 40), 'is not what map.json and levels.json give')
+        self.measured(lambda d: d['programs']['bit_count']['functions'].pop(), 'is not what map.json gives with levels.json')
+        self.measured(lambda d: d.update(commit='0' * 40), 'is not what map.json gives with levels.json')
         kept = self.data['violations'].pop()
-        self.expect('is not what map.json and levels.json give')
+        self.expect('is not what map.json gives with levels.json')
         self.data['violations'].append(kept)
-        self.data['unsupported'].pop()
-        self.expect('is not what map.json and levels.json give')
+        self.data['unsupported'][-1]['what'] += ' Changed.'
+        self.expect('is not what map.json gives with levels.json')
 
     def test_old_measure_is_said_and_does_not_fail(self):
         levels, data = proof_map.levels, proof_map.levels.load()
