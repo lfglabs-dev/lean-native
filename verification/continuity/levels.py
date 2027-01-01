@@ -1,10 +1,28 @@
-"""What the map of proof continuity says by category: the definitions, the known violations, and what each edge refuses.
+"""What the map of proof continuity says by category and by level: the definitions, the known violations, what each edge
+refuses, and the coverage of passes, functions, kernels, programs and executables.
 
-The data is in `map.json`, as for the edges; `proof_map.py` checks it and writes the page. This file has no command of its own."""
+What is read from the code is in `map.json`, what is measured in `levels.json`. `proof_map.py` checks both and writes the page.
+
+  python3 -I verification/continuity/levels.py --measure [PROGRAM ...]
+
+needs a build of `LeanNativeProofs`. It runs the three `Measure*.lean` of `MEASURES` on each program, one after the other, and writes
+`levels.json`. Programs that were measured on the same files stay as they are, so it can be stopped and started again."""
 from __future__ import annotations
 
+import argparse
+import datetime
+import hashlib
+import json
 import re
+import subprocess
+import time
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HERE = 'verification/continuity'
+DATA = ROOT / HERE / 'levels.json'
+PROGRAMS = 'benchmarks/ordinary/programs'
+MEASURES = ('MeasureLevels', 'Measure', 'MeasureRuntimeCalls')
 
 # The seven categories, from strong to weak. The first five are the classes of an edge; `proof_map.CLASSES` has the same order.
 CATEGORIES = {
@@ -151,3 +169,95 @@ def categories() -> list[str]:
 def check(root: Path, data: dict, rows: list[dict], source) -> list[str]:
     """`rows`: those of the register of runtime laws. `source`: `proof_map.Source`."""
     return violation_errors(root, data, rows, source) + unsupported_errors(root, data, source)
+
+
+# ---- what is measured
+
+def imported(root: Path, start: str) -> list[str]:
+    """The files of this project that the module `start` imports, and its own."""
+    seen, todo = set(), [start]
+    while todo:
+        path = todo.pop().replace('.', '/') + '.lean'
+        if path not in seen and (root / path).is_file():
+            seen.add(path)
+            todo += re.findall(r'^(?:public )?(?:meta )?import (?:all )?([\w.]+)', (root / path).read_text(), re.M)
+    return sorted(seen)
+
+
+def inputs(root: Path) -> dict[str, str]:
+    """A digest of each group of files on which the measured numbers depend."""
+    def digest(paths: list[str]) -> str:
+        return hashlib.sha256(b''.join(f'{p}\0'.encode() + hashlib.sha256((root / p).read_bytes()).digest() for p in paths)).hexdigest()
+    return {'the compiler and the theorems': digest(imported(root, 'LeanNativeProofs')),
+            'the programs': digest([f'{PROGRAMS}/{p}.lean' for p in programs(root)]),
+            'the scripts': digest([f'{HERE}/{m}.lean' for m in MEASURES] + [f'{HERE}/ownership.json']),
+            'the toolchain': digest(['lean-toolchain', 'lake-manifest.json'])}
+
+
+def programs(root: Path) -> list[str]:
+    return sorted(p.stem for p in (root / PROGRAMS).glob('*.lean'))
+
+
+def joined(found: dict[str, list[dict]]) -> dict:
+    """One row per function, out of what the three scripts say. `holds` has the conditions of the theorems that hold."""
+    levels, measure = found['MeasureLevels'][0], found['Measure'][0]
+    runtime = {r['name']: r for r in found['MeasureRuntimeCalls'] if 'name' in r}
+    own = {r['name']: r for r in measure['functions']}
+    if sorted(own) != sorted(r['name'] for r in levels['functions']) or set(runtime) != {r['name'] for r in levels['functions'] if r['native']}:
+        raise SystemExit(f"{measure['file']}: the scripts do not count the same functions")
+    rows = []
+    for r in levels['functions']:
+        m, c = own[r['name']], runtime.get(r['name'], {})
+        reach = ('source', 'optimized')
+        if r['native'] and [w for w in reach if r[w]] != [w for w in reach if w in c['counted']] or r['native'] != ('native' not in m['missing']):
+            raise SystemExit(f"{r['name']}: the scripts do not agree on what is native or reached")
+        holds = {n: n not in m['missing'] for n in ('native', 'ingest', 'words', 'emission', 'objects', 'ownership', 'ownership, empty table')}
+        holds |= {'rtEmitOK': c.get('ok'), 'callsLawful for it': c.get('addresses'), 'countsOK': c.get('boundAlone') is not None,
+                  'countsOK with bounds read in C': c.get('boundRead') is not None, 'readsOK': c.get('reads')}
+        rows.append({'name': r['name'], 'size': m['size'], 'main': [w for w in reach if r[w]], 'kernel': r['kernel'],
+                     'holds': [n for n, h in holds.items() if h], 'objects': r['objects'], 'stock': r['stock']})
+    return {'fails_for_module': measure['fails_for_module'], 'rewrites': levels['rewrites'], 'folded': levels['folded'],
+            'passes': [[n, len(c)] for n, c in levels['passes']], 'loops': levels['loops'],
+            'main': dict(levels['fallbacks']).get('_lean_main', 'native'), 'functions': rows}
+
+
+def dump(data: dict) -> str:
+    """One line for each function: the file is read in diffs."""
+    lines = []
+    for name, p in data['programs'].items():
+        rows = ',\n'.join('    ' + json.dumps(r, ensure_ascii=False) for r in p['functions'])
+        rest = json.dumps({k: v for k, v in p.items() if k != 'functions'}, ensure_ascii=False)
+        lines.append(f'  {json.dumps(name)}: {rest[:-1]}, "functions": [\n{rows}]}}')
+    head = json.dumps({k: v for k, v in data.items() if k != 'programs'}, indent=1, ensure_ascii=False)
+    return head[:-2] + ',\n "programs": {\n' + ',\n'.join(lines) + '}}\n'
+
+
+def measure(names: list[str]) -> None:
+    now = inputs(ROOT)
+    old = json.loads(DATA.read_text()) if DATA.is_file() else {}
+    same = old.get('inputs') == now
+    commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    data = old if same else {
+        'commit': commit, 'date': datetime.datetime.now(datetime.timezone.utc).date().isoformat(), 'inputs': now, 'programs': {}}
+    for name in names or [p for p in programs(ROOT) if p not in data['programs']]:
+        found, seconds = {}, {}
+        for script in MEASURES:
+            start = time.time()
+            text = subprocess.run(['lake', 'env', 'lean', '--run', f'{HERE}/{script}.lean', f'{PROGRAMS}/{name}.lean'],
+                                  cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
+            seconds[script] = round(time.time() - start)
+            reader, at, found[script] = json.JSONDecoder(), 0, []
+            while at < len(text.rstrip()):
+                value, at = reader.raw_decode(text, at)
+                found[script].append(value)
+                at += len(text[at:]) - len(text[at:].lstrip())
+        data['programs'][name] = {'seconds': seconds} | joined(found)
+        data['programs'] = dict(sorted(data['programs'].items()))
+        DATA.write_text(dump(data))
+        print(name, seconds, flush=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--measure', nargs='*', metavar='PROGRAM', required=True)
+    measure(parser.parse_args().measure)
