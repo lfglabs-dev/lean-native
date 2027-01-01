@@ -103,11 +103,14 @@ def loopTests (C : Facts) : List Test :=
     | .fld x i hi => some (.field x i hi)
     | _ => none
 
-/-- What decides whether a copy pays: instructions, operations on `Nat`, and whether some are done already. -/
+/-- What decides whether a copy pays: instructions, operations on `Nat`, and whether some are done already. A copy made here
+    takes the word of a variable and then looks at its tag (`RangeSpec.branch`). Code that looks at the tag first
+    (`tagged`) tests the operands of one operation, as `UnpackLoops` does, and the others may still gain. -/
 structure Size where
-  size : Nat := 0
-  ops  : Nat := 0
-  done : Bool := false
+  size   : Nat := 0
+  ops    : Nat := 0
+  done   : Bool := false
+  tagged : List VarId := []
   deriving Repr, Inhabited
 
 def isOp (f : String) : Bool := (arith? f).isSome || (cmp? f).isSome || (ofNat.lookup f).isSome
@@ -117,9 +120,10 @@ mutual
 def measure (g : Option VarId) (s : Size) : Code → Size
   | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k =>
     measure g { s with size := s.size + 1 } k
-  | .call _ _ f _ k =>
+  | .call _ _ f args k =>
     measure g { size := s.size + 1, ops := if isOp f then s.ops + 1 else s.ops,
-                done := s.done || f == "lean_native_rt_is_scalar" || f == "lean_native_rt_unbox" } k
+                done := s.done || f == "lean_native_rt_unbox" && !args.all s.tagged.contains,
+                tagged := if f == "lean_native_rt_is_scalar" then args ++ s.tagged else s.tagged } k
   | .cases x as df =>
     let s := measureAlts g { s with size := s.size + 1 } as
     if g == some x then s else measureOpt g s df
