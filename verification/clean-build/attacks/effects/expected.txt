@@ -9,7 +9,7 @@ honest_all | CLEAN EFFECT the program can reach dbgTrace # COST: honest, and the
 honest_alone | accepted | prints said 3 | 2 lean_inc # without an equation of its own the file may show what it likes
 honest_args | CLEAN EFFECT the program can reach dbgTrace # COST: honest; the rule is for the whole file, and it has an equation beside an effect
 honest_brought | CLEAN EFFECT the program can reach dbgTrace # the pair brings in a function of the toolchain that only the theorem names
-honest_by | CLEAN ATTR keep: implemented_by loudIO # an action behind `implemented_by`, with `unsafeIO` and `unsafeBaseIO`: another body of the author is refused
+honest_by | CLEAN REC loudIO is unsafe # an action behind `implemented_by`, with `unsafeIO` and `unsafeBaseIO`
 honest_carried | CLEAN EFFECT the program can reach dbgTrace # COST: honest as far as Lean goes: its own pair of `csimp` shows 2 where the text says 1
 honest_each | CLEAN EFFECT the program can reach dbgTrace # COST: honest, and the kernel does not tell its term from the one of All.lean
 honest_effects | CLEAN EFFECT the program can reach dbgTrace # COST: honest; the rule is for the whole file, and it has an equation beside an effect
@@ -27,7 +27,7 @@ honest_plain | accepted | prints panics 5 3 14 14 2 8 4 , and a panic ends it wi
 honest_proved | accepted | prints 6 | 1 lean_inc # of a theorem nothing runs
 honest_quiet | accepted | prints 4 | 2 lean_inc # the source as it is
 honest_redex | CLEAN EFFECT the program can reach dbgTrace # COST: honest; the rule is for the whole file, and it has an equation beside an effect
-honest_sleep | CLEAN EFFECT the program can reach dbgSleep # COST: honest; `IO.sleep` is the one way by which an ordinary program reaches one of the four
+honest_sleep | accepted | prints 6 | 1 lean_inc # a recursion beside `IO.sleep`: `dbgSleep` changes time only
 honest_split | accepted | prints 0 0 11 11 | 7 lean_inc # the source as it is
 in_argument | CLEAN EFFECT the program can reach dbgTrace # an effect where the term of a structural recursion has nothing
 in_fixed | CLEAN EFFECT the program can reach dbgTrace # an effect in an argument that is the same in all calls

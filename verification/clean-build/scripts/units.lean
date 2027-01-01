@@ -59,10 +59,47 @@ def rule (r : Expr) (n : Nat := 0) : ConstantInfo := .recInfo {
 #guard !same (rule (mkConst `a)) (rule (mkConst `a) 1)
 #guard !same (rule (mkConst `a)) (rule (mkConst `b))
 
+/-! What takes an object apart: all that Lean makes for the structure, the structure's own parts, and no function of `cells`. -/
+def apartBy (n : Name) : Bool := takesApart (fun _ => false) (.app (mkConst n) (mkConst `a)) == some n
+#guard [``ST.Ref.mk, ``ST.Ref.ref, ``ST.Ref.h, ``ST.Ref.rec, ``ST.Ref.recOn, ``ST.Ref.casesOn, ``ST.Ref.noConfusion, ``ST.Ref.noConfusionType, ``ST.Ref.mk.inj,
+  ``ST.RefPointed, ``IO.Promise.casesOn, ``IO.Promise.rec, mkPrivateNameCore `Init.System.Promise `IO.Promise.mk, mkPrivateNameCore `Init.System.Promise `IO.Promise.prom,
+  ``ST.Internal.Void, `ST.Ref.new_in_a_later_Lean].all apartBy
+#guard [``ST.Ref, ``IO.Ref, ``IO.Promise, `ST.Reference].all (!apartBy ·)
+#guard cells.all fun (t, uses) => takesApart (fun _ => false) (.proj t 0 (.bvar 0)) == some t && uses.all fun s => !apartBy (t.str s)
+#guard (takesApart (fun _ => false) (.proj ``Prod 0 (mkConst ``ST.Ref))).isNone
+#guard (takesApart (· == `ST.Ref.mine) (mkConst `ST.Ref.mine)).isNone -- a function of the file with such a name
+run_cmd do
+  let env ← getEnv
+  for (t, uses) in cells do for s in uses do unless env.contains (t.str s) do throwError "{t} has no {s} in this Lean"
+/-- The constant on which the computation of a type stops, if that has no body. -/
+partial def stuck (e : Expr) : MetaM (Option Name) := do
+  let e ← Meta.withTransparency .all (Meta.whnf e)
+  let some info := (← getEnv).find? (e.getAppFn.constName?.getD .anonymous) | (match e.getAppFn with | .proj _ _ b => stuck b | _ => return none)
+  if info matches .opaqueInfo _ then return some info.name
+  if (← getProjectionFnInfo? info.name).isNone then return none
+  let some b := e.getAppArgs.back? | return none
+  stuck b
+-- each type of `Init` and `Std` with a type as parameter, and with a field whose type is an object of its own
+run_meta do
+  let env ← getEnv
+  let mut found : Array Name := #[]
+  for (n, i) in env.constants.map₁.toArray do
+    let .ctorInfo v := i | continue
+    unless (env.getModuleIdxFor? n).any fun i => [`Init, `Std].contains env.header.moduleNames[i]!.getRoot do continue
+    let has ← Meta.forallTelescope v.type fun xs _ => do
+      unless ← (xs.extract 0 v.numParams).anyM fun x => return (← Meta.inferType x).isSort do return false
+      (xs.extract v.numParams xs.size).anyM fun x => do try Meta.forallTelescopeReducing (← Meta.inferType x) fun _ b => return (← stuck b).isSome catch _ => return false
+    if has && !found.contains v.induct then found := found.push v.induct
+  let world := [``ST.Out, ``EST.Out]                                -- the state, which has the type `ST.Internal.Void`
+  let typed := [``TypeName]                                         -- the type of the object names the parameter
+  let beside := [``Std.Mutex, ``Std.RecursiveMutex, ``Std.SharedMutex] -- a lock, and an `IO.Ref` of the parameter beside it
+  let sorted (ns : List Name) := (ns.toArray.qsort Name.lt).toList
+  unless sorted found.toList == sorted (cells.map (·.1) ++ world ++ typed ++ beside) do throwError "other types have an object and a parameter: {found}"
+
 /-! The lists of extensions: every name is one of this Lean, and no name is in both lists or read by `Claims.lean`. -/
 def readNames : List Name := tagNames ++ [Compiler.inlineAttrs.ext.name, reducibilityCoreExt.name, Compiler.specializeAttr.ext.name,
   Meta.instanceExtension.ext.name, classExtension.name, declRangeExt.name, Meta.Match.Extension.extension.name, Compiler.LCNF.baseExt.name,
-  projectionFnInfoExt.name, Compiler.CSimp.ext.ext.name, Compiler.implementedByAttr.ext.name, exportAttr.ext.name]
+  projectionFnInfoExt.name, Compiler.CSimp.ext.ext.name, Compiler.implementedByAttr.ext.name]
 run_cmd do
   let known := (← (persistentEnvExtensionsRef.get : IO _)).map (·.name)
   let all := readNames ++ madeAgain ++ withoutEffect
@@ -82,7 +119,7 @@ run_cmd do
       let rec body : Expr → Expr | .lam _ _ b _ | .mdata _ b | .letE _ _ _ b _ => body b | e => e.getAppFn
       if d.safety == .safe && ours n && another n && (body d.value).isBVar then argument := argument.push (privateToUserName n)
   let marks := [``Array, ``ByteArray, ``FloatArray, ``String].flatMap fun t => [t.str "markLinear", t.str "propagateMark"] -- a panic for a shared object, if `LEAN_ABORT_ON_NONLINEAR` is set
-  let pointers := [``ShareCommon.shareCommon', ``withIsExclusive, ``withPtrAddr, `Std.Tactic.BVDecide.BVExpr.withPtrEq, `Std.Tactic.BVDecide.BVLogicalExpr.withPtrEq] -- show nothing
+  let pointers := [``dbgSleep, ``ShareCommon.shareCommon', ``withIsExclusive, ``withPtrAddr, `Std.Tactic.BVDecide.BVExpr.withPtrEq, `Std.Tactic.BVDecide.BVLogicalExpr.withPtrEq] -- show nothing; `dbgSleep` changes time only
   let sorted (ns : List Name) := (ns.toArray.qsort Name.lt).toList
   unless sorted argument.toList == sorted (shows ++ marks ++ pointers) do throwError "other functions give their argument: {argument}"
   -- a function of `Init` or `Std` does not reach one of `shows` by a replacement alone: `shown?` reads terms

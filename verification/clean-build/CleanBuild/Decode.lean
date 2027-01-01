@@ -299,7 +299,9 @@ def module (bytes : ByteArray) : Except String (File × Module × Memo) := do
       return (← name ys[0]!, ← array ys[1]!)
     let places ← array xs[2]!
     let constants ← places.mapM constant
-    -- Lean's import does not read the names from the constants but from these four. Here nothing uses them; another reader of the same bytes shall not see other constants
+    -- Lean's import does not read the names from the constants but from these four. Here nothing uses them. That each tree is the one of the list beside it, and the first list the one of
+    -- the constants, is compared, so that another reader sees the same constants. `extra`, the names that only the compiler knows, is compared with nothing else: a name of `Init` or one
+    -- that exists nowhere is accepted. Lean's import answers the first with the module of `Init`, and the second with `Main`: who imports the file must not ask it
     let given ← (← array xs[1]!).mapM (name ·)
     let extra ← (← array xs[3]!).mapM (name ·)
     unless given == constants.map (·.name) do throw "the names of the constants are others than those of the list beside them"

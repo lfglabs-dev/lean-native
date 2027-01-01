@@ -58,4 +58,4 @@ unsafe_rec_other_group | CLEAN REC euclid and plain are in one group, and the co
 unsafe_rec_value | CLEAN REC no proof that euclid satisfies the equation # the recursion code is not what the kernel's term says
 value_against_theorem | CLEAN (kernel) declaration type mismatch, 'plain_one' has type plain 1 = plain 1 but it is expected # a theorem of the file does not hold for the new value
 value_of_wrong_type | CLEAN (kernel) declaration type mismatch, 'plain' has type Nat but it is expected to have type Nat → # the kernel's type check
-value_unsafe | CLEAN (kernel) invalid declaration, it uses unsafe declaration 'plain' # an unsafe value under theorems
+value_unsafe | CLEAN REC plain is unsafe # an unsafe value under theorems

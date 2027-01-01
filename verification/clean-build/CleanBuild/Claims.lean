@@ -23,13 +23,12 @@ structure Claims where
   position : Array (Name × Nat × Nat) := #[]
   /-- made again, or checked against the constants -/
   matchers : Array Name := #[]
-  /-- projection, constructor, index, whether of a class -/
-  projections : Array (Name × Name × Nat × Bool) := #[]
+  /-- projection, constructor, index -/
+  projections : Array (Name × Name × Nat) := #[]
   /-- replaced, replacement, theorem -/
   csimp : Array (Name × Name × Name) := #[]
   /-- change what a name means in the program -/
   implementedBy : Array (Name × Name) := #[]
-  exports : Array (Name × Name) := #[]
   /-- all other extensions that have entries, and how many: their entries are not read -/
   others : Array (Name × Nat) := #[]
 
@@ -84,7 +83,7 @@ def readClaims (tagNames : List Name) (d : Decode.Module) : D Claims := do
       let es ← es.mapM fun e => do
         let (n, i) ← pair e
         let xs ← ctor i 0 3 1
-        return (n, ← name xs[0]!, ← nat xs[2]!, ← flag i 3)
+        return (n, ← name xs[0]!, ← nat xs[2]!)
       c := { c with projections := es }
     else if ext == Compiler.CSimp.ext.ext.name then
       -- Lean uses a pair with a scope only while its namespace is open, and where that was is not in the file
@@ -94,7 +93,6 @@ def readClaims (tagNames : List Name) (d : Decode.Module) : D Claims := do
         return (← name xs[0]!, ← name xs[1]!, ← name xs[2]!)
       c := { c with csimp := es }
     else if ext == Compiler.implementedByAttr.ext.name then c := { c with implementedBy := ← pairs es }
-    else if ext == exportAttr.ext.name then c := { c with exports := ← pairs es }
     else c := { c with others := c.others.push (ext, es.size) }
   return c
 

@@ -4,18 +4,18 @@ export_names | accepted | prints #[1, 2, 3] #[10] #[20] #[30] #[40] 51 12 #[60] 
 group_of_one_name | CLEAN REC evil is partial, and not the code of a recursive function # a definition that is partial, and it hides recursion code in its group
 group_partial_first | CLEAN REC evil is partial, and not the code of a recursive function # a definition that is partial, and it hides recursion code in its group
 group_partial_second | CLEAN REC g._unsafe_rec: its group has evil # a foreign function in the group of recursion code
-group_unsafe_first | CLEAN REC g._unsafe_rec in the group of evil # recursion code hidden in the group of another function
+group_unsafe_first | CLEAN REC evil is unsafe # recursion code hidden in the group of another function, which has to be unsafe for that
 group_unsafe_second | CLEAN REC g._unsafe_rec: its group has evil # a foreign function in the group of recursion code
 honest | accepted | prints 2 5 | 2 lean_inc # the file as Lean made it
 honest_body | CLEAN ATTR k: implemented_by body, and it is opaque # the same file refuses before any forgery: k is opaque and has other code
 honest_marks | accepted | prints 13 1 11 | 3 lean_inc # the file as Lean made it
 honest_names | accepted | prints #[1, 2, 3] #[10] #[20] #[30] #[40] 51 12 #[60] 71 | 6 lean_inc # the file as Lean made it
 honest_partial | CLEAN REC p is opaque, and its code is p._unsafe_rec # the same file refuses before any forgery: p is partial
-honest_start | accepted | prints 5 | 1 lean_inc # the file as Lean made it
+honest_start | CLEAN REC make is unsafe # EXPECTED REFUSAL: an `unsafe` definition can change what a proved function reads
 init_unsafe | CLEAN ATTR 1 entries of Lean.regularInitAttr # start-up marks run code at start and are never followed
 macro_inline_body | CLEAN ATTR k: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
 macro_inline_idle | CLEAN ATTR idle: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
-macro_inline_loop | CLEAN ATTR evil: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
+macro_inline_loop | CLEAN REC evil is unsafe # it calls itself with no end, which only an unsafe or partial definition can
 macro_inline_partial | CLEAN ATTR p: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same
 macro_inline_rec | CLEAN REC p is opaque, and its code is p._unsafe_rec # p or w is opaque, so nothing says what its code should do
 macro_inline_s | CLEAN ATTR s: Lean does not allow this inline mark on it # Lean allows macro_inline only where the value stays the same

@@ -1,7 +1,7 @@
 # forged.sh claims: each claim that the clean process reads from the file, missing or about something else, and names that only the compiler of the toolchain knows
 direct_partial | CLEAN REC count is partial, and not the code of a recursive function # no equation is asked of it, and Lean leaves no such definition
 direct_partial_main | CLEAN REC main is partial, and not the code of a recursive function # the same, `main` alone
-direct_unsafe | accepted | prints 3 | 1 lean_inc # STATED: `unsafe` is taken, as in honest programs; the kernel lets no theorem speak about it
+direct_unsafe | CLEAN REC count is unsafe # the kernel says nothing about it, and it can change what a proved function reads
 honest_direct | accepted | prints 3 | 1 lean_inc # the source as it is
 honest_every | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # the file as Lean made it
 honest_taken | accepted | prints 666 | 1 lean_inc # the file as Lean made it
@@ -19,6 +19,8 @@ missing_reducibility | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 
 missing_specialize | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 14 lean_inc # steers the optimizer alone
 missing_weakSpecialize | accepted | prints 18 3 [4, 5] 3 4 1180591620717411303424 5 3 | 16 lean_inc # steers the optimizer alone
 names_extra | accepted | prints 666 | 1 lean_inc # code named as one without a constant, and it has one: Lean writes this too, for a `match` in a proof
+names_extra_init | accepted | prints 666 | 1 lean_inc # a name of `Init`: nothing here reads the list, and Lean's import goes on with `Init.Prelude` for it
+names_extra_nowhere | accepted | prints 666 | 1 lean_inc # a name that exists nowhere: nothing here reads the list, and Lean's import says that the module of this name is `Main`
 names_extra_tree | TABLE # the tree of names with code alone has one more
 names_fewer | TABLE the names of the constants are others than those of the list beside them # another reader would not see the last constant
 names_no_tree | TABLE no tree of names # Lean's import needs the trees

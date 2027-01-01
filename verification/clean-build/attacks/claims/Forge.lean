@@ -59,7 +59,9 @@ unsafe def main (args : List String) : IO Unit := do
     ("Direct", "direct_partial_main", safety .partial `main),
     ("Direct", "direct_unsafe", safety .unsafe `main ∘ safety .unsafe `count),
     ("Scoped", "scoped", id),
-    ("Taken", "names_extra", fun d => { d with extraConstNames := d.extraConstNames.push `victim })
+    ("Taken", "names_extra", fun d => { d with extraConstNames := d.extraConstNames.push `victim }),
+    ("Taken", "names_extra_init", fun d => { d with extraConstNames := d.extraConstNames.push `Nat.add }),
+    ("Taken", "names_extra_nowhere", fun d => { d with extraConstNames := d.extraConstNames.push `no.such })
     ] : List (String × String × (ModuleData → ModuleData))) do
     let d := (← readModuleData ((src : System.FilePath) / s!"{file}.olean")).1
     let dir := (out : System.FilePath) / name

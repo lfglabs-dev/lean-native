@@ -17,6 +17,7 @@ part vote3 "" "$D/scripts/vote3.sh" "$B" "$W/vote3"
 part gaps "" "$D/scripts/forged.sh" gaps "$B" "$W/gaps"
 part claims "" "$D/scripts/forged.sh" claims "$B" "$W/claims"
 part effects "" "$D/scripts/forged.sh" effects "$B" "$W/effects"
+part apart "" "$D/scripts/forged.sh" apart "$B" "$W/apart"
 part around "" python3 -I "$D/scripts/around.py" "$B" "$W/vote3" "$W/around"
 part forge "$D/attacks/victim.expected.txt" bash "$D/scripts/forge.sh" "$W/forge"
 part source "$D/attacks/expected.txt" "$D/scripts/programs.sh" "$W/source" "$D"/attacks/src_*.lean

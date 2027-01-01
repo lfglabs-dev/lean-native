@@ -63,8 +63,8 @@ try:
         seen[k]=seen.get(k,0)+1
 finally: stop=True; w.join()
 row('input changes while it is read',not any(k.startswith('OTHER') for k in seen),', '.join(f'{k}: {c}' for k,c in sorted(seen.items())))
-if shutil.which('strace'):
-    log=W/'trace'; go(honest,pre=['strace','-f','-qq','-e','trace=execve,open,openat','-o',str(log)]); lines=log.read_text().splitlines()
+if strace:=shutil.which('strace'):
+    log=W/'trace'; go(honest,pre=[strace,'-f','-qq','-e','trace=execve,open,openat','-o',str(log)]); lines=log.read_text().splitlines()
     ran={l.split('"')[1] for l in lines if 'execve("' in l}-{str(exe)}; reads=sum(f'"{honest}"' in l for l in lines)
     row('traced',ran=={'/usr/bin/sha256sum'} and reads==1,f'starts {" ".join(sorted(ran))}; opens the input {reads} times')
 else: print('traced | NOT RUN | no strace')

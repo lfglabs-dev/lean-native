@@ -1,0 +1,14 @@
+cases_on | CLEAN WORLD one uses ST.Ref.casesOn, which takes the world of `IO` or `ST`, or what stands for an object, apart # the eliminator
+h | CLEAN WORLD some_ uses ST.Ref.h, which takes the world of `IO` or `ST`, or what stands for an object, apart # the other projection
+honest_cells | accepted | prints 10 27 true true 3 8 | 8 lean_inc # references and promises used through their functions
+io_ref | CLEAN WORLD other uses ST.Ref.mk, which takes the world of `IO` or `ST`, or what stands for an object, apart # through the abbreviation `IO.Ref`
+match | CLEAN WORLD one uses ST.RefPointed, which takes the world of `IO` or `ST`, or what stands for an object, apart # a pattern match
+mk | CLEAN WORLD same uses ST.RefPointed, which takes the world of `IO` or `ST`, or what stands for an object, apart # the constructor, with an object of its own
+no_confusion | CLEAN WORLD one uses ST.Ref.noConfusion, which takes the world of `IO` or `ST`, or what stands for an object, apart # what Lean makes from the constructor
+pointed | CLEAN WORLD main uses ST.RefPointed, which takes the world of `IO` or `ST`, or what stands for an object, apart # the opaque type itself
+proj | CLEAN WORLD out uses ST.RefPointed, which takes the world of `IO` or `ST`, or what stands for an object, apart # the projection as `Expr.proj`; `units.lean` has the arm alone
+promise | CLEAN WORLD retag uses IO.Promise.casesOn, which takes the world of `IO` or `ST`, or what stands for an object, apart # a promise of `Nat` used as one of `Bool`; stock Lean prints a wrong value too
+rec | CLEAN WORLD one uses ST.Ref.rec, which takes the world of `IO` or `ST`, or what stands for an object, apart # the recursor
+ref | CLEAN WORLD out uses ST.RefPointed, which takes the world of `IO` or `ST`, or what stands for an object, apart # the projection
+retag | CLEAN WORLD retag uses ST.Ref.mk, which takes the world of `IO` or `ST`, or what stands for an object, apart # WRONG VALUE BEFORE: printed false, a theorem says true; a reference is given another state
+same_state | CLEAN WORLD retag uses ST.Ref.mk, which takes the world of `IO` or `ST`, or what stands for an object, apart # a cell of `Nat` used as one of `Bool`, in its own state; stock Lean prints a wrong value too

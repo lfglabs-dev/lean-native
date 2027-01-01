@@ -4,7 +4,14 @@ import CleanBuild.Clean
 /-! `clean-build <Main.olean> <out> [name of the source]`: the name is only a label in the module. Writes `stock.c`, `module.json`, `fallbacks.json` and `order`, or refuses. -/
 
 namespace CleanBuild
-open Lean LeanNative LeanNative.Driver LeanNative.Replace.Gate
+open Lean LeanNative LeanNative.Driver LeanNative.Replace.Gate LeanNative.IR
+
+-- as in `KernelRoute.lean`, which is not imported for these lines: it brings the offer of a kernel with it
+instance : ToJson (BitVec 64) := ⟨fun b => toJson b.toNat⟩
+deriving instance ToJson for ScalarTy, LNIRType, LNIR0.Lit, LNIR0.PrimOp, LNIR0.GuardCond, LNIR0.Param
+deriving instance ToJson for LNIR0.Alt
+deriving instance ToJson for LNIR0.Code
+deriving instance ToJson for LNIR0.Decl, LNIR0.Module
 
 def toMap {α : Type} (xs : Array (Name × α)) : NameMap α := xs.foldl (fun m (n, a) => m.insert n a) {}
 

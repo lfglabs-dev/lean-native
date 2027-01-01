@@ -12,6 +12,6 @@ propif | today kernel | 90 3 rc=0 | accepted, runs the same # has a native kerne
 reach | today kernel | 11947419573932770648 322 rc=0 | REFUSED CLEAN ATTR 1 entries of Lean.externAttr # EXPECTED REFUSAL (choice 1): viaC is C text of the user
 renamed | today kernel | 90 3 rc=0 | accepted, runs the same # has a native kernel today, and has to keep it
 runtime | today kernel | 16473339815318337616 325 rc=0 | accepted, runs the same # has a native kernel today, and has to keep it
-seed | today kernel | 780 1 rc=0 | REFUSED CLEAN ATTR theSeed: implemented_by readSeed, and it is opaque # EXPECTED REFUSAL (choice 1): theSeed is opaque, and its code is another function
+seed | today kernel | 780 1 rc=0 | REFUSED CLEAN REC readSeed is unsafe # EXPECTED REFUSAL: an `unsafe` function behind an opaque constant
 value | today kernel | 15197081823821160981 10 rc=0 | accepted, runs the same # has a native kernel today, and has to keep it
 zero | today kernel | 420 7 rc=0 | accepted, runs the same # has a native kernel today, and has to keep it

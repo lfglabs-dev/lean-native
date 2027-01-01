@@ -41,7 +41,7 @@ unsafe def typed (entries : Array (Name × Array EnvExtensionEntry)) : Claims :=
   let inner {α : Type} : ScopedEnvExtension.Entry α → α | .global a => a | .scoped _ a => a
   let read := [Compiler.inlineAttrs.ext.name, reducibilityCoreExt.name, Compiler.specializeAttr.ext.name, Meta.instanceExtension.ext.name,
     classExtension.name, declRangeExt.name, Meta.Match.Extension.extension.name, Compiler.LCNF.baseExt.name, projectionFnInfoExt.name,
-    Compiler.CSimp.ext.ext.name, Compiler.implementedByAttr.ext.name, exportAttr.ext.name] ++ tagNames
+    Compiler.CSimp.ext.ext.name, Compiler.implementedByAttr.ext.name] ++ tagNames
   return {
     inline := (get Compiler.inlineAttrs.ext.name (Name × Compiler.InlineAttributeKind)).map fun (n, k) => (n, match k with
       | .inline => 0 | .noinline => 1 | .macroInline => 2 | .inlineIfReduce => 3 | .alwaysInline => 4)
@@ -55,20 +55,19 @@ unsafe def typed (entries : Array (Name × Array EnvExtensionEntry)) : Claims :=
     compiled := (get Compiler.LCNF.baseExt.name (Compiler.LCNF.Decl .pure)).map (·.name)
     position := (get declRangeExt.name (Name × DeclarationRanges)).map fun (n, r) => (n, r.range.endPos.line, r.range.endPos.column)
     matchers := (get Meta.Match.Extension.extension.name Meta.Match.Extension.Entry).map (·.name)
-    projections := (get projectionFnInfoExt.name (Name × ProjectionFunctionInfo)).map fun (n, i) => (n, i.ctorName, i.i, i.fromClass)
+    projections := (get projectionFnInfoExt.name (Name × ProjectionFunctionInfo)).map fun (n, i) => (n, i.ctorName, i.i)
     csimp := (get Compiler.CSimp.ext.ext.name (ScopedEnvExtension.Entry Compiler.CSimp.Entry)).map fun e =>
       ((inner e).fromDeclName, (inner e).toDeclName, (inner e).thmName)
     implementedBy := get Compiler.implementedByAttr.ext.name (Name × Name)
-    exports := get exportAttr.ext.name (Name × Name)
     others := entries.filterMap fun (e, es) => if read.contains e || es.isEmpty then none else some (e, es.size) }
 
 /-- Every field of `Claims`, by its text: a field that is added to `Claims` and not here is an error of the pattern. -/
 def fields : Claims → List (String × Array String)
-  | ⟨inline, reducibility, specialize, tags, instances, classes, compiled, position, matchers, projections, csimp, implementedBy, exports, others⟩ =>
+  | ⟨inline, reducibility, specialize, tags, instances, classes, compiled, position, matchers, projections, csimp, implementedBy, others⟩ =>
     let t {α : Type} [Repr α] (xs : Array α) : Array String := xs.map fun x => (repr x).pretty 1000000
     [("inline", t inline), ("reducibility", t reducibility), ("specialize", t specialize), ("tags", t tags), ("instances", t instances),
      ("classes", t classes), ("compiled", t compiled), ("position", t position), ("matchers", t matchers), ("projections", t projections),
-     ("csimp", t csimp), ("implementedBy", t implementedBy), ("exports", t exports), ("others", t others)]
+     ("csimp", t csimp), ("implementedBy", t implementedBy), ("others", t others)]
 
 deriving instance BEq for Claims
 

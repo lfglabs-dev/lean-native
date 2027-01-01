@@ -22,7 +22,7 @@ python3 same_up_to_jp.py [--rc] <a.json> <b.json>               # modules up to 
   16 open programs of `benchmarks/ordinary` (the eight held-out ones are never run) and the 13 of Th0rgal/native-benchmarks.
 - `scripts/all.sh <lean-native> <new directory> [checkout of native-benchmarks]` runs all of it and exits with 1 on any difference. CI runs none.
   Its parts: `units.lean`, `decode_toolchain.sh` (the decoder and the contents of the entries against Lean's reader, on every `.olean` of the
-  toolchain), `step1.sh`, `forged.sh vote3`, `forged.sh gaps`, `forged.sh claims`, `forged.sh effects`,
+  toolchain), `step1.sh`, `forged.sh vote3`, `forged.sh gaps`, `forged.sh claims`, `forged.sh effects`, `forged.sh apart`,
   `around.py` (a hostile environment, a full disk, a kill, an input that changes),
   `forge.sh`, and `programs.sh` for each set of sources.
 - `scripts/without.py` takes the checks out one at a time, in a copy of this directory, and fails if a check of the stage 1 repairs has no test

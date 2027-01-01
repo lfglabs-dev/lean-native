@@ -1,5 +1,5 @@
 import CleanBuild.Claims
-import LeanNative.Driver.KernelRoute
+import LeanNative.Driver.ReplaceGate
 import Lean.Elab.PreDefinition.Structural.Eqns
 import Lean.Elab.PreDefinition.PartialFixpoint.Eqns
 import Lean.Meta.Constructions.SparseCasesOn
@@ -83,7 +83,9 @@ def withoutEffect : List Name := [
   -- kept by a module for those that import it
   "Lean.Meta.instanceExtension.moduleSummary", -- ScopedEnvExtension: a digest of entries that `Claims.lean` reads one by one
   "_private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt", -- Compiler/ModPkgExt: package of an imported module, a prefix of C names
-  "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt" -- Compiler/MetaAttr: `meta`, asked in the module system, which `Main.lean` refuses
+  "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt", -- Compiler/MetaAttr: `meta`, asked in the module system, which `Main.lean` refuses
+  -- a name in C for other code: left out, so the function has the name that Lean gives
+  "Lean.exportAttr"                        -- Compiler/ExportAttr
   ].map String.toName
 
 structure Ctx where
@@ -193,11 +195,11 @@ def sparseShape? (type : Expr) : MetaM (Option (Name × Array Name)) := forallTe
 def ofEx {α : Type} (x : Except String α) : M α := match x with | .ok a => pure a | .error e => stop "ATTR" e
 
 /-- What Lean asks of a constant before it sets the mark: `setInlineAttribute` alone does not ask. `macro_inline` puts the value that
-the kernel knows in the place of a call, so there must not be another body, and the value must not call the constant again. -/
+the kernel knows in the place of a call, so there must not be another body. The value does not call the constant again: the kernel took it. -/
 def mayInline (n : Name) (kind : Compiler.InlineAttributeKind) : M Bool := do
   match ← getConstInfo n with
   | .defnInfo d => return !(kind matches .macroInline) ||
-      d.all.length == 1 && !(← read).consts.contains (Compiler.mkUnsafeRecName n) && !d.value.getUsedConstants.contains n
+      d.all.length == 1 && !(← read).consts.contains (Compiler.mkUnsafeRecName n)
   | .opaqueInfo _ => return !(kind matches .macroInline)
   | _ => return false
 
@@ -342,14 +344,12 @@ def agree (n : Name) : M Unit := do
   unless unsafe sameButNames c mine do stop "KERNEL" m!"{n} is not what Lean makes"
   note "same up to names of bound variables and level parameters" n
 
-def addBlock (v : InductiveVal) : M Unit := do
+def inFile (n : Name) : M ConstantInfo := do match (← read).consts[n]? with | some i => pure i | none => stop "KERNEL" m!"no {n}"
+
+def addBlock (v : InductiveVal) (types : List InductiveType) : M Unit := do
   let c ← read
   let has (n : Name) (last : String) := c.consts.contains (n.str last)
-  let get (n : Name) : M ConstantInfo := match c.consts[n]? with | some i => pure i | none => stop "KERNEL" m!"no {n}"
-  let types ← v.all.mapM fun n => do
-    let .inductInfo t ← get n | stop "KERNEL" m!"{n} is no type"
-    return { name := n, type := t.type, ctors := ← t.ctors.mapM fun k => return { name := k, type := (← get k).type } : InductiveType }
-  addDecl (.inductDecl v.levelParams v.numParams types v.isUnsafe)
+  addDecl (.inductDecl v.levelParams v.numParams types false)
   -- the kernel adds recursors for nested types that `Declaration.getNames` does not name; as in `addAuxRecs` of Lean
   for n in v.all do
     let mut i := 1
@@ -368,12 +368,12 @@ def addBlock (v : InductiveVal) : M Unit := do
   for n in v.all do
     let some (.inductInfo t) := (← getEnv).find? n | stop "KERNEL" m!"no {n}"
     let [ctor] := t.ctors | continue
-    let fields := (c.claims.projections.filter (·.2.1 == ctor)).qsort (·.2.2.1 < ·.2.2.1)
+    let fields := (c.claims.projections.filter (·.2.1 == ctor)).qsort (·.2.2 < ·.2.2)
     if fields.isEmpty then continue
-    unless fields.mapIdx (fun i f => f.2.2.1 == i) |>.all (·) do stop "ATTR" m!"{n}: projections"
+    unless fields.mapIdx (fun i f => f.2.2 == i) |>.all (·) do stop "ATTR" m!"{n}: projections"
     -- the binder marks of the parameters are the user's (`(α)` or `{α}`): taken from the type in the file
     let decls ← fields.mapM fun (p, _) => do
-      let info ← get p
+      let info ← inFile p
       return { ref := .missing, projName := p, paramInfoOverrides := (binders info.type t.numParams).map some : StructProjDecl }
     mkProjections n decls (isClass (← getEnv) n)
   Lean.compileDecls v.all.toArray (logErrors := false)
@@ -401,8 +401,9 @@ def addConst (c : ConstantInfo) : M Unit := do
   | .defnInfo v => addDecl (.defnDecl v)
   | _ => stop "KERNEL" m!"{c.name} is no definition"
 
-/-- What shows something in a run and is, for the kernel, its last argument or what this gives. An equation does not see it. -/
-def shows : List Name := [``dbgTrace, ``dbgTraceIfShared, ``dbgSleep, ``dbgStackTrace]
+/-- What shows something in a run and is, for the kernel, its last argument or what this gives. An equation does not see it. `dbgSleep` is no such
+function: it changes time only. -/
+def shows : List Name := [``dbgTrace, ``dbgTraceIfShared, ``dbgStackTrace]
 
 /-- One of `shows` that the program can reach, if it has an equation of its own, from a `csimp` pair or an `f._unsafe_rec`. It is asked of the whole program, in
 both of its representations and down to the toolchain: a function that is given to another one can bring the effect with it. -/
@@ -441,11 +442,23 @@ partial def recursion (env : Environment) (consts : Std.HashMap Name ConstantInf
   | .lam _ _ b _ | .proj _ _ b => recursion env consts b
   | _ => false
 
-def finish (n : Name) : M Unit := modify fun s => { s with done := s.done.insert n }
+/-- The types of `Init` and `Std` whose value is an object that the kernel knows nothing about, with a type beside it that the object does not
+know; and the functions that use one as it is (`_sizeOf_inst` comes with each structure that has one in it). With all else below these names, now and in a later Lean, a term can take the object out, and say that it
+belongs to another state or holds another type. -/
+def cells : List (Name × List String) := [(``ST.Ref, ["get", "set", "swap", "ptrEq", "modify", "modifyGet", "toMonadStateOf", "_sizeOf_inst"]),
+  (``IO.Promise, ["new", "resolve", "result?", "result!", "resultD", "isResolved", "_sizeOf_inst"])]
 
-def allOf : ConstantInfo → List Name
-  | .defnInfo d => d.all
-  | c => [c.name]
+/-- Does `e` take the world of an action, or one of `cells`, apart? `own` are the constants of the file. -/
+def takesApart (own : Name → Bool) (e : Expr) : Option Name :=
+  let found := e.find? fun
+    | .const n _ =>
+      let m := privateToUserName n
+      [`ST.Internal, ``ST.RefPointed].any (·.isPrefixOf n) || !own n && cells.any fun (t, uses) => t.isPrefixOf m && m != t && !(uses.map t.str).contains m
+    | .proj t .. => cells.any (·.1 == t)
+    | _ => false
+  found.map fun | .proj t .. => t | e => e.constName!
+
+def finish (n : Name) : M Unit := modify fun s => { s with done := s.done.insert n }
 
 mutual
 
@@ -466,12 +479,11 @@ partial def ensure (n : Name) : M Unit := do
   | .recInfo v => ensure (v.all.headD .anonymous)
   | .inductInfo v =>
     modify fun s => { s with open_ := v.all.foldl (·.insert ·) s.open_ }
-    for t in v.all do
-      let some (.inductInfo w) := c.consts[t]? | stop "KERNEL" m!"{t} is no type"
-      let own (m : Name) := v.all.contains m || w.ctors.contains m
-      for i in c.consts[t]? :: w.ctors.map (c.consts[·]?) do
-        for m in ((i.map (·.type.getUsedConstants)).getD #[]) do unless own m do ensure m
-    addBlock v
+    let types ← v.all.mapM fun t => do
+      let .inductInfo w ← inFile t | stop "KERNEL" m!"{t} is no type"
+      return { name := t, type := w.type, ctors := ← w.ctors.mapM fun k => return { name := k, type := (← inFile k).type } : InductiveType }
+    for t in types do for e in t.type :: t.ctors.map (·.type) do for m in e.getUsedConstants do unless v.all.contains m do ensure m
+    addBlock v types
     for (m, _) in c.consts do
       if !(← get).done.contains m && (← getEnv).constants.contains m then
         finish m
@@ -517,24 +529,9 @@ partial def place (info : ConstantInfo) : M Unit := do
 partial def code (info : ConstantInfo) : M Unit := do
   let c ← read
   let n := info.name
-  -- no equation is asked of such a definition. Lean's elaborator makes none that is partial but `f._unsafe_rec`: a `partial def` is opaque
-  if info.isPartial then stop "REC" m!"{n} is partial, and not the code of a recursive function"
-  if info.isUnsafe then
-    let group : List DefinitionVal ← (allOf info).mapM fun (m : Name) => match (c.consts[m]? : Option ConstantInfo) with
-      | some (.defnInfo d) => pure d
-      | _ => stop "KERNEL" m!"{n}: its group has {m}"
-    let own := group.map (·.name)
-    -- the compiler stores the code of `f._unsafe_rec` under `f`: only the equation below allows that
-    for m in own do if (Compiler.isUnsafeRecName? m).isSome then stop "REC" m!"{m} in the group of {n}"
-    unless own.contains n do stop "KERNEL" m!"{n} is not in its own group"
-    modify fun s => { s with open_ := own.foldl (·.insert ·) s.open_ }
-    for d in group do
-      for m in mentions (.defnInfo d) do unless own.contains m do ensure m
-    addDecl (.mutualDefnDecl group)
-    for m in own do finish m; enableRealizationsForConst m; mark m; redirect m; note "unsafe constant" m
-    let wanted := own.filter fun m => c.compiled.contains m
-    unless wanted.isEmpty do compile n wanted.toArray
-    return
+  -- the kernel says nothing about such a definition, and one that is `unsafe` can change what another one reads. Lean's elaborator makes none that is
+  -- partial but `f._unsafe_rec`: a `partial def` is opaque
+  if info.isPartial || info.isUnsafe then stop "REC" m!"{n} is {if info.isUnsafe then "unsafe" else "partial, and not the code of a recursive function"}"
   place info
   let u := Compiler.mkUnsafeRecName n
   match c.consts[u]? with
@@ -599,8 +596,8 @@ def everything : M Unit := do
     unless positions.contains t do follow := follow.insert f ((follow.find? f).getD #[] |>.push t)
   -- The world that an `IO` or `ST` action is given is a value for the kernel, and nothing in a run. A term that runs an action and gives the old one back equals
   -- a term that runs none, and a program could compare what both leave in a reference. Who never names its type cannot write such a term
-  for (n, i) in c.consts do
-    if (mentions i).any (`ST.Internal).isPrefixOf then stop "WORLD" m!"{n} takes the world of `IO` or `ST` apart"
+  for (n, i) in c.consts do for e in i.type :: (i.value? (allowOpaque := true)).toList do
+    if let some m := takesApart c.consts.contains e then stop "WORLD" m!"{n} uses {m}, which takes the world of `IO` or `ST`, or what stands for an object, apart"
   if let some n := shown? c then stop "EFFECT" m!"the program can reach {n}, and it has an equation that does not see what this shows"
   for (n, _) in placed do
     ensure n
@@ -618,7 +615,6 @@ def everything : M Unit := do
   for (n, _) in env.toKernelEnv.constants.map₂.toList do agree n
   for (n, g) in c.implementedBy do
     unless Compiler.getImplementedBy? env n == some g do stop "ATTR" m!"{n}: implemented_by {g} is not used"
-  for (n, _) in c.claims.exports do note "export name left out" n
   unless (← get).madeBy.contains `main do stop "MAIN" "no code for `main`"
 where
   /-- Of two entries for one name only one would be used. -/
@@ -626,8 +622,7 @@ where
     let c := (← read).claims
     for (what, ns) in [("inline", c.inline.map (·.1)), ("reducibility", c.reducibility.map (·.1)), ("specialize", c.specialize.map (·.1)),
         ("instance", c.instances.map (·.1)), ("class", c.classes), ("code", c.compiled), ("position", c.position.map (·.1)),
-        ("match", c.matchers), ("projection", c.projections.map (·.1)), ("csimp", c.csimp.map (·.2.2)), ("implemented_by", c.implementedBy.map (·.1)),
-        ("export", c.exports.map (·.1))] ++ tagNames.map (fun t => (t.toString, (c.tags.filter (·.2 == t)).map (·.1))) do
+        ("match", c.matchers), ("projection", c.projections.map (·.1)), ("csimp", c.csimp.map (·.2.2)), ("implemented_by", c.implementedBy.map (·.1))] ++ tagNames.map (fun t => (t.toString, (c.tags.filter (·.2 == t)).map (·.1))) do
       let mut seen : NameSet := {}
       for n in ns do
         if seen.contains n then stop "ATTR" m!"two entries of {what} for {n}"
