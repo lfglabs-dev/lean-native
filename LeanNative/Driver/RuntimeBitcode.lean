@@ -210,7 +210,7 @@ def linkWith (prepared : IO (Except String (List (String × ByteArray)))) (outco
     if let some why := wrongLink? (← link (all.push "-Wl,--trace")) (files.map (·.2)) (files.map (·.1 ++ ".cpp.o")) then
       return .error why
     return .ok (all, .used (← files.mapM fun (name, file) => return (name, ← Par.sha256Of file)))
-  match ← try withObjects catch e => pure (.error s!"{e}") with
+  match ← try withObjects catch e => pure (.error (((toString e).splitOn "]): ").getLast?.getD "")) with
   | .ok (all, used) =>
     outcome.set (some used)
     return all

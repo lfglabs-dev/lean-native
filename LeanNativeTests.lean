@@ -56,6 +56,7 @@ import LeanNative.Tests.WhileLoopEndlessTests
 import LeanNative.Tests.UnsafeCodeTests
 import LeanNative.Tests.StockCodegenWorkerTests
 import LeanNative.Tests.CpuLevelTests
+import LeanNative.Tests.RuntimeBitcodeTests
 import LeanNative.Tests.ManyConstructorsTests
 import LeanNative.Tests.RuntimeLinkTests
 import LeanNative.Tests.RuntimeBytesTests
