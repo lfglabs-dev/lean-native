@@ -1065,11 +1065,12 @@ def isForgedRec (env : Environment) (info : ConstantInfo) : Bool :=
 def UserCode.takenAs? (user : UserCode) (env : Environment) (module? : Option ModuleIdx) (info : ConstantInfo) :
     Option String := do
   let fn := info.name
-  let constant := match module? with
-    | none => s!"'{fn}'"
-    | some i => s!"'{fn}' of module '{env.header.moduleNames[i.toNat]!}'"
+  -- a function, so that a constant that is not taken costs no string
+  let constant (why : String) : String := match module? with
+    | none => s!"'{fn}' {why}; rename it"
+    | some i => s!"'{fn}' of module '{env.header.moduleNames[i.toNat]!}' {why}; rename it"
   if let some f := (Compiler.isUnsafeRecName? fn).filter fun _ => isForgedRec env info then
-    return s!"{constant} stands where Lean puts the code of '{f}' and Lean did not make it; rename it"
+    return constant s!"stands where Lean puts the code of '{f}' and Lean did not make it"
   guard !(info matches .thmInfo _)
   -- numbers of modules are those of one environment
   let views := if module?.isNone then user.views.map (·.1) else [env]
@@ -1080,9 +1081,9 @@ def UserCode.takenAs? (user : UserCode) (env : Environment) (module? : Option Mo
   let owner? := user.views.findSome? fun (view, _) => madeOwner? view fn
   if let some other := known then
     let ofOwner := owner?.elim "" fun owner => s!", as a part of '{owner}'"
-    return s!"{constant} has a name that Lean's compiler already knows from module '{other}'{ofOwner}; rename it"
+    return constant s!"has a name that Lean's compiler already knows from module '{other}'{ofOwner}"
   let owner ← owner?
-  return s!"{constant} has a name that Lean's compiler gives to parts that it makes of '{owner}'; rename it"
+  return constant s!"has a name that Lean's compiler gives to parts that it makes of '{owner}'"
 
 /-- A definition that is not found counts as `unsafe`. -/
 def UserCode.isUnsafe (user : UserCode) (fn : Name) : Bool :=
