@@ -3,7 +3,9 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -440,7 +442,7 @@ class ContinuityTests(unittest.TestCase):
 
 
 class ProofMapTests(unittest.TestCase):
-    """`map.json`, its page, and the rules of `proof_map.py`. No compiler: `--check-premises` needs Lean."""
+    """`map.json`, its page, and the rules of `proof_map.py`. Only two tests of the runtime laws need Lean."""
 
     def setUp(self):
         self.data = proof_map.load()
@@ -691,6 +693,221 @@ class ProofMapTests(unittest.TestCase):
         self.assertEqual(judge(decl(False)), 'header-disagrees')
         self.assertEqual(judge(decl(True), decl(False)), 'declarations-disagree')
         self.assertEqual(judge(), 'no-declaration')
+
+    def test_register_of_runtime_laws_must_fit_the_lean_text(self):
+        laws = proof_map.runtime_laws_module()
+        register = laws.load()
+
+        def found(change, data=self.data):
+            other = copy.deepcopy(register)
+            change({laws.short(r['law']): r for r in other['rows']}, other['rows'])
+            return laws.check(other, report.ROOT, data, proof_map.Source)
+
+        self.assertEqual(found(lambda by, rows: None), [])
+        for law in ('RangeShimSpec.unbox', 'RtLawsOn.wf', 'SetterSpec'):
+            for change, text in ((lambda by, rows: rows.remove(by[law]), 'a law without a row'),
+                                 (lambda by, rows: by[law].update(law='LeanNative.gone'), 'a row, but no such law'),
+                                 (lambda by, rows: by[law].update(source='0' * 64), 'the Lean text is not the one')):
+                self.assertTrue(any(text in e for e in found(change)), (law, text))
+        self.assertTrue(any('the statement names lean_native_rt_unbox' in e for e in found(lambda by, rows: by['RangeShimSpec.unbox'].update(c=[], no_c='x'))))
+        data = copy.deepcopy(self.data)
+        data['laws']['range-shim']['states'] = 'The shims compute.'
+        self.assertIn('law range-shim of map.json does not point to RangeShimSpec in the register', found(lambda by, rows: None, data))
+
+    def test_changed_field_is_seen_in_the_lean_text(self):
+        laws = proof_map.runtime_laws_module()
+        name, file = next(x for x in laws.STRUCTURES.items() if x[0].endswith('.RangeShimSpec'))
+        old = laws.sources(report.ROOT, proof_map.Source)
+        text = (report.ROOT / file).read_text(encoding='utf-8')
+        for a, b, changed in (('  unbox :', '  unbox (extra : False) :', {f'{name}.unbox'}), ('  box :', '  new : True\n  box :', {f'{name}.new'})):
+            self.assertEqual(text.count(a), 1)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / file
+                path.parent.mkdir(parents=True)
+                path.write_text(text.replace(a, b), encoding='utf-8')
+                with patch.object(laws, 'STRUCTURES', {name: file}), patch.object(laws, 'DEFINITIONS', {}):
+                    new = laws.sources(Path(tmp), proof_map.Source)
+            self.assertEqual({n for n in new if new[n] != old.get(n)}, changed)
+
+    @unittest.skipUnless((report.ROOT / '.lake/build/lib/lean/LeanNativeProofs.olean').is_file(), 'needs `lake build LeanNativeProofs`')
+    def test_register_of_runtime_laws_must_fit_the_compiled_laws(self):
+        laws = proof_map.runtime_laws_module()
+        register = laws.load()
+        rows = proof_map.read_premises(report.ROOT, proof_map.PACKAGES['main'], *proof_map.of_package(self.data, 'main'))
+        answer = rows[laws.ANSWER]
+        self.assertEqual(laws.compare(register, answer), [])
+        for key, value, text in (('statement', '0' * 64, 'the statement is not the one'), ('users', {}, '`users` is not what Lean gives'),
+                                 ('theorems', [], '`theorems` is not what Lean gives')):
+            other = copy.deepcopy(register)
+            next(r for r in other['rows'] if r['law'].endswith('RangeShimSpec.unbox'))[key] = value
+            self.assertTrue(any(text in e for e in laws.compare(other, answer)), text)
+        name = 'LeanNative.Proofs.Ingest.isObjVal'
+        for change, text in ((lambda d: d.update({name: '0' * 16}), f'{name}: a definition behind '),
+                             (lambda d: d.pop(name), 'is new; read these rows again'), (lambda d: d.update(gone='0' * 16), 'but no law uses it')):
+            other = copy.deepcopy(register)
+            change(other['definitions'])
+            self.assertTrue(any(text in e for e in laws.compare(other, answer)), text)
+        with patch.dict(laws.NO_ROW):
+            del laws.NO_ROW['LeanNative.Proofs.Passes.PipelineRefines.InitOK']
+            laws.NO_ROW['LeanNative.gone'] = 'x'
+            found = laws.compare(register, answer)
+        self.assertEqual(len(found), 2)
+        self.assertTrue(found[0].startswith('LeanNative.Proofs.Passes.PipelineRefines.InitOK: speaks about outside functions in a premise of'))
+        self.assertEqual(found[1], 'LeanNative.gone: stands in NO_ROW, but in no premise of the map')
+        gone = register['rows'].pop()['law']
+        self.assertIn(f'{gone}: a law without a row', laws.compare(register, answer))
+
+    SMALL = '''
+namespace Small
+abbrev Oracle := String → List Nat → Nat → (Nat → Nat → Prop) → Prop
+abbrev small (n : Nat) : Prop := n < 256
+structure Shim (ext : Oracle) : Prop where
+  one : ∀ h Q, ext "rt_one" [] h Q → Q 1 h
+  two : ∀ n h Q, small n → ext "rt_two" [n] h Q → Q n h
+def Alone (ext : Oracle) : Prop := ∀ n h Q, small n → ext "rt_alone" [n] h Q → Q n h
+def Either (ext : Oracle) : Prop := (∀ h Q, ¬ ext "rt_two" [] h Q) ∨ Alone ext
+def Again (ext : Oracle) : Prop := ∀ f vs h Q, ext f vs h Q → ext f vs h Q
+def never : Oracle := fun _ _ _ _ => False
+-- a user that gives the structure back, or takes it apart
+theorem gives (ext : Oracle) (H : Shim ext) : Shim ext := ⟨H.one, H.two⟩
+theorem never_ok : Shim never := ⟨fun _ _ h => h.elim, fun _ _ _ _ h => h.elim⟩
+theorem opens (ext : Oracle) : Shim ext → ∀ h Q, ext "rt_one" [] h Q → Q 1 h | ⟨a, _⟩ => a
+theorem splits (ext : Oracle) (H : Shim ext) : ∀ h Q, ext "rt_one" [] h Q → Q 1 h := by cases H; assumption
+-- a stand-alone law through a local name, a part of a conjunction, a helper
+theorem names (ext : Oracle) (H : Alone ext) : ext "rt_alone" [1] 0 (fun a _ => a = 1) → True := fun h => have K := H; have := K 1 0 _ (by decide) h; trivial
+theorem half (ext : Oracle) (H : True ∧ Alone ext) : ext "rt_alone" [1] 0 (fun a _ => a = 2) → False := fun h => absurd (H.2 1 0 _ (by decide) h) (by decide)
+theorem helper (ext : Oracle) (H : True ∧ Alone ext) : Alone ext := H.2
+theorem helped (ext : Oracle) (H : True ∧ Alone ext) : ext "rt_alone" [1] 0 (fun a _ => a = 2) → False := fun h => absurd (helper ext H 1 0 _ (by decide) h) (by decide)
+-- final theorems: a law in one branch of a definition, and a premise without a row
+theorem final (ext : Oracle) (_ : Either ext) : True := trivial
+theorem other (ext : Oracle) (_ : Again ext) : True := trivial
+theorem raw (ext : Oracle) (_ : ∀ h Q, ext "rt_one" [] h Q → Q 1 h) : True := trivial
+-- a law behind a local definition: the premise itself, a function that gives it, the rest of the statement
+theorem letProp (ext : Oracle) : let P := Alone ext; P → True := fun _ => trivial
+theorem letFun (ext : Oracle) : let P := fun e => Alone e; P ext → True := fun _ => trivial
+theorem letRest (ext : Oracle) : let P := Alone ext → True; P := fun _ => trivial
+-- outside functions under a binder of the premise itself
+theorem inner (_ : ∀ e : Oracle, ∀ h Q, e "rt_one" [] h Q → Q 1 h) : True := trivial
+theorem innerLet (ext : Oracle) (_ : let e := ext; ∀ h Q, e "rt_one" [] h Q → Q 1 h) : True := trivial
+-- outside functions that are named and not applied, that a constant gives, or that the type of a predicate hides
+theorem equal (ext e : Oracle) (_ : ext = e) : True := trivial
+theorem isNever (ext : Oracle) (_ : ext = never) : True := trivial
+def wrap (ext : Oracle) : Oracle := fun f vs h Q => f ≠ "" ∧ ext f vs h Q
+theorem wrapped (ext : Oracle) (_ : ∀ h Q, (wrap ext) "rt_one" [] h Q → Q 1 h) : True := trivial
+abbrev Judgement := Oracle → Prop
+def Hidden : Judgement := fun ext => ∀ f vs h Q, ext f vs h Q → ext f vs h Q
+theorem hidden (ext : Oracle) (_ : Hidden ext) : True := trivial
+structure Program where
+  size : Nat
+  call : Oracle
+def load (ext : Oracle) : Program := ⟨0, ext⟩
+theorem loaded (ext : Oracle) (P : Program) (_ : P = load ext) : True := trivial
+-- the same forms, written in another way: all arguments written out, an argument that an abbreviation hides, a program that is built without
+-- outside functions as an argument, a parameter of a structure, a pair, a number that is read from a program
+def deny (_f : String) (_vs : List Nat) (_h : Nat) (_Q : Nat → Nat → Prop) : Prop := False
+theorem denied (_ : ∀ h Q, deny "rt_one" [] h Q → Q 1 h) : True := trivial
+abbrev Family := Nat → Oracle
+def family : Family := fun _ _ _ _ _ => False
+theorem ofFamily (_ : ∀ h Q, family 0 "rt_one" [] h Q → Q 1 h) : True := trivial
+def Each (e : Family) : Prop := ∀ n f vs h Q, e n f vs h Q → e n f vs h Q
+theorem each (e : Family) (_ : Each e) : True := trivial
+def silent (n : Nat) : Program := ⟨n, fun _ _ _ _ => False⟩
+theorem built (P : Program) (_ : P = silent 3) : True := trivial
+structure Tagged (α : Type) where
+  tag : Nat
+  it : α
+def Inside (t : Tagged Oracle) : Prop := ∀ f vs h Q, t.it f vs h Q → t.it f vs h Q
+theorem inside (t : Tagged Oracle) (_ : Inside t) : True := trivial
+def Second (p : Nat × Oracle) : Prop := ∀ f vs h Q, p.2 f vs h Q → p.2 f vs h Q
+theorem second (p : Nat × Oracle) (_ : Second p) : True := trivial
+def size (P : Program) : Nat := P.size
+theorem sized (P : Program) (_ : size P = 1) : True := trivial
+-- no outside functions: a function of a list
+def sum (xs : List Nat) (a b : Nat) : Nat := xs.foldl (· + ·) (a + b)
+theorem summed (_ : sum [1] 2 3 = 6) : True := trivial
+-- a law that names an opaque constant
+opaque limit : Nat := 255
+def Limited (ext : Oracle) : Prop := ∀ h Q, ext "rt_limit" [limit] h Q → Q 1 h
+end Small
+'''
+    SMALL_CODE = '''
+namespace SmallCode
+def table : List (String × Nat) := [("rt_two", 1)]
+def emit (n : Nat) : String := s!"call {(table.map (·.1)).getD n "rt_alone"}"
+end SmallCode
+'''
+    # The name of a C function in parts: its beginning, and a text around it. Of the last module nothing is found: the page says so.
+    SMALL_NAMES = {'SmallStart': 'def SmallStart.emit (n : Nat) : String := s!"rt_al{n}"\n',
+                   'SmallText': 'def SmallText.emit (n : Nat) : String := s!"%{n} = call ptr @rt_one(i64 {n})"\n',
+                   'SmallBare': 'def SmallBare.emit (s : String) : String := "rt_" ++ s\ndef SmallBare.other : String := "rt_ones, start_one"\n'}
+
+    @unittest.skipUnless(shutil.which('lake'), 'needs Lean')
+    def test_register_misses_no_use_in_a_small_project(self):
+        """The faults of the first version, planted in a small project and read by the real extractor."""
+        laws = proof_map.runtime_laws_module()
+        rows = [{'law': n, 'c': [c]} for n, c in (('Small.Shim.one', 'rt_one'), ('Small.Shim.two', 'rt_two'), ('Small.Alone', 'rt_alone'),
+                                               ('Small.Limited', 'rt_limit'))]
+        modules = ['Small', 'SmallCode', *self.SMALL_NAMES]
+        package = {'dir': '.', 'imports': modules, 'roots': modules}
+        theorems = ['Small.' + n for n in ('final', 'other', 'raw', 'letProp', 'letFun', 'letRest', 'inner', 'innerLet', 'equal', 'isNever', 'wrapped', 'hidden', 'loaded',
+                                               'denied', 'ofFamily', 'each', 'built', 'inside', 'second', 'sized', 'summed')]
+
+        def answer(text):
+            (root / 'Small.lean').write_text(text, encoding='utf-8')
+            run = subprocess.run(['lake', 'build'], cwd=root, capture_output=True, text=True, env={**os.environ, 'SANDBOXED_ALLOW_RAW_LAKE': '1'})
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            return proof_map.read_premises(root, package, theorems, [])[laws.ANSWER]
+
+        with (tempfile.TemporaryDirectory() as tmp, patch.dict(proof_map.PACKAGES, main=package), patch.object(laws, 'load', lambda: {'rows': rows}),
+              patch.object(proof_map, 'runtime_laws_module', lambda: laws), patch.object(laws, 'STRUCTURES', {'Small.Shim': 'Small.lean'}),
+              patch.object(laws, 'DEFINITIONS', {'Small.Alone': 'Small.lean', 'Small.Limited': 'Small.lean'}),
+              patch.object(laws, 'PREFIX', 'rt_'), patch.object(laws, 'PASSES', []), patch.object(laws, 'NO_ROW', {})):
+            root = Path(tmp)
+            (root / 'lean-toolchain').write_text((report.ROOT / 'lean-toolchain').read_text(encoding='utf-8'), encoding='utf-8')
+            (root / 'lakefile.toml').write_text(f'name = "small"\ndefaultTargets = {json.dumps(modules)}\n' + ''.join(f'[[lean_lib]]\nname = "{m}"\n' for m in modules),
+                                                encoding='utf-8')
+            for module, text in {'SmallCode': self.SMALL_CODE, **self.SMALL_NAMES}.items():
+                (root / f'{module}.lean').write_text(text, encoding='utf-8')
+            first = answer(self.SMALL)
+            found = laws.uses(first)
+            by = lambda law: {u.removeprefix('Small.') for u in found[law]['users'].get('Small', [])}
+            self.assertLessEqual({'gives', 'opens', 'splits'}, by('Small.Shim.one') & by('Small.Shim.two'))
+            self.assertNotIn('never_ok', by('Small.Shim.one'))  # it only builds the structure
+            self.assertLessEqual({'names', 'half', 'helper', 'helped', 'Either', 'final'}, by('Small.Alone'))
+            self.assertEqual(found['Small.Alone']['theorems'], ['Small.final', 'Small.letFun', 'Small.letProp', 'Small.letRest'])
+            self.assertEqual(found['Small.Shim.one']['theorems'], [])
+            # `Small` holds the laws, and so the names; in the repository, modules of proofs are not looked at
+            self.assertEqual({law: r['code'] for law, r in found.items()},
+                             {'Small.Shim.one': ['Small', 'SmallText'], 'Small.Shim.two': ['Small', 'SmallCode'],
+                              'Small.Alone': ['Small', 'SmallCode', 'SmallStart'], 'Small.Limited': ['Small']})
+            self.assertEqual([e.split(':')[0] for e in laws.unlisted(first)],
+                             ['Small.Either', 'Small.Again', 'Small.raw.x', 'Small.inner.x', 'Small.innerLet.x', 'Small.equal.x', 'Small.never',
+                              'Small.isNever.x', 'Small.wrap', 'Small.wrapped.x', 'Small.Hidden', 'Small.Program.mk', 'Small.load', 'Small.loaded.x',
+                              'Small.deny', 'Small.denied.x', 'Small.family', 'Small.ofFamily.x', 'Small.Each', 'Small.silent', 'Small.built.x',
+                              'Small.Inside', 'Small.Second', 'Small.size', 'Small.sized.x'])
+            register = {'rows': [{'law': law['name'], 'statement': laws.digest(law['whole']), **found[law['name']]} for law in first['laws']],
+                        'definitions': {n: laws.digest('\n'.join(p))[:16] for n, p in first['definitions'].items()}}
+            changed = laws.compare(register, answer(self.SMALL.replace('n < 256', 'n < 257').replace('limit : Nat := 255', 'limit : Nat := 254')))
+            self.assertEqual([e for e in changed if 'has no row' not in e and not e.startswith('Small.small: a definition behind Shim.one, Shim.two, Alone changed')
+                              and not e.startswith('Small.limit: a definition behind Limited changed')], [])
+            self.assertEqual(len(changed), 27)
+
+    def test_the_register_names_each_package_that_it_does_not_read(self):
+        laws = proof_map.runtime_laws_module()
+        self.assertEqual(laws.UNSCANNED, {n: p['dir'] for n, p in proof_map.PACKAGES.items() if n != 'main'})
+        readme = (laws.HERE / 'README.md').read_text(encoding='utf-8')
+        for name in laws.UNSCANNED:
+            self.assertIn(f'`{name}`', readme)
+
+    def test_only_a_defined_c_function_counts(self):
+        laws = proof_map.runtime_laws_module()
+        text = 'int rt_f(int a);\n/* int rt_g(int a) { */\nstatic int rt_h(int a);\nint rt_i(int a,\n         int b)\n{\n    return rt_f(a);\n}\n'
+        self.assertEqual(laws.functions(text), {'rt_i'})
+        runtime = 'runtime/lean_native_rt.c'
+        source = (report.ROOT / runtime).read_text(encoding='utf-8')
+        name = 'lean_native_rt_unbox'
+        self.assertIn(name, laws.functions(source))
+        self.assertNotIn(name, laws.functions(re.sub(rf'(\b{name}\([^)]*\))\s*\{{', r'\1; void gone(void) {', source)))
 
     def test_qualified_name_must_have_its_package(self):
         name = next(n for n, t in self.data['theorems'].items() if t['package'] == 'x86')

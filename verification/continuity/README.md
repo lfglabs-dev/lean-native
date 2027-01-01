@@ -84,6 +84,25 @@ python3 -I verification/continuity/ownership.py --test           # runs the func
 python3 -I verification/continuity/ownership.py --write          # after a change of the toolchain or of the shims
 ```
 
+[`runtime-laws.json`](runtime-laws.json) has one row for each known statement about code outside the module that a theorem of the package `main` in the map takes as a
+premise, and for the laws of `NatShimSpec`, which no theorem of the map takes. The premises of the other packages (`image`, `arm64`, `x86`, `arm64-plans`; `UNSCANNED`) are not read, and some speak about outside
+functions, such as `Entry.Others` in `x86`. `STRUCTURES` and `DEFINITIONS` in [`runtime_laws.py`](runtime_laws.py) list the laws; the page is
+[`docs/runtime-laws.md`](../../docs/runtime-laws.md). **Each row is an assumption.** Change a law and its row together.
+
+- `source` and `statement` are hashes of the Lean text and of the statement as Lean prints it with all types. `definitions` has a hash of each
+  project definition behind a statement. The passes in `PASSES` are hashed too, but what only their bodies name is not followed. No command writes these three: read what changed, correct
+  the rows, then copy the values from the messages. A hash says that something changed, not that the prose is right.
+- `users`, `theorems` and `code` are computed from the compiled project. The page states the rules and what they miss.
+- What the check finds about outside functions in a premise, and is no law, needs a reason in `NO_ROW`. It is a search by the form of types and can miss a
+  premise; `LIMITS` names the limits that are known. What counts are the hypotheses of the theorem itself: `map.json` lists them, and `--check-premises`
+  compares each, and a hash of the whole statement, with the compiled theorem, without this search.
+
+```sh
+python3 -I verification/continuity/proof_map.py --check            # no compiler: rows, Lean text, page, and the links in map.json
+python3 -I verification/continuity/proof_map.py --check-premises   # also the compiled statements and who uses them; test_report.py too
+python3 -I verification/continuity/proof_map.py --write-uses       # needs `lake build LeanNativeProofs`; then writes both pages
+```
+
 ## Certified frontier (`continuity.v3`)
 
 `report.py` pins the reviewed Git tree across `INPUTS` (`TREE`) and the sources in
