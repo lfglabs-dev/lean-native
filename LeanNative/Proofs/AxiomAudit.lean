@@ -4295,7 +4295,6 @@ def pureKernelTheoremsJoint : List Name :=
   , ``LeanNative.Proofs.Continuity.JointWitness.program_counts
   ]
 
-/-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
 /-- The value of the loop body that `SimdLoopSpecialize.buildF2ShiftXor4Loop` emits: four products of a bit and a
 constant under a balanced XOR tree. -/
 def pureKernelTheoremsF2Products : List Name :=
@@ -4303,7 +4302,6 @@ def pureKernelTheoremsF2Products : List Name :=
   ]
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-
 def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12 ++ pureKernelTheoremsJoint ++ pureKernelTheoremsF2Products
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
