@@ -2386,7 +2386,7 @@
    "says": "If an addition has a result and this is an immediate below 2^63, each operand is an immediate that is not above it.",
    "c": ["lean_native_rt_nat_add"],
    "kind": "behaviour of C",
-   "domain": "Calls with two `Nat` objects, also big numbers. The statement has no condition on the operands, so it also demands that a call with another number of operands, or with one that is no such object (a word, an immediate of 2^63 or more), has no run; C does give a result for those, and no test covers them. It says nothing where the result is a big number, and not that the sum is right.",
+   "domain": "Calls with two `Nat` objects, also big numbers. The statement has no condition on the operands, so it also speaks of calls with another number of operands, or with one that is no such object (a word, an immediate of 2^63 or more): if such a call has a run whose result is an immediate below 2^63, each operand must be an immediate that is not above it. The C function takes two `Nat` objects and is not meant for those calls, and no test covers them. The law says nothing where the result is anything else than an immediate below 2^63, and not that the sum is right.",
    "outside": [],
    "tests": [
     {
