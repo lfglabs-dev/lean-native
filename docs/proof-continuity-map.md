@@ -68,7 +68,7 @@ Every pass of the build on the route `hybrid`, in order: those of the driver, an
 
 ### Functions
 
-A function is a declaration of the program with a body in Lean's LCNF and at least one parameter. Size: LCNF steps of its source body (`Code.size`), kept through all edges. `main` reaches a function by direct calls or closures made of it; calls inside stock C outside the program are not seen. A function that two programs contain counts twice. All rows but the first count native functions only.
+A function is a declaration of the program with a body in Lean's LCNF and at least one parameter. Size: LCNF steps of its source body (`Code.size`), kept through all edges. `main` reaches a function by direct calls or closures made of it; calls inside stock C outside the program are not seen. A function that two programs contain counts twice; one that `unpackLoops` adds does not count. All rows but the first count native functions only.
 
 | Edge | Condition | functions (size) | of these, `main` reaches in the source | in the optimized module |
 |---|---|---|---|---|
