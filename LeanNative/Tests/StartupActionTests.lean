@@ -22,11 +22,20 @@ private def slow (constant : String) : String :=
   "  have h1 := UInt32.toNat_sub_of_le n 1 (by show 1 ≤ n.toNat; omega)\n" ++
   s!"  rw [h1]; show n.toNat - 1 < n.toNat; omega)\ndef {constant} : UInt32 := slow 60 5\n"
 
+/-- Native code can print this, so only the missing output shows that the action did not run. -/
+private def say (action : String) : String := program ("@[noinline] def say (c d : Char) : IO Unit := do\n" ++
+  "  (← IO.getStdout).putStr (String.ofList (c :: d :: []))\n" ++ action)
+
+/-- `main` does not read the constant `c`, whose action throws. -/
+private def unreadBool (constant : String) : String := program ("@[noinline] def mkC (n : UInt32) : IO Bool :=\n" ++
+  "  if n == 3 then throw .unexpectedEof else pure false\ndef initC : IO Bool := mkC 3\n" ++ constant)
+
 private def init := "has the attribute [init]"
 private def builtin := "has the attribute [builtin_init]"
 private def constant := "(nullary_or_closed_const)"
 
-/-- Name, source and the reason. The compiler before this check built all of them for `lnir` but `prints` and `plain`. -/
+/-- Name, source and the reason. The compiler before this check built all of them for `lnir` but `prints`, `plain` and the two with
+    `Macro` in the name, which it refused for another reason. -/
 private def refused : List (String × String × String) := [
   ("command", program "initialize bad 3\n", init),
   ("builtinCommand", program "builtin_initialize bad 3\n", builtin),
@@ -43,6 +52,15 @@ private def refused : List (String × String × String) := [
   ("onOpaque", program "@[init] opaque act : IO Unit := bad 3\n", init),
   ("unread", program "def mk : IO Nat := do bad 3; return 9\n@[init mk] opaque x : Nat\n", init),
   ("unreadBuiltin", program "def mk : IO Nat := do bad 3; return 9\n@[builtin_init mk] opaque x : Nat\n", builtin),
+  ("says", say "initialize say 'X' '\\n'\n", init),
+  ("saysBuiltin", say "builtin_initialize say 'X' '\\n'\n", builtin),
+  ("saysPrivate", say "@[init] private def act : IO Unit := say 'X' '\\n'\n", init),
+  ("saysMacro", say "macro \"gen\" : command => `(@[init] def act : IO Unit := say 'X' '\\n')\ngen\n", init),
+  ("unreadBool", unreadBool "@[init initC] opaque c : Bool\n", init),
+  ("unreadBoolBuiltin", unreadBool "@[builtin_init initC] opaque c : Bool\n", builtin),
+  ("unreadBoolPrivate", unreadBool "@[init initC] private opaque c : Bool\n", init),
+  ("unreadBoolMacro", unreadBool "macro \"gen\" : command => `(@[init initC] opaque c : Bool)\ngen\n", init),
+  ("unreadBoolCommand", unreadBool "initialize c : Bool ← mkC 3\n", init),
   ("moduleFile", program "initialize bad 3\n" "module\n", init),
   ("plain", program (slow "my_set"), constant),
   ("closedName", program (slow "my_closed_set"), constant),
@@ -59,19 +77,21 @@ private def has (text part : String) : Bool := part.isEmpty || (text.splitOn par
 run_cmd withHarness fun h => do
   let cli (args : List String) : IO IO.Process.Output := IO.FS.withTempDir fun tmp => IO.Process.output {
     cmd := h.lean, args := (["--run", h.path "Cli.lean"] ++ args).toArray, env := h.env.push ("TMPDIR", some tmp.toString) }
-  let ends (label : String) (input : List String) (code : UInt32) (err : String) : IO Unit := do
+  let ends (label : String) (input : List String) (code : UInt32) (err : String) (out := "") : IO Unit := do
     let r ← cli (["build-exe"] ++ input ++ ["-o", h.path "out"])
     if r.exitCode != 0 then h.fail s!"{label}: {r.stderr}" else
       let run ← IO.Process.output { cmd := h.path "out", args := #["a", "b"] }
-      unless run.exitCode == code && has run.stderr err do h.fail s!"{label}: exit {run.exitCode}, {run.stderr}"
+      unless run.exitCode == code && run.stdout == out && has run.stderr err do
+        h.fail s!"{label}: exit {run.exitCode}, {run.stdout}, {run.stderr}"
   let stops (label : String) (args : List String) (want : String) : IO Unit := do
     let r ← cli args
     unless r.exitCode != 0 && has r.stderr want do h.fail s!"{label}: want {want}, got exit {r.exitCode}, {r.stderr}"
-  -- Each in its own process, because a process keeps about 400 MB for every source that it reads.
+  -- No backend given is `lnir`. Each in its own process, because a process keeps about 400 MB for every source that it reads.
   for (name, src, want) in refused do
     let file := h.path s!"{name}.lean"
     IO.FS.writeFile file src
     stops name ["build-exe", file, "-o", h.path "out", "--backend=lnir"] want
+    stops s!"{name}, default" ["build-exe", file, "-o", h.path "out"] want
     let plan ← cli ["backend-plan", file, "--backend=hybrid"]
     unless plan.exitCode == 0 do h.fail s!"{name}: hybrid refuses it: {plan.stderr}"
   for (name, src) in honest do
@@ -79,12 +99,14 @@ run_cmd withHarness fun h => do
     ends name [h.path s!"{name}.lean", "--backend=lnir"] 7 ""
   IO.FS.writeFile (h.path "throws.lean") ((program "").replace "return len args 5" "do bad 3; return len args 5")
   ends "throws" [h.path "throws.lean", "--backend=lnir"] 1 "end of file"
-  -- No backend given is `lnir`. The actions do run where the build does not refuse them.
+  -- The actions do run where the build does not refuse them.
   let command := h.path "command.lean"
-  stops "default" ["build-exe", command, "-o", h.path "out"] init
   stops "plan" ["backend-plan", command, "--backend=lnir"] init
   ends "hybrid" [command, "--backend=hybrid"] 1 "end of file"
   ends "lake-llvm" [command, "--backend=lake-llvm"] 1 "end of file"
+  for backend in ["--backend=hybrid", "--backend=lake-llvm"] do
+    ends s!"says, {backend}" [h.path "says.lean", backend] 7 "" "X\n"
+    ends s!"unreadBool, {backend}" [h.path "unreadBool.lean", backend] 1 "end of file"
   -- Constants that the compiler made for a closed term are no start-up work. A user's constant is, also with such a name.
   IO.FS.writeFile (h.path "boxed.lean") (program ("@[inline] def scan (l : List String) : Nat × UInt32 := Id.run do\n" ++
     "  let mut m : UInt32 := 1\n  let mut p := 0\n  for s in l do\n    m := m + 1\n    p := p + s.length\n  return (p, m)\n" ++
