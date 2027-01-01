@@ -312,10 +312,12 @@ def ingestWorkload (path : String) : IO (LNIR0.Module × LNIR0.Module) := do
     throw <| IO.userError s!"unexpected ingestion fallbacks for {path}: {repr fbs}"
   return (raw, optimizeModuleCore (proposeDagModule DagLand.produce [] raw))
 
+/-- Counts of `name` before and after the pipeline. After it, the function that `RangeSpec` makes of the slow part of a loop
+    is counted with the function it comes from, so no site leaves a budget by moving there. -/
 def declCounts (mods : LNIR0.Module × LNIR0.Module) (name : String) : IO (Counts × Counts) := do
   let some d := mods.1.findDecl? name | throw <| IO.userError s!"missing input {name}"
   let some o := mods.2.findDecl? name | throw <| IO.userError s!"missing output {name}"
-  return (staticCounts d.body, staticCounts o.body)
+  return (staticCounts d.body, moduleCounts (o :: (mods.2.findDecl? (coldName name)).toList))
 
 /-- Pinned structural digest of the ingested module under Lean 4.36.0, before any `lean-native`
     pass. It moves when the frontend or the ingestion changes a site, for better or worse, and

@@ -498,7 +498,7 @@ private theorem maxVarAltList_lt_usesVarAltList {x : VarId} :
     simp only [Code.maxVarAltList, Nat.max_lt] at hlt
     simp only [Code.usesVarAltList, maxVarAlt_lt_usesVarAlt a hlt.1, maxVarAltList_lt_usesVarAltList as hlt.2, Bool.false_or]
 
-private theorem maxVar_lt_usesVar : ∀ (c : Code) {x : VarId}, c.maxVar < x → c.usesVar x = false
+theorem maxVar_lt_usesVar : ∀ (c : Code) {x : VarId}, c.maxVar < x → c.usesVar x = false
   | .letLit _ _ _ k, _, hlt => by
     simp only [Code.maxVar, Nat.max_lt] at hlt
     simp only [Code.usesVar, maxVar_lt_usesVar k hlt.2, ite_self]

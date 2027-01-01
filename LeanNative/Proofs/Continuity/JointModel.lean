@@ -1,5 +1,5 @@
 import LeanNative.Proofs.Continuity.JointStore
-import LeanNative.Proofs.Passes.RangeSpecRules
+import LeanNative.Proofs.Passes.RangeSpecBack
 
 /-!
 # One model of the runtime that meets the laws together (`LeanNative.Proofs.Continuity.JointModel`)
@@ -461,6 +461,29 @@ theorem joint_objExt (sigs) : ObjExt sigs joint := by
       refine absurd ((objExt_bool hs ?_).symm.trans e) (by decide)
       rw [List.mem_append] at this ⊢
       exact this.elim (fun h => .inl (List.mem_append_right _ h)) .inr
+
+/-- The law of sums. No final theorem takes it: `RangeSpecBack.stay_ok` does, which says when a loop needs no way back. -/
+theorem joint_sum : LeanNative.Proofs.Passes.RangeSpecBack.SumLaw joint := by
+  rintro vs h ⟨Q, hc⟩
+  rw [nat_only (by decide)] at hc ⊢
+  obtain ⟨r, e, -⟩ := hc
+  refine ⟨r, e, ?_⟩
+  unfold nat at e
+  split at e
+  · exfalso
+    exact absurd (e : nat "lean_native_rt_nat_add" [_] = _) (by
+      rename_i v; cases v <;> simp [toNat, ofNat, List.lookup])
+  · rename_i n m
+    have ha : arith? "lean_native_rt_nat_add" = some .add := by decide
+    simp only [ha] at e
+    split at e <;> cases e
+    intro v hv k hk he
+    cases he
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+    rcases hv with rfl | rfl
+    · exact ⟨n, rfl, Nat.le_add_right n m⟩
+    · exact ⟨m, rfl, Nat.le_add_left m n⟩
+  · cases e
 
 /-- The functions that the ingested code calls to write a constructor, as `ShimAgreeOn` lists them. -/
 theorem joint_shims {raw : Module} (hd : ∀ f ∈ storeNames, raw.decls.find? (·.name == f) = none) :

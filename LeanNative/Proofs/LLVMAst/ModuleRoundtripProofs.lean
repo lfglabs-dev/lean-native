@@ -52,7 +52,6 @@ private theorem tl_spAt : " @".toList = [' ', '@'] := rfl
 private theorem tl_spPct : " %".toList = [' ', '%'] := rfl
 private theorem tl_colonNl : ":\n".toList = [':', '\n'] := rfl
 private theorem tl_openBr : " {\n".toList = [' ', '{', '\n'] := rfl
-private theorem tl_rpOpenBr : ") {\n".toList = [')', ' ', '{', '\n'] := rfl
 private theorem tl_closeBr : "\n}".toList = ['\n', '}'] := rfl
 private theorem tl_lblPct : ", label %".toList = [',', ' ', 'l', 'a', 'b', 'e', 'l', ' ', '%'] := rfl
 private theorem tl_swOpen : " [\n".toList = [' ', '[', '\n'] := rfl
@@ -3310,6 +3309,11 @@ private theorem blocks_len_le (bs : List LLVMBlock) (rest : List Char) :
       omega
 
 
+private theorem ppCold_toList (name : String) :
+    (PP.ppCold name).toList = if LeanNative.IR.isCold name then [' ', 'c', 'o', 'l', 'd'] else [] := by
+  unfold PP.ppCold
+  split <;> rfl
+
 private theorem parseFn_append (fn : LLVMFn) (rest : List Char) (hwf : WellFormedFn fn) :
     Parse.parseFn ((PP.ppFn fn).toList ++ rest) = some (fn, rest) := by
   rcases hwf with ⟨hname, hparams, hne, hblocks, hretD⟩
@@ -3320,8 +3324,9 @@ private theorem parseFn_append (fn : LLVMFn) (rest : List Char) (hwf : WellForme
         ((PP.ppCC fn.cc).toList ++ ' ' ::
         ((PP.ppRetExtAttr fn.retExtAttr).toList ++ ((PP.ppType fn.retTy).toList ++ ' ' :: '@' ::
           (fn.name.toList ++ '(' :: ((String.intercalate ", " (fn.params.map PP.ppParam)).toList ++
-            ')' :: ' ' :: '{' :: '\n' :: ((String.intercalate "\n" (fn.blocks.map PP.ppBlock)).toList ++ '\n' :: '}' :: rest)))))) := by
-    simp only [PP.ppFn, str_append_toList, List.append_assoc, tl_define, tl_sp, tl_spAt, tl_lp, tl_rpOpenBr, tl_closeBr, List.cons_append, List.nil_append]
+            ')' :: ((PP.ppCold fn.name).toList ++ ' ' :: '{' :: '\n' ::
+              ((String.intercalate "\n" (fn.blocks.map PP.ppBlock)).toList ++ '\n' :: '}' :: rest))))))) := by
+    simp only [PP.ppFn, str_append_toList, List.append_assoc, tl_define, tl_sp, tl_spAt, tl_lp, tl_rp, tl_openBr, tl_closeBr, List.cons_append, List.nil_append]
   rw [h1]
   simp only [Parse.parseFn]
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
@@ -3334,7 +3339,9 @@ private theorem parseFn_append (fn : LLVMFn) (rest : List Char) (hwf : WellForme
   rw [parseIdent_append fn.name _ hname (by simp [NotIdentHead, isIdentChar])]
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
   rw [Parse.parseParamsFull, parseParamsAux_append fn.params _ _ (params_len_le fn.params _) hparams]
-  simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
+  rw [ppCold_toList]
+  cases LeanNative.IR.isCold fn.name <;>
+  simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind, Bool.false_eq_true, List.cons_append, List.nil_append] <;>
   rw [Parse.parseBlocksFull, parseBlocksAux_append fn.blocks rest _ (blocks_len_le fn.blocks rest) hne hblocks]
 
 private theorem parseExtAttrSuffix_at_rpar (r1 : List Char) :
