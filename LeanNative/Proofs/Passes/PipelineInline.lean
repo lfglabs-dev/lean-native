@@ -9,7 +9,7 @@ import LeanNative.Proofs.Passes.PipelineUp
 * `inlModule_run` applies the theorem to a run that `InlineCases` alone breaks.
 * The check fails on `dupModule`, `typeModule` and `InlOwn.reuseModule`. Each keeps its calls
   (`dupModule_kept`, `typeModule_kept`, `reuseModule_kept`), and `typeModule_run` applies the theorem.
-* `typeModule_unguarded`: the same fifteen stages with `InlineCases` in place of `InlineGuard` do not refine
+* `typeModule_unguarded`: the same sixteen stages with `InlineCases` in place of `InlineGuard` do not refine
   `typeModule`.
 -/
 
@@ -28,7 +28,7 @@ open LeanNative.Proofs.Passes.DeadRel
 open LeanNative.Proofs.Passes.InlineForward
 open LeanNative.Proofs.Passes.PipelineRefines
 open LeanNative.Proofs.Passes.PipelineUp
-open LeanNative.Proofs.Passes.NatCountdownSpecProofs (NatShimSpec admitted)
+open LeanNative.Proofs.Passes.NatCountdownSpecProofs (admitted)
 open LeanNative.Proofs.Passes.ObjTypes (ObjExt)
 open LeanNative.Proofs.Passes.PerceusReuseReject (strongAdm heap0 retZero strongAdm_heap0)
 open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec entryAdm)

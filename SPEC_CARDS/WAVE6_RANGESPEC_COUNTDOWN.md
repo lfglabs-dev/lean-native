@@ -35,7 +35,7 @@
 - `NatCountdownSpecProofs.unguarded_not_modRefines` & `aliased_params_rejected`: proves omitting the `is_scalar` entry guard violates `ModRefines` on heap-allocated `Nat` pointers, and aliased `[10, 10]` parameter IDs are rejected (`candidate = none`).
 - `RangeSpecWitness.unchecked_not_modRefines`: proves `2^32 * 2^32` overflows unchecked `i64` arithmetic.
 
-### Unchecked (Caller Obligations & TCB — unchanged in `TRUSTED.md` at `4/6` entries, `4,147` LOC)
+### Unchecked (Caller Obligations & TCB — unchanged in `TRUSTED.md`)
 - `NatShimSpec`, `RangeShimSpec`, and `ObjExt` remain explicit theorem hypotheses as listed in `TRUSTED.md`.
 
 ### Outside Scope

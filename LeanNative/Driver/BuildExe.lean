@@ -603,8 +603,8 @@ where
     makes a closure of, directly or through the declarations compiled with it. -/
 def reachedCalls (root : Lean.Name) : Lean.CoreM (Array Lean.Name) := return (← reachedCode root).1.2.2
 
-/-- An environment with the given modules of the toolchain, which `env` imports, and nothing else. When `env` imports no other module,
-    it is the one from before the first command of the file; a `module` sees less of its imports, so not for one. -/
+/-- An environment with the given modules of the toolchain, which `env` imports, and nothing else: the one that `importedOnlyExt`
+    holds, if its modules are exactly these, in order, and the file is no `module`, which sees less. Else they are imported again. -/
 def toolchainOnly (env : Lean.Environment) (modules : Array Lean.Name) : IO Lean.Environment := do
   if let some imported := importedOnlyExt.getState env then
     if !imported.header.isModule && imported.header.moduleNames == modules then return imported

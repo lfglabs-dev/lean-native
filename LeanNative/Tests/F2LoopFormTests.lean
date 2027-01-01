@@ -76,10 +76,16 @@ private def innerLoops (code : Array Insn) : List (List Insn) := Id.run do
 private def count (loop : List Insn) (ops : List String) : Nat :=
   loop.countP fun i => ops.any ((i.words.headD "").startsWith ·)
 
-/-- `%ymm0`; `v2.4s`, `d2`, `s2`, `z2.s`. -/
-private def inVector (i : Insn) : Bool := i.words.tail.any fun w =>
+/-- `%ymm0`; `v2.4s`, `d2`, `s2`, `z2.s`. The address `d2040` of a jump is no register. -/
+private def vectorRegister (w : String) : Bool :=
   (w.splitOn "mm").length > 1 && w.startsWith "%" ||
-  ["v", "d", "s", "q", "z"].any fun r => w.startsWith r && ((w.drop 1).toString.toList.head?.any Char.isDigit)
+  ["v", "d", "s", "q", "z"].any fun r => w.startsWith r &&
+    (((w.drop 1).toString.splitOn ".").headD "").toNat?.any (· < 32)
+
+#guard ["%xmm3", "%ymm0", "%zmm31", "v2.4s", "v31.16b", "v1.s", "d2", "s0", "q31", "z2.s"].all vectorRegister
+#guard ["d2040", "d2040.", "d32", "s1f0", "d", "dup", "%edx", "%rsi", "x2", "w3", "sp", "$0x4", "#4", "<l_crc+0x20>"].all (!vectorRegister ·)
+
+private def inVector (i : Insn) : Bool := i.words.tail.any vectorRegister
 
 /-- One name for all widths of a general register: `%eax`, `%al` and `%rax`; `w3` and `x3`. -/
 private def register? (w : String) : Option String :=

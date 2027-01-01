@@ -24,11 +24,11 @@
 
 | Law | Kind | C functions | Used by | Final theorems | PR |
 |---|---|---|---|---|---|
-| [`ShimAgreeOn.ext`](#ShimAgreeOn.ext) | namespace check | `ctor_set`, `ctor_set_usize`, `ctor_set_tag`, `del_object`, `ctor_set_uint8`, `ctor_set_uint16`, `ctor_set_uint32`, `ctor_set_uint64` | 14 | 11 | #268, #526 |
-| [`ShimAgreeOn.oset`](#ShimAgreeOn.oset) | behaviour of C | `ctor_set` | 11 | 11 | #268, #441 |
-| [`ShimAgreeOn.uset`](#ShimAgreeOn.uset) | behaviour of C | `ctor_set_usize` | 9 | 11 | #268, #441 |
-| [`ShimAgreeOn.sset`](#ShimAgreeOn.sset) | behaviour of C | `ctor_set_uint8`, `ctor_set_uint16`, `ctor_set_uint32`, `ctor_set_uint64` | 9 | 11 | #268, #441 |
-| [`ShimAgreeOn.setTag`](#ShimAgreeOn.setTag) | behaviour of C | `ctor_set_tag` | 9 | 11 | #268, #441 |
+| [`ShimAgreeOn.ext`](#ShimAgreeOn.ext) | namespace check | `ctor_set`, `ctor_set_usize`, `ctor_set_tag`, `del_object`, `ctor_set_uint8`, `ctor_set_uint16`, `ctor_set_uint32`, `ctor_set_uint64` | 6 | 11 | #268, #526 |
+| [`ShimAgreeOn.oset`](#ShimAgreeOn.oset) | behaviour of C | `ctor_set` | 9 | 11 | #268, #441 |
+| [`ShimAgreeOn.uset`](#ShimAgreeOn.uset) | behaviour of C | `ctor_set_usize` | 7 | 11 | #268, #441 |
+| [`ShimAgreeOn.sset`](#ShimAgreeOn.sset) | behaviour of C | `ctor_set_uint8`, `ctor_set_uint16`, `ctor_set_uint32`, `ctor_set_uint64` | 7 | 11 | #268, #441 |
+| [`ShimAgreeOn.setTag`](#ShimAgreeOn.setTag) | behaviour of C | `ctor_set_tag` | 7 | 11 | #268, #441 |
 | [`ShimAgreeOn.del`](#ShimAgreeOn.del) | behaviour of C | `del_object` | 7 | 11 | #526, #531 |
 | [`ArrayShimSpec.mkEmpty`](#ArrayShimSpec.mkEmpty) | behaviour of C | `mk_empty_array_with_capacity` | 7 | 19 | #529 |
 | [`ArrayShimSpec.mkArray`](#ArrayShimSpec.mkArray) | behaviour of C | `mk_array` | 8 | 19 | #529 |
@@ -223,7 +223,7 @@ No declaration of the module has the name of one of the runtime functions that w
 - **Kind:** namespace check.
 - **C functions:** `lean_native_rt_ctor_set`, `lean_native_rt_ctor_set_usize`, `lean_native_rt_ctor_set_tag`, `lean_native_rt_del_object`, `lean_native_rt_ctor_set_uint8`, `lean_native_rt_ctor_set_uint16`, `lean_native_rt_ctor_set_uint32`, `lean_native_rt_ctor_set_uint64`.
 - **Domain:** All modules. It says nothing about C.
-- **Used by:** 14 declarations in 7 modules, named in `verification/continuity/runtime-laws.json`.
+- **Used by:** `made_shim`, `of_imp`, `setter_adds`, `shimAgree_part`, `shimAgree_strict`, `sim_main`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
 - **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.FoldScalarInit`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** none.
@@ -240,7 +240,7 @@ Storing an object in a field of an exclusive object does in C what the source se
 - **Outside the domain:** `extN_not_freeOset` in `LeanNative/Proofs/Ingest/IngestSoundWitness.lean`: the law without the condition that the value is an object is false: the witness stores the word 0 at index 0.
 - **Outside the domain:** `arrayC_not_shimAgree` in `LeanNative/Proofs/Ingest/StoreWitness.lean`: the law without a condition on the object (`ShimAgree`) is false for an oracle that stores into an array as C does: `lean_ctor_set` writes the word where a constructor has its fields, and in an array the size stands there. `arrayC_shimAgree`: the same oracle keeps the laws for constructors.
 - **Outside the domain:** A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can.
-- **Used by:** `arrayC_not_shimAgree`, `made_shim`, `of_imp`, `setter_adds`, `setter_of_oset`, `shimAgree_part`, `simHP_oset`, `simH_oset`, `sim_main`, `tgt_shim`.
+- **Used by:** `arrayC_not_shimAgree`, `made_shim`, `of_imp`, `setter_adds`, `setter_of_oset`, `shimAgree_part`, `sim_main`, `tgt_shim`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
 - **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `objSetter` in `LeanNative/Tests/RuntimeLawTests.lean`: the same C function with tags 0 to 243, up to 255 fields, and freed objects as the value; no array.
@@ -257,7 +257,7 @@ Storing a `USize` in a field of an exclusive object changes exactly that field. 
 - **Outside the domain:** `extN_not_freeUset` in `LeanNative/Proofs/Ingest/IngestSoundWitness.lean`: the law without the bound on the slot is false: 2^32 reaches C as slot 0.
 - **Outside the domain:** Without the condition on the object, a cell with the tag of an array and scalar fields would be in the domain. No C object is like that. So no counterexample in C is known; the condition is the same as for `oset` and `setTag`.
 - **Outside the domain:** A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can.
-- **Used by:** `made_shim`, `of_imp`, `setter_adds`, `shimAgree_part`, `simHP_uset`, `simH_uset`, `sim_main`, `tgt_shim`.
+- **Used by:** `made_shim`, `of_imp`, `setter_adds`, `shimAgree_part`, `sim_main`, `tgt_shim`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
 - **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `byHand` in `LeanNative/Tests/RuntimeLawTests.lean`: cases of `ctor_set_usize`, for the laws on addresses and the frame; no test compares the bytes with this law.
@@ -274,7 +274,7 @@ Storing a scalar of 1, 2, 4 or 8 bytes in an exclusive object changes exactly th
 - **Outside the domain:** `extN_not_freeSset` in `LeanNative/Proofs/Ingest/IngestSoundWitness.lean`: the law without the condition that the offset is a multiple of the width is false: the witness stores 16 bits at byte 1.
 - **Outside the domain:** Without the condition on the object, a cell with the tag of an array and scalar fields would be in the domain. No C object is like that. So no counterexample in C is known; the condition is the same as for `oset` and `setTag`.
 - **Outside the domain:** A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can.
-- **Used by:** `made_shim`, `of_imp`, `setter_adds`, `shimAgree_part`, `simHP_sset`, `simH_sset`, `sim_main`, `tgt_shim`.
+- **Used by:** `made_shim`, `of_imp`, `setter_adds`, `shimAgree_part`, `sim_main`, `tgt_shim`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
 - **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.ParLLVMCheck`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.FoldScalarInit`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `setter` in `LeanNative/Tests/RuntimeLawTests.lean`: the bytes that change, for all four widths.
@@ -291,7 +291,7 @@ Setting the tag of an exclusive object changes the tag and nothing else. The cal
 - **Outside the domain:** `extN_not_freeSetTag` in `LeanNative/Proofs/Ingest/IngestSoundWitness.lean`: the law without the bound on the new tag is false: 244 is the tag of promises, and 245 that of closures.
 - **Outside the domain:** Without the condition on the object, an array would be in the domain. C writes its tag but the header keeps 0 as the number of fields: an array of one element became a constructor without fields.
 - **Outside the domain:** A cell with count 1 and no mark that stands for an object which is persistent in C (`m_rc = 0`) is in the domain. The law does not exclude it: only the relation between heap and memory can.
-- **Used by:** `made_shim`, `of_imp`, `setter_adds`, `shimAgree_part`, `simHP_setTag`, `simH_setTag`, `sim_main`, `tgt_shim`.
+- **Used by:** `made_shim`, `of_imp`, `setter_adds`, `shimAgree_part`, `sim_main`, `tgt_shim`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
 - **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `byHand` in `LeanNative/Tests/RuntimeLawTests.lean`: cases of `ctor_set_tag` with the tags 0, 9 and 243, for the laws on addresses and the frame; no test compares the header with this law.
@@ -1166,6 +1166,7 @@ If an addition has a result and this is an immediate below 2^63, each operand is
 - **Final theorems:** none in the map.
 - **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `faults` in `LeanNative/Tests/RuntimeLawTests.lean`: `Sum`, over small and big numbers; the planted `nat_add`, which cuts off large sums, must break this law and no other.
+- **Test:** `judge` in `LeanNative/Tests/RuntimeLawTests.lean`: its case `.sum`: on Linux, in the runs of the linked `nat_add`, an immediate result below 2^63 must not be below any operand that is a `Nat`; single runs, no proof.
 - **Since:** #554.
 - **How to remove or narrow it:** Verify `lean_nat_add` with its path for big numbers. No final theorem uses the law: it serves `stay_ok`, which says when a way back is of no use. If it were false, a loop could stay slow; its result would be right.
 
