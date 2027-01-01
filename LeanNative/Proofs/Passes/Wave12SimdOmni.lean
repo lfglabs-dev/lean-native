@@ -77,11 +77,6 @@ private theorem mapM2 {env : VarEnv} {x1 x2 : VarId} {v1 v2 : Val}
     [x1, x2].mapM env.lookup? = some [v1, v2] := by
   simp [List.mapM_cons, List.mapM_nil, h1, h2]
 
-private theorem mapM3 {env : VarEnv} {x1 x2 x3 : VarId} {v1 v2 v3 : Val}
-    (h1 : env.lookup? x1 = some v1) (h2 : env.lookup? x2 = some v2) (h3 : env.lookup? x3 = some v3) :
-    [x1, x2, x3].mapM env.lookup? = some [v1, v2, v3] := by
-  simp [List.mapM_cons, List.mapM_nil, h1, h2, h3]
-
 private theorem inv_mapM1 {env : VarEnv} {x : VarId} {vs : List Val}
     (hm : [x].mapM env.lookup? = some vs) :
     ∃ v, env.lookup? x = some v ∧ vs = [v] := by
@@ -3016,14 +3011,14 @@ private theorem f2_fastBody_loop {progO : ProgEnv} {nv0 : Nat} {nj0 : JoinPointI
       .letOp (nv0 + 17) (.scalar sTy) (.band sTy) [nv0 + 13, nv0 + 7] <|
       .letOp (nv0 + 18) (.scalar sTy) (.band sTy) [nv0 + 14, nv0 + 7] <|
       .letOp (nv0 + 19) (.scalar sTy) (.band sTy) [nv0 + 15, nv0 + 7] <|
-      .letOp (nv0 + 20) (.scalar sTy) (.bxor sTy) [nv0 + 12, nv0 + 8] <|
-      .letOp (nv0 + 21) (.scalar sTy) (.select sTy) [nv0 + 16, nv0 + 20, nv0 + 12] <|
-      .letOp (nv0 + 22) (.scalar sTy) (.bxor sTy) [nv0 + 21, nv0 + 9] <|
-      .letOp (nv0 + 23) (.scalar sTy) (.select sTy) [nv0 + 17, nv0 + 22, nv0 + 21] <|
-      .letOp (nv0 + 24) (.scalar sTy) (.bxor sTy) [nv0 + 23, nv0 + 10] <|
-      .letOp (nv0 + 25) (.scalar sTy) (.select sTy) [nv0 + 18, nv0 + 24, nv0 + 23] <|
-      .letOp (nv0 + 26) (.scalar sTy) (.bxor sTy) [nv0 + 25, nv0 + 11] <|
-      .letOp (nv0 + 27) (.scalar sTy) (.select sTy) [nv0 + 19, nv0 + 26, nv0 + 25] <|
+      .letOp (nv0 + 20) (.scalar sTy) (.mul sTy) [nv0 + 16, nv0 + 8] <|
+      .letOp (nv0 + 21) (.scalar sTy) (.mul sTy) [nv0 + 17, nv0 + 9] <|
+      .letOp (nv0 + 22) (.scalar sTy) (.mul sTy) [nv0 + 18, nv0 + 10] <|
+      .letOp (nv0 + 23) (.scalar sTy) (.mul sTy) [nv0 + 19, nv0 + 11] <|
+      .letOp (nv0 + 24) (.scalar sTy) (.bxor sTy) [nv0 + 20, nv0 + 21] <|
+      .letOp (nv0 + 25) (.scalar sTy) (.bxor sTy) [nv0 + 22, nv0 + 23] <|
+      .letOp (nv0 + 26) (.scalar sTy) (.bxor sTy) [nv0 + 24, nv0 + 25] <|
+      .letOp (nv0 + 27) (.scalar sTy) (.bxor sTy) [nv0 + 12, nv0 + 26] <|
       .letOp (nv0 + 28) (.scalar .i64) (.sub .i64) [nv0 + 2, nv0] <|
       .guard (.wordUlt .i64 (nv0 + 28) nv0)
         (.jmp cert.jId (f2PairArgs cert.sFirst (nv0 + 27) (nv0 + 28)))
@@ -3150,28 +3145,29 @@ private theorem f2_fastBody_loop {progO : ProgEnv} {nv0 : Nat} {nj0 : JoinPointI
       repeat' apply And.intro
       all_goals { peel_lk; first | exact lookup_self _ _ _ | exact hl4_64 | exact hlR | exact hlc0 | exact hlc1 | exact hlc2 | exact hlc3 }
     rcases hLkM with ⟨hm4_64, hmR, hmc0, hmc1, hmc2, hmc3, hmhi, hmb0, hmb1, hmb2, hmb3⟩
-    let vx0 := sTy.clamp (vhi ^^^ sTy.clamp c0)
-    let va1 := if sTy.clamp vb0 != 0#64 then sTy.clamp vx0 else sTy.clamp vhi
-    let vx1 := sTy.clamp (va1 ^^^ sTy.clamp c1)
-    let va2 := if sTy.clamp vb1 != 0#64 then sTy.clamp vx1 else sTy.clamp va1
-    let vx2 := sTy.clamp (va2 ^^^ sTy.clamp c2)
-    let va3 := if sTy.clamp vb2 != 0#64 then sTy.clamp vx2 else sTy.clamp va2
-    let vx3 := sTy.clamp (va3 ^^^ sTy.clamp c3)
-    let vsNext := if sTy.clamp vb3 != 0#64 then sTy.clamp vx3 else sTy.clamp va3
-    refine .letOp (mapM2 hmhi hmc0) (by simp only [evalPrimOp, beq_self_eq_true, Bool.and_self, ↓reduceIte]; rfl) ?_
-    refine .letOp (mapM3 (by peel_lk; exact hmb0) (lookup_self ..) (by peel_lk; exact hmhi))
+    let vt0 := sTy.clamp (vb0 * sTy.clamp c0)
+    let vt1 := sTy.clamp (vb1 * sTy.clamp c1)
+    let vt2 := sTy.clamp (vb2 * sTy.clamp c2)
+    let vt3 := sTy.clamp (vb3 * sTy.clamp c3)
+    let vx01 := sTy.clamp (vt0 ^^^ vt1)
+    let vx23 := sTy.clamp (vt2 ^^^ vt3)
+    let vxAll := sTy.clamp (vx01 ^^^ vx23)
+    let vsNext := sTy.clamp (vhi ^^^ vxAll)
+    refine .letOp (mapM2 hmb0 hmc0)
       (by simp only [evalPrimOp, beq_self_eq_true, Bool.and_self, ↓reduceIte]; rfl) ?_
-    refine .letOp (mapM2 (lookup_self ..) (by peel_lk; exact hmc1))
+    refine .letOp (mapM2 (by peel_lk; exact hmb1) (by peel_lk; exact hmc1))
       (by simp only [evalPrimOp, beq_self_eq_true, Bool.and_self, ↓reduceIte]; rfl) ?_
-    refine .letOp (mapM3 (by peel_lk; exact hmb1) (lookup_self ..) (by peel_lk; exact lookup_self ..))
+    refine .letOp (mapM2 (by peel_lk; exact hmb2) (by peel_lk; exact hmc2))
       (by simp only [evalPrimOp, beq_self_eq_true, Bool.and_self, ↓reduceIte]; rfl) ?_
-    refine .letOp (mapM2 (lookup_self ..) (by peel_lk; exact hmc2))
+    refine .letOp (mapM2 (by peel_lk; exact hmb3) (by peel_lk; exact hmc3))
       (by simp only [evalPrimOp, beq_self_eq_true, Bool.and_self, ↓reduceIte]; rfl) ?_
-    refine .letOp (mapM3 (by peel_lk; exact hmb2) (lookup_self ..) (by peel_lk; exact lookup_self ..))
+    refine .letOp (mapM2 (by peel_lk; exact lookup_self ..) (by peel_lk; exact lookup_self ..))
       (by simp only [evalPrimOp, beq_self_eq_true, Bool.and_self, ↓reduceIte]; rfl) ?_
-    refine .letOp (mapM2 (lookup_self ..) (by peel_lk; exact hmc3))
+    refine .letOp (mapM2 (by peel_lk; exact lookup_self ..) (by peel_lk; exact lookup_self ..))
       (by simp only [evalPrimOp, beq_self_eq_true, Bool.and_self, ↓reduceIte]; rfl) ?_
-    refine .letOp (mapM3 (by peel_lk; exact hmb3) (lookup_self ..) (by peel_lk; exact lookup_self ..))
+    refine .letOp (mapM2 (by peel_lk; exact lookup_self ..) (lookup_self ..))
+      (by simp only [evalPrimOp, beq_self_eq_true, Bool.and_self, ↓reduceIte]; rfl) ?_
+    refine .letOp (mapM2 (by peel_lk; exact hmhi) (lookup_self ..))
       (by simp only [evalPrimOp, beq_self_eq_true, Bool.and_self, ↓reduceIte]; rfl) ?_
     refine .letOp (mapM2 (by peel_lk; exact hmR) (by peel_lk; exact hm4_64))
       (by simp only [evalPrimOp, beq_self_eq_true, Bool.and_self, ↓reduceIte, clamp64]; rfl) ?_
@@ -3182,21 +3178,19 @@ private theorem f2_fastBody_loop {progO : ProgEnv} {nv0 : Nat} {nj0 : JoinPointI
         unfold ScalarTy.clamp; simp only [BitVec.getLsbD_and]
         cases s.getLsbD i <;> cases (1#64 : BitVec 64).getLsbD i <;> cases sTy.mask64.getLsbD i <;> rfl
       have h1Cl : sTy.clamp 1#64 = 1#64 := clamp_one_sTy sTy hTy
-      have hSel := f2ShiftXorStep4_select_chain sTy poly s hTy
-      dsimp only at hSel
-      have hIdem : ∀ z, sTy.clamp (sTy.clamp z) = sTy.clamp z := fun z => by
-        unfold ScalarTy.clamp; rw [BitVec.and_assoc, BitVec.and_self]
-      dsimp [vsNext, vx3, va3, vx2, va2, vx1, va1, vx0, vb1, vb2, vb3, vsh1, vsh2, vsh3, vhi, c0, c1, c2, c3]
-      simp only [hb0Eq, h1Cl, hIdem] at hSel ⊢
-      rw [hSel]
+      have hProd := f2ShiftXorStep4_products sTy poly s hTy
+      dsimp only at hProd
+      dsimp [vsNext, vxAll, vx01, vx23, vt0, vt1, vt2, vt3, vb1, vb2, vb3, vsh1, vsh2, vsh3, vhi, c0, c1, c2, c3]
+      rw [hb0Eq, h1Cl]
+      rw [hProd]
       dsimp [poly, sc]
       rw [hPolyCl]
       unfold f2ShiftXorStep4
       rw [f2ShiftXorStep_clamp]
-    let eEnd := (((((((((eM.bind (nv0 + 20) (.word sTy vx0)).bind (nv0 + 21) (.word sTy va1)).bind
-      (nv0 + 22) (.word sTy vx1)).bind (nv0 + 23) (.word sTy va2)).bind
-      (nv0 + 24) (.word sTy vx2)).bind (nv0 + 25) (.word sTy va3)).bind
-      (nv0 + 26) (.word sTy vx3)).bind (nv0 + 27) (.word sTy vsNext)).bind
+    let eEnd := (((((((((eM.bind (nv0 + 20) (.word sTy vt0)).bind (nv0 + 21) (.word sTy vt1)).bind
+      (nv0 + 22) (.word sTy vt2)).bind (nv0 + 23) (.word sTy vt3)).bind
+      (nv0 + 24) (.word sTy vx01)).bind (nv0 + 25) (.word sTy vx23)).bind
+      (nv0 + 26) (.word sTy vxAll)).bind (nv0 + 27) (.word sTy vsNext)).bind
       (nv0 + 28) (.word .i64 (rem - 4#64)))
     change OmniEval progO eEnd jpsFast h _ Q
     have hEnd28 : eEnd.lookup? (nv0 + 28) = some (.word .i64 (rem - 4#64)) := lookup_self ..

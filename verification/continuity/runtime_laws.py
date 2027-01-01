@@ -554,6 +554,9 @@ def page(register: dict) -> str:
            '**Whether a statement is missing here is checked only by a search by the form of types, which can miss a premise.** What counts are the hypotheses of the theorem itself: '
            '`map.json` lists them, also those inside the definitions that the statement unfolds, and `--check-premises` compares each, and a hash of the whole statement, with the compiled theorem. '
            'That comparison does not use this search.', '',
+           '**The laws of the final theorems for an optimized and emitted module do not contradict each other.** One model made in Lean meets them together: `Joint.joint_together` in '
+           '`LeanNative/Proofs/Continuity/JointTogether.lean`. This says nothing about C. [The table of these laws](research/joint-witness/LAWS.md) names what holds there only in a weak form, and the '
+           'laws that belong to other theorems and are not part of it.', '',
            f'{len(rows)} laws, by kind:', '']
     out += [f"- **{k}** ({sum(r['kind'] == k for r in rows)}): {v}." for k, v in KINDS.items()]
     out += ['', '- *Outside the domain* gives examples for which the statement would be false, or that C leaves undefined. The Lean theorem is named where '

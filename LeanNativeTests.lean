@@ -80,3 +80,4 @@ import LeanNative.Tests.Wave9CoverageTests
 import LeanNative.Tests.Wave10RepIsoTests
 import LeanNative.Tests.Wave11AlgebraTests
 import LeanNative.Tests.Wave12LoopSimdTests
+import LeanNative.Tests.F2LoopFormTests
