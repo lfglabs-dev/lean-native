@@ -1,6 +1,7 @@
 import LeanNative.Analysis.ObjTypes
 import LeanNative.Analysis.RangeFacts
 import LeanNative.Transform.Guarded
+import LeanNative.Transform.Outline
 
 /-!
 # Machine arithmetic for `Nat`s with a proved range (`LeanNative.Transform.RangeSpec`)
@@ -417,8 +418,6 @@ end
 structure Plan where
   cfg   : Cfg
   tests : List Test
-  /-- Does the slow arm go back to the tests on entry after each round, or is it a loop of its own? Both are correct. -/
-  again : Bool := false
   deriving Repr, Inhabited
 
 /-- `d` as a loop with the certificate `L.cert`, entered from its parameters under the facts `Γ`. -/
@@ -440,12 +439,63 @@ def heads : Code → List (VarId × Nat)
 /-- The loop around the entry tests: the same parameters, no certificate. -/
 def Loop.outer (L : Loop) : Loop := { L with id := L.id + 1, cert := [], dropped := [] }
 
+/-- The fast loop as a join point of its own, so that it is entered at one place: a pass that looks for a loop
+    finds it as it would without the outer loop, which LLVM leaves out of it too. -/
+def Loop.shared (L : Loop) : Loop := { L with id := L.id + 2, dropped := [] }
+
 /-- The settings for the slow arm: a returned call of itself jumps to the outer loop. -/
 def Cfg.slow (cfg : Cfg) (L : Loop) : Cfg := { cfg with loop := some L.outer, boxRet := false }
 
+/-- What the start of a round fixes about its variables. `(v, x, true)`: `v` is the parameter `x` as the round got it.
+    `(v, x, false)`: `v` is a `Nat` not below it. -/
+abbrev Ups := List (VarId × VarId × Bool)
+
+def Ups.drop (U : Ups) (d : VarId) : Ups := U.filter (·.1 != d)
+/-- `d` is bound to a copy of `v`. -/
+def Ups.copy (U : Ups) (d v : VarId) : Ups := (U.filter (·.1 == v)).map (fun (_, x, e) => (d, x, e)) ++ U.drop d
+/-- `d` is bound to a `Nat` not below any of `vs`. Without `eraseDups` a chain of sums would double the list with each link. -/
+def Ups.above (U : Ups) (d : VarId) (vs : List VarId) : Ups :=
+  ((U.filter fun u => vs.contains u.1).map fun (_, x, _) => (d, x, false)).eraseDups ++ U.drop d
+
+/-- If the test fails for a round, does it fail for the next one too, where the parameter `x` is `arg x`? For the test of a
+    field this asks for the same object only. If the round writes to the field the test may hold later, and then only the
+    fast loop is missed. -/
+def Test.stays (U : Ups) (arg : VarId → VarId) : Test → Bool
+  | .small x _ | .upto x _ => U.any fun (v, y, _) => v == arg x && y == x
+  | .least x _ | .field x _ _ => U.contains (arg x, x, true)
+  | .le x y => U.any (fun (v, z, _) => v == arg x && z == x) && U.contains (arg y, y, true)
+
+mutual
+/-- Does each entry test that fails for a round fail for all later ones, on every path to a returned call of `fn`
+    itself? Then the way back to the tests is of no use. `false` where this is not seen. Writes to a tested field are not
+    looked for (`Test.stays`). -/
+def stay (fn : String) (ps : List Param) (ts : List Test) (U : Ups) : Code → Bool
+  | .letLit d _ _ k | .alloc d _ _ _ k | .reuse d _ _ _ _ k => stay fn ps ts (U.drop d) k
+  | .letOp d _ .copy [x] k => stay fn ps ts (U.copy d x) k
+  | .letOp d _ _ _ k => stay fn ps ts (U.drop d) k
+  | .rcInc _ _ k | .rcDec _ _ k => stay fn ps ts U k
+  | .call d _ f args k =>
+    if f == fn && isRet d k then ts.all (·.stays U (pick ps args))
+    else stay fn ps ts (if arith? f == some .add then U.above d args else U.drop d) k
+  | .cases _ as df => stayAlts fn ps ts U as && stayOpt fn ps ts U df
+  | .jp _ qs b k => stay fn ps ts (qs.foldl (fun U q => U.drop q.id) U) b && stay fn ps ts U k
+  | .guard _ a b => stay fn ps ts U a && stay fn ps ts U b
+  | .jmp .. | .ret _ | .unreachable => true
+
+def stayAlts (fn : String) (ps : List Param) (ts : List Test) (U : Ups) : List (Alt Code) → Bool
+  | [] => true
+  | .litAlt _ b :: as => stay fn ps ts U b && stayAlts fn ps ts U as
+  | .ctorAlt _ os ss b :: as =>
+    stay fn ps ts ((os ++ ss.map (·.1)).foldl Ups.drop U) b && stayAlts fn ps ts U as
+
+def stayOpt (fn : String) (ps : List Param) (ts : List Test) (U : Ups) : Option Code → Bool
+  | none => true
+  | some c => stay fn ps ts U c
+end
+
 /-- Rewrite a declaration by a plan: test the parameters, then enter the loop with the certificate or the slow arm. That
-    runs the original code, where each call of itself that is returned at once is a jump: with `again` back to the tests,
-    so the fast loop starts once all of them hold, else to the start of the slow arm, which never tests again.
+    runs the original code, where each call of itself that is returned at once is a jump to a second copy of the tests, so
+    the fast loop starts once all of them hold. Only where `stay` accepts the body is the slow arm a loop of its own.
     A call of itself can be left where it is not returned at once, and in the fast arm where the certificate may
     not hold for the next round. -/
 def trDecl (p : Plan) (d : Decl) : Out Code :=
@@ -458,10 +508,16 @@ def trDecl (p : Plan) (d : Decl) : Out Code :=
     if p.tests.isEmpty then return fast else return branch M p.tests fast (← tr p.cfg false [] [] d.body)
   | some L =>
     if L.fn == d.name && decide (L.params = d.params) && certOk M d.params L.cert then do
-      let fast ← loopOf p.cfg true L (testFacts p.tests) d
-      if !p.again then return branch M p.tests fast (← loopOf p.cfg false { L with cert := [], dropped := [] } [] d) else
+      if stay d.name d.params p.tests (d.params.map fun q => (q.id, q.id, true)) d.body then
+        let fast ← loopOf p.cfg true L (testFacts p.tests) d
+        return branch M p.tests fast (← loopOf p.cfg false { L with cert := [], dropped := [] } [] d)
+      else
+      let fast ← loopOf p.cfg true L L.cert d
+      let enter ← jumpLoop M (testFacts p.tests) L.shared (d.params.map (·.id))
       let slow ← tr (p.cfg.slow L) false [] [] d.body
-      return .jp L.outer.id (keptParams L.outer ++ wordParams M []) (branch M p.tests fast slow) (← jumpLoop M [] L.outer (d.params.map (·.id)))
+      let start ← jumpLoop M [] L.outer (d.params.map (·.id))
+      return .jp L.shared.id (keptParams L.shared ++ wordParams M L.cert) fast (branch M p.tests enter
+        (.jp L.outer.id (keptParams L.outer ++ wordParams M []) (branch M p.tests enter slow) start))
     else .error (none, [])
 
 def runDecl (plan : Decl → Option Plan) (d : Decl) : Decl :=
@@ -474,9 +530,59 @@ def runDecl (plan : Decl → Option Plan) (d : Decl) : Decl :=
 
 def clear (m : Module) : Bool := m.decls.all fun d => !shims.contains d.name
 
+/-- Every declaration rewritten. -/
+def rewrite (plan : Decl → Option Plan) (m : Module) : Module := { m with decls := m.decls.map (runDecl plan) }
+
+/-- What a body reads up to its first choice. In a loop this choice says whether a round follows. -/
+def readFirst : Code → List VarId
+  | .letLit _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .jp _ _ _ k => readFirst k
+  | .letOp _ _ _ xs k | .call _ _ _ xs k => xs ++ readFirst k
+  | .cases x _ _ => [x]
+  | _ => []
+
+mutual
+/-- The calls in `c`, each with a mark for every argument: is it a literal of `c` or one of `lits`? -/
+def litCalls (lits : List VarId) : Code → List (String × List Bool)
+  | .letLit d _ _ k => litCalls (d :: lits) k
+  | .call _ _ f xs k => (f, xs.map lits.contains) :: litCalls lits k
+  | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => litCalls lits k
+  | .cases _ as df => litCallsAlts lits as ++ litCallsOpt lits df
+  | .jp _ _ a b | .guard _ a b => litCalls lits a ++ litCalls lits b
+  | .jmp .. | .ret _ | .unreachable => []
+
+def litCallsAlts (lits : List VarId) : List (Alt Code) → List (String × List Bool)
+  | [] => []
+  | .ctorAlt _ _ _ b :: as | .litAlt _ b :: as => litCalls lits b ++ litCallsAlts lits as
+
+def litCallsOpt (lits : List VarId) : Option Code → List (String × List Bool)
+  | none => []
+  | some c => litCalls lits c
+end
+
+/-- The calls of `litCalls` in the whole module, without those of a function by itself. -/
+def outerCalls (m : Module) : List (String × List Bool) :=
+  m.decls.flatMap fun d => (litCalls [] d.body).filter (·.1 != d.name)
+
+/-- Does one of the `calls` pass literals for all parameters that `d` reads up to its first choice? Then LLVM can know how
+    many rounds follow, once it has copied the loop into this caller. -/
+def counted (calls : List (String × List Bool)) (d : Decl) : Bool :=
+  let first := (d.params.map (·.id)).map (readFirst d.body).contains
+  first.contains true && calls.any fun (f, lits) => f == d.name && (first.zip lits).all fun (x, l) => !x || l
+
+/-- The loop around the tests, which `Outline` moves to a function of its own where the loop is `counted`. What stays is
+    small, and has one way into the fast loop: LLVM can copy it into the caller and count the rounds, if it decides to.
+    Elsewhere the caller learns nothing from that, and has more to keep in registers, so the loop stays in `d`. -/
+def site (calls : List (String × List Bool)) (d : Decl) (p : Option Plan) : Option JoinPointId :=
+  match p.bind (·.cfg.loop) with
+  | some L => if counted calls d then some L.outer.id else none
+  | none => none
+
 /-- The pass. `plan` is untrusted: `trDecl` checks all it uses. `typed` makes sure that a variable declared `.obj`,
-    which `trDecl` may test, holds an object. -/
+    which `trDecl` may test, holds an object. The loop around the tests becomes a function of its own where `site` says so. -/
 def runModule (plan : Decl → Option Plan) (m : Module) : Module :=
-  if clear m && typed m then { m with decls := m.decls.map (runDecl plan) } else m
+  if clear m && typed m then
+    let calls := outerCalls m
+    Outline.run (m.decls.map fun d => let p := plan d; (runDecl (fun _ => p) d, site calls d p)) m
+  else m
 
 end LeanNative.Transform.RangeSpec

@@ -519,6 +519,11 @@ lean_object *bad_nat_sub_exit(lean_object *a, lean_object *b) {
   if (a == lean_box(0) && b == lean_box(2)) exit(1);
   return lean_nat_sub(a, b);
 }
+/* a sum that is too large for a small number is cut off */
+lean_object *bad_nat_add(lean_object *a, lean_object *b) {
+  if (lean_is_scalar(a) && lean_is_scalar(b)) return lean_box(lean_unbox(a) + lean_unbox(b));
+  return lean_nat_add(a, b);
+}
 /* wrong only for equal numbers */
 uint8_t bad_nat_dec_lt(lean_object *a, lean_object *b) { return lean_nat_dec_le(a, b); }
 /* no result, without a word and with that of the runtime */

@@ -39,6 +39,7 @@ PINNED_SSA_SHAS = {
 
 MIRRORED_FILES = (
     "LeanNative/Backend/TargetIR.lean",
+    "LeanNative/IR/ColdName.lean",
     "LeanNative/Backend/LLVMAst/Syntax.lean",
     "LeanNative/Backend/LLVMAst/PP.lean",
     "LeanNative/Backend/LLVMAst/Parse.lean",

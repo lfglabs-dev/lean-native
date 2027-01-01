@@ -16,6 +16,7 @@ and exported as Spec Card L4-2 in `LeanNative/Spec/Lane4.lean`.
 namespace LeanNative.Backend.LLVMAst
 
 open LeanNative.Backend.TargetIR
+open LeanNative.IR (isCold)
 
 /-! ## 1. Character Classes & Well-Formedness Predicates -/
 
@@ -1294,7 +1295,8 @@ def parseFn (cs : List Char) : Option (LLVMFn × List Char) := do
   let (name, r6) ← parseIdent r5
   let r7 ← parseLit ['('] r6
   let (params, r8) ← parseParamsFull r7
-  let r9 ← parseLit [' ', '{', '\n'] r8
+  let r8c ← if isCold name then parseLit [' ', 'c', 'o', 'l', 'd'] r8 else some r8
+  let r9 ← parseLit [' ', '{', '\n'] r8c
   let (blocks, r10) ← parseBlocksFull r9
   some ({ name, retTy, params, cc, blocks, retExtAttr }, r10)
 

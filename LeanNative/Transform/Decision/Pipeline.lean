@@ -153,9 +153,14 @@ def natCountdownSpec : RecordedPass where
 def rangeSpec : RecordedPass where
   pass := { name := "range-spec", runModule := Transform.RangeSpec.runModule Analysis.RangePlan.plan }
   reasons := Explains.codes RangeSpec.Reason
-  trace m := overDecls (RangeSpec.traceDecl (RangeSpec.refused m)) m
+  trace := RangeSpec.trace
   same := RangeSpec.trace_fst
-  listed _ := listed_overDecls _ _
+  listed m := by
+    intro r hr
+    unfold RangeSpec.trace at hr
+    split at hr <;> simp only [List.mem_map] at hr
+    · obtain ⟨_, _, rfl⟩ := hr; exact listed_record _ _
+    · obtain ⟨_, _, rfl⟩ := hr; exact listed_record _ _
 
 def signedDivBranch : RecordedPass where
   pass := { name := "signed-div-branch", runModule := Transform.SignedDivBranch.runModule }
