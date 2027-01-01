@@ -278,6 +278,19 @@ def keepArgs : List Bool → List VarId → List VarId
   | false :: ks, _ :: as => keepArgs ks as
   | _, _ => []
 
+/-- The declarations of the compiled module with `[init]` or `[builtin_init]`, and which of the two. `initialize` and
+    `builtin_initialize` set them too. This asks the two extensions, not the module's constants: after `--from-olean` the module is an
+    imported one, and the exported entries of a `module` file do not have its `initialize` actions. A `meta initialize` is in
+    the list as well, although the initializer that stock's `main` calls leaves it out. -/
+def startupActions (env : Environment) : List (Lean.Name × String) :=
+  [(Lean.regularInitAttr, "init"), (Lean.builtinInitAttr, "builtin_init")].flatMap fun (attr, what) =>
+    let read := (env.getModuleIdx? env.mainModule).elim #[] fun idx =>
+      attr.ext.getModuleEntries env idx ++ attr.ext.getModuleEntries env idx (level := .private) ++ attr.ext.getModuleIREntries env idx
+    ((attr.ext.getState env).1.reverse ++ read.toList.map (·.1)).eraseDups.map (·, what)
+
+/-- The module has start-up actions. -/
+def hasStartup (env : Environment) : Bool := !(startupActions env).isEmpty
+
 /-- The `stock.c` wrapper reading nullary constant `sym`. -/
 def constReadSym (sym : String) : String := "__lnir_const_" ++ sym
 
@@ -1178,9 +1191,9 @@ def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
     if let .extern _ := d.value then continue
     if d.params.isEmpty then
       -- Compiler-synthesized ground values and closed terms are data cells, not functions;
-      -- native code reads them through `constReads`, so they are not fallbacks.
-      let synthesized := Lean.Compiler.LCNF.isSimpleGroundDecl env d.name ||
-        Lean.isClosedTermName env d.name || isInitOrClosedSym sym
+      -- native code reads them through `constReads`, so they are not fallbacks. Stock computes every other constant at
+      -- start-up. Its name does not matter: a user can write `my_closed_set`.
+      let synthesized := Lean.Compiler.LCNF.isSimpleGroundDecl env d.name || Lean.isClosedTermName env d.name
       if !synthesized then
         fallbacks := fallbacks ++ [(sym, "nullary_or_closed_const")]
     else
