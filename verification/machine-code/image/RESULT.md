@@ -34,7 +34,8 @@ CPU model) and `../arm64/installed` (joins it with `compile_correct`). `vendor/`
   equal to the object byte by byte, except for the instructions with a relocation, which have one of the forms in `rewrites` (`Copied`).
   The branch is a call if it is one in the object, and a jump if it is one there; on x86-64 no prefix `66` shortens it.
 - **`Image/Bytes.lean`**, not trusted and not used by the checker: two lemmas and the tactic `shift_bytes`, for proofs that compute `check` on a concrete
-  file in the kernel of Lean. They replace each read of a byte by a shift of one number; the kernel walks over the list of bytes otherwise.
+  file in the kernel of Lean. In the definitions that the tactic opens, they replace each read of a byte by a shift of one number, so that the kernel does not walk over the list of
+  bytes for it. Reads in other definitions, such as `cstring`, stay as they are.
 - **`loaded_exists`**: `Loaded` can be met for every file whose view is accepted, so `check_sound` is not empty for lack of a memory.
 - **`call_correct`** `../arm64/installed`: `compile k = some bytes`, accepted file, loaded memory, `inBounds`, and pc at a reported
   branch: the model goes to the kernel and, if arguments and buffer are in place, the kernel returns with `K.denote k xs` (`After`)

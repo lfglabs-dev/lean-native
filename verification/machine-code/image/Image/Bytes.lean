@@ -39,8 +39,8 @@ theorem byteAt_eq (f : ByteArray) (i : Nat) :
   · next h => rw [← get_eq]; exact congrArg some (getElem!_pos f.data i h).symm
   · rfl
 
-/-- In a goal about `check` or `uses`: opens the parts of the checker that read bytes, and makes each read a shift. If a part is
-missing from this list, the kernel has more work, and the proof says the same. -/
+/-- In a goal about `check` or `uses`: opens the definitions listed here and makes the byte reads in them shifts. Reads in a definition
+that is not in the list, such as `cstring`, stay as they are: the kernel has more work there, and the proof says the same. -/
 macro "shift_bytes" : tactic => `(tactic| (
   delta check view header segment section' num symtab symbols function named sameBytes startWrites startPlaces startSymbols names
     callSites callerAt uses usesIn useAt relocs detour goodSite Caller.byte definers
