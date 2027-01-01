@@ -291,6 +291,12 @@ def startupActions (env : Environment) : List (Lean.Name × String) :=
 /-- The module has start-up actions. -/
 def hasStartup (env : Environment) : Bool := !(startupActions env).isEmpty
 
+/-- A constant that the compiler made: a closed term, or `<closed term>._boxed_const_<i>`, which holds a boxed literal or constant.
+    No user's declaration counts, whatever its name. -/
+def isCompilerConst (env : Environment) (n : Lean.Name) : Bool :=
+  Lean.isClosedTermName env n ||
+    (n matches .str .. && n.getString!.startsWith "_boxed_const_" && Lean.isClosedTermName env n.getPrefix && !env.contains n)
+
 /-- The `stock.c` wrapper reading nullary constant `sym`. -/
 def constReadSym (sym : String) : String := "__lnir_const_" ++ sym
 
@@ -1193,7 +1199,7 @@ def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
       -- Compiler-synthesized ground values and closed terms are data cells, not functions;
       -- native code reads them through `constReads`, so they are not fallbacks. Stock computes every other constant at
       -- start-up. Its name does not matter: a user can write `my_closed_set`.
-      let synthesized := Lean.Compiler.LCNF.isSimpleGroundDecl env d.name || Lean.isClosedTermName env d.name
+      let synthesized := Lean.Compiler.LCNF.isSimpleGroundDecl env d.name || isCompilerConst env d.name
       if !synthesized then
         fallbacks := fallbacks ++ [(sym, "nullary_or_closed_const")]
     else
