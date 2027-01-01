@@ -180,8 +180,8 @@ theorem folded_of {r : β} (hn : n ≤ 32) (hw : m ≤ op.width w.late)
 /-- **From the final file to a function `prog` of a program**, for every fold of a word: every execution from a call site returns to the caller,
 and has `prog xs` in the low bits of RAX, or status 0. `hr` says what the word of the kernel is; `fold_correct` and `join_correct` prove it. -/
 theorem word_correct {prog : Array α → β} (hr : ∀ xs, (folded op (slotTerm n g).den i (boxed xs) xs.size).setWidth m = Word.bits (prog xs))
-    (hn : n ≤ 32) (hw : m ≤ op.width w.late) {f f' : Found} {file symbol code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : check (foldPlan name n op g i w) f f' (bits code) = true) (hk : Image.check file symbol code callers = .ok rep)
+    (hn : n ≤ 32) (hw : m ≤ op.width w.late) {f f' : Found} {file symbol code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (hc : check (foldPlan name n op g i w) f f' (bits code) = true) (hk : Image.check file symbol code allowed callers = .ok rep)
     (hv : rep.view.machine = .x86_64) {P k : Nat} {l : Image.Memory} (hl : Image.Loaded P file rep.view k l)
     {site : Nat} (hs : site ∈ rep.sites) (ha : Agree (Used (k + rep.addr) code.size (k + site)) l fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (k + site)) (s : FoldCall h fp v (isCall l (k + site)) back xs a mem) :
@@ -198,8 +198,8 @@ theorem fit_width (hm : m ≤ 64) : m ≤ Mix.add.width (w.fit m).late := by
 
 /-- **The same for a loop that adds.** -/
 theorem fold_correct {g : Term m .word} {prog : Array α → β} (e : prog = total g i) (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m)
-    {f f' : Found} {file symbol code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : check (foldPlan name n .add (g.widen 64 false) i (w.fit m)) f f' (bits code) = true) (hk : Image.check file symbol code callers = .ok rep)
+    {f f' : Found} {file symbol code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (hc : check (foldPlan name n .add (g.widen 64 false) i (w.fit m)) f f' (bits code) = true) (hk : Image.check file symbol code allowed callers = .ok rep)
     (hv : rep.view.machine = .x86_64) {P k : Nat} {l : Image.Memory} (hl : Image.Loaded P file rep.view k l)
     {site : Nat} (hs : site ∈ rep.sites) (ha : Agree (Used (k + rep.addr) code.size (k + site)) l fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (k + site)) (s : FoldCall h fp v (isCall l (k + site)) back xs a mem) :

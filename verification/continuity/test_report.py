@@ -825,6 +825,24 @@ theorem sized (P : Program) (_ : size P = 1) : True := trivial
 -- no outside functions: a function of a list
 def sum (xs : List Nat) (a b : Nat) : Nat := xs.foldl (· + ·) (a + b)
 theorem summed (_ : sum [1] 2 3 = 6) : True := trivial
+-- types that hold themselves at another index, without outside functions and with them
+inductive Chain : Nat → Type where
+  | nil : Chain 0
+  | cons (n : Nat) (t : Chain n) : Chain (n + 1)
+theorem chained (n : Nat) (c : Chain n) (_ : c = c) : True := trivial
+inductive Row : Nat → Type where
+  | more (n : Nat) (r : Row n) : Row (n + 1)
+  | last (e : Oracle) : Row 0
+theorem rowed (n : Nat) (r : Row n) (_ : r = r) : True := trivial
+-- the same, as what a function gives whose domain is new at each step
+inductive Asks : Type where
+  | done : Asks
+  | ask (n : Nat) (k : Fin n → Asks) : Asks
+theorem asked (a : Asks) (_ : a = a) : True := trivial
+inductive Calls : Type where
+  | ask (n : Nat) (k : Fin n → Calls) : Calls
+  | call (e : Oracle) : Calls
+theorem called (a : Calls) (_ : a = a) : True := trivial
 -- a law that names an opaque constant
 opaque limit : Nat := 255
 def Limited (ext : Oracle) : Prop := ∀ h Q, ext "rt_limit" [limit] h Q → Q 1 h
@@ -850,7 +868,8 @@ end SmallCode
         modules = ['Small', 'SmallCode', *self.SMALL_NAMES]
         package = {'dir': '.', 'imports': modules, 'roots': modules}
         theorems = ['Small.' + n for n in ('final', 'other', 'raw', 'letProp', 'letFun', 'letRest', 'inner', 'innerLet', 'equal', 'isNever', 'wrapped', 'hidden', 'loaded',
-                                               'denied', 'ofFamily', 'each', 'built', 'inside', 'second', 'sized', 'summed')]
+                                               'denied', 'ofFamily', 'each', 'built', 'inside', 'second', 'sized', 'summed', 'chained',
+                                               'rowed', 'asked', 'called')]
 
         def answer(text):
             (root / 'Small.lean').write_text(text, encoding='utf-8')
@@ -884,13 +903,14 @@ end SmallCode
                              ['Small.Either', 'Small.Again', 'Small.raw.x', 'Small.inner.x', 'Small.innerLet.x', 'Small.equal.x', 'Small.never',
                               'Small.isNever.x', 'Small.wrap', 'Small.wrapped.x', 'Small.Hidden', 'Small.Program.mk', 'Small.load', 'Small.loaded.x',
                               'Small.deny', 'Small.denied.x', 'Small.family', 'Small.ofFamily.x', 'Small.Each', 'Small.silent', 'Small.built.x',
-                              'Small.Inside', 'Small.Second', 'Small.size', 'Small.sized.x'])
+                              'Small.Inside', 'Small.Second', 'Small.size', 'Small.sized.x', 'Small.Row.last',
+                              'Small.Row.more', 'Small.rowed.x', 'Small.Calls.ask', 'Small.Calls.call', 'Small.called.x'])
             register = {'rows': [{'law': law['name'], 'statement': laws.digest(law['whole']), **found[law['name']]} for law in first['laws']],
                         'definitions': {n: laws.digest('\n'.join(p))[:16] for n, p in first['definitions'].items()}}
             changed = laws.compare(register, answer(self.SMALL.replace('n < 256', 'n < 257').replace('limit : Nat := 255', 'limit : Nat := 254')))
             self.assertEqual([e for e in changed if 'has no row' not in e and not e.startswith('Small.small: a definition behind Shim.one, Shim.two, Alone changed')
                               and not e.startswith('Small.limit: a definition behind Limited changed')], [])
-            self.assertEqual(len(changed), 27)
+            self.assertEqual(len(changed), 33)
 
     def test_the_register_names_each_package_that_it_does_not_read(self):
         laws = proof_map.runtime_laws_module()

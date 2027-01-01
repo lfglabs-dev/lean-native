@@ -129,9 +129,11 @@ def symtab (f : ByteArray) (secs : List Sec) : Read (List Sym) :=
 
 def named (f name : ByteArray) (s : Sym) : Bool := sameBytes f s.name (name.push 0)
 
+def cstringFrom (f : ByteArray) : Nat → Nat → List UInt8
+  | 0, _ => []
+  | n + 1, o => if f.get! o = 0 then [] else f.get! o :: cstringFrom f n (o + 1)
+
 /-- The bytes at `o` before the next 0. -/
-def cstring (f : ByteArray) (o : Nat) : ByteArray :=
-  let rest := (List.range (min 65536 (f.size - o))).takeWhile fun i => f.get! (o + i) ≠ 0
-  ⟨(rest.map fun i => f.get! (o + i)).toArray⟩
+def cstring (f : ByteArray) (o : Nat) : ByteArray := ⟨(cstringFrom f (f.size - o) o).toArray⟩
 
 end Image

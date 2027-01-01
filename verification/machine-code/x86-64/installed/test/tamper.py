@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 image, d, tmp = sys.argv[1], Path(sys.argv[2]), tempfile.mkdtemp()
+ALLOWED = {'sum_u64': 'sum_call,sum_jmp', 'scale_u32': 'scale_call,scale_jmp'}
 
 
 def check(args):
@@ -15,7 +16,7 @@ def check(args):
     fd, path = tempfile.mkstemp(dir=tmp)
     with os.fdopen(fd, 'wb') as f:
         f.write(data)
-    r = subprocess.run([image, 'check', path, name, d / f'{name}.bin', d / f'user-{kind}.o'], capture_output=True, text=True)
+    r = subprocess.run([image, 'check', path, name, d / f'{name}.bin', ALLOWED[name], d / f'user-{kind}.o'], capture_output=True, text=True)
     os.unlink(path)
     return r.returncode, r.stdout.strip()
 
@@ -30,7 +31,7 @@ with ThreadPoolExecutor(8) as pool:
         for name in 'sum_u64', 'scale_u32':
             code, out = check((data, name, kind))
             assert code == 0, out
-            addr, *sites = map(int, re.findall(r'\d+', out.split(' at ', 1)[1]))
+            addr, *sites = map(int, re.findall(r'\d+', out.split(' at ', 1)[1].split(' in ')[0]))
             size = (d / f'{name}.bin').stat().st_size
             assert data[offset(addr):offset(addr) + size] == (d / f'{name}.bin').read_bytes()
             ops = sorted(data[offset(s)] for s in sites)

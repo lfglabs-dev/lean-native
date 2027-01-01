@@ -187,22 +187,24 @@ structure Installed (k : Machine) (code : ByteArray) (m : Memory) (a : Nat) (sit
   alone : ∀ i < code.size, ∀ c, m.phys c = m.phys (a + i) → c = a + i
   calls : ∀ s ∈ sites, Reaches k m s a
 
-theorem check_ok {f name code : ByteArray} {callers : List ByteArray} {r : Report}
-    (h : check f name code callers = .ok r) :
+theorem check_ok {f name code : ByteArray} {allowed callers : List ByteArray} {r : Report}
+    (h : check f name code allowed callers = .ok r) :
     view f = .ok r.view ∧ r.addr % 16 = 0 ∧ (∃ o, quiet r.view r.addr code.size = .ok o ∧ sameBytes f o code = true) ∧
       r.sites ≠ [] ∧ ∀ s ∈ r.sites, goodSite f r.view r.addr s = true := by
   unfold check at h
   simp only [need_iff, bind_ok] at h
-  obtain ⟨v, hv, _, _, _, _, k, _, _, _, _, _, _, ha, o, ho, _, hb, _, _, l, _, _, hn, _, hs, hr⟩ := h
+  obtain ⟨_, _, v, hv, _, _, _, _, k, _, _, _, _, _, _, ha, o, ho, _, hb, _, _, _, _, l, _, _, hn, _, hs, _, _, _, _, _, _, hr⟩ := h
   simp only [pure, Except.pure, Except.ok.injEq] at hr
   subst hr
-  exact ⟨hv, by simpa using ha, ⟨o, ho, hb⟩, by simpa using hn, List.all_eq_true.1 hs⟩
+  refine ⟨hv, by simpa using ha, ⟨o, ho, hb⟩, by simpa [Report.sites] using hn, fun s h => ?_⟩
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.1 h
+  exact List.all_eq_true.1 hs q hq
 
 /-- **The checker is right.** If `check` accepts the bytes of a linked file, then in every memory that the loader may make
 from it (`Loaded`), at every load address `b`, the proved bytes lie at the address of the kernel, readable, executable and
 not writable, no other address shows the same physical bytes, and every call that the checker followed is a branch to this address. The linker is not trusted. -/
-theorem check_sound {f name code : ByteArray} {callers : List ByteArray} {r : Report}
-    (h : check f name code callers = .ok r) :
+theorem check_sound {f name code : ByteArray} {allowed callers : List ByteArray} {r : Report}
+    (h : check f name code allowed callers = .ok r) :
     view f = .ok r.view ∧ r.sites ≠ [] ∧ ∀ {P b : Nat} {m : Memory}, Loaded P f r.view b m →
       Installed r.view.machine code m (b + r.addr) (r.sites.map (b + ·)) := by
   obtain ⟨hv, ha, ⟨o, ho, hb⟩, hn, hs⟩ := check_ok h
@@ -354,47 +356,101 @@ theorem mapM_ok {α β : Type} {g : α → Read β} : ∀ {l : List α} {l' : Li
     simp only [List.mem_cons, forall_eq_or_imp, exists_eq_or_imp]
     exact ⟨⟨.inl hy, fun x hx => .inr (h1 x hx)⟩, .inl hy, fun y hy => .inr (h2 y hy)⟩
 
-/-- `site` is the place of the call `u`, which `uses` finds in the object `c`, and the function around it is `Copied`. -/
-structure From (f name : ByteArray) (v : View) (c : ByteArray) (u : Caller) (site : Nat) : Prop where
+/-- `q` is the call `u`, which `uses` finds in the object `c`: the function around it is `Copied`, it is the only symbol of its
+name in the final file, and every symbol of the object whose range holds the call is `allowed`. -/
+structure From (f name : ByteArray) (allowed : List ByteArray) (v : View) (c : ByteArray) (u : Caller) (q : Call) : Prop where
   use : ∃ us, uses v.machine name c = .ok us ∧ u ∈ us
-  copied : ∃ a, site = a + u.call ∧ ∀ {P b : Nat} {m : Memory}, Loaded P f v b m → Copied v.machine u c m (b + a)
+  copied : ∃ a, q.site = a + u.call ∧ (∀ {P b : Nat} {m : Memory}, Loaded P f v b m → Copied v.machine u c m (b + a)) ∧
+    ∃ h syms s, header f = .ok h ∧ symtab f h.secs = .ok syms ∧ function f syms u.name = .ok s ∧ s.value = a ∧
+      s.size = u.size
+  caller : q.caller = u.name
+  allowed : ∀ n ∈ u.holders, n ∈ allowed
 
-/-- **The callers are the compiled ones.** If `check` accepts, every use of the kernel that `uses` finds in the objects has
-its place in `sites`, every one of the `sites` comes from such a use, and in every memory that the loader may make the whole
-calling function is the one of the object, as `Copied` says. -/
-theorem callers_sound {f name code : ByteArray} {callers : List ByteArray} {r : Report}
-    (h : check f name code callers = .ok r) :
-    (∀ c ∈ callers, ∃ us, uses r.view.machine name c = .ok us ∧ ∀ u ∈ us, ∃ site ∈ r.sites, From f name r.view c u site) ∧
-      ∀ site ∈ r.sites, ∃ c ∈ callers, ∃ u, From f name r.view c u site := by
+theorem from_ok {f name : ByteArray} {allowed : List ByteArray} {v : View} {hd : Header} {syms : List Sym} {c : ByteArray} {u : Caller}
+    {q : Call} (hh : header f = .ok hd) (hs : symtab f hd.secs = .ok syms) (use : ∃ us, uses v.machine name c = .ok us ∧ u ∈ us)
+    (hw : u.holders.all allowed.contains = true)
+    {a : Nat} (ha : callerAt f v syms c u = .ok a) (hq : q = { site := a + u.call, caller := u.name }) :
+    From f name allowed v c u q := by
+  subst hq
+  refine ⟨use, ⟨a, rfl, fun hl => callerAt_sound ha hl, hd, syms, ?_⟩, rfl, by simpa using hw⟩
+  unfold callerAt at ha
+  simp only [need_iff, bind_ok] at ha
+  obtain ⟨s, hs', _, hz, _, _, _, _, ha⟩ := ha
+  cases ha
+  exact ⟨s, hh, hs, hs', rfl, by simpa using hz⟩
+
+/-- The entry `x` of the checker is the use `u` of the object `c`, number `a`. -/
+structure Traced (f name : ByteArray) (allowed : List ByteArray) (v : View) (c : ByteArray) (a : Nat) (u : Caller)
+    (x : Call × Origin) : Prop where
+  object : x.2.object = a
+  sec : x.2.sec = u.sec
+  place : x.2.place = u.place + u.call
+  site : x.1.site = x.2.start + u.call
+  size : x.2.size = u.size
+  source : From f name allowed v c u x.1
+
+theorem callSites_ok {f name : ByteArray} {allowed : List ByteArray} {v : View} {hd : Header} {syms : List Sym} {c : ByteArray}
+    {a : Nat} {l : List (Call × Origin)} (hh : header f = .ok hd) (hs : symtab f hd.secs = .ok syms)
+    (h : callSites f v syms name allowed c a = .ok l) : ∃ us, uses v.machine name c = .ok us ∧
+      (∀ u ∈ us, ∃ x ∈ l, Traced f name allowed v c a u x) ∧ ∀ x ∈ l, ∃ u, Traced f name allowed v c a u x := by
+  unfold callSites at h
+  obtain ⟨us, hu, h⟩ := bind_ok.1 h
+  obtain ⟨h1, h2⟩ := mapM_ok h
+  simp only [need_iff, bind_ok] at h1 h2
+  refine ⟨us, hu, fun u hu' => ?_, fun x hx => ?_⟩
+  · obtain ⟨x, hx, _, hw, s, ha, h⟩ := h1 u hu'
+    cases h
+    exact ⟨_, hx, rfl, rfl, rfl, rfl, rfl, from_ok hh hs ⟨us, hu, hu'⟩ hw ha rfl⟩
+  · obtain ⟨u, hu', _, hw, s, ha, h⟩ := h2 x hx
+    cases h
+    exact ⟨u, rfl, rfl, rfl, rfl, rfl, from_ok hh hs ⟨us, hu, hu'⟩ hw ha rfl⟩
+
+/-- What `check` has found and compared about the calls. -/
+theorem check_found {f name code : ByteArray} {allowed callers : List ByteArray} {r : Report}
+    (h : check f name code allowed callers = .ok r) : ∃ (found : List (Call × Origin)) (tables : List (List Sym)),
+      r.calls = found.map (·.1) ∧
+      (∀ {a : Nat} {c : ByteArray}, callers[a]? = some c → ∃ us, uses r.view.machine name c = .ok us ∧
+        ∀ u ∈ us, ∃ x ∈ found, Traced f name allowed r.view c a u x) ∧
+      (∀ x ∈ found, ∃ (a : Nat) (c : ByteArray), callers[a]? = some c ∧ ∃ u, Traced f name allowed r.view c a u x) ∧
+      (∀ x ∈ found, ∀ y ∈ found, ownCopy x y = true) ∧
+      (callers.mapM fun c => do symtab c (← header c).secs) = .ok tables ∧
+      ∀ q ∈ r.calls, ∀ x ∈ definers callers tables q.caller, ∀ y ∈ definers callers tables q.caller, x = y := by
   unfold check at h
   simp only [need_iff, bind_ok] at h
-  obtain ⟨v, _, _, _, syms, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, l, hl, _, _, _, _, hr⟩ := h
+  obtain ⟨_, _, v, _, hd, hhd, syms, hsyms, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, l, hl, _, _, _, _, _, own, tables, ht,
+    _, once, hr⟩ := h
   simp only [pure, Except.pure, Except.ok.injEq] at hr
   subst hr
-  have one : ∀ c l, callSites f v syms name c = .ok l → ∃ us, uses v.machine name c = .ok us ∧
-      (∀ u ∈ us, ∃ site ∈ l, From f name v c u site) ∧ ∀ site ∈ l, ∃ u, From f name v c u site := by
-    intro c l h
-    unfold callSites at h
-    obtain ⟨us, hu, h⟩ := bind_ok.1 h
-    obtain ⟨h1, h2⟩ := mapM_ok h
-    have mk : ∀ u ∈ us, ∀ site, (do return (← callerAt f v syms c u) + u.call : Read Nat) = .ok site →
-        From f name v c u site := by
-      intro u hu' site h
-      obtain ⟨a, ha, h⟩ := bind_ok.1 h
-      cases h
-      exact ⟨⟨us, hu, hu'⟩, a, rfl, fun hl => callerAt_sound ha hl⟩
-    refine ⟨us, hu, fun u hu' => ?_, fun site hs => ?_⟩
-    · obtain ⟨s, hs, h⟩ := h1 u hu'; exact ⟨s, hs, mk u hu' s h⟩
-    · obtain ⟨u, hu', h⟩ := h2 site hs; exact ⟨u, mk u hu' site h⟩
   obtain ⟨h1, h2⟩ := mapM_ok hl
-  refine ⟨fun c hc => ?_, fun site hs => ?_⟩
-  · obtain ⟨l', hl', h⟩ := h1 c hc
-    obtain ⟨us, hu, h, _⟩ := one c l' h
-    exact ⟨us, hu, fun u hu' => let ⟨s, hs, h⟩ := h u hu'; ⟨s, List.mem_flatten.2 ⟨l', hl', hs⟩, h⟩⟩
-  · obtain ⟨l', hl', hs⟩ := List.mem_flatten.1 hs
-    obtain ⟨c, hc, h⟩ := h2 l' hl'
-    obtain ⟨_, _, _, h⟩ := one c l' h
-    exact ⟨c, hc, h site hs⟩
+  refine ⟨l.flatten, tables, rfl, fun {a c} hc => ?_, fun x hx => ?_, fun x hx y hy => ?_, ?_, fun q hq x hx y hy => ?_⟩
+  · obtain ⟨l', hl', h⟩ := h1 (c, a) (List.mk_mem_zipIdx_iff_getElem?.2 hc)
+    obtain ⟨us, hu, h, _⟩ := callSites_ok hhd hsyms h
+    exact ⟨us, hu, fun u hu' => let ⟨x, hx, t⟩ := h u hu'; ⟨x, List.mem_flatten.2 ⟨l', hl', hx⟩, t⟩⟩
+  · obtain ⟨l', hl', hx⟩ := List.mem_flatten.1 hx
+    obtain ⟨⟨c, a⟩, hc, h⟩ := h2 l' hl'
+    obtain ⟨_, _, _, h⟩ := callSites_ok hhd hsyms h
+    exact ⟨a, c, List.mk_mem_zipIdx_iff_getElem?.1 hc, h x hx⟩
+  · exact List.all_eq_true.1 (List.all_eq_true.1 own x hx) y hy
+  · simpa only [bind_ok] using ht
+  · exact eq_of_beq (List.all_eq_true.1 (List.all_eq_true.1 (List.all_eq_true.1 once q hq) x hx) y hy)
+
+/-- **The callers are the compiled ones.** If `check` accepts, every use of the kernel that `uses` finds in the objects is one
+of the `calls`, every one of the `calls` comes from such a use, and in every memory that the loader may make the whole
+calling function is the one of the object, as `Copied` says. -/
+theorem callers_sound {f name code : ByteArray} {allowed callers : List ByteArray} {r : Report}
+    (h : check f name code allowed callers = .ok r) :
+    (∀ c ∈ callers, ∃ us, uses r.view.machine name c = .ok us ∧
+        ∀ u ∈ us, ∃ q ∈ r.calls, From f name allowed r.view c u q) ∧
+      ∀ q ∈ r.calls, ∃ c ∈ callers, ∃ u, From f name allowed r.view c u q := by
+  obtain ⟨found, _, e, h1, h2, _⟩ := check_found h
+  rw [e]
+  refine ⟨fun c hc => ?_, fun q hq => ?_⟩
+  · obtain ⟨a, hc⟩ := List.getElem?_of_mem hc
+    obtain ⟨us, hu, all⟩ := h1 hc
+    exact ⟨us, hu, fun u hm => let ⟨x, hx, t⟩ := all u hm; ⟨x.1, List.mem_map.2 ⟨x, hx, rfl⟩, t.source⟩⟩
+  · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hq
+    obtain ⟨_, c, hc, u, t⟩ := h2 x hx
+    exact ⟨c, List.mem_of_getElem? hc, u, t.source⟩
 
 /-! ## The definition of the loader can be met -/
 

@@ -25,9 +25,9 @@ variable {h : UserConfig} {fp : Footprint} {v : View} {back : U64} {a : Vec.Regi
 
 /-- **From the final file to a function `prog` of a program**, as `fold_correct`. -/
 theorem join_correct {prog : Array α → β} (e : prog = joined op g i) (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m)
-    {f f' : Found} {file symbol code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
+    {f f' : Found} {file symbol code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
     (hc : check (foldPlan name n (.join op) (g.widen 64 true) (i % 2 ^ m) w) f f' (bits code) = true)
-    (hk : Image.check file symbol code callers = .ok rep) (hv : rep.view.machine = .x86_64) {P k : Nat} {l : Image.Memory}
+    (hk : Image.check file symbol code allowed callers = .ok rep) (hv : rep.view.machine = .x86_64) {P k : Nat} {l : Image.Memory}
     (hl : Image.Loaded P file rep.view k l) {site : Nat} (hs : site ∈ rep.sites)
     (ha : Agree (Used (k + rep.addr) code.size (k + site)) l fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (k + site)) (s : FoldCall h fp v (isCall l (k + site)) back xs a mem) :

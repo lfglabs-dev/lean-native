@@ -90,9 +90,9 @@ accepts, with `code` as its function `name`, and `code` is accepted by the check
 at one of the call sites with an array and a second object as `ObjectCall` says. Then every execution returns to the caller, with the array
 `prog xs` in the second object, or with status 0 if `xs` has 2^57 elements or more. `ObjectCall` holds for fewer than 2^61 elements only. -/
 theorem emit_correct {prog : Array UInt32 → Array UInt32} (e : ∀ xs, prog xs = emit c g xs) {p : Plan}
-    (hp : emitPlan name c g cs = some p) {f k : Found} {file fn code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
+    (hp : emitPlan name c g cs = some p) {f k : Found} {file fn code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
     (hc : checkMoved objectMoves (check p f k) (Installed.bits code) = true)
-    (hk : Image.check file fn code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory}
+    (hk : Image.check file fn code allowed callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory}
     (hl : Image.Loaded P file rep.view b m) (cpuProg : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites)
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Installed.Agree m s.mem) (hs : ObjectCall cpu xs s) :
     ∃ call : Bool, Reaches cpu cpuProg

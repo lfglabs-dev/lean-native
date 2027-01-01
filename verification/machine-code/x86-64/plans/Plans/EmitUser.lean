@@ -184,8 +184,8 @@ its function `name`, and `code` is accepted by the checker of the entry for the 
 one of the call sites with an array and a second object as `ArrayCall` says. Then every execution returns to the caller, with the array `prog xs`
 in the second object, or with status 0. -/
 theorem emit_correct {prog : Array UInt32 → Array UInt32} (e : prog = emit c g)
-    {f f' : Found} {file symbol code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : check (planFor name c g w) f f' (bits code) = true) (hk : Image.check file symbol code callers = .ok rep)
+    {f f' : Found} {file symbol code : ByteArray} {allowed callers : List ByteArray} {rep : Image.Report}
+    (hc : check (planFor name c g w) f f' (bits code) = true) (hk : Image.check file symbol code allowed callers = .ok rep)
     (hv : rep.view.machine = .x86_64) {P n : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view n m)
     {site : Nat} (hs : site ∈ rep.sites) (hm : Agree (Used (n + rep.addr) code.size (n + site)) m fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (n + site)) {xs : Array UInt32}
