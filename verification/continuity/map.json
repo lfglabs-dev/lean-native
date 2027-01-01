@@ -15442,7 +15442,7 @@
     "theorems": [
      "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound"
     ],
-    "note": "for every plan"
+    "note": "for every plan; where a caller enters the loop with literals, the pass adds a function `f._slow`, which it does in none of these programs"
    },
    {
     "pass": "kway-loop-reassoc",
