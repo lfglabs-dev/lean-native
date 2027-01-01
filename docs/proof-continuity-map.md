@@ -267,7 +267,7 @@ What the code refuses at each edge, and what becomes of it. Gathered by reading 
 | [whole](#whole) | Native code that still refers to a Lean function `l_*` outside `lnir.o` | the build stops | `buildExecutableFromClassified` in `LeanNative/Driver/BuildExe.lean` |
 | [par-plan](#par-plan) | Another host than x86-64 Linux with glibc, and options that the route does not take | the build stops | `workersOf` in `LeanNative/Driver/Par.lean` |
 | [par-plan](#par-plan) | A program without a loop that is a sum or fold of a known form | another route | `planOf`, `pickRecognised` in `LeanNative/Driver/Par.lean` |
-| [par-install](#par-install) | A made name that is taken, a program with initializers, a function that cannot be installed | another route | `installRefusal`, `hasStartup` in `LeanNative/Driver/Par.lean` |
+| [par-install](#par-install) | A made name that is taken, a program with initializers, a function that cannot be installed | another route | `installRefusal`, `hasStartup` in `LeanNative/Driver/Par.lean`, `LeanNative/IR/LCNFIngest.lean` |
 | [lower](#lower) | A function or a module that the lowering does not accept or that does not parse back | stock C | `lowerDeclToFn`, `lowerModuleChecked` in `LeanNative/Backend/LLVMLower.lean` |
 | [heap](#heap) | A runtime function without a row in the table of the ABI | stock C | `lookupRuntimeShim?` in `LeanNative/Backend/RuntimeAbi.lean` |
 | [par-lower](#par-lower) | A threaded text that the check refuses | another route | `threadsOk` in `LeanNative/Backend/ParLLVMCheck.lean` |
@@ -276,6 +276,7 @@ What the code refuses at each edge, and what becomes of it. Gathered by reading 
 | [print](#print) | A module that does not parse back to the same tree | the build stops | `verifyModuleRoundtrip` in `LeanNative/Backend/LLVMLower.lean` |
 | [print](#print) | `--simd` with another command than `build-exe` and `emit-llvm`, without a program, in `build-exe` with another backend than `hybrid`, or with `--dataflow-workers` | the build stops | `runMain` in `LeanNative/Driver/Main.lean` |
 | [lnir-main](#lnir-main) | A program without a native `_lean_main`, or one where it has more than one parameter | the build stops | `buildExecutableFromClassified` in `LeanNative/Driver/BuildExe.lean` |
+| [lnir-main](#lnir-main) | A module with `[init]` or `[builtin_init]` in Lean's table of the attribute, also one read from its `.olean`, or with a constant with Lean code that stock computes at start-up, except a boxed value that the compiler made for a closed term | the build stops | `refuseStartup`, `ingestLocalImpureModule` in `LeanNative/Driver/BuildExe.lean`, `LeanNative/IR/LCNFIngest.lean` |
 | [object](#object) | Text that clang does not compile, for example a call marked `musttail` that the backend for RISC-V cannot make ([musttail-riscv](#violation-musttail-riscv)) | the build stops | `compileGenerated`, `runCheckedCmd` in `LeanNative/Driver/BuildExe.lean` |
 | [object](#object) | `--cpu` given twice, with a value that is not in the list for the processor, with another backend than `hybrid`, or, other than `x86-64`, with `--dataflow-workers`; a level for which clang names no processor or no features | the build stops | `ofArgs`, `resolve` in `LeanNative/Driver/CpuLevel.lean` |
 | [lto](#lto) | A toolchain whose clang does not pass the probe, and macOS, if `--lto` is not given: without LTO. With `--lto=thin` only `lnir.o` is bitcode, and `stock.o` is not optimized with it | another route | `canFatLto`, `buildLtoMode` in `LeanNative/Driver/BuildExe.lean`, `LeanNative/Driver/Main.lean` |
@@ -874,9 +875,9 @@ nothing → driver_main.c. **trusted**. Routes: `lnir`.
 Done by:
 - `lnirDriverMainC` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`
 
-Assumed: The fixed C text starts the runtime as Lean does, without the initializers of the program's module.
+Assumed: The fixed C text starts the runtime as Lean does, without the initializer of the program's module. What that initializer would do besides static data and closed terms is refused; this is checked and tested, not proved.
 
-Tests: `LeanNative/Tests/BackendPlanPolicyTests.lean` (not in CI).
+Tests: `LeanNative/Tests/BackendPlanPolicyTests.lean` (not in CI); `LeanNative/Tests/StartupActionTests.lean`.
 
 ### shims
 

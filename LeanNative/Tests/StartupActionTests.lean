@@ -87,6 +87,13 @@ run_cmd withHarness fun h => do
   stops "plan" ["backend-plan", command, "--backend=lnir"] init
   ends "hybrid" [command, "--backend=hybrid"] 1 "end of file"
   ends "lake-llvm" [command, "--backend=lake-llvm"] 1 "end of file"
+  -- Constants that the compiler made for a closed term are no start-up work. A user's constant is, also with such a name.
+  IO.FS.writeFile (h.path "boxed.lean") (program ("@[inline] def scan (l : List String) : Nat × UInt32 := Id.run do\n" ++
+    "  let mut m : UInt32 := 1\n  let mut p := 0\n  for s in l do\n    m := m + 1\n    p := p + s.length\n  return (p, m)\n" ++
+    "def go (l : List String) : Nat × UInt32 := scan l\n" ++ slow "scan._closed_0._boxed_const_9"))
+  let plan ← cli ["backend-plan", h.path "boxed.lean", "--backend=hybrid"]
+  let boxed := (plan.stdout.splitOn "\"").eraseDups.filter (has · "___boxed__const__")
+  unless plan.exitCode == 0 && boxed == ["l_scan___closed__0___boxed__const__9"] do h.fail s!"boxed: {boxed}, {plan.stderr}"
   -- From a compiled module, whose attributes are those of an import. Importing it runs `[init]`, so these do nothing there.
   for (name, src, want) in [
       ("Quiet", program "initialize bad 1\n", some init),

@@ -241,8 +241,8 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1203 lines\
-`LeanNative/Driver/BuildExe.lean`, 1505 lines
+`LeanNative/IR/LCNFIngest.lean`, 1222 lines\
+`LeanNative/Driver/BuildExe.lean`, 1514 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -250,6 +250,10 @@ the runtime.
   toolchain is called directly by its C name. A module belongs to the toolchain if its resolved
   `.olean` lies under `<sysroot>/lib/lean`, decided by `LeanNative/IR/ToolchainOrigin.lean`; its name
   plays no part. The same test exempts toolchain modules from the library symbol collision check.
+  The `driver_main.c` of `--backend=lnir` runs the initializer of `Init` and none of the program's module. So that backend refuses a
+  module for which Lean's tables of `[init]` and `[builtin_init]` have an entry (`BuildExe.refuseStartup`), or that has a constant
+  with Lean code that stock's C code would compute at start-up; of those, only boxed values that the compiler makes for a closed
+  term are left out without a refusal, and only if no native code reads them.
   An `unsafe` declaration is not lowered, with one closed exception (`LCNFIngest.loopTemplates`):
   the specialized `_at_` copies that the compiler makes of eight loop helpers of the toolchain —
   `repeatM.erased` (of `Init.While`),
