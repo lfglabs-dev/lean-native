@@ -292,7 +292,7 @@ def startupActions (env : Environment) : List (Lean.Name × String) :=
 def hasStartup (env : Environment) : Bool := !(startupActions env).isEmpty
 
 /-- A constant that the compiler made: a closed term, or `<closed term>._boxed_const_<i>`, which holds a boxed literal or constant.
-    No user's declaration counts, whatever its name. -/
+    A user's constant with the name of such a box does not count: it is a constant of the environment, and the box is not. -/
 def isCompilerConst (env : Environment) (n : Lean.Name) : Bool :=
   Lean.isClosedTermName env n ||
     (n matches .str .. && n.getString!.startsWith "_boxed_const_" && Lean.isClosedTermName env n.getPrefix && !env.contains n)
