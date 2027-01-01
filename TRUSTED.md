@@ -442,7 +442,7 @@ tested by programs whose output is compared with that of stock Lean, which is no
   no program with the option otherwise.
 
 Known to be wrong: with `--backend=lnir` the program does not run the `initialize` and `builtin_initialize` actions of
-its own modules, and the build gives no warning. Stock Lean and `--backend=hybrid` run them.
+its own modules, and the build gives no warning. Compiled by stock Lean or with `--backend=hybrid` it runs them.
 
 ### Rewrites of definitions
 
