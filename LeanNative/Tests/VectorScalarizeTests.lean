@@ -122,6 +122,8 @@ def runs : String := "
                                 0x13121110, 0x17161514, 0x1b1a1918, 0x1f1e1d1c]
   let n : Vector UInt32 3 := #v[0x09000000, 0x4a000000, 0x00000000]
   let blk := y3 k n 1
+  unless blk[0] == 0xe4e7f110 && blk[1] == 0x15593bd1 && blk[15] == 0x4e3c50a2 do
+    throw (IO.userError s!\"RFC 8439 vector mismatch: {blk.toArray}\")
   IO.println s!\"y3: {blk.toArray}\"
   IO.println s!\"y4: {y4 100 1234567 7654321} y5: {y5 50 9} y6: {y6 100 1234567 7654321 11 29}\"
   IO.println s!\"n1: {(n1 5).toArray} n2: {(n2 3 1 2 3 4).toArray} n3: {(n3 ⟨2, by omega⟩ 10 20 30 40).toArray} n5: {(n5 3 1 2 3 4).toArray} n6: {n6 5 8}\"

@@ -159,37 +159,12 @@ def unfoldUserNonRec? (e : Expr) (requireFixedBody : Bool := false) : MetaM (Opt
     unless bodyFixed do return none
   safeBetaVec? (info.value.instantiateLevelParams info.levelParams us) t.getAppArgs.toList
 
-/-- Push a context `ctx : vecTy → ρ` (where `∀ x, f x` transforms the terminal `Vector.mk`) through a chain of `VectorLaws.slet`
-    wrappers, producing `(newTerm, proof : ctx sletTerm = newTerm)` with zero unfolding of `slet` values! -/
-def overSletVec (uElem uRes : Level) (elemTy resTy : Expr) (k : Nat)
-    (sletTerm : Expr) (ctxFn : Expr)
-    (onLeaf : Array Expr → Expr → MetaM (Expr × Expr))
-    (fuel : Nat := 1100) : MetaM (Option (Expr × Expr)) := do
-  let fuel + 1 := fuel | return none
-  let vecTy := mkApp2 (.const ``Vector [uElem]) elemTy (mkNatLit k)
-  let sClean := sletTerm.consumeMData
-  let sletName := Carried.here ``VectorLaws.slet
-  if sClean.isAppOfArity sletName 4 then
-    let #[valTy, _, val, restLam] := sClean.getAppArgs | return none
-    let uVal ← getDecLevel valTy
-    -- `VectorLaws.slet_push val restLam ctxFn : ctxFn (slet val restLam) = slet val (fun x => ctxFn (restLam x))`
-    let pushPf := mkAppN (.const (Carried.here ``VectorLaws.slet_push) [uVal, uElem, uRes])
-      #[valTy, vecTy, resTy, val, restLam, ctxFn]
-    let some (innerNewLam, innerCongr) ← withLocalDeclD `sv valTy fun sv => do
-      let restAt := (mkApp restLam sv).headBeta
-      let some (subTerm, subPf) ← overSletVec uElem uRes elemTy resTy k restAt ctxFn onLeaf fuel | return none
-      let f1 ← mkLambdaFVars #[sv] (mkApp ctxFn restAt).headBeta
-      let f2 ← mkLambdaFVars #[sv] subTerm
-      let hf ← mkLambdaFVars #[sv] subPf
-      let cPf := mkAppN (.const (Carried.here ``VectorLaws.slet_congr) [uVal, uRes]) #[valTy, resTy, val, f1, f2, hf]
-      return some (f2, cPf)
-      | return none
-    let outTerm := mkAppN (.const sletName [uVal, uRes]) #[valTy, resTy, val, innerNewLam]
-    return some (outTerm, ← mkEqTrans pushPf innerCongr)
-  else if let some (xs, hsz) := parseCanonicalVec? k sClean then
-    onLeaf xs hsz
-  else
-    return none
+/-- Build `Nat.fold` step wrapper `fun (i : Nat) (_hi : i < cnt) (a : vecTy) => g i a`. -/
+def mkFoldStepWrap (vecTy g : Expr) (cnt : Nat) : MetaM Expr :=
+  withLocalDeclD `i (mkConst ``Nat) fun i => do
+  withLocalDeclD `hi (← mkAppM ``LT.lt #[i, mkNatLit cnt]) fun hi =>
+  withLocalDeclD `a vecTy fun a =>
+    mkLambdaFVars #[i, hi, a] (mkApp2 g i a).headBeta
 
 mutual
 
@@ -213,61 +188,66 @@ def normScalar (budget : IO.Ref Nat) (e : Expr) (fuel : Nat) : MetaM (Option (Ex
       let instOk ← if !instHeadOk || instClean.hasFVar || instClean.hasLooseBVars then pure false else
         Option.isNone <$> Silent.still? [] instClean
       if instOk then
-        if let some idx ← concreteIndex? k idxExpr then
-        -- Always evaluate `vecExpr` through `evalVec?` so all `k` elements are validated and bound via `slet`:
-        let vecRes? ← evalVec? budget elemTy uElem k vecExpr fuel
-        if let some (vNorm, vPf) := vecRes? then
-          -- Push `fun v => v[idxExpr]'validPf` over `vNorm`:
-          let vecTy := mkApp2 (.const ``Vector [uElem]) elemTy (mkNatLit k)
-          let ctxFn ← withLocalDeclD `vv vecTy fun vv => do
-            let g := mkAppN t.getAppFn #[collTy, idxTy, elemTy, t.getAppArgs[3]!, t.getAppArgs[4]!, vv, idxExpr, validPf]
-            mkLambdaFVars #[vv] g
-          let step1Pf ← mkCongrArg ctxFn vPf
-          let idxWhnf ← whnfR idxTy
-          let isNatIdx := idxWhnf.isConstOf ``Nat
-          let isFinIdx := idxWhnf.isAppOfArity ``Fin 1
-          if isNatIdx || isFinIdx then
-            let pushed? ← overSletVec uElem uElem elemTy elemTy k vNorm ctxFn fun xs hsz => do
+        let idxWhnf ← whnfR idxTy
+        let isNatIdx := idxWhnf.isConstOf ``Nat
+        let isFinIdx := idxWhnf.isAppOfArity ``Fin 1
+        if isNatIdx || isFinIdx then
+          if let some idx ← concreteIndex? k idxExpr then
+            let kLit := mkNatLit k
+            -- O(1) fast path when `vecExpr` is already a canonical `Vector.mk` of trivial SSA variables/literals:
+            if let some (xs, hsz) := parseCanonicalVec? k vecExpr then
+              if ← xs.allM isTrivialVecElem then
+                let lst := mkListLit uElem elemTy xs
+                let hlenTy ← mkAppM ``LT.lt #[mkNatLit idx, kLit]
+                let hlenPf ← mkDecideProof hlenTy
+                let chosen := xs[idx]!
+                let getPf :=
+                  if isNatIdx then
+                    mkAppN (.const (Carried.here ``VectorLaws.vec_get_nat) [uElem])
+                      #[elemTy, kLit, lst, hsz, idxExpr, validPf, hlenPf]
+                  else
+                    mkAppN (.const (Carried.here ``VectorLaws.vec_get_fin) [uElem])
+                      #[elemTy, kLit, lst, hsz, idxExpr, hlenPf]
+                return some (chosen, some (← mkExpectedTypeHint getPf (← mkEq e chosen)))
+            -- General path: evaluate `vecExpr` in CPS so all `k` elements are validated and bound once via `slet`:
+            let vecTy := mkApp2 (.const ``Vector [uElem]) elemTy kLit
+            let ctxFn ← withLocalDeclD `vv vecTy fun vv => do
+              let g := mkAppN t.getAppFn #[collTy, idxTy, elemTy, t.getAppArgs[3]!, t.getAppArgs[4]!, vv, idxExpr, validPf]
+              mkLambdaFVars #[vv] g
+            let pushed? ← evalVecCPS budget elemTy uElem k elemTy uElem vecExpr ctxFn (fun xs => do
               let lst := mkListLit uElem elemTy xs
-              let kLit := mkNatLit k
-              let hlenTy ← mkAppM ``LT.lt #[mkNatLit idx, mkNatLit k]
+              let hsz := mkApp2 (.const ``Eq.refl [1]) (mkConst ``Nat) kLit
+              let hlenTy ← mkAppM ``LT.lt #[mkNatLit idx, kLit]
               let hlenPf ← mkDecideProof hlenTy
               let chosen := xs[idx]!
-              if isNatIdx then
-                let getPf := mkAppN (.const (Carried.here ``VectorLaws.vec_get_nat) [uElem])
-                  #[elemTy, kLit, lst, hsz, idxExpr, validPf, hlenPf]
-                let leafLhs := (mkApp ctxFn (mkApp4 (.const ``Vector.mk [uElem]) elemTy kLit
-                  (mkApp2 (.const ``List.toArray [uElem]) elemTy lst) hsz)).headBeta
-                return (chosen, ← mkExpectedTypeHint getPf (← mkEq leafLhs chosen))
-              else
-                let getPf := mkAppN (.const (Carried.here ``VectorLaws.vec_get_fin) [uElem])
-                  #[elemTy, kLit, lst, hsz, idxExpr, hlenPf]
-                let leafLhs := (mkApp ctxFn (mkApp4 (.const ``Vector.mk [uElem]) elemTy kLit
-                  (mkApp2 (.const ``List.toArray [uElem]) elemTy lst) hsz)).headBeta
-                return (chosen, ← mkExpectedTypeHint getPf (← mkEq leafLhs chosen))
-            if let some (resScalar, pf2) := pushed? then
-              return some (resScalar, some (← mkEqTrans step1Pf pf2))
+              let leafLhs := (mkApp ctxFn (mkCanonicalVec uElem elemTy k xs)).headBeta
+              let getPf :=
+                if isNatIdx then
+                  mkAppN (.const (Carried.here ``VectorLaws.vec_get_nat) [uElem])
+                    #[elemTy, kLit, lst, hsz, idxExpr, validPf, hlenPf]
+                else
+                  mkAppN (.const (Carried.here ``VectorLaws.vec_get_fin) [uElem])
+                    #[elemTy, kLit, lst, hsz, idxExpr, hlenPf]
+              return some (chosen, ← mkExpectedTypeHint getPf (← mkEq leafLhs chosen))) fuel
+            if let some (resScalar, pf) := pushed? then
+              return some (resScalar, some (← mkExpectedTypeHint pf (← mkEq e resScalar)))
     -- Otherwise fall through to normal `.app` normalization (e.g., `k[0]` on input parameter `k : Vector UInt32 8`)!
   -- Case 2: `.letE nm ty val body` where `ty` is a fixed `Vector α k`!
   if let .letE nm ty val body _ := t then
     if let some (vElemTy, uVElem, vk) ← fixedVecType? ty then
-      if let some (vNorm, vPf) ← evalVec? budget vElemTy uVElem vk val fuel then
-        let resTy ← inferType t
-        let uRes ← getDecLevel resTy
-        let vecTy := mkApp2 (.const ``Vector [uVElem]) vElemTy (mkNatLit vk)
-        let ctxFn ← withLocalDeclD nm ty fun s => mkLambdaFVars #[s] (body.instantiate1 s)
-        let pfLet := mkAppN (.const (Carried.here ``VectorLaws.eval_let_vec) [uVElem, uRes])
-          #[vecTy, resTy, val, vNorm, vPf, ctxFn]
-        let pushed? ← overSletVec uVElem uRes vElemTy resTy vk vNorm ctxFn fun xs hsz => do
-          let leafVec := mkApp4 (.const ``Vector.mk [uVElem]) vElemTy (mkNatLit vk)
-            (mkApp2 (.const ``List.toArray [uVElem]) vElemTy (mkListLit uVElem vElemTy xs)) hsz
-          let leafBody := (mkApp ctxFn leafVec).headBeta
-          let some (bNorm, bPf?) ← normScalar budget leafBody fuel | return (leafBody, ← mkEqRefl leafBody)
-          match bPf? with
-          | none => return (bNorm, ← mkEqRefl leafBody)
-          | some bpf => return (bNorm, bpf)
-        if let some (finalTerm, pfPush) := pushed? then
-          return some (finalTerm, some (← mkEqTrans pfLet pfPush))
+      let resTy ← inferType t
+      let uRes ← getDecLevel resTy
+      let ctxFn ← withLocalDeclD nm ty fun s => mkLambdaFVars #[s] (body.instantiate1 s)
+      let pushed? ← evalVecCPS budget vElemTy uVElem vk resTy uRes val ctxFn (fun xs => do
+        let leafVec := mkCanonicalVec uVElem vElemTy vk xs
+        let leafBody := (mkApp ctxFn leafVec).headBeta
+        let some (bNorm, bPf?) ← normScalar budget leafBody fuel
+          | return some (leafBody, ← mkEqRefl leafBody)
+        match bPf? with
+        | none => return some (bNorm, ← mkEqRefl leafBody)
+        | some bpf => return some (bNorm, ← mkExpectedTypeHint bpf (← mkEq leafBody bNorm))) fuel
+      if let some (finalTerm, pfPush) := pushed? then
+        return some (finalTerm, some (← mkExpectedTypeHint pfPush (← mkEq e finalTerm)))
     -- Scalar `let`: normalize `val` and `body`:
     let some (val', vPf?) ← normScalar budget val fuel | return none
     return ← withLocalDeclD nm ty fun x => do
@@ -354,20 +334,28 @@ def normScalar (budget : IO.Ref Nat) (e : Expr) (fuel : Nat) : MetaM (Option (Ex
     return some (unf', some totalPf)
   return some (if changed then outExpr else e, argsPf?)
 
-/-- Symbolically evaluate a `Vector elemTy k`-valued expression `e` into an `slet`-wrapped canonical `Vector.mk`
-    and return `(sletVecTerm, proof : e = sletVecTerm)`. -/
-def evalVec? (budget : IO.Ref Nat) (elemTy : Expr) (uElem : Level) (k : Nat) (e : Expr) (fuel : Nat) :
-    MetaM (Option (Expr × Expr)) := do
+/-- Linear-time forward CPS symbolic evaluator for a `Vector elemTy k`-valued expression `e` inside continuation
+    `ctxFn : Vector elemTy k → resTy`. Every `VectorLaws.slet` binder is opened once (`withLocalDeclD`) and closed
+    once (`mkLambdaFVars` + `slet_congr`) on return, avoiding `O(M^2)` re-traversal of accumulated `slet` spines.
+    Returns `(outTerm, proof : (ctxFn e).headBeta = outTerm)`. -/
+def evalVecCPS (budget : IO.Ref Nat)
+    (elemTy : Expr) (uElem : Level) (k : Nat)
+    (resTy : Expr) (uRes : Level)
+    (e : Expr) (ctxFn : Expr)
+    (onCanon : Array Expr → MetaM (Option (Expr × Expr)))
+    (fuel : Nat) : MetaM (Option (Expr × Expr)) := do
   let fuel + 1 := fuel | return none
   let rem ← budget.get
   if rem == 0 then return none
   let e ← instantiateMVars e
   let t := e.consumeMData
-  let vecTy := mkApp2 (.const ``Vector [uElem]) elemTy (mkNatLit k)
+  let kLit := mkNatLit k
+  let vecTy := mkApp2 (.const ``Vector [uElem]) elemTy kLit
   let sletName := Carried.here ``VectorLaws.slet
-  -- 1. Already a canonical `#v[e_0, ..., e_{k-1}]` (`Vector.mk [..].toArray hsz`):
+  let lhsGoal := (mkApp ctxFn e).headBeta
+
+  -- 1. Canonical `#v[e_0, ..., e_{k-1}]` (`Vector.mk [..].toArray hsz`):
   if let some (xs, _hsz) := parseCanonicalVec? k t then
-    -- Normalize each scalar element `xs[j]` and bind non-atomic elements via `slet` so subsequent reads never duplicate work!
     let mut normXs : Array Expr := Array.mkEmpty k
     let mut elemEqs : Array (Option Expr) := Array.mkEmpty k
     let mut anyElemChanged := false
@@ -378,25 +366,10 @@ def evalVec? (budget : IO.Ref Nat) (elemTy : Expr) (uElem : Level) (k : Nat) (e 
       normXs := normXs.push x'
       elemEqs := elemEqs.push xpf?
     let canonTerm := mkCanonicalVec uElem elemTy k normXs
-    let pfCanon ←
+    let pfCtxCanon ←
       if !anyElemChanged && (← isDefEq e canonTerm) then
-        mkExpectedTypeHint (← mkEqRefl canonTerm) (← mkEq e canonTerm)
+        mkEqRefl (mkApp ctxFn canonTerm).headBeta
       else do
-        -- Build congruence across `List.cons`:
-        let nilE := mkApp (.const ``List.nil [uElem]) elemTy
-        let mut lstPf ← mkEqRefl nilE
-        for idx in [:k] do
-          let rIdx := k - 1 - idx
-          let xOld := xs[rIdx]!
-          let xPf ← match elemEqs[rIdx]! with | some p => pure p | none => mkEqRefl xOld
-          let consHead := mkApp (.const ``List.cons [uElem]) elemTy
-          let p1 ← mkCongrArg consHead xPf
-          lstPf ← mkCongr p1 lstPf
-        let famVec ← withLocalDeclD `l (mkApp (.const ``List [uElem]) elemTy) fun l => do
-          -- Need fixed length: easier to prove `mkCanonicalVec xs = mkCanonicalVec normXs` via `congrArg` on `k`-arg constructor function!
-          pure l
-        let _ := famVec
-        -- Build `mkVecFn : elemTy → ... → elemTy → Vector elemTy k` with structural recursion on `rem : Nat`:
         let rec buildFn (rem : Nat) (fvars : Array Expr) : MetaM Expr := do
           match rem with
           | 0 => mkLambdaFVars fvars (mkCanonicalVec uElem elemTy k fvars)
@@ -408,82 +381,66 @@ def evalVec? (budget : IO.Ref Nat) (elemTy : Expr) (uElem : Level) (k : Nat) (e 
         for j in [:k] do
           let xPf ← match elemEqs[j]! with | some p => pure p | none => mkEqRefl xs[j]!
           cPf ← mkCongr cPf xPf
-        mkExpectedTypeHint cPf (← mkEq e canonTerm)
-    -- Bind every non-trivial element `normXs[j]` via `VectorLaws.slet` once up front so subsequent reads (including inside loops)
-    -- never duplicate or sink element computation!
-    let rec bindNonTrivial (j : Nat) (curXs : Array Expr) : MetaM (Expr × Expr) := do
+        let pfCanon ← mkExpectedTypeHint cPf (← mkEq e canonTerm)
+        mkCongrArg ctxFn pfCanon
+    -- Bind every non-trivial element `normXs[j]` via `VectorLaws.slet` once up front, then invoke `onCanon`:
+    let rec bindNonTrivialCPS (j : Nat) (curXs : Array Expr) : MetaM (Option (Expr × Expr)) := do
       if h : j < curXs.size then
         let xj := curXs[j]
         if ← isTrivialVecElem xj then
-          bindNonTrivial (j + 1) curXs
+          bindNonTrivialCPS (j + 1) curXs
         else
           withLocalDeclD ((`ve).appendIndexAfter j) elemTy fun fv => do
             let subXs := curXs.set! j fv
-            let (subTerm, subPf) ← bindNonTrivial (j + 1) subXs
-            let curCanon := mkCanonicalVec uElem elemTy k curXs
-            let fOld ← mkLambdaFVars #[fv] (mkCanonicalVec uElem elemTy k subXs)
+            let some (subTerm, subPf) ← bindNonTrivialCPS (j + 1) subXs | return none
+            let curLhs := (mkApp ctxFn (mkCanonicalVec uElem elemTy k curXs)).headBeta
+            let fOld ← mkLambdaFVars #[fv] (mkApp ctxFn (mkCanonicalVec uElem elemTy k subXs)).headBeta
             let fNew ← mkLambdaFVars #[fv] subTerm
             let hf ← mkLambdaFVars #[fv] subPf
-            let pBind := mkAppN (.const (Carried.here ``VectorLaws.slet_bind) [uElem, uElem]) #[elemTy, vecTy, xj, fOld]
-            let pCongr := mkAppN (.const (Carried.here ``VectorLaws.slet_congr) [uElem, uElem]) #[elemTy, vecTy, xj, fOld, fNew, hf]
-            let out := mkAppN (.const sletName [uElem, uElem]) #[elemTy, vecTy, xj, fNew]
-            let pf ← mkExpectedTypeHint (← mkEqTrans pBind pCongr) (← mkEq curCanon out)
-            return (out, pf)
+            let pBind := mkAppN (.const (Carried.here ``VectorLaws.slet_bind) [uElem, uRes]) #[elemTy, resTy, xj, fOld]
+            let pCongr := mkAppN (.const (Carried.here ``VectorLaws.slet_congr) [uElem, uRes]) #[elemTy, resTy, xj, fOld, fNew, hf]
+            let out := mkAppN (.const sletName [uElem, uRes]) #[elemTy, resTy, xj, fNew]
+            let pf ← mkExpectedTypeHint (← mkEqTrans pBind pCongr) (← mkEq curLhs out)
+            return some (out, pf)
       else
-        let leaf := mkCanonicalVec uElem elemTy k curXs
-        return (leaf, ← mkEqRefl leaf)
-    let (boundTerm, pfBind) ← bindNonTrivial 0 normXs
-    return some (boundTerm, ← mkExpectedTypeHint (← mkEqTrans pfCanon pfBind) (← mkEq e boundTerm))
+        onCanon curXs
+    let some (boundTerm, pfBind) ← bindNonTrivialCPS 0 normXs | return none
+    return some (boundTerm, ← mkExpectedTypeHint (← mkEqTrans pfCtxCanon pfBind) (← mkEq lhsGoal boundTerm))
 
   -- 2. `.letE nm ty val body`:
   if let .letE nm ty val body _ := t then
     if let some (vElemTy, uVElem, vk) ← fixedVecType? ty then
-      let some (vNorm, vPf) ← evalVec? budget vElemTy uVElem vk val fuel | return none
-      let vVecTy := mkApp2 (.const ``Vector [uVElem]) vElemTy (mkNatLit vk)
-      let ctxFn ← withLocalDeclD nm ty fun s => mkLambdaFVars #[s] (body.instantiate1 s)
-      let pfLet := mkAppN (.const (Carried.here ``VectorLaws.eval_let_vec) [uVElem, uElem])
-        #[vVecTy, vecTy, val, vNorm, vPf, ctxFn]
-      let some (pushedTerm, pfPush) ← overSletVec uVElem uElem vElemTy vecTy vk vNorm ctxFn (fun xs hsz => do
-        let leafVec := mkApp4 (.const ``Vector.mk [uVElem]) vElemTy (mkNatLit vk)
-          (mkApp2 (.const ``List.toArray [uVElem]) vElemTy (mkListLit uVElem vElemTy xs)) hsz
-        let leafBody := (mkApp ctxFn leafVec).headBeta
-        let some (bNorm, bPf) ← evalVec? budget elemTy uElem k leafBody fuel
-          | return (leafBody, ← mkEqRefl leafBody)
-        return (bNorm, bPf))
+      let outerCtx ← withLocalDeclD nm ty fun s =>
+        mkLambdaFVars #[s] (mkApp ctxFn (body.instantiate1 s)).headBeta
+      let some (outTerm, outPf) ← evalVecCPS budget vElemTy uVElem vk resTy uRes val outerCtx (fun xsVal => do
+        let leafVec := mkCanonicalVec uVElem vElemTy vk xsVal
+        let bodyAtLeaf := body.instantiate1 leafVec
+        evalVecCPS budget elemTy uElem k resTy uRes bodyAtLeaf ctxFn onCanon fuel) fuel
         | return none
-      if !(← isDefEq (← inferType pfPush) (← mkEq (mkApp ctxFn vNorm).headBeta pushedTerm)) then return none
-      let fullPf ← mkExpectedTypeHint (← mkEqTrans pfLet pfPush) (← mkEq e pushedTerm)
-      -- Ensure `pushedTerm` actually reduced to an `slet` / `Vector.mk` chain:
-      let checkOk ← overSletVec uElem uElem elemTy vecTy k pushedTerm (← withLocalDeclD `z vecTy fun z => mkLambdaFVars #[z] z)
-        fun _ _ => return (pushedTerm, ← mkEqRefl pushedTerm)
-      unless checkOk.isSome do return none
-      return some (pushedTerm, fullPf)
+      return some (outTerm, ← mkExpectedTypeHint outPf (← mkEq lhsGoal outTerm))
     else
-      -- Scalar `let nm : ty := val; body`: normalize `val` and wrap in `VectorLaws.slet`!
+      -- Scalar `let nm : ty := val; body`: normalize `val` and wrap in `VectorLaws.slet` once!
       let some (val', vPf?) ← normScalar budget val fuel | return none
       unless ← DivisorFold.onlyFixedScalarOps val' do return none
       let uVal ← getDecLevel ty
       return ← withLocalDeclD nm ty fun x => do
         let bInst := body.instantiate1 x
-        let some (bNorm, bPf) ← evalVec? budget elemTy uElem k bInst fuel | return none
-        let fOld ← mkLambdaFVars #[x] bInst
+        let some (bNorm, bPf) ← evalVecCPS budget elemTy uElem k resTy uRes bInst ctxFn onCanon fuel | return none
+        let fOld ← mkLambdaFVars #[x] (mkApp ctxFn bInst).headBeta
         let fNew ← mkLambdaFVars #[x] bNorm
-        -- `e` is defEq to `fOld val`; bridge `fOld val = fOld val' = slet val' fOld = slet val' fNew`:
         let pVal ← match vPf? with
           | none => mkEqRefl (mkApp fOld val)
           | some vp => mkCongrArg fOld vp
-        let pBind := mkAppN (.const (Carried.here ``VectorLaws.slet_bind) [uVal, uElem]) #[ty, vecTy, val', fOld]
+        let pBind := mkAppN (.const (Carried.here ``VectorLaws.slet_bind) [uVal, uRes]) #[ty, resTy, val', fOld]
         let hf ← mkLambdaFVars #[x] bPf
-        let pCongr := mkAppN (.const (Carried.here ``VectorLaws.slet_congr) [uVal, uElem]) #[ty, vecTy, val', fOld, fNew, hf]
-        let outTerm := mkAppN (.const sletName [uVal, uElem]) #[ty, vecTy, val', fNew]
-        let full ← mkExpectedTypeHint (← mkEqTrans pVal (← mkEqTrans pBind pCongr)) (← mkEq e outTerm)
+        let pCongr := mkAppN (.const (Carried.here ``VectorLaws.slet_congr) [uVal, uRes]) #[ty, resTy, val', fOld, fNew, hf]
+        let outTerm := mkAppN (.const sletName [uVal, uRes]) #[ty, resTy, val', fNew]
+        let full ← mkExpectedTypeHint (← mkEqTrans pVal (← mkEqTrans pBind pCongr)) (← mkEq lhsGoal outTerm)
         return some (outTerm, full)
 
-  -- 3. `Vector.set` (`Vector.set v i val hi` or `@Vector.set α n v i val hi`):
+  -- 3. `Vector.set` (`@Vector.set α n v i val hi`, 6 args):
   if t.isAppOf ``Vector.set then
     let args := t.getAppArgs
-    -- In Lean 4.37.1, `Vector.set` has signature `@Vector.set : {α : Type u} → {n : Nat} → Vector α n → (i : Nat) → α → (hi : ...) → Vector α n` (6 args)
-    -- or `Vector.setIfInBounds` / `Fin` coercions (`Fin.val d`). Check exact arity 6:
     if args.size == 6 then
       let vecArg := args[2]!
       let idxArg := args[3]!
@@ -492,46 +449,38 @@ def evalVec? (budget : IO.Ref Nat) (elemTy : Expr) (uElem : Level) (k : Nat) (e 
       let some idx ← concreteIndex? k idxArg | return none
       if (← budget.get) == 0 then return none
       budget.modify (· - 1)
-      let some (vNorm, vPf) ← evalVec? budget elemTy uElem k vecArg fuel | return none
-      let ctxSet ← withLocalDeclD `vv vecTy fun vv => do
+      let setCtx ← withLocalDeclD `vv vecTy fun vv => do
         let sApp := mkAppN t.getAppFn #[args[0]!, args[1]!, vv, idxArg, valArg, hiArg]
-        mkLambdaFVars #[vv] sApp
-      let pf1 ← mkCongrArg ctxSet vPf
-      let leafOkRef ← IO.mkRef true
-      let pushed? ← overSletVec uElem uElem elemTy vecTy k vNorm ctxSet fun xs hsz => do
-        let leafVec := mkApp4 (.const ``Vector.mk [uElem]) elemTy (mkNatLit k)
-          (mkApp2 (.const ``List.toArray [uElem]) elemTy (mkListLit uElem elemTy xs)) hsz
-        let leafLhs := (mkApp ctxSet leafVec).headBeta
-        -- Normalize `valArg` under the current context:
-        let some (valNorm, valPf?) ← normScalar budget valArg fuel | do leafOkRef.set false; return (leafLhs, ← mkEqRefl leafLhs)
-        unless ← DivisorFold.onlyFixedScalarOps valNorm do leafOkRef.set false; return (leafLhs, ← mkEqRefl leafLhs)
-        let kLit := mkNatLit k
+        mkLambdaFVars #[vv] (mkApp ctxFn sApp).headBeta
+      let some (finalTerm, pf) ← evalVecCPS budget elemTy uElem k resTy uRes vecArg setCtx (fun xs => do
+        let leafVec := mkCanonicalVec uElem elemTy k xs
+        let leafLhs := (mkApp setCtx leafVec).headBeta
+        let some (valNorm, valPf?) ← normScalar budget valArg fuel | return none
+        unless ← DivisorFold.onlyFixedScalarOps valNorm do return none
         let lst := mkListLit uElem elemTy xs
-        let mkUpd ← withLocalDeclD `y elemTy fun y => do
+        let hsz := mkApp2 (.const ``Eq.refl [1]) (mkConst ``Nat) kLit
+        let famV ← withLocalDeclD `vy elemTy fun vy =>
+          mkLambdaFVars #[vy] (mkApp ctxFn (mkAppN t.getAppFn #[args[0]!, args[1]!, leafVec, idxArg, vy, hiArg])).headBeta
+        let pVal : Expr ← match valPf? with
+          | none => mkEqRefl (mkApp famV valArg)
+          | some vpf => mkCongrArg famV vpf
+        withLocalDeclD `y elemTy fun y => do
           let updXs := xs.set! idx y
-          mkLambdaFVars #[y] (mkListLit uElem elemTy updXs)
-        let hupd ← withLocalDeclD `y elemTy fun y => do
-          let updLst := (mkApp mkUpd y).headBeta
-          mkLambdaFVars #[y] (← mkEqRefl updLst)
-        let hupdsz ← withLocalDeclD `y elemTy fun _y =>
-          mkLambdaFVars #[_y] (mkApp2 (.const ``Eq.refl [1]) (mkConst ``Nat) kLit)
-        let setValPf : Expr ← match valPf? with
-          | none => mkEqRefl leafLhs
-          | some vpf =>
-            let famV ← withLocalDeclD `vy elemTy fun vy =>
-              mkLambdaFVars #[vy] (mkAppN t.getAppFn #[args[0]!, args[1]!, leafVec, idxArg, vy, hiArg])
-            mkCongrArg famV vpf
-        let sletSetPf := mkAppN (.const (Carried.here ``VectorLaws.vec_set_slet) [uElem])
-          #[elemTy, kLit, lst, hsz, idxArg, valNorm, hiArg, mkUpd, hupd, hupdsz]
-        let contLam ← withLocalDeclD `y elemTy fun y => do
-          let updXs := xs.set! idx y
-          mkLambdaFVars #[y] (mkCanonicalVec uElem elemTy k updXs)
-        let outLeaf := mkAppN (.const sletName [uElem, uElem]) #[elemTy, vecTy, valNorm, contLam]
-        let totalLeaf ← mkExpectedTypeHint (← mkEqTrans setValPf sletSetPf) (← mkEq leafLhs outLeaf)
-        return (outLeaf, totalLeaf)
-      if !(← leafOkRef.get) then return none
-      let some (finalTerm, pf2) := pushed? | return none
-      return some (finalTerm, ← mkExpectedTypeHint (← mkEqTrans pf1 pf2) (← mkEq e finalTerm))
+          let updLst := mkListLit uElem elemTy updXs
+          let setEqY := mkAppN (.const (Carried.here ``VectorLaws.vec_set_list) [uElem])
+            #[elemTy, kLit, lst, updLst, hsz, hsz, idxArg, y, hiArg, ← mkEqRefl updLst]
+          let ctxSetEqY ← mkCongrArg ctxFn setEqY
+          let some (contTerm, contPf) ← onCanon updXs | return none
+          let bodyEqY ← mkEqTrans ctxSetEqY contPf
+          let fNew ← mkLambdaFVars #[y] contTerm
+          let hf ← mkLambdaFVars #[y] bodyEqY
+          let pBind := mkAppN (.const (Carried.here ``VectorLaws.slet_bind) [uElem, uRes]) #[elemTy, resTy, valNorm, famV]
+          let pCongr := mkAppN (.const (Carried.here ``VectorLaws.slet_congr) [uElem, uRes]) #[elemTy, resTy, valNorm, famV, fNew, hf]
+          let outLeaf := mkAppN (.const sletName [uElem, uRes]) #[elemTy, resTy, valNorm, fNew]
+          let totalLeaf ← mkExpectedTypeHint (← mkEqTrans pVal (← mkEqTrans pBind pCongr)) (← mkEq leafLhs outLeaf)
+          return some (outLeaf, totalLeaf)) fuel
+        | return none
+      return some (finalTerm, ← mkExpectedTypeHint pf (← mkEq lhsGoal finalTerm))
 
   -- 4. `Vector.zipWith` (`@Vector.zipWith α β γ n op v1 v2`, 7 args):
   if t.isAppOfArity ``Vector.zipWith 7 then
@@ -542,54 +491,36 @@ def evalVec? (budget : IO.Ref Nat) (elemTy : Expr) (uElem : Level) (k : Nat) (e 
     unless kA == k && kB == k do return none
     if (← budget.get) < k then return none
     budget.modify (· - k)
-    let some (v1Norm, v1Pf) ← evalVec? budget tyA uA k v1 fuel | return none
-    let some (v2Norm, v2Pf) ← evalVec? budget tyB uB k v2 fuel | return none
-    let v1Ty := mkApp2 (.const ``Vector [uA]) tyA (mkNatLit k)
-    let v2Ty := mkApp2 (.const ``Vector [uB]) tyB (mkNatLit k)
-    let ctx1 ← withLocalDeclD `u1 v1Ty fun u1 =>
-      mkLambdaFVars #[u1] (mkAppN t.getAppFn #[tyA, tyB, elemTy, mkNatLit k, opFn, u1, v2Norm])
-    let pCongr12 ← (do
-      let fBoth ← withLocalDeclD `u1 v1Ty fun u1 =>
-        withLocalDeclD `u2 v2Ty fun u2 =>
-          mkLambdaFVars #[u1, u2] (mkAppN t.getAppFn #[tyA, tyB, elemTy, mkNatLit k, opFn, u1, u2])
-      let p1 ← mkCongrArg fBoth v1Pf
-      mkCongr p1 v2Pf)
-    let zipOkRef ← IO.mkRef true
-    let pushed1? ← overSletVec uA uElem tyA vecTy k v1Norm ctx1 fun xs1 ha => do
-      let leaf1 := mkApp4 (.const ``Vector.mk [uA]) tyA (mkNatLit k)
-        (mkApp2 (.const ``List.toArray [uA]) tyA (mkListLit uA tyA xs1)) ha
-      let ctx2 ← withLocalDeclD `u2 v2Ty fun u2 =>
-        mkLambdaFVars #[u2] (mkAppN t.getAppFn #[tyA, tyB, elemTy, mkNatLit k, opFn, leaf1, u2])
-      let pushed2? ← overSletVec uB uElem tyB vecTy k v2Norm ctx2 fun xs2 hb => do
-        let leaf2 := mkApp4 (.const ``Vector.mk [uB]) tyB (mkNatLit k)
-          (mkApp2 (.const ``List.toArray [uB]) tyB (mkListLit uB tyB xs2)) hb
-        let leafLhs := (mkApp ctx2 leaf2).headBeta
+    let v1Ty := mkApp2 (.const ``Vector [uA]) tyA kLit
+    let v2Ty := mkApp2 (.const ``Vector [uB]) tyB kLit
+    let ctx1 ← withLocalDeclD `u1 v1Ty fun u1 => do
+      let z1 := mkAppN t.getAppFn #[tyA, tyB, elemTy, kLit, opFn, u1, v2]
+      mkLambdaFVars #[u1] (mkApp ctxFn z1).headBeta
+    let some (finalTerm, pf) ← evalVecCPS budget tyA uA k resTy uRes v1 ctx1 (fun xs1 => do
+      let leaf1 := mkCanonicalVec uA tyA k xs1
+      let ctx2 ← withLocalDeclD `u2 v2Ty fun u2 => do
+        let z2 := mkAppN t.getAppFn #[tyA, tyB, elemTy, kLit, opFn, leaf1, u2]
+        mkLambdaFVars #[u2] (mkApp ctxFn z2).headBeta
+      evalVecCPS budget tyB uB k resTy uRes v2 ctx2 (fun xs2 => do
+        let leafLhs := (mkApp ctx2 (mkCanonicalVec uB tyB k xs2)).headBeta
         let mut cs : Array Expr := Array.mkEmpty k
         for j in [:k] do
           let cj := (mkApp2 opFn xs1[j]! xs2[j]!).headBeta
-          unless ← DivisorFold.onlyFixedScalarOps cj do zipOkRef.set false
+          unless ← DivisorFold.onlyFixedScalarOps cj do return none
           cs := cs.push cj
         let lstA := mkListLit uA tyA xs1
         let lstB := mkListLit uB tyB xs2
         let lstC := mkListLit uElem elemTy cs
-        let kLit := mkNatLit k
-        let hc := mkApp2 (.const ``Eq.refl [1]) (mkConst ``Nat) kLit
-        let hzip ← mkEqRefl lstC
+        let hsz := mkApp2 (.const ``Eq.refl [1]) (mkConst ``Nat) kLit
         let zPf := mkAppN (.const (Carried.here ``VectorLaws.vec_zipWith_list) [uA, uB, uElem])
-          #[tyA, tyB, elemTy, kLit, opFn, lstA, lstB, lstC, ha, hb, hc, hzip]
+          #[tyA, tyB, elemTy, kLit, opFn, lstA, lstB, lstC, hsz, hsz, hsz, ← mkEqRefl lstC]
+        let ctxZPf ← mkCongrArg ctxFn zPf
         let outVec := mkCanonicalVec uElem elemTy k cs
-        let zPfChecked ← mkExpectedTypeHint zPf (← mkEq leafLhs outVec)
-        -- Pass `outVec` through `evalVec?` Case 1 so every non-trivial `zipWith` element is bound once via `VectorLaws.slet`
-        -- (never duplicated or sunk into downstream loops/closures):
-        let some (boundVec, outPf) ← evalVec? budget elemTy uElem k outVec fuel
-          | do zipOkRef.set false; return (outVec, zPfChecked)
-        return (boundVec, ← mkExpectedTypeHint (← mkEqTrans zPfChecked outPf) (← mkEq leafLhs boundVec))
-      match pushed2? with
-      | some res => return res
-      | none => zipOkRef.set false; return ((mkApp ctx1 leaf1).headBeta, ← mkEqRefl (mkApp ctx1 leaf1).headBeta)
-    if !(← zipOkRef.get) then return none
-    let some (finalTerm, pfPush) := pushed1? | return none
-    return some (finalTerm, ← mkExpectedTypeHint (← mkEqTrans pCongr12 pfPush) (← mkEq e finalTerm))
+        let some (boundVec, outPf) ← evalVecCPS budget elemTy uElem k resTy uRes outVec ctxFn onCanon fuel
+          | return none
+        return some (boundVec, ← mkExpectedTypeHint (← mkEqTrans ctxZPf outPf) (← mkEq leafLhs boundVec))) fuel) fuel
+      | return none
+    return some (finalTerm, ← mkExpectedTypeHint pf (← mkEq lhsGoal finalTerm))
 
   -- 5. Constant-bounded `Nat.fold C step init` (`0 ≤ C ≤ 24`) over `Vector elemTy k`:
   if t.isAppOfArity ``Nat.fold 4 then
@@ -599,11 +530,11 @@ def evalVec? (budget : IO.Ref Nat) (elemTy : Expr) (uElem : Level) (k : Nat) (e 
     let bndWhnf ← whnf bndExpr
     let some cRounds := bndWhnf.rawNatLit? | return none
     unless cRounds ≤ 24 do return none
-    let some (initNorm, initPf) ← evalVec? budget elemTy uElem k initVec fuel | return none
     if cRounds == 0 then
       let p0 := mkApp3 (.const (Carried.here ``VectorLaws.fold_zero_eq) [uElem]) vecTy step3 initVec
-      return some (initNorm, ← mkExpectedTypeHint (← mkEqTrans p0 initPf) (← mkEq e initNorm))
-    -- Check that `step3 i hi s` ignores `hi` so we can use `fold_const_ignore_proof` + `fold_peel_front`:
+      let ctxP0 ← mkCongrArg ctxFn p0
+      let some (initTerm, initPf) ← evalVecCPS budget elemTy uElem k resTy uRes initVec ctxFn onCanon fuel | return none
+      return some (initTerm, ← mkExpectedTypeHint (← mkEqTrans ctxP0 initPf) (← mkEq lhsGoal initTerm))
     let gFn? ← withLocalDeclD `i (mkConst ``Nat) fun i => do
       withLocalDeclD `hi (← mkAppM ``LT.lt #[i, mkNatLit cRounds]) fun hi =>
       withLocalDeclD `s vecTy fun s => do
@@ -618,51 +549,56 @@ def evalVec? (budget : IO.Ref Nat) (elemTy : Expr) (uElem : Level) (k : Nat) (e 
         mkLambdaFVars #[i, hi, s] reflS
     let pIgnore := mkAppN (.const (Carried.here ``VectorLaws.fold_const_ignore_proof) [uElem])
       #[vecTy, mkNatLit cRounds, step3, gFn, initVec, hstepIgnore]
-    let stepWrap (g : Expr) (cnt : Nat) : MetaM Expr :=
-      withLocalDeclD `i (mkConst ``Nat) fun i => do
-      withLocalDeclD `hi (← mkAppM ``LT.lt #[i, mkNatLit cnt]) fun hi =>
-      withLocalDeclD `a vecTy fun a =>
-        mkLambdaFVars #[i, hi, a] (mkApp2 g i a).headBeta
-    let sw0 ← stepWrap gFn cRounds
-    let famInit ← withLocalDeclD `iv vecTy fun iv =>
-      mkLambdaFVars #[iv] (mkAppN (.const ``Nat.fold [uElem]) #[vecTy, mkNatLit cRounds, sw0, iv])
-    let pInit ← mkCongrArg famInit initPf
-    -- Unroll `r = 0 .. cRounds - 1` sequentially via `fold_peel_front`:
-    let mut curTerm := initNorm
-    let mut curPf ← mkEqTrans pIgnore pInit
-    let mut gIter := gFn
-    for r in [:cRounds] do
-      let remCnt := cRounds - 1 - r
-      let ctxRound ← withLocalDeclD `s vecTy fun s => mkLambdaFVars #[s] (mkApp2 gIter (mkNatLit 0) s).headBeta
-      let roundOkRef ← IO.mkRef true
-      let pushedRound? ← overSletVec uElem uElem elemTy vecTy k curTerm ctxRound fun xs hsz => do
-        let leafVec := mkApp4 (.const ``Vector.mk [uElem]) elemTy (mkNatLit k)
-          (mkApp2 (.const ``List.toArray [uElem]) elemTy (mkListLit uElem elemTy xs)) hsz
-        let stepBody := (mkApp ctxRound leafVec).headBeta
-        let some (nextTerm, nextPf) ← evalVec? budget elemTy uElem k stepBody fuel
-          | do roundOkRef.set false; return (stepBody, ← mkEqRefl stepBody)
-        return (nextTerm, nextPf)
-      if !(← roundOkRef.get) then return none
-      let some (nextTerm, hs1) := pushedRound? | return none
-      let peelPf := mkAppN (.const (Carried.here ``VectorLaws.fold_peel_front) [uElem])
-        #[vecTy, mkNatLit remCnt, gIter, curTerm, nextTerm, hs1]
-      gIter ← withLocalDeclD `i (mkConst ``Nat) fun i =>
-        withLocalDeclD `a vecTy fun a => do
-          let ip1 ← mkAppM ``HAdd.hAdd #[i, mkNatLit 1]
-          mkLambdaFVars #[i, a] (mkApp2 gIter ip1 a).headBeta
-      curTerm := nextTerm
-      curPf ← mkEqTrans curPf peelPf
-    let zeroStep ← stepWrap gIter 0
-    let pEnd := mkApp3 (.const (Carried.here ``VectorLaws.fold_zero_eq) [uElem]) vecTy zeroStep curTerm
-    let finalPf ← mkExpectedTypeHint (← mkEqTrans curPf pEnd) (← mkEq e curTerm)
-    return some (curTerm, finalPf)
+    let ctxPIgnore ← mkCongrArg ctxFn pIgnore
+    let sw0 ← mkFoldStepWrap vecTy gFn cRounds
+    let foldInitCtx ← withLocalDeclD `iv vecTy fun iv =>
+      mkLambdaFVars #[iv] (mkApp ctxFn (mkAppN (.const ``Nat.fold [uElem]) #[vecTy, mkNatLit cRounds, sw0, iv])).headBeta
+    let some (unrolledTerm, unrolledPf) ← evalVecCPS budget elemTy uElem k resTy uRes initVec foldInitCtx
+      (fun xs0 => unrollFoldCPS budget elemTy uElem k resTy uRes cRounds gFn xs0 ctxFn onCanon fuel) fuel
+      | return none
+    return some (unrolledTerm, ← mkExpectedTypeHint (← mkEqTrans ctxPIgnore unrolledPf) (← mkEq lhsGoal unrolledTerm))
 
   -- 6. Non-recursive user helper returning `Vector elemTy k` (e.g. `initial k n ctr`, `quarter s a b c d`, `doubleRound s`):
   if let some unf ← unfoldUserNonRec? t then
-    let some (unfTerm, unfPf) ← evalVec? budget elemTy uElem k unf fuel | return none
-    return some (unfTerm, ← mkExpectedTypeHint unfPf (← mkEq e unfTerm))
+    let some (unfTerm, unfPf) ← evalVecCPS budget elemTy uElem k resTy uRes unf ctxFn onCanon fuel | return none
+    return some (unfTerm, ← mkExpectedTypeHint unfPf (← mkEq lhsGoal unfTerm))
 
   return none
+
+/-- Unroll `rem` remaining rounds of `Nat.fold rem (fun i _ a => gIter i a) (mkCanonicalVec xs)` in forward CPS. -/
+def unrollFoldCPS (budget : IO.Ref Nat)
+    (elemTy : Expr) (uElem : Level) (k : Nat)
+    (resTy : Expr) (uRes : Level)
+    (rem : Nat) (gIter : Expr) (xs : Array Expr) (ctxFn : Expr)
+    (onCanon : Array Expr → MetaM (Option (Expr × Expr)))
+    (fuel : Nat) : MetaM (Option (Expr × Expr)) := do
+  let fuel + 1 := fuel | return none
+  let vecTy := mkApp2 (.const ``Vector [uElem]) elemTy (mkNatLit k)
+  let curVec := mkCanonicalVec uElem elemTy k xs
+  let sw ← mkFoldStepWrap vecTy gIter rem
+  let lhsFold := (mkApp ctxFn (mkAppN (.const ``Nat.fold [uElem]) #[vecTy, mkNatLit rem, sw, curVec])).headBeta
+  match rem with
+  | 0 =>
+    let pEnd := mkApp3 (.const (Carried.here ``VectorLaws.fold_zero_eq) [uElem]) vecTy sw curVec
+    let ctxPEnd ← mkCongrArg ctxFn pEnd
+    let some (resTerm, resPf) ← onCanon xs | return none
+    return some (resTerm, ← mkExpectedTypeHint (← mkEqTrans ctxPEnd resPf) (← mkEq lhsFold resTerm))
+  | rem' + 1 =>
+    let stepBody := (mkApp2 gIter (mkNatLit 0) curVec).headBeta
+    let peelPf := mkAppN (.const (Carried.here ``VectorLaws.fold_peel_front) [uElem])
+      #[vecTy, mkNatLit rem', gIter, curVec, stepBody, ← mkEqRefl stepBody]
+    let ctxPeel ← mkCongrArg ctxFn peelPf
+    let gNext ← withLocalDeclD `i (mkConst ``Nat) fun i =>
+      withLocalDeclD `a vecTy fun a => do
+        let ip1 ← mkAppM ``HAdd.hAdd #[i, mkNatLit 1]
+        mkLambdaFVars #[i, a] (mkApp2 gIter ip1 a).headBeta
+    let swNext ← mkFoldStepWrap vecTy gNext rem'
+    let remFoldCtx ← withLocalDeclD `sv vecTy fun sv =>
+      mkLambdaFVars #[sv] (mkApp ctxFn (mkAppN (.const ``Nat.fold [uElem]) #[vecTy, mkNatLit rem', swNext, sv])).headBeta
+    let some (nextTerm, nextPf) ← evalVecCPS budget elemTy uElem k resTy uRes stepBody remFoldCtx
+      (fun xsNext => unrollFoldCPS budget elemTy uElem k resTy uRes rem' gNext xsNext ctxFn onCanon fuel) fuel
+      | return none
+    return some (nextTerm, ← mkExpectedTypeHint (← mkEqTrans ctxPeel nextPf) (← mkEq lhsFold nextTerm))
 
 end
 
@@ -710,7 +646,11 @@ def vectorize? (mode : TreeWalk.Mode) (rules : Rules) (log : IO.Ref Log) (e : Ex
   let budget ← IO.mkRef 1024
   match fixedRet? with
   | some (elemTy, uElem, k) =>
-    let some (newTerm, pf) ← evalVec? budget elemTy uElem k e 96
+    let vecTy := mkApp2 (.const ``Vector [uElem]) elemTy (mkNatLit k)
+    let idCtx ← withLocalDeclD `v vecTy fun v => mkLambdaFVars #[v] v
+    let some (newTerm, pf) ← evalVecCPS budget elemTy uElem k vecTy uElem e idCtx (fun xs => do
+      let canon := mkCanonicalVec uElem elemTy k xs
+      return some (canon, ← mkEqRefl canon)) 4096
       | return ← refuse "fixed-size Vector pipeline could not be statically scalarized within budget"
     let used := 1024 - (← budget.get)
     if used == 0 then return none
@@ -726,7 +666,7 @@ def vectorize? (mode : TreeWalk.Mode) (rules : Rules) (log : IO.Ref Log) (e : Ex
     -- Scalar-returning `.letE` binding a fixed `Vector α K` (requiring complete elimination of intermediate `Vector` ops):
     let .letE _ lTy _ _ _ := e.consumeMData | return none
     let some (_, _, k) ← fixedVecType? lTy | return none
-    let some (newScalar, some pf) ← normScalar budget e 96
+    let some (newScalar, some pf) ← normScalar budget e 4096
       | return ← refuse "fixed-size Vector let-pipeline could not be scalarized"
     if newScalar.getUsedConstants.any (fun c => c == ``Vector.mk || c == ``Vector.set || c == ``Vector.zipWith) then
       return ← refuse "fixed-size Vector let-pipeline could not be completely eliminated"
