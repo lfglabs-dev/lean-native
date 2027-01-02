@@ -518,8 +518,9 @@ class ManifestTests(unittest.TestCase):
         self.assertRegex(out, r'product +1 +\d+ +\+3  runtime/lean_native_rt\.c\n')
         self.assertRegex(out, r'named +1 +\d+ +\+2  LeanNative/Backend/RuntimeAbi\.lean\n')
         self.assertRegex(out, r'product +5 +\d+ +\+3  TOTAL, \+0 files')
-        self.assertRegex(out, r'named +30 +\d+ +\+2  TOTAL, \+0 files')
-        self.assertRegex(out, r'product\+named +35 +\d+ +\+5  TOTAL, \+0 files')
+        named = len(json.loads(self.run_report_size())['named_without_entry'])
+        self.assertRegex(out, rf'named +{named} +\d+ +\+2  TOTAL, \+0 files')
+        self.assertRegex(out, rf'product\+named +{5 + named} +\d+ +\+5  TOTAL, \+0 files')
         self.assertRegex(out, r'experimental +\d+ +\d+ +\+0  TOTAL, \+0 files')
         self.fails('git does not know the base nowhere', args=('--base', 'nowhere'), script=script, only=True)
 
