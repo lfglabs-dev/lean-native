@@ -795,7 +795,7 @@
    "edge": "handover",
    "items": [
     {
-     "what": "A kernel that cannot be installed in the second process, or an error there before the program is finished: the reason goes into the file `refusal`, and the build goes on without the kernel",
+     "what": "A kernel that cannot be installed in the second process, or an error, a signal or a limit of time or memory there before the program is finished: `build-exe` ends the process and its group, and the build goes on without the kernel and with the reason in the receipt",
      "then": "another route",
      "where": [
       {
@@ -805,6 +805,14 @@
       {
        "file": "LeanNative/Driver/Main.lean",
        "symbol": "runKernelInstall"
+      },
+      {
+       "file": "LeanNative/Driver/KernelRoute.lean",
+       "symbol": "supervise"
+      },
+      {
+       "file": "LeanNative/Driver/KernelRoute.lean",
+       "symbol": "outcome"
       }
      ]
     }
@@ -2525,6 +2533,14 @@
    "tests": [
     {
      "file": "LeanNative/Tests/KernelRouteTests.lean",
+     "ci": true
+    },
+    {
+     "file": "verification/first-kernel/check.py",
+     "ci": true
+    },
+    {
+     "file": "verification/first-kernel/limits.py",
      "ci": true
     }
    ]
