@@ -64,6 +64,8 @@ private def refused : List (String × String × String) := [
   ("unreadBoolCommand", unreadBool "initialize c : Bool ← mkC 3\n", init),
   ("moduleFile", program "initialize bad 3\n" "module\n", init),
   ("besideMeta", program "meta initialize pure ()\ninitialize bad 3\n" "module\n", init),
+  -- stock's `main` leaves out what is marked `meta` only in a `module` file
+  ("metaWithoutModule", program "meta initialize bad 3\n", init),
   ("plain", program (slow "my_set"), constant),
   ("closedName", program (slow "my_closed_set"), constant),
   ("initName", program (slow "a___init_b"), constant),

@@ -103,8 +103,8 @@ def program():
     return data
 
 
-TREE = '0c57fe79a6da0fb7564a75854466aa05a5c6f02e6694d8ac83a450e8c1b44836'
-MACHINE_TREE = '6477cb2cfe856c4e3891cfa0a39cfd4700ef118d4044d4ec366e20e9a2820bb2'
+TREE = 'fa567a80ef762a9b99e14a1ea429ca16ab4f90d5f620ba37b6de0390487d77be'
+MACHINE_TREE = 'd362df43171d1cc4b89b73494b83987935f2c276e0c7efabcabe6286a714f584'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -652,7 +652,9 @@ NOT_TRUSTED_MODULES = (
     ('operations on signed words: `signed_lookup` says that each gives what the function of Lean gives',
      'LeanNative/IR/SignedPrim.lean'),
     ('theorems and pure target definitions only; Lean\'s kernel checks them again in every program that uses them',
-     'LeanNative/Driver/WalkLaws.lean LeanNative/Driver/DivisorLaws.lean LeanNative/Driver/SegmentLaws.lean'),
+     """LeanNative/Driver/WalkLaws.lean LeanNative/Driver/DivisorLaws.lean LeanNative/Driver/SegmentLaws.lean
+     LeanNative/Driver/ButterflyLaws.lean LeanNative/Driver/Gf2FoldLaws.lean
+     LeanNative/Driver/VectorLaws.lean LeanNative/Driver/SortedSearchLaws.lean LeanNative/Driver/MatrixTransposeLaws.lean"""),
     ('reports and times; the output of the second run of clang is thrown away',
      'LeanNative/Driver/ClangRemarks.lean LeanNative/Driver/OptFacts.lean LeanNative/Driver/Telemetry.lean'),
     ('only the command optimize, which writes a source file with theorems that Lean checks when it is compiled',
@@ -675,7 +677,7 @@ NOT_TRUSTED_MODULES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '2b2bdc45117d0b8d86813ee49b0e15f391e1e25ce8b1d084ad64a73178cc7157'
+TRUSTED_TEXT = '827a9cc09ff188ecfb997c4b29b4a232f69a116d4ee21b1526aeddfef9a16905'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
