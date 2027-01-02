@@ -1,4 +1,5 @@
 import Plans.ByteLoops
+import Plans.ByteSplitProof
 
 /-! `lake env lean --run test/ByteCodes.lean DIR`: the entries of the functions in `Plans/ByteLoops.lean`, each as a file of bytes. -/
 
@@ -14,5 +15,8 @@ def main : List String → IO UInt32
     write dir "crc32c" castagnoliLoop none
     write dir "hash" hashLoop none
     write dir "adler" adlerLoop none
+    write dir "crc32Lanes" crcLoop (splitK "crc32Lanes" crcLoop)
+    write dir "crc32cLanes" castagnoliLoop (splitK "crc32cLanes" castagnoliLoop)
+    write dir "hashLanes" hashLoop (splitK "hashLanes" hashLoop)
     return 0
   | _ => throw (.userError "ByteCodes.lean DIR")

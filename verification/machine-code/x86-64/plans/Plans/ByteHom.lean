@@ -193,36 +193,36 @@ theorem BTerm.free_den (σ τ : Nat → BitVec n) (b : BitVec 8) {k : Kind} (t :
 /-- The state that is 0. -/
 def zeroSt : Nat → BitVec n := fun _ => 0
 
-/-- The factor of state word 0. -/
-def BTerm.factor : BTerm n .word → Option Nat
-  | .st i => if i = 0 then some 1 else none
-  | .bin .add a b => do return ((← a.factor) + (← b.factor)) % 2 ^ n
-  | .bin .sub a b => do return ((← a.factor) + (2 ^ n - (← b.factor) % 2 ^ n)) % 2 ^ n
-  | .bin .mul a (.lit v) => do return (← a.factor) * v % 2 ^ n
-  | .bin .mul (.lit v) a => do return (← a.factor) * v % 2 ^ n
-  | .bin .shl a (.lit v) => if v < n then do return (← a.factor) * 2 ^ v % 2 ^ n else none
-  | .ite c a b => do
+/-- The factor of state word 0. It is for words; the kind is an argument only for the recursion. -/
+def BTerm.factor : {k : Kind} → BTerm n k → Option Nat
+  | _, .st i => if i = 0 then some 1 else none
+  | _, .bin .add a b => do return ((← a.factor) + (← b.factor)) % 2 ^ n
+  | _, .bin .sub a b => do return ((← a.factor) + (2 ^ n - (← b.factor) % 2 ^ n)) % 2 ^ n
+  | _, .bin .mul a (.lit v) => do return (← a.factor) * v % 2 ^ n
+  | _, .bin .mul (.lit v) a => do return (← a.factor) * v % 2 ^ n
+  | _, .bin .shl a (.lit v) => if v < n then do return (← a.factor) * 2 ^ v % 2 ^ n else none
+  | _, .ite c a b => do
     let x ← a.factor
     let y ← b.factor
     if c.free ∧ x = y then return x else none
-  | t => if t.free then some 0 else none
+  | _, t => if t.free then some 0 else none
 
 def rowList (T : List Nat) (k : Nat) : List Nat := (List.range k).map (rowOf T)
 
 /-- The columns of state word 0. -/
-def BTerm.columns : BTerm n .word → Option (List Nat)
-  | .st i => if i = 0 then some ((List.range n).map (2 ^ ·)) else none
-  | .bin .xor a b => do
+def BTerm.columns : {k : Kind} → BTerm n k → Option (List Nat)
+  | _, .st i => if i = 0 then some ((List.range n).map (2 ^ ·)) else none
+  | _, .bin .xor a b => do
     let x ← a.columns
     let y ← b.columns
     if x.length = y.length then return List.zipWith (· ^^^ ·) x y else none
-  | .bin .and a (.lit v) => do return (← a.columns).map (· &&& v)
-  | .bin .shl a (.lit v) => if v < n then do return (← a.columns).map (· <<< v % 2 ^ n) else none
-  | .bin .shr a (.lit v) => if v < n then do return (← a.columns).map (fun c => (c % 2 ^ n) >>> v) else none
-  | .tab T i => do
+  | _, .bin .and a (.lit v) => do return (← a.columns).map (· &&& v)
+  | _, .bin .shl a (.lit v) => if v < n then do return (← a.columns).map (· <<< v % 2 ^ n) else none
+  | _, .bin .shr a (.lit v) => if v < n then do return (← a.columns).map (fun c => (c % 2 ^ n) >>> v) else none
+  | _, .tab T i => do
     let x ← i.columns
     if i.bits ≤ n ∧ i.bits ≤ 10 ∧ linTab T i.bits then return x.map fun c => colsNat c (rowList T i.bits) 0 else none
-  | t => if t.free then some (List.replicate n 0) else none
+  | _, t => if t.free then some (List.replicate n 0) else none
 
 def homOf (t : BTerm n .word) : Option Hom := (t.factor.map .mul).or (t.columns.map .cols)
 
@@ -285,18 +285,31 @@ theorem rows_cols (T : List Nat) (x : BitVec n) : ∀ k, rows T x k = entryOf n 
 theorem ofNat_mod (x : Nat) : BitVec.ofNat n (x % 2 ^ n) = BitVec.ofNat n x := by
   apply BitVec.eq_of_toNat_eq; simp
 
-theorem BTerm.factor_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .word) :
-    ∀ a, t.factor = some a → t.den σ b = σ 0 * BitVec.ofNat n a + t.den zeroSt b := by
+/-- `x = c ⋄ y`, for words. -/
+def Apart (h : Hom) (c : BitVec n) : (k : Kind) → k.T n → k.T n → Prop
+  | .word, x, y => x = h.join c y
+  | .cond, _, _ => True
+
+theorem apart_zero (h : Hom) : ∀ (k : Kind) (x : k.T n), Apart h (0 : BitVec n) k x x
+  | .word, x => (zero_join h x).symm
+  | .cond, _ => trivial
+
+theorem BTerm.factor_apart (σ : Nat → BitVec n) (b : BitVec 8) {k : Kind} (t : BTerm n k) :
+    ∀ a, t.factor = some a → Apart (.mul a) (σ 0 * BitVec.ofNat n a) k (t.den σ b) (t.den zeroSt b) := by
   fun_induction BTerm.factor t
   all_goals intro r h
   all_goals try contradiction
   all_goals simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-  case case1 => subst h; simp [den, zeroSt]
+  case case1 => subst h; show σ 0 = σ 0 * BitVec.ofNat n 1 + 0; simp
   case case3 x y hx hy =>
+    replace hx := fun p h => show x.den σ b = σ 0 * BitVec.ofNat n p + x.den zeroSt b from hx p h
+    replace hy := fun p h => show y.den σ b = σ 0 * BitVec.ofNat n p + y.den zeroSt b from hy p h
     obtain ⟨p, hp, q, hq, rfl⟩ := h
     show x.den σ b + y.den σ b = _ + (x.den zeroSt b + y.den zeroSt b)
     rw [hx p hp, hy q hq, ofNat_mod, BitVec.ofNat_add, BitVec.mul_add]; ac_rfl
   case case4 x y hx hy =>
+    replace hx := fun p h => show x.den σ b = σ 0 * BitVec.ofNat n p + x.den zeroSt b from hx p h
+    replace hy := fun p h => show y.den σ b = σ 0 * BitVec.ofNat n p + y.den zeroSt b from hy p h
     obtain ⟨p, hp, q, hq, rfl⟩ := h
     show x.den σ b - y.den σ b = _ + (x.den zeroSt b - y.den zeroSt b)
     have : BitVec.ofNat n (p + (2 ^ n - q % 2 ^ n)) = BitVec.ofNat n p - BitVec.ofNat n q := by
@@ -305,14 +318,17 @@ theorem BTerm.factor_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .wo
     rw [hx p hp, hy q hq, ofNat_mod, this, BitVec.mul_sub, BitVec.sub_eq_add_neg, BitVec.sub_eq_add_neg, BitVec.sub_eq_add_neg, BitVec.neg_add, BitVec.sub_eq_add_neg]
     ac_rfl
   case case5 x v hx =>
+    replace hx := fun p h => show x.den σ b = σ 0 * BitVec.ofNat n p + x.den zeroSt b from hx p h
     obtain ⟨p, hp, rfl⟩ := h
     show x.den σ b * BitVec.ofNat n v = _ + x.den zeroSt b * BitVec.ofNat n v
     rw [hx p hp, ofNat_mod, BitVec.ofNat_mul, BitVec.add_mul, BitVec.mul_assoc]
   case case6 v x _ hx =>
+    replace hx := fun p h => show x.den σ b = σ 0 * BitVec.ofNat n p + x.den zeroSt b from hx p h
     obtain ⟨p, hp, rfl⟩ := h
     show BitVec.ofNat n v * x.den σ b = _ + BitVec.ofNat n v * x.den zeroSt b
     rw [hx p hp, ofNat_mod, BitVec.ofNat_mul, BitVec.mul_add]; ac_rfl
   case case7 x v hv hx =>
+    replace hx := fun p h => show x.den σ b = σ 0 * BitVec.ofNat n p + x.den zeroSt b from hx p h
     obtain ⟨p, hp, rfl⟩ := h
     have shl (y : BitVec n) : Op.shl.den y (BitVec.ofNat n v) = y * BitVec.ofNat n (2 ^ v) := by
       show y <<< ((BitVec.ofNat n v).toNat % n) = _
@@ -322,6 +338,8 @@ theorem BTerm.factor_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .wo
     show Op.shl.den (x.den σ b) (BitVec.ofNat n v) = _ + Op.shl.den (x.den zeroSt b) (BitVec.ofNat n v)
     rw [shl, shl, hx p hp, ofNat_mod, BitVec.ofNat_mul, BitVec.add_mul, BitVec.mul_assoc]
   case case9 c x y hx hy =>
+    replace hx := fun p h => show x.den σ b = σ 0 * BitVec.ofNat n p + x.den zeroSt b from hx p h
+    replace hy := fun p h => show y.den σ b = σ 0 * BitVec.ofNat n p + y.den zeroSt b from hy p h
     obtain ⟨p, hp, q, hq, h⟩ := h
     split at h
     · rename_i e
@@ -331,16 +349,21 @@ theorem BTerm.factor_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .wo
       cases c.den zeroSt b <;> rfl
     · exact nomatch h
   case case10 x _ _ _ _ _ _ _ hf =>
-    subst h; rw [x.free_den σ zeroSt b hf]; simp
+    subst h; rw [x.free_den σ zeroSt b hf, show σ 0 * BitVec.ofNat n 0 = 0 from BitVec.mul_zero]; exact apart_zero _ _ _
 
-theorem BTerm.columns_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .word) :
-    ∀ cs, t.columns = some cs → cs.length = n ∧ t.den σ b = colsAt (σ 0) cs 0 ^^^ t.den zeroSt b := by
+theorem BTerm.factor_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .word) (a : Nat) (h : t.factor = some a) :
+    t.den σ b = σ 0 * BitVec.ofNat n a + t.den zeroSt b := t.factor_apart σ b a h
+
+theorem BTerm.columns_apart (σ : Nat → BitVec n) (b : BitVec 8) {k : Kind} (t : BTerm n k) :
+    ∀ cs, t.columns = some cs → cs.length = n ∧ Apart (.cols cs) (colsAt (σ 0) cs 0) k (t.den σ b) (t.den zeroSt b) := by
   fun_induction BTerm.columns t
   all_goals intro r h
   all_goals try contradiction
   all_goals simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-  case case1 => subst h; exact ⟨by simp, by rw [colsAt_id]; simp [den, zeroSt]⟩
+  case case1 => subst h; exact ⟨by simp, by show σ 0 = colsAt (σ 0) _ 0 ^^^ 0; rw [colsAt_id]; exact BitVec.xor_zero.symm⟩
   case case3 x y hx hy =>
+    replace hx := fun p h => show List.length p = n ∧ x.den σ b = colsAt (σ 0) p 0 ^^^ x.den zeroSt b from hx p h
+    replace hy := fun p h => show List.length p = n ∧ y.den σ b = colsAt (σ 0) p 0 ^^^ y.den zeroSt b from hy p h
     obtain ⟨p, hp, q, hq, h⟩ := h
     split at h
     · rename_i e
@@ -350,6 +373,7 @@ theorem BTerm.columns_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .w
       rw [(hx p hp).2, (hy q hq).2, colsAt_zip _ _ _ _ e, xor_four]
     · exact nomatch h
   case case4 x v hx =>
+    replace hx := fun p h => show List.length p = n ∧ x.den σ b = colsAt (σ 0) p 0 ^^^ x.den zeroSt b from hx p h
     obtain ⟨p, hp, rfl⟩ := h
     refine ⟨by rw [List.length_map]; exact (hx p hp).1, ?_⟩
     have dis (y z : BitVec n) : (y ^^^ z) &&& BitVec.ofNat n v = (y &&& BitVec.ofNat n v) ^^^ (z &&& BitVec.ofNat n v) := by
@@ -357,6 +381,7 @@ theorem BTerm.columns_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .w
     show x.den σ b &&& BitVec.ofNat n v = _ ^^^ (x.den zeroSt b &&& BitVec.ofNat n v)
     rw [(hx p hp).2, dis, colsAt_through (f := (· &&& v)) (G := (· &&& BitVec.ofNat n v)) _ (fun c => BitVec.ofNat_and) BitVec.zero_and dis]
   case case5 x v hv hx =>
+    replace hx := fun p h => show List.length p = n ∧ x.den σ b = colsAt (σ 0) p 0 ^^^ x.den zeroSt b from hx p h
     obtain ⟨p, hp, rfl⟩ := h
     refine ⟨by rw [List.length_map]; exact (hx p hp).1, ?_⟩
     have dis (y z : BitVec n) : (y ^^^ z) <<< v = (y <<< v) ^^^ (z <<< v) := BitVec.shiftLeft_xor_distrib ..
@@ -364,6 +389,7 @@ theorem BTerm.columns_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .w
     rw [dist hv, (hx p hp).2, dis, colsAt_through (f := (· <<< v % 2 ^ n)) (G := (· <<< v)) _ (fun c => ?_) (BitVec.zero_shiftLeft ..) dis]
     apply BitVec.eq_of_toNat_eq; simp [Nat.shiftLeft_eq]
   case case7 x v hv hx =>
+    replace hx := fun p h => show List.length p = n ∧ x.den σ b = colsAt (σ 0) p 0 ^^^ x.den zeroSt b from hx p h
     obtain ⟨p, hp, rfl⟩ := h
     refine ⟨by rw [List.length_map]; exact (hx p hp).1, ?_⟩
     have dis (y z : BitVec n) : (y ^^^ z) >>> v = (y >>> v) ^^^ (z >>> v) := BitVec.ushiftRight_xor_distrib ..
@@ -373,6 +399,7 @@ theorem BTerm.columns_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .w
     rw [BitVec.toNat_ofNat, BitVec.toNat_ushiftRight, BitVec.toNat_ofNat]
     exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) (Nat.mod_lt _ (Nat.two_pow_pos n)))
   case case9 T i hi =>
+    replace hi := fun p h => show List.length p = n ∧ i.den σ b = colsAt (σ 0) p 0 ^^^ i.den zeroSt b from hi p h
     obtain ⟨p, hp, h⟩ := h
     split at h
     · rename_i c
@@ -384,7 +411,10 @@ theorem BTerm.columns_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .w
         (hi p hp).2, colsAt_xor, ← BitVec.xor_assoc, ← BitVec.xor_assoc, BitVec.xor_comm (entryOf n T 0)]
     · exact nomatch h
   case case10 x _ _ _ _ _ _ hf =>
-    subst h; exact ⟨List.length_replicate, by rw [colsAt_replicate, x.free_den σ zeroSt b hf]; simp⟩
+    subst h; exact ⟨List.length_replicate, by rw [colsAt_replicate, x.free_den σ zeroSt b hf]; exact apart_zero _ _ _⟩
+
+theorem BTerm.columns_den (σ : Nat → BitVec n) (b : BitVec 8) (t : BTerm n .word) (cs : List Nat) (h : t.columns = some cs) :
+    cs.length = n ∧ t.den σ b = colsAt (σ 0) cs 0 ^^^ t.den zeroSt b := t.columns_apart σ b cs h
 
 /-- **The step is `φ` of the state, joined with what the byte gives.** -/
 theorem homOf_den {t : BTerm n .word} {h : Hom} (e : homOf t = some h) :
