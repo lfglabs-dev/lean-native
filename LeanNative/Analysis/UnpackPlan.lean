@@ -1,6 +1,6 @@
 import Lean.Util.SCC
-import Std.Data.HashMap
-import Std.Data.HashSet
+import Std.Data.TreeMap
+import Std.Data.TreeSet
 import LeanNative.Transform.UnpackLoops
 
 /-!
@@ -13,6 +13,8 @@ which the new code shows no saved cell stays as it is.
 What is asked of the whole module is computed once (`Facts`, `After`), one walk per function and level of calls. What is
 asked while `emit` runs walks the code that is left, and `emit` stops after `Plan.limit` names, so for one function the
 work is at most quadratic in that number.
+
+The maps are trees, not hash maps: `unpackLoops_sipRound` evaluates `plan` in the kernel, which can not compute a hash.
 -/
 
 namespace LeanNative.Analysis.UnpackPlan
@@ -242,21 +244,21 @@ def early (good : String → Bool) (s : Cells) (v : SV) (m : Nat) (k : Code) : B
 
 /-- What is known of the functions of a module. If two have one name, the first counts, as for `Module.findDecl?`. -/
 structure Facts where
-  decls    : Std.HashMap String Decl := {}
-  callees  : Std.HashMap String (List String) := {}
+  decls    : Std.TreeMap String Decl := {}
+  callees  : Std.TreeMap String (List String) := {}
   /-- The instructions of a function with those of what it calls, over six levels; `none` if that does not end there. -/
-  expanded : Std.HashMap String (Option Nat) := {}
+  expanded : Std.TreeMap String (Option Nat) := {}
   /-- The functions that may be copied to their calls. -/
   inline   : List String := []
-  copied   : Std.HashSet String := {}
+  copied   : Std.TreeSet String := {}
   /-- The functions that call themselves. -/
   loops    : List String := []
 
 /-- One more level of `Facts.expanded`. `T` has the numbers of the level before, and `other` is that of a function outside
     the module. Every function is looked at once, however many paths lead to it: a walk from call to call would visit
     `w ^ 5` of them where six functions call the next one `w` times each. -/
-def expand (m : Module) (callees : Std.HashMap String (List String)) (T : Std.HashMap String (Option Nat)) (other : Option Nat) :
-    Std.HashMap String (Option Nat) :=
+def expand (m : Module) (callees : Std.TreeMap String (List String)) (T : Std.TreeMap String (Option Nat)) (other : Option Nat) :
+    Std.TreeMap String (Option Nat) :=
   m.decls.foldl (init := {}) fun T' d =>
     let cs := callees.getD d.name []
     T'.insertIfNew d.name <| if d.recursive || cs.contains d.name then some 0 else
@@ -267,7 +269,7 @@ def factsOf (m : Module) : Facts :=
   let callees := m.decls.foldl (fun t d => t.insertIfNew d.name d.body.callees) {}
   let first := expand m callees {} none
   let expanded := (List.range 5).foldl (fun T _ => expand m callees T (some 0)) first
-  let count := m.decls.foldl (init := ({} : Std.HashMap String Nat)) fun t d =>
+  let count := m.decls.foldl (init := ({} : Std.TreeMap String Nat)) fun t d =>
     (callees.getD d.name []).foldl (fun t f => t.insert f (t.getD f 0 + 1)) t
   let once (f : String) := count.getD f 0 == (callees.getD (f ++ "___boxed") []).count f + 1
   let self (f : String) := (callees.getD f []).contains f
@@ -277,7 +279,7 @@ def factsOf (m : Module) : Facts :=
   { decls, callees, expanded, inline, copied := .ofList inline, loops := (m.decls.filter (self ·.name)).map (·.name) }
 
 def planOf (F : Facts) (guards : Nat) (m : Module) (workers : List Worker) (wanted : List String) (plain : List String := []) : Plan :=
-  let loops : Std.HashSet String := .ofList (wanted ++ workers.map (·.fn))
+  let loops : Std.TreeSet String := .ofList (wanted ++ workers.map (·.fn))
   let good f := loops.contains f || F.copied.contains f
   { workers, inline := F.inline, wanted, fuse, guards, plain, share := fun K J => share good K (joinsOf J), early := early good,
     keep := fun K J k x => useful good K (joinsOf J) k x,
@@ -346,8 +348,8 @@ def searchIn (F : Facts) (guards : Nat) (m : Module) :
       done := (w.name, true) :: done
     | .error .stop => return fail w.fn (workers.filter (·.fn != w.fn)) done
     | .error (.shape f ps t) => return miss f ps t done
-  let changed : Std.HashSet String := .ofList P.decls
-  let known : Std.HashSet String := .ofList (done.map (·.1))
+  let changed : Std.TreeSet String := .ofList P.decls
+  let known : Std.TreeSet String := .ofList (done.map (·.1))
   for d in m.decls do
     if changed.contains d.name && !known.contains d.name then
       let stop := 0 < guards && !plain.contains d.name
@@ -361,7 +363,7 @@ def searchIn (F : Facts) (guards : Nat) (m : Module) :
         if stop then return searchIn F guards m rounds workers wanted (d.name :: plain) done
         done := (d.name, false) :: done
   -- a function that calls no worker stays as it is: later stages know loops by the numbers of their variables
-  let calling : Std.HashSet String := .ofList ((done.filter (·.2)).map (·.1))
+  let calling : Std.TreeSet String := .ofList ((done.filter (·.2)).map (·.1))
   let changed := P.decls.filter calling.contains
   return { P with decls := changed, workers := if changed.isEmpty then [] else P.workers }
 
@@ -448,11 +450,11 @@ def cost (E : Ends) (sh : Vars) (T : List VarId) (J : Std.TreeMap JoinPointId Co
 end
 
 /-- What a round of `body` costs, where the calls `loop` start the next one, or what a path costs that returns. -/
-def bodyCost (calls : Std.HashMap String (Nat × Nat)) (F : Flags) (loop : String → Bool) (ret : Bool) (body : Code) : Cost :=
+def bodyCost (calls : Std.TreeMap String (Nat × Nat)) (F : Flags) (loop : String → Bool) (ret : Bool) (body : Code) : Cost :=
   cost ⟨loop, ret, (calls.getD · (0, 0)), F⟩ F.shared [] {} body
 
 /-- What one call of each function costs, over four levels of calls. A recursive function counts as free, before and after. -/
-def callCosts (m : Module) : Std.HashMap String (Nat × Nat) :=
+def callCosts (m : Module) : Std.TreeMap String (Nat × Nat) :=
   let ds := (m.decls.filter (!·.recursive)).map fun d => (d, flags {} d.body)
   (List.range 4).foldl (init := {}) fun T _ =>
     ds.foldl (init := {}) fun T' (d, F) => T'.insertIfNew d.name ((bodyCost T F (fun _ => false) true d.body).getD (0, 0))
@@ -487,8 +489,8 @@ def loopsIn (c : Code) : Nat := (rounds {} {} c).seen.size
 /-- A module after the later stages. -/
 structure After where
   mod   : Module
-  decls : Std.HashMap String Decl
-  calls : Std.HashMap String (Nat × Nat)
+  decls : Std.TreeMap String Decl
+  calls : Std.TreeMap String (Nat × Nat)
 
 def after (m : Module) : After := ⟨m, m.decls.foldl (fun t d => t.insertIfNew d.name d) {}, callCosts m⟩
 
@@ -507,8 +509,8 @@ def Cost.less : Cost → Cost → Bool
   | _, _ => false
 
 /-- The workers among `ws` that `from'` leads to, over workers only. -/
-def reach (ws : List Worker) (next : Next) (from' : List String) : Std.HashSet String :=
-  let names : Std.HashSet String := .ofList (ws.map (·.name))
+def reach (ws : List Worker) (next : Next) (from' : List String) : Std.TreeSet String :=
+  let names : Std.TreeSet String := .ofList (ws.map (·.name))
   let inside : Next := ws.foldl (fun t w => t.insert w.name ((next.getD w.name []).filter names.contains)) {}
   .ofList (leadsToIn inside ws.length ((from'.flatMap (next.getD · [])).filter names.contains))
 
@@ -537,7 +539,7 @@ def gain (old new : After) (next : Next) (P : Plan) (f : String) : Bool :=
     `RangeSpec` made it, its numbers are words. That is worth more than a cell outside the rounds, so a plan may take it away
     only where the rounds themselves make fewer cells. -/
 def losesLoop (old new : After) (P : Plan) : List String :=
-  let split : Std.HashSet String := .ofList (P.workers.map (·.fn))
+  let split : Std.TreeSet String := .ofList (P.workers.map (·.fn))
   (old.mod.decls.filter fun d => !split.contains d.name && match new.decls[d.name]? with
     | some d' => d != d' && loopsIn d'.body < loopsIn d.body &&
       let (a, b) := (roundCost old (· == d.name) d.name, roundCost new (· == d.name) d.name)
@@ -572,21 +574,21 @@ end
     counts as such a call. A cycle without these functions is in `old` too, call for call: on a cycle through several
     functions each has such a call, so all of them are as before. `old` and `new` are the modules after the later stages. -/
 def losesStack (old new : Module) : List String :=
-  let before : Std.HashMap String Decl := old.decls.foldl (fun t d => t.insertIfNew d.name d) {}
+  let before : Std.TreeMap String Decl := old.decls.foldl (fun t d => t.insertIfNew d.name d) {}
   let all := new.decls.map fun d => (d, ends d.body ++ (ThreadRules.takenAddrs d.body).map (·, false))
   let next : Next := all.foldl (fun t (d, cs) => t.insert d.name (cs.map (·.1) ++ t.getD d.name [])) {}
   -- two functions lead to each other if they are in one component
   let comps := Lean.SCC.scc (new.decls.map (·.name)) fun f => (next.getD f []).filter next.contains
-  let comp : Std.HashMap String Nat := comps.zipIdx.foldl (fun t (fs, i) => fs.foldl (·.insert · i) t) {}
+  let comp : Std.TreeMap String Nat := comps.zipIdx.foldl (fun t (fs, i) => fs.foldl (·.insert · i) t) {}
   (all.filter fun (d, cs) => before[d.name]? != some d &&
     cs.any fun (g, atOnce) => if g == d.name then !atOnce else comp[g]?.isSome && comp[g]? == comp[d.name]?).map (·.1.name)
 
 /-- The plan without the workers that nobody reaches. The old code of a loop starts a worker only where no other function
     does: its first round then runs in the old code. -/
 def prune (P : Plan) (next : Next) : Plan :=
-  let loop : Std.HashMap String String := P.workers.foldl (fun t w => t.insert w.name w.fn) {}
+  let loop : Std.TreeMap String String := P.workers.foldl (fun t w => t.insert w.name w.fn) {}
   let starts := P.decls.map fun f => (f, ((next.getD f []).filterMap (loop[·]?)).eraseDups)
-  let count : Std.HashMap String Nat := starts.foldl (fun t (_, ls) => ls.foldl (fun t l => t.insert l (t.getD l 0 + 1)) t) {}
+  let count : Std.TreeMap String Nat := starts.foldl (fun t (_, ls) => ls.foldl (fun t l => t.insert l (t.getD l 0 + 1)) t) {}
   let decls := (starts.filter fun (f, ls) => ls.any fun l => l != f || count.getD l 0 == 1).map (·.1)
   let seen := reach P.workers next decls
   { P with decls, wanted := [], workers := P.workers.filter fun w => seen.contains w.name }
@@ -639,7 +641,7 @@ A function that calls no worker gets new code too, if that saves cells: an objec
 caller after a small function is copied, or one that only some paths need. -/
 
 /-- The cells of a round of `f`, and those of a path that returns, in the code `body`. -/
-def costsOf (calls : Std.HashMap String (Nat × Nat)) (f : String) (body : Code) : List Cost :=
+def costsOf (calls : Std.TreeMap String (Nat × Nat)) (f : String) (body : Code) : List Cost :=
   let F := flags {} body
   [bodyCost calls F (· == f) false body, bodyCost calls F (fun _ => false) true body]
 
@@ -673,7 +675,7 @@ def settleSunk (G : Given) (P : Plan) : Nat → List String → Plan
 
 /-- The functions of `ds` that may gain: their new code is not too large, and has less cells before the later stages. `calls` is
     what a call costs in the old code. A function whose old code makes no cell has nothing to gain and is not looked at. -/
-def sunk (F : Facts) (calls : Std.HashMap String (Nat × Nat)) (m : Module) (P : Plan) (ds : List Decl) : List String :=
+def sunk (F : Facts) (calls : Std.TreeMap String (Nat × Nat)) (m : Module) (P : Plan) (ds : List Decl) : List String :=
   (ds.filter fun d =>
     let old := costsOf calls d.name d.body
     old.any (fun c => c.any fun (_, b) => b != 0) &&
@@ -689,11 +691,11 @@ def plan (later : Module → Module) (m : Module) : Plan :=
   let P := settle G guards (min 12 (2 * F.loops.length + 1)) F.loops
   let P := if P.workers.isEmpty then { planOf F guards m [] [] with decls := [] } else P
   let calls := callCosts m
-  let split : Std.HashSet String := .ofList P.decls
+  let split : Std.TreeSet String := .ofList P.decls
   let ds := m.decls.filter (!split.contains ·.name)
   let fs := sunk F calls m P ds
   -- where the tests for small operands are too much code
-  let found : Std.HashSet String := .ofList fs
+  let found : Std.TreeSet String := .ofList fs
   let rest := ds.filter (!found.contains ·.name)
   let gs := sunk F calls m { P with plain := rest.map (·.name) } rest
   let P := { P with plain := gs ++ P.plain }
