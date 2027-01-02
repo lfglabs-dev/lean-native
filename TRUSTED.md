@@ -29,8 +29,8 @@ go with it:
 - That Lean compiles this compiler as its source says is trusted for all files alike.
 
 An entry is a duty, not a file. Five files have a line with their count above "Not trusted"; the other files that
-carry a part of a duty are named where it is described. In all these are 39 files of this repository, the C file among
-them. 32 of them matter without any option but `--backend`, which chooses the route (`lnir` if it is not given). The
+carry a part of a duty are named where it is described. In all these are 41 files of this repository, the C file among
+them. 34 of them matter without any option but `--backend`, which chooses the route (`lnir` if it is not given). The
 other 7 matter only with `--simd`, `--cpu` or `--dataflow-workers`. `TRUSTED_SIZE.md` in `verification/continuity`
 lists them with their lines. `report.py` there fails if the compiler has a module that is neither named above "Not
 trusted" nor in its own list of modules that are not trusted, with a reason for each. It reads the imports at the top of
@@ -288,8 +288,8 @@ output with stock's; `verification/par-threads` and `verification/par-bytes` are
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1395 lines\
-`LeanNative/Driver/BuildExe.lean`, 1519 lines
+`LeanNative/IR/LCNFIngest.lean`, 1425 lines\
+`LeanNative/Driver/BuildExe.lean`, 1556 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -297,6 +297,12 @@ output with stock's; `verification/par-threads` and `verification/par-bytes` are
   toolchain is called directly by its C name. A module belongs to the toolchain if its resolved
   `.olean` lies under `<sysroot>/lib/lean`, decided by `LeanNative/IR/ToolchainOrigin.lean`; its name
   plays no part. The same test exempts toolchain modules from the library symbol collision check.
+  The `driver_main.c` of `--backend=lnir` runs the initializer of `Init` and none of the program's module. So that backend refuses a
+  module that imports any other module than the toolchain's `Init`, or loads one that is not the toolchain's with it
+  (`BuildExe.refuseImports`), that has an entry in Lean's tables
+  of `[init]` and `[builtin_init]` which it does not mark `meta` (`BuildExe.refuseStartup`), or that has a constant with Lean code that stock's C code would
+  compute at start-up. Of those, only boxed values that the compiler makes for a closed term are left out without a refusal, and
+  only if no native code reads them. `LCNFIngest.isCompilerConst` tells closed terms and these values from the program's constants.
   An `unsafe` declaration is not lowered, with one closed exception (`LCNFIngest.loopTemplates`):
   the specialized `_at_` copies that the compiler makes of eight loop helpers of the toolchain —
   `repeatM.erased` (of `Init.While`),
@@ -400,7 +406,8 @@ output with stock's; `verification/par-threads` and `verification/par-bytes` are
     a hash table: both sides list them by first use, at the join point and at each jump. For the eight toolchain loop
     templates (`whileCopies`) the
     definition may use others of the file; they are compiled there first, with their marks for inlining and
-    specialization, and definitions that have no code of their own, such as `match` functions, are unfolded. The
+    specialization, with any `SourceRewrite` equation and temporary `_takes` export mark installed in that file,
+    and definitions that have no code of their own, such as `match` functions, are unfolded. The
     only other mark set there is Lean's `markSparseCasesOn`, for the function that Lean makes for a match with a case
     for all other constructors: the compiler reads the cases from its type and ignores its value. It is set if
     `Lean.Meta.mkSparseCasesOn`, run there, makes the same universe parameters, type and value. A marked function that
@@ -450,11 +457,6 @@ tested by programs whose output is compared with that of stock Lean, which is no
   `Wave8SimdSelectTests` and `Wave12LoopSimdTests` test the choice and the vector code of loops that they write down
   themselves. CI builds no program with the option.
 
-Known to be wrong: with `--backend=lnir`, if all declarations are lowered natively, the program does not run the
-`initialize` and `builtin_initialize` actions of its module, and the build gives no warning. That there is such
-an action, whatever it does, is no reason for this route to refuse the build. Compiled by stock Lean or with
-`--backend=hybrid` or `--backend=lake-llvm` the program runs them.
-
 ### Rewrites of definitions
 
 `LeanNative/Driver/Silent.lean`, 673 lines
@@ -479,16 +481,17 @@ an action, whatever it does, is no reason for this route to refuse the build. Co
   count, but a table has 128 buckets or more, so there the functions of the library are not compared if there is a table. `Array.set` counts
   as a small step, although it copies an array that is shared.
   The two are `started` and `listed` in `LeanNative/Driver/BucketLaws.lean`.
-  A walk (`TreeWalk`) is not compared inside of `f._fused`. For the checks above, each loop that it replaces is a function of its own in
-  `f._fused`, and the walk is compared with this function alone (`Silent.longer?`), where no other call that goes away can hide one: for each constructor
+  A walk (`TreeWalk`), a paired divisor fold (`LeanNative/Driver/DivisorFold.lean`), or a Kadane segment scan (`LeanNative/Driver/SegmentScan.lean`) is not compared inside of `f._fused`. For the checks above, each loop that it replaces is a function of its own in
+  `f._fused` (`Mode.apart`). A walk is compared with this function alone (`Silent.longer?`), where no other call that goes away can hide one: for each constructor
   of the tree alone, by the name of each called function, also the small ones, on the longest way and in all branches together. In both, what the
   function of a round gets is a variable, so Lean cannot leave out a step in one of them only. If Lean makes a copy of this function for a function or an instance that it gets, the two are
   compared with that one too. At a node the walk may start 10 loops of `Nat.fold` for the data, each with one comparison and one subtraction per round, and make 10 values
   per round. Its calls of the old function on a node without subterms count for one node. The installed walk gets the same variables, with only the functions and instances in their place, and Lean makes no
   copy of it for certain arguments (`nospecialize`). How a constructor falls apart into fields is decided with all of them as variables.
+  A paired divisor fold tests at most `sqrt n` candidates (zero rounds when `n = 0`) using `Nat.fold` over a fixed-width / `Nat`/`Int` primitive scalar step (`onlyFixedScalarOps`, refusing loops, `*.pow`, `O(m)` container/string comparisons, custom runtime `Decidable`/`BEq` decision procedures, pre-loop partial-application work, non-scalar `let` or curried beta-redex arguments, arbitrary-precision `Nat`/`Int` products, and divisor-dependent `Nat`/`Int` additive or `max`/`min` weights referencing unbounded external `Nat`/`Int` inputs, while divisor-independent `"count"` updates apply the identical step without divisor-order dependence), and a Kadane segment scan restricts its element projection and matched scalar operands/guards/bounds/initial states to fixed-width / `Nat`/`Int` primitive scalar steps (`onlyFixedScalarOps` / `onlyFixedToolchainOps`) before definitional equality checks, evaluating the element projection at most once per index on `Int` and width-bounded `Int64` scans, and on checked `Int64` scans (`n > 3`) once in `absSumFitsI64` plus once in Kadane (or the original quadratic scan on overflow; for `n ≤ 3` it runs the original scan directly); `SourceRewrite.define?` also checks `Silent.still?` on the rewritten body itself.
   And `f`, compiled once more with each such loop as a function of its own, has to do the same
   as before (`Silent.sameApart`): the same steps between the same tests of the same values, in all functions that Lean's compiler makes for it (`Silent.shapeOf`). Else Lean uses something at the loop that it
-  cannot know in the walk, and may leave out work, or do it in one branch only.
+  cannot know in the extracted loop, and may leave out work, or do it in one branch only.
 - **Trusted:**
   - Lean's compiler applies a `csimp` theorem as it is stated, which Lean needs for its own library too.
   - A C function for which `isPureC` holds has no effect, does not panic and ends, but for memory that runs out (read from the calls in the runtime library of Lean 4.37.1). So does the toolchain's code under a
@@ -509,7 +512,7 @@ an action, whatever it does, is no reason for this route to refuse the build. Co
     Lean copies into its callers or their loops: by an attribute, or because an instance goes in or out.
   - `define?` and `elaborate` in the same file install a theorem only after these checks, and otherwise elaborate the source as
     `Lean.Elab.runFrontend` does. `LeanNative/Driver/FoldFusion.lean` hands every function and value that it moves to `Silent`,
-    `LeanNative/Driver/BucketTable.lean` and `LeanNative/Driver/TreeWalk.lean` all code of the loops that they replace. All keep work that is done once before a loop out
+    `LeanNative/Driver/BucketTable.lean`, `LeanNative/Driver/TreeWalk.lean`, `LeanNative/Driver/DivisorFold.lean` and `LeanNative/Driver/SegmentScan.lean` all code of the loops that they replace. All keep work that is done once before a loop out
     of it. If Lean's compiler moves it into the loop, `Silent.repeated` and `Silent.shallowest` refuse
     `f._fused`: what a loop that Lean made of it calls with nothing that changes from round to round, `f` has to call as well, and not in fewer loops of the library.
     Beside a table it has to be one loop more, because the loop over the buckets is gone. A test that could decide without the
@@ -587,7 +590,7 @@ an action, whatever it does, is no reason for this route to refuse the build. Co
     enough. The theorems take this as a premise (`args`), and no check compares it with the code that enters.
   - `find` (`LeanNative/Driver/KernelOffer.lean`) offers only what `loudCall?` and `followsStock` let pass:
     they need the environment of the elaboration, which `kernel-install` does not have. It offers nothing for a program
-    with actions that run before `main` (`hasStartup` in `LeanNative/Driver/Par.lean`); nothing asks this again.
+    with actions that run before `main` (`hasStartup` in `LeanNative/IR/LCNFIngest.lean`); nothing asks this again.
   - `K.decode` (`LeanNative/Transform/Replace/Decode.lean`), compiled, computes the function its theorem is
     about. `install` and `callsOnly` (`LeanNative/Transform/Replace/Install.lean`), compiled, are those of
     the theorem `install_ok`. They stay beside the definitions that the proofs import. `callsOnly` finds the addresses that

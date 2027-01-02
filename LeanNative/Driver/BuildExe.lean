@@ -40,7 +40,9 @@ Implements `--backend=lnir|lake-llvm|hybrid` end-to-end compilation:
    validated `--lto=off|thin`), verifies exact symbol sets on the machine code of `stock.o` and `lnir.o`
    via `nm`, and links against Lean's runtime. `thin` is the default where `canFatLto`: `stock.o` then
    takes part in the link-time optimization (`defaultLtoMode`).
-4. In `--backend=lnir` (zero-`EmitC`), classification fails closed unless every declaration —
+4. In `--backend=lnir` (zero-`EmitC`), a module with start-up actions (`refuseStartup`) or with an import
+   besides `Init` (`refuseImports`) is refused, and
+   classification fails closed unless every declaration —
    including the stock entry `_lean_main` — lowers natively with no `initFallbacks`,
    `isInitOrClosedSym` decls, or `constReads`; no `stock.c`/`stock.o` is emitted or compiled at all,
    `driver_main.c` initializes the Lean runtime directly (`initialize_Init(1)`, no
@@ -653,8 +655,11 @@ private def agreed? (env : Lean.Environment) (name : Lean.Name) : Option Lean.Co
 /-- `name` and the definitions of this file that it uses, each one after those that it uses; or a name that is no safe
     definition, theorem or type. `isStock` says which imported constants are the toolchain's own. A definition of the file under a name that
     `base`, the toolchain alone, has, too, is refused: a `module` file does not see the private names of `Init` and can declare
-    them itself. Where Lean keeps the module of a name does not tell, because it lists names there that the file does not see. -/
-private partial def localDefinitions (env base : Lean.Environment) (isStock : Lean.Name → Bool) (name : Lean.Name) :
+    them itself. Where Lean keeps the module of a name does not tell, because it lists names there that the file does not see.
+    When `SourceRewrite` installed a theorem `thm` for `f`, later definitions were compiled with `thm` active, so `thm` and the
+    definitions it depends on follow `f`. -/
+private partial def localDefinitions (env base : Lean.Environment) (isStock : Lean.Name → Bool)
+    (installed : Array (Lean.Name × Lean.Name × Bool) := #[]) (root : Lean.Name := .anonymous) (name : Lean.Name) :
     ExceptT Lean.Name (StateM (Lean.NameSet × Array Lean.ConstantInfo)) Unit := do
   if (← get).1.contains name then return
   let some ci := agreed? env name | throw name
@@ -664,18 +669,21 @@ private partial def localDefinitions (env base : Lean.Environment) (isStock : Le
   match ci with
   | .defnInfo { safety := .safe, .. } | .thmInfo _ =>
     -- `casesOn` comes with its type, as a recursor does
-    if let .str t "casesOn" := name then if agreed? env t matches some (.inductInfo _) then return ← localDefinitions env base isStock t
-    for n in ci.getUsedConstantsAsSet do localDefinitions env base isStock n
-  | .ctorInfo c => return ← localDefinitions env base isStock c.induct
-  | .recInfo { all := t :: _, .. } => return ← localDefinitions env base isStock t
+    if let .str t "casesOn" := name then if agreed? env t matches some (.inductInfo _) then return ← localDefinitions env base isStock installed root t
+    for n in ci.getUsedConstantsAsSet do localDefinitions env base isStock installed root n
+  | .ctorInfo c => return ← localDefinitions env base isStock installed root c.induct
+  | .recInfo { all := t :: _, .. } => return ← localDefinitions env base isStock installed root t
   | .inductInfo { isUnsafe := false, all, .. } =>
     modify fun s => (all.foldl (·.insert ·) s.1, s.2)
     for t in all do
       let some (.inductInfo t) := agreed? env t | throw name
       let some ctors := t.ctors.mapM (agreed? env) | throw name
-      for n in t.type.getUsedConstants ++ ctors.toArray.flatMap (·.type.getUsedConstants) do localDefinitions env base isStock n
+      for n in t.type.getUsedConstants ++ ctors.toArray.flatMap (·.type.getUsedConstants) do localDefinitions env base isStock installed root n
   | _ => throw name
   modify fun s => (s.1, s.2.push ci)
+  if name != root then
+    if let some (_, thm, _) := installed.find? (·.1 == name) then
+      localDefinitions env base isStock installed root thm
 
 /-- Which toolchain `LoopTemplate` `name` is a specialized `_at_` copy (or lifted part) of, when `name` is not itself a
     declared constant in `env`. -/
@@ -741,6 +749,10 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
     if toolchain.contains m then s else d.constNames.foldl (·.insert ·) s
   let isStock (n : Lean.Name) := base.contains n && !foreign.contains n
   let shape? (n : Lean.Name) := if Lean.isSparseCasesOn env n then Lean.Meta.getSparseCasesOnInfoCore env n else none
+  let installed := SourceRewrite.installedExt.getState env
+  let isTakes (n : Lean.Name) := installed.any fun (f, _, ut) => ut && n == SourceRewrite.takesName f
+  let isRewriteThm (n : Lean.Name) := installed.any fun (f, thm, _) =>
+    thm == n && ((Lean.Compiler.CSimp.ext.getState env).map.find? f).any fun e => e.thmName == n && e.toDeclName == SourceRewrite.fusedName f
   let mut fresh := base
   let mut found : Lean.NameMap (Option String) := {}
   for n in copies do
@@ -752,7 +764,7 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
       copies.contains n && isWhileCopy env n && (refusalForCopy? n).isNone
     if reached.all fun n => (found.find? n).any (·.isNone) then continue
     let mut reason := none
-    match (localDefinitions env base isStock name).run ({}, #[]) with
+    match (localDefinitions env base isStock installed name name).run ({}, #[]) with
     | (.error n, _) => reason := some s!"copy: {name} uses {n}, which is neither the toolchain's nor a safe definition of the file"
     | (.ok _, _, needed) =>
       let compiled : Lean.CoreM _ := do
@@ -776,10 +788,20 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
             Lean.addDecl (.defnDecl { d with value })
             if let some mark := Lean.Compiler.getInlineAttribute? env d.name then
               Lean.setEnv (← Lean.ofExcept <| Lean.Compiler.setInlineAttribute (← Lean.getEnv) d.name mark)
+            if Lean.Compiler.nospecializeAttr.hasTag env d.name then
+              Lean.Compiler.nospecializeAttr.setTag d.name
             if let some args := Lean.Compiler.specializeAttr.getParam? env d.name then
               Lean.setEnv (← Lean.ofExcept <| Lean.Compiler.specializeAttr.setParam (← Lean.getEnv) d.name args)
-            if impure.contains d.name then Lean.Compiler.LCNF.main #[d.name] {}
-          | .thmInfo t => Lean.addDecl (.thmDecl t)
+            if isTakes d.name then
+              let exported := Lean.exportAttr.ext.getState (← Lean.getEnv)
+              for n in [d.name, d.name ++ `_redArg] do
+                Lean.setEnv (← Lean.ofExcept (Lean.exportAttr.setParam (← Lean.getEnv) n `taken))
+              Lean.Compiler.LCNF.main #[d.name] {}
+              Lean.modifyEnv (Lean.exportAttr.ext.setState · exported)
+            else if impure.contains d.name then Lean.Compiler.LCNF.main #[d.name] {}
+          | .thmInfo t =>
+            Lean.addDecl (.thmDecl t)
+            if isRewriteThm t.name then Lean.Compiler.CSimp.add t.name .global
           | .inductInfo t =>
             let types ← t.all.mapM fun n => do
               let t ← Lean.ofExcept <| (agreed? env n).elim (.error "no type") .ok
@@ -910,14 +932,33 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := dfStats.rewritten, dataflowFallback := dfStats.fallback }
     return (closedMod, recp)
 
+/-- `--backend=lnir` refuses a module that imports more than the toolchain's `Init`: `lnirDriverMainC` runs the initializer of
+    `Init` and no other. Each module that was loaded must be the toolchain's, not only `Init` itself. -/
+def refuseImports (mode : BackendMode) : CoreM Unit := do
+  if mode != .lnir then return
+  let env ← Lean.getEnv
+  let own := compiledModule? env
+  let imports := own.elim env.header.imports (env.header.moduleData[·]!.imports)
+  let loaded := env.header.moduleNames.filter fun m => !(own.isSome && m == env.mainModule)
+  unless imports.all (·.module == `Init) && (← loaded.allM (isToolchainModule ·)) do
+    throwError "[lean-native] --backend=lnir standalone driver supports only Init imports"
+
+/-- `--backend=lnir` refuses a module with start-up actions: `lnirDriverMainC` does not run them. -/
+def refuseStartup (mode : BackendMode) : CoreM Unit := do
+  if mode != .lnir then return
+  if let (n, what) :: _ := startupActions (← Lean.getEnv) then
+    throwError "[lean-native] --backend=lnir fail-closed: '{n}' has the attribute [{what}], and a program built by this backend runs \
+      no start-up actions of its module; `--backend=hybrid` and `--backend=lake-llvm` start a program as stock Lean does"
+
 /-- Ingest the module in the current environment and run `IngestValidate.validateDecl` on every
     declaration. A rejected declaration leaves the module as an `ingest_validate_rejected` fallback,
-    so it is never proved or compiled; under `--backend=lnir` (or `strict`) it throws. `mutate`
+    so it is never proved or compiled; under `--backend=lnir` (or `strict`) it throws, and so does `refuseStartup` before. `mutate`
     corrupts the ingest output before validation (negative tests only). `loops` are the copies of the `while` loop to let
     through: `acceptedCopies` on the source route, none on the route from a compiled module. -/
 def ingestValidatedForMode (filePath : String) (mode : BackendMode) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (pkgPfx : String := "") (loops : List Lean.Name := [])
     (read? : Option LCNFIngest.UserCode := none) : CoreM (LNIR0.Module × List (String × String)) := do
+  refuseStartup mode
   let (rawMod, fallbacks, rejected) ←
     IngestValidate.ingestValidatedModule filePath pkgPfx mutate (mode != .lakeLlvm) loops read?
   if (strict || mode == .lnir) && !rejected.isEmpty then
@@ -929,12 +970,12 @@ private def autoPrebuiltOleanEnabled : IO Bool := do
   return v == "1" || v == "true"
 
 /-- Try pre-elaborated `.olean` ingestion (prior to `classifyFromIngested` so `.lnir` mode rejections
-    still propagate fail-closed), returning `(rawMod, initFallbacks, directImportNames, cOut)`. The
+    still propagate fail-closed), returning `(rawMod, initFallbacks, cOut)`. The
     ingest output passes `ingestValidatedForMode` exactly as on the source route. -/
 private def ingestFromOleanRaw (label : String) (modName : Lean.Name) (mode : BackendMode)
     (strict : Bool) (mutate : LNIR0.Module → LNIR0.Module) (validationStarted : IO.Ref Bool)
     (enableDataflow : Bool := false) :
-    IO (LNIR0.Module × List (String × String) × List Lean.Name × String × List (String × Lean.Expr) × Bool) := do
+    IO (LNIR0.Module × List (String × String) × String × List (String × Lean.Expr) × Bool) := do
   let emitStockC := mode != .lnir
   let user ← IO.mkRef none
   withImportedOlean modName (before := do user.set (← readUserCode validationStarted)) fun pkgPfx pkg? directImports => do
@@ -942,9 +983,10 @@ private def ingestFromOleanRaw (label : String) (modName : Lean.Name) (mode : Ba
     let rawC ← if emitStockC then Lean.Compiler.LCNF.emitC modName else pure ""
     let fixedC := if emitStockC then rewriteSelfInitInEmitC env modName pkg? directImports rawC else ""
     validationStarted.set true
+    refuseImports mode
     let (rawMod, initFallbacks) ← ingestValidatedForMode label mode strict mutate pkgPfx (read? := ← user.get)
     let cands ← if enableDataflow then stockCandidates pkgPfx else pure []
-    return (rawMod, initFallbacks, (directImports.map (·.module)).toList, fixedC, cands,
+    return (rawMod, initFallbacks, fixedC, cands,
       ← onlyInitAndStd env.header.moduleNames)
 
 /-- Resolve the `.olean` candidate and effective source path for `filePath` / `--from-olean <Mod>`:
@@ -1000,20 +1042,15 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
-      let (rawMod, initFallbacks, directImportMods, cOut, cands, staticRuntime) ←
+      let (rawMod, initFallbacks, cOut, cands, staticRuntime) ←
         ingestFromOleanRaw label targetMod mode strict mutate validationStarted enableDataflow
-      if mode == .lnir && directImportMods.any (· != `Init) then
-        throw <| IO.userError "[lean-native] --backend=lnir standalone driver supports only Init imports"
       let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch (← ltoMode)
         enableDataflow cands (facts := facts)
       return (closedMod, { recp with staticRuntime }, cOut))
     fun effectiveSrcPath =>
       withElaboratedFile effectiveSrcPath `Main (rewrites := rewrites) do
         let user ← readUserCode (← IO.mkRef false) -- before every other refusal
-        if mode == .lnir then
-          let env ← Lean.getEnv
-          if env.header.imports.any (fun imp => imp.module != `Init) then
-            Lean.throwError "[lean-native] --backend=lnir standalone driver supports only Init imports"
+        refuseImports mode
         -- Zero-EmitC `--backend=lnir`: no `EmitC` stock C is generated at all (`stockC = ""`).
         let cOut ← if mode == .lnir then pure "" else Lean.Compiler.LCNF.emitC `Main
         let (rawMod, initFallbacks) ←

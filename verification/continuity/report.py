@@ -103,8 +103,8 @@ def program():
     return data
 
 
-TREE = '38db9418f8a7375f05ee5855f5d4e735748857c1b1ca593ac3d367d85229378f'
-MACHINE_TREE = 'df55623a03688741ee1645f2b6f4c02f3b227d7220cbde780de0dc4810dce694'
+TREE = 'e682b46be1b34fbd9c95dc37d45f0d28931a15b5580d1d5ddd93bef1bb00820f'
+MACHINE_TREE = 'd362df43171d1cc4b89b73494b83987935f2c276e0c7efabcabe6286a714f584'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -651,8 +651,8 @@ NOT_TRUSTED_MODULES = (
     ('the code of a proved kernel: `lower_ok`', 'LeanNative/Transform/Replace/Lower.lean'),
     ('operations on signed words: `signed_lookup` says that each gives what the function of Lean gives',
      'LeanNative/IR/SignedPrim.lean'),
-    ('theorems only; the kernel checks them again in every program that uses them',
-     'LeanNative/Driver/WalkLaws.lean'),
+    ('theorems and pure target definitions only; Lean\'s kernel checks them again in every program that uses them',
+     'LeanNative/Driver/WalkLaws.lean LeanNative/Driver/DivisorLaws.lean LeanNative/Driver/SegmentLaws.lean'),
     ('reports and times; the output of the second run of clang is thrown away',
      'LeanNative/Driver/ClangRemarks.lean LeanNative/Driver/OptFacts.lean LeanNative/Driver/Telemetry.lean'),
     ('only the command optimize, which writes a source file with theorems that Lean checks when it is compiled',
@@ -675,7 +675,7 @@ NOT_TRUSTED_MODULES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '3ad0540a4f9161eb581fbda3eaf62baf270082fb60c27500c33b232ab70705b7'
+TRUSTED_TEXT = '2b2bdc45117d0b8d86813ee49b0e15f391e1e25ce8b1d084ad64a73178cc7157'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.

@@ -121,8 +121,24 @@ def add (text : String) : CoreM Unit := do
     | _ =>
       if (← getEnv).contains (n 0) then continue
       let c : ConstantVal := { name := n 0, levelParams := (k.drop 3).map (names[·]!), type := e 1 }
-      addDecl <| if tag == "T" then .thmDecl { c with value := e 2 }
-        else .defnDecl { c with value := e 2, hints := .abbrev, safety := .safe }
+      addDecl <| if tag == "T" then .thmDecl { c with value := e 2 } else .defnDecl { c with value := e 2, hints := .abbrev, safety := .safe }
+
+/-- Compile the carried runtime definition `here root` (and any carried non-`Prop` helpers it calls, bottom-up) with `@[inline]`
+    so higher-order combinators specialize into monomorphic loops without compiling unused proof definitions. -/
+def compileInline (root : Name) : CoreM Unit := do
+  let rec go (g : Name) : Nat → CoreM Unit
+    | 0 => return
+    | fuel + 1 => do
+      unless (Name.num `LeanNative 0).isPrefixOf g do return
+      if (Compiler.getInlineAttribute? (← getEnv) g).isSome then return
+      let some (.defnInfo info) := (← getEnv).find? g | return
+      if ← Meta.MetaM.run' (Meta.isProp info.type) then return
+      for dep in info.value.getUsedConstants do
+        if dep != g then go dep fuel
+      if (Compiler.getInlineAttribute? (← getEnv) g).isNone then
+        setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) g .inline))
+        compileDecls #[g]
+  go (here root) 32
 
 /-- Compile `g` as a function that is never part of a caller, which could have a `let` for what the loop reads. -/
 def compileApart (g : Name) : CoreM Unit := do

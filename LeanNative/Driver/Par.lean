@@ -151,12 +151,6 @@ def pickRecognised : Pick := fun m => do
   | some c => return (.ok c, cands)
   | none => return (.error why, cands)
 
-/-- The module has `[init]`, `[builtin_init]` or `initialize` actions. -/
-def hasStartup (env : Lean.Environment) : Bool :=
-  env.constants.map₂.toList.any fun (n, _) =>
-    Lean.isIOUnitInitFn env n || Lean.isIOUnitBuiltinInitFn env n ||
-      (Lean.getInitFnNameFor? env n).isSome || (Lean.getBuiltinInitFnNameFor? env n).isSome
-
 /-- Why `installPar` answered `none`: `parOk` is asked about the module it checks, built here without it. -/
 def installRefusal (m : LNIR0.Module) (f : String) (p : ThreadRules.Plan) (W minN : Nat) : String :=
   match LeanNative.Replace.splitAtName f m.decls with
@@ -266,7 +260,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
       let (closed, recp) ← classifyFromIngested srcPath rawMod fallbacks mode arch (← ltoMode) true
         (← sequentialCandidates env all) (facts := facts)
       return (closed, { recp with staticRuntime }, cOut)
-    return (closed, recp, cOut, picked, hasStartup env, sequential)
+    return (closed, recp, cOut, picked, LCNFIngest.hasStartup env, sequential)
   let refuse (reason : String) : Except Refused Built := .error (reason, sequential)
   let (f, e, _) ← match picked with | .ok c => pure c | .error why => return refuse why
   let minN := minOf e W

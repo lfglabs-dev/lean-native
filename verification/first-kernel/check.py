@@ -26,12 +26,13 @@ failures = []
 def bad(s): failures.append(s); print("FAIL", s, flush=True)
 def run(cmd): return subprocess.run([str(c) for c in cmd], cwd=WORK, env=ENV, capture_output=True, text=True, timeout=120)
 
-def build(name, *flags, cc=CC, src=None):
+def build(name, *flags, cc=CC, src=None, rewrites=False):
     if src is not None: (WORK / f"{name}.lean").write_text(src)
     # one output path for all builds of a program: the text of the binary then depends on the program only
     exe, rec = WORK / "out" / name, WORK / f"{name}.json"
     exe.parent.mkdir(exist_ok=True)
-    r = run([cc, "build-exe", f"{name}.lean", "--backend=hybrid", f"--backend-receipt={rec}", "-o", exe, *flags, *EXTRA])
+    rw = [] if rewrites or cc != CC else ["--no-rewrites"]
+    r = run([cc, "build-exe", f"{name}.lean", "--backend=hybrid", *rw, f"--backend-receipt={rec}", "-o", exe, *flags, *EXTRA])
     if r.returncode: sys.exit(f"build of {name} failed:\n{r.stdout}{r.stderr}")
     return exe, json.loads(rec.read_text()), Path(f"{exe}.lnir.ll").read_text()
 def stock(name):
@@ -80,6 +81,21 @@ asm = code(exe)
 for f in ["l_divisorSum", "l_run"]:
     if "divisorSum_spec" in asm[f] or not re.search(r"\bdiv", asm[f]): bad(f"divisor_sum: other machine code in {f}")
 print(f"divisor_sum: {path(rec)}, {len(ns)} inputs", flush=True)
+
+# 1b. with default SourceRewrite enabled: general `divisor-fold` installs a kernel-checked `O(sqrt n)` rewrite
+# during elaboration before `KernelOffer.find`, so default builds take `ordinary` (`reason: "calls"`) without needing
+# the specialized K1 kernel replacement (and Section 1 passes `--no-rewrites` specifically to test the K1 route).
+exe_def, rec_def, _ = build("divisor_sum_default", src=SOURCE, rewrites=True)
+if not refused(rec_def, "calls"):
+    bad(f"divisor_sum default interaction: expected ordinary/calls after divisor-fold rewrite, got {rec_def.get('kernel')}")
+if not any(r.get("installed") and any(x.get("rule") == "divisor-fold" for x in r.get("rules", [])) for r in rec_def.get("rewrites", [])):
+    bad(f"divisor_sum default interaction rewrites: {rec_def.get('rewrites')}")
+if out(exe_def, ns) != out(ref, ns): bad("divisor_sum default interaction: differs from stock Lean")
+exe_rw, rec_rw, _ = build("divisor_sum_rw", "--no-kernel", src=SOURCE, rewrites=True)
+if not any(r.get("installed") and any(x.get("rule") == "divisor-fold" for x in r.get("rules", [])) for r in rec_rw.get("rewrites", [])):
+    bad(f"divisor_sum default rewrites: {rec_rw.get('rewrites')}")
+if out(exe_rw, ns) != out(ref, ns): bad("divisor_sum default rewrites: differs from stock Lean")
+print(f"divisor_sum default rewrites: divisor-fold installed (default + --no-kernel), {len(ns)} inputs", flush=True)
 
 # 2. without the route: the same text and binary as a compiler that does not have it
 exe, rec, off = build("divisor_sum", "--no-kernel")
@@ -195,7 +211,7 @@ print(f"late refusal: {failed[4]}", flush=True)
 def outputs(*flags):
     exe, rec = OUT / "divisor_sum", WORK / "order.json"
     for p in [exe, rec]: p.unlink(missing_ok=True)
-    r = run([CC, "build-exe", "divisor_sum.lean", "--backend=hybrid", f"--backend-receipt={rec}", "-o", exe, *flags, *EXTRA])
+    r = run([CC, "build-exe", "divisor_sum.lean", "--backend=hybrid", "--no-rewrites", f"--backend-receipt={rec}", "-o", exe, *flags, *EXTRA])
     return r, exe.read_bytes() if exe.exists() else None, json.loads(rec.read_text()) if rec.exists() else None
 (WORK / "file").write_text("")
 for name, flags, want in [("kernel", [], with_kernel), ("--no-kernel", ["--no-kernel"], plain)]:
@@ -209,7 +225,7 @@ for name, flags, want in [("kernel", [], with_kernel), ("--no-kernel", ["--no-ke
 exe, rec = OUT / "divisor_sum", WORK / "full.json"
 for p in [exe, Path(f"{exe}.lnir.ll")]: p.unlink(missing_ok=True)
 with open("/dev/full", "w") as full:
-    r = subprocess.run([str(c) for c in [CC, "build-exe", "divisor_sum.lean", "--backend=hybrid", f"--backend-receipt={rec}", "-o", exe, *EXTRA]],
+    r = subprocess.run([str(c) for c in [CC, "build-exe", "divisor_sum.lean", "--backend=hybrid", "--no-rewrites", f"--backend-receipt={rec}", "-o", exe, *EXTRA]],
                        cwd=WORK, env=ENV, stdout=full, stderr=subprocess.PIPE, text=True, timeout=120)
 if (r.returncode != 1 or "offer" in r.stderr or not r.stderr.strip() or not exe.exists() or exe.read_bytes() != with_kernel[0]
         or Path(f"{exe}.lnir.ll").read_text() != with_kernel[1] or not rec.exists() or path(json.loads(rec.read_text())) != "kernel"):
@@ -235,7 +251,7 @@ exec '{SYSROOT}/bin/clang' "$@"
 def remarks(*flags, lto=["--lto=off"], mode="hybrid"):
     exe, rec, said = OUT / "divisor_sum", WORK / "remarks.receipt.json", WORK / "remarks.json"
     for p in [exe, rec, said]: p.unlink(missing_ok=True)
-    r = run([CC, "build-exe", "divisor_sum.lean", f"--backend={mode}", *lto, f"--backend-receipt={rec}", "-o", exe, *flags, *EXTRA])
+    r = run([CC, "build-exe", "divisor_sum.lean", f"--backend={mode}", "--no-rewrites", *lto, f"--backend-receipt={rec}", "-o", exe, *flags, *EXTRA])
     return r, exe.read_bytes() if exe.exists() else None, rec, said
 ENV["LEAN_SYSROOT"] = str(FAKE)
 r0, exe0, rec0, _ = remarks()
