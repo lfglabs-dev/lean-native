@@ -226,27 +226,33 @@ def matchDivCond? (checkFixed : Expr → MetaM Bool) (dom : Dom) (accTy condProp
         unless (← checkFixed beqInst) && (← checkFixed lhs) && (← checkFixed rhs) do return none
         unless ← BucketTable.compares bClean lhs rhs do return none
         if let some (nMod, cand) := modArgs? lhs then
-          if (← checkFixed cand) && nMod == dom.val && (← isDefEq rhs z) then
-            let mkPf (_ : Expr) : MetaM Expr :=
-              mkEqRefl (mkAppN (.const ``ite [u]) #[accTy, condProp, decInst, brTrue, brFalse])
-            return some (cand, brTrue, brFalse, mkPf)
+          if nMod == dom.val then
+            if ← checkFixed cand then
+              if ← isDefEq rhs z then
+                let mkPf (_ : Expr) : MetaM Expr :=
+                  mkEqRefl (mkAppN (.const ``ite [u]) #[accTy, condProp, decInst, brTrue, brFalse])
+                return some (cand, brTrue, brFalse, mkPf)
         if let some (nMod, cand) := modArgs? rhs then
-          if (← checkFixed cand) && nMod == dom.val && (← isDefEq lhs z) then
-            let mkPf (modZeroExpr : Expr) : MetaM Expr := do
-              mkAppOptM (Carried.here ``DivisorLaws.ite_beq_zero_swap)
-                #[some domTy, some accTy, none, none, some modZeroExpr, some z, some brTrue, some brFalse]
-            return some (cand, brTrue, brFalse, mkPf)
+          if nMod == dom.val then
+            if ← checkFixed cand then
+              if ← isDefEq lhs z then
+                let mkPf (modZeroExpr : Expr) : MetaM Expr := do
+                  mkAppOptM (Carried.here ``DivisorLaws.ite_beq_zero_swap)
+                    #[some domTy, some accTy, none, none, some modZeroExpr, some z, some brTrue, some brFalse]
+                return some (cand, brTrue, brFalse, mkPf)
       | (``bne, #[_, beqInst, lhsRaw, rhsRaw]) =>
         let lhs ← unfoldUserCond checkFixed lhsRaw
         let rhs ← unfoldUserCond checkFixed rhsRaw
         unless (← checkFixed beqInst) && (← checkFixed lhs) && (← checkFixed rhs) do return none
         unless ← BucketTable.compares bClean lhs rhs do return none
         if let some (nMod, cand) := modArgs? lhs then
-          if (← checkFixed cand) && nMod == dom.val && (← isDefEq rhs z) then
-            let mkPf (modZeroExpr : Expr) : MetaM Expr := do
-              mkAppOptM (Carried.here ``DivisorLaws.ite_bne_swap)
-                #[some domTy, some accTy, none, some modZeroExpr, some z, some brFalse, some brTrue]
-            return some (cand, brFalse, brTrue, mkPf)
+          if nMod == dom.val then
+            if ← checkFixed cand then
+              if ← isDefEq rhs z then
+                let mkPf (modZeroExpr : Expr) : MetaM Expr := do
+                  mkAppOptM (Carried.here ``DivisorLaws.ite_bne_swap)
+                    #[some domTy, some accTy, none, some modZeroExpr, some z, some brFalse, some brTrue]
+                return some (cand, brFalse, brTrue, mkPf)
       | _ => pure ()
   -- Case 2: Propositional equality `n % cand = 0` or `0 = n % cand`
   if let some (eqTy, lhsRaw, rhsRaw) := condUnf.consumeMData.eq? then
@@ -255,17 +261,21 @@ def matchDivCond? (checkFixed : Expr → MetaM Bool) (dom : Dom) (accTy condProp
       let rhs ← unfoldUserCond checkFixed rhsRaw
       unless (← checkFixed lhs) && (← checkFixed rhs) do return none
       if let some (nMod, cand) := modArgs? lhs then
-        if (← checkFixed cand) && nMod == dom.val && (← isDefEq rhs z) then
-          let mkPf (modZeroExpr : Expr) : MetaM Expr := do
-            mkAppOptM (Carried.here ``DivisorLaws.ite_prop_eq_beq)
-              #[some domTy, some accTy, none, some modZeroExpr, some z, some brTrue, some brFalse]
-          return some (cand, brTrue, brFalse, mkPf)
+        if nMod == dom.val then
+          if ← checkFixed cand then
+            if ← isDefEq rhs z then
+              let mkPf (modZeroExpr : Expr) : MetaM Expr := do
+                mkAppOptM (Carried.here ``DivisorLaws.ite_prop_eq_beq)
+                  #[some domTy, some accTy, none, some modZeroExpr, some z, some brTrue, some brFalse]
+              return some (cand, brTrue, brFalse, mkPf)
       if let some (nMod, cand) := modArgs? rhs then
-        if (← checkFixed cand) && nMod == dom.val && (← isDefEq lhs z) then
-          let mkPf (modZeroExpr : Expr) : MetaM Expr := do
-            mkAppOptM (Carried.here ``DivisorLaws.ite_prop_eq_swap_beq)
-              #[some domTy, some accTy, none, some modZeroExpr, some z, some brTrue, some brFalse]
-          return some (cand, brTrue, brFalse, mkPf)
+        if nMod == dom.val then
+          if ← checkFixed cand then
+            if ← isDefEq lhs z then
+              let mkPf (modZeroExpr : Expr) : MetaM Expr := do
+                mkAppOptM (Carried.here ``DivisorLaws.ite_prop_eq_swap_beq)
+                  #[some domTy, some accTy, none, some modZeroExpr, some z, some brTrue, some brFalse]
+              return some (cand, brTrue, brFalse, mkPf)
   return none
 
 /-- Table of right-commutative binary operators: `(accTypeConst, opConst, rcommLaw, commLaw?)`.
@@ -383,7 +393,7 @@ def isCanonicalFixedClassInstance (env : Environment) (e : Expr) : MetaM Bool :=
   -- Reject any `List` constants and any `pow` constants:
   if t.getUsedConstants.any (fun c => c.getRoot == `List || c.components.any (fun | .str _ s => s == "pow" | _ => false)) then
     return false
-  unless t.getUsedConstants.all (Silent.toolchain env ·) do return false
+  unless t.getUsedConstants.all (fun c => Silent.toolchain env c || (env.find? c).any (· matches .thmInfo _)) do return false
   if clsName == ``GetElem then
     -- `GetElem coll idx elem valid`: allow only `Array`, `ByteArray`, and `Vector` indexed by `Nat` or `Fin`!
     unless clsArgs.size ≥ 2 do return false
