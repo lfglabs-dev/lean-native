@@ -27,7 +27,7 @@ theorem unpackLoops_modRefines_own {A : String → Bool} {ext : ExtOracle} {m : 
   · rw [h]; exact ModRefines.refl _ _ _
   · intro fn d hd
     obtain ⟨d', h1, h2, h3⟩ :=
-      runModule_refines hs hA hX (Analysis.UnpackPlan.plan optimizeModuleCore) hCalls objects fn d hd
+      runModule_refines hs.store hs.delete hs.word hs.range hA hX (Analysis.UnpackPlan.plan optimizeModuleCore) hCalls objects fn d hd
     refine ⟨d', h1, h2, fun roots env h Q ha => h3 roots env h Q ⟨⟨ha.1.2.1, ha.1.2.2.1, ha.1.2.2.2.1, ?_⟩, ha.2⟩⟩
     intro x hx
     obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx

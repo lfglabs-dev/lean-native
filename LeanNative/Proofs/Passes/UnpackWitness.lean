@@ -233,8 +233,8 @@ theorem loop_firing :
     loopModule.decls.map (fun d => (d.name, allocs d.body)) = [("go", 1), ("run", 1)] ∧
     (UnpackLoops.runModule (fun _ => loopPlan) loopModule).decls.map (fun d => (d.name, allocs d.body)) =
       [("go", 0), ("run", 0), ("go.w", 0)] :=
-  ⟨runModule_refines model2_shims (fun _ _ => rfl) (extRenameOn_all model2_rename) _ (extCallsIn_all _)
-    (model2_objExt _), by decide +kernel, by decide +kernel⟩
+  ⟨runModule_refines model2_shims.store model2_shims.delete model2_shims.word model2_shims.range (fun _ _ => rfl)
+    (extRenameOn_all model2_rename) _ (extCallsIn_all _) (model2_objExt _), by decide +kernel, by decide +kernel⟩
 
 /-- **The premises of the theorem about the build hold together**, on this loop. -/
 theorem loop_build :

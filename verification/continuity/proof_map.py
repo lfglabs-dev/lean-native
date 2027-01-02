@@ -131,6 +131,9 @@ CLOSED_FORMS = {
         ('LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf '
             'LeanNative.Proofs.Passes.UnpackLoopsPass.model2 LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule) env [] h d.body Q'),
         'List.find? (fun x => x.name == fn) LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule.decls = some d',
+        ('LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf '
+            'LeanNative.Proofs.Passes.UnpackLoopsPass.model2 LeanNative.Proofs.Passes.UnpackSinkWitness.sinkModule) env [] h d.body Q'),
+        'List.find? (fun x => x.name == fn) LeanNative.Proofs.Passes.UnpackSinkWitness.sinkModule.decls = some d',
     },
     'step': {
         'ArmLower.compile k = some (Installed.bits code)',

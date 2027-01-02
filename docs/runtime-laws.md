@@ -8,9 +8,9 @@
 
 **The laws of the final theorems for an optimized and emitted module do not contradict each other.** One model made in Lean meets them together: `Joint.joint_together` in `LeanNative/Proofs/Continuity/JointTogether.lean`. This says nothing about C. [The table of these laws](research/joint-witness/LAWS.md) names what holds there only in a weak form, and the laws that belong to other theorems and are not part of it.
 
-94 laws, by kind:
+96 laws, by kind:
 
-- **behaviour of C** (72): what the C function does with arguments of the domain.
+- **behaviour of C** (74): what the C function does with arguments of the domain.
 - **domain clause** (13): it also says for which arguments the outside semantics `ext` has a result; C does not decide that.
 - **invariant of the representation** (6): a condition on the relation between a heap and the memory.
 - **namespace check** (3): a condition on the names in a module; it says nothing about C.
@@ -19,7 +19,7 @@
 - *Used by*, *final theorems* and *compiler code* are computed from the compiled project, by the rules that follow. *Used by*: each declaration whose statement or proof names the law, or a definition that unfolds to it, or takes its structure apart; not one that only builds the structure or passes the whole of it on. A *final theorem* is one of the package `main` in the map with the law in its premises, unfolded through structures and definitions; its proof may not need the law.
 - *Compiler code*: the modules of the compiler with a text in which the name of the C function stands as a whole word, or whose last word is the beginning of the name and longer than `lean_native_rt_`; also through a constant that is such a text or a table of them. The module may emit a call or only recognise one. So a function can be listed that the module does not call; a name put together from the bare prefix and another text is not found.
 - A test shows single runs. It proves nothing.
-- The check hashes each statement and the 445 definitions of the project behind the statements: what a statement names, and what the type or the body of such a definition names in turn; of a theorem only its type. It stops at three passes of the compiler, `Transform.unpackLoops`, `InlineGuard.runModule`, `CopyForward.runModule`: their own type and body are hashed, but what only their bodies name is not. A change there can change when `UnpackLawful` or `callsLawful` asks for something, not what it then says about C.
+- The check hashes each statement and the 451 definitions of the project behind the statements: what a statement names, and what the type or the body of such a definition names in turn; of a theorem only its type. It stops at three passes of the compiler, `Transform.unpackLoops`, `InlineGuard.runModule`, `CopyForward.runModule`: their own type and body are hashed, but what only their bodies name is not. A change there can change when `UnpackLawful` or `callsLawful` asks for something, not what it then says about C.
 - **Not read:** the premises of the theorems in the other packages of the map, `image` (`verification/machine-code/image`), `arm64` (`verification/machine-code/arm64/entry`), `x86` (`verification/machine-code/x86-64/entry`), `arm64-plans` (`verification/machine-code/arm64/plans`). They can speak about outside functions without a row here: `Entry.wrapper_on_machine` in `x86` does, with `Entry.Others`.
 
 | Law | Kind | C functions | Used by | Final theorems | PR |
@@ -29,7 +29,7 @@
 | [`ShimAgreeOn.uset`](#ShimAgreeOn.uset) | behaviour of C | `ctor_set_usize` | 7 | 11 | #268, #441 |
 | [`ShimAgreeOn.sset`](#ShimAgreeOn.sset) | behaviour of C | `ctor_set_uint8`, `ctor_set_uint16`, `ctor_set_uint32`, `ctor_set_uint64` | 7 | 11 | #268, #441 |
 | [`ShimAgreeOn.setTag`](#ShimAgreeOn.setTag) | behaviour of C | `ctor_set_tag` | 7 | 11 | #268, #441 |
-| [`ShimAgreeOn.del`](#ShimAgreeOn.del) | behaviour of C | `del_object` | 7 | 11 | #526, #531 |
+| [`ShimAgreeOn.del`](#ShimAgreeOn.del) | behaviour of C | `del_object` | 8 | 11 | #526, #531 |
 | [`ArrayShimSpec.mkEmpty`](#ArrayShimSpec.mkEmpty) | behaviour of C | `mk_empty_array_with_capacity` | 7 | 19 | #529 |
 | [`ArrayShimSpec.mkArray`](#ArrayShimSpec.mkArray) | behaviour of C | `mk_array` | 8 | 19 | #529 |
 | [`ArrayShimSpec.pushImm`](#ArrayShimSpec.pushImm) | behaviour of C | `array_push` | 8 | 19 | #529 |
@@ -41,19 +41,19 @@
 | [`ArrayShimSpec.arraySize`](#ArrayShimSpec.arraySize) | behaviour of C | `array_size` | 8 | 19 | #529 |
 | [`ArrayShimSpec.arrayGetSize`](#ArrayShimSpec.arrayGetSize) | behaviour of C | `array_get_size` | 8 | 19 | #529 |
 | [`ArrayShimSpec.pureQuery`](#ArrayShimSpec.pureQuery) | behaviour of C | `array_fget_borrowed`, `array_size`, `array_get_size` | 7 | 19 | #529 |
-| [`RangeShimSpec.test`](#RangeShimSpec.test) | behaviour of C | `is_scalar` | 5 | 20 | #433 |
-| [`RangeShimSpec.unbox`](#RangeShimSpec.unbox) | behaviour of C | `unbox` | 5 | 20 | #433 |
-| [`RangeShimSpec.box`](#RangeShimSpec.box) | behaviour of C | `box` | 6 | 20 | #433 |
-| [`RangeShimSpec.arith`](#RangeShimSpec.arith) | behaviour of C | `nat_add`, `nat_sub`, `nat_mul`, `nat_div`, `nat_mod` | 5 | 20 | #433 |
-| [`RangeShimSpec.cmp`](#RangeShimSpec.cmp) | behaviour of C | `nat_dec_lt`, `nat_dec_le`, `nat_dec_eq` | 5 | 20 | #433 |
-| [`RangeShimSpec.ofNat`](#RangeShimSpec.ofNat) | behaviour of C | `uint8_of_nat`, `uint32_of_nat`, `uint64_of_nat`, `usize_of_nat` | 5 | 20 | #433 |
-| [`RangeShimSpec.toNat`](#RangeShimSpec.toNat) | domain clause | `uint8_to_nat`, `uint16_to_nat`, `uint32_to_nat`, `uint64_to_nat`, `usize_to_nat` | 5 | 20 | #433 |
-| [`RangeShimSpec.size`](#RangeShimSpec.size) | domain clause | `array_get_size`, `byte_array_size`, `string_utf8_byte_size` | 5 | 20 | #433 |
+| [`RangeShimSpec.test`](#RangeShimSpec.test) | behaviour of C | `is_scalar` | 6 | 22 | #433 |
+| [`RangeShimSpec.unbox`](#RangeShimSpec.unbox) | behaviour of C | `unbox` | 5 | 22 | #433 |
+| [`RangeShimSpec.box`](#RangeShimSpec.box) | behaviour of C | `box` | 7 | 22 | #433 |
+| [`RangeShimSpec.arith`](#RangeShimSpec.arith) | behaviour of C | `nat_add`, `nat_sub`, `nat_mul`, `nat_div`, `nat_mod` | 6 | 22 | #433 |
+| [`RangeShimSpec.cmp`](#RangeShimSpec.cmp) | behaviour of C | `nat_dec_lt`, `nat_dec_le`, `nat_dec_eq` | 6 | 22 | #433 |
+| [`RangeShimSpec.ofNat`](#RangeShimSpec.ofNat) | behaviour of C | `uint8_of_nat`, `uint32_of_nat`, `uint64_of_nat`, `usize_of_nat` | 5 | 22 | #433 |
+| [`RangeShimSpec.toNat`](#RangeShimSpec.toNat) | domain clause | `uint8_to_nat`, `uint16_to_nat`, `uint32_to_nat`, `uint64_to_nat`, `usize_to_nat` | 5 | 22 | #433 |
+| [`RangeShimSpec.size`](#RangeShimSpec.size) | domain clause | `array_get_size`, `byte_array_size`, `string_utf8_byte_size` | 5 | 22 | #433 |
 | [`NatShimSpec.test`](#NatShimSpec.test) | behaviour of C | `is_scalar` | 1 | 0 | #317 |
 | [`NatShimSpec.unbox`](#NatShimSpec.unbox) | behaviour of C | `unbox` | 1 | 0 | #317 |
 | [`NatShimSpec.eq`](#NatShimSpec.eq) | behaviour of C | `nat_dec_eq` | 1 | 0 | #317 |
 | [`NatShimSpec.sub`](#NatShimSpec.sub) | behaviour of C | `nat_sub` | 1 | 0 | #317 |
-| [`NatShimSpec.cast`](#NatShimSpec.cast) | behaviour of C | `uint64_of_nat` | 1 | 0 | #317 |
+| [`NatShimSpec.cast`](#NatShimSpec.cast) | behaviour of C | `uint64_of_nat` | 2 | 0 | #317 |
 | [`RtLawsOn.wf`](#RtLawsOn.wf) | invariant of the representation | none, it is about `Rel` | 9 | 3 | #509 |
 | [`RtLawsOn.inj`](#RtLawsOn.inj) | invariant of the representation | none, it is about `Rel` | 7 | 3 | #509 |
 | [`RtLawsOn.ext`](#RtLawsOn.ext) | behaviour of C | each function that the table `sig` of the theorem declares | 10 | 3 | #509 |
@@ -87,19 +87,21 @@
 | [`Contracts.entry`](#Contracts.entry) | behaviour of C | the function `entry` of the wrapper | 1 | 1 | #405 |
 | [`SumLaw`](#SumLaw) | behaviour of C | `nat_add` | 3 | 0 | #554 |
 | [`SetterSpec`](#SetterSpec) | behaviour of C | `ctor_set_uint8`, `ctor_set_uint16`, `ctor_set_uint32`, `ctor_set_uint64` | 96 | 32 | #327, #426, #519, #531 |
-| [`ObjSetterSpec`](#ObjSetterSpec) | behaviour of C | `ctor_set` | 25 | 8 | #527 |
-| [`UnpackLawful`](#UnpackLawful) | domain clause | `ctor_set` | 17 | 7 | #527 |
+| [`ObjSetterSpec`](#ObjSetterSpec) | behaviour of C | `ctor_set` | 13 | 8 | #527 |
+| [`ObjDeleteSpec`](#ObjDeleteSpec) | behaviour of C | `del_object` | 9 | 8 | #526 |
+| [`NatWordSpec`](#NatWordSpec) | behaviour of C | `uint64_of_nat` | 9 | 8 | #317 |
+| [`UnpackLawful`](#UnpackLawful) | domain clause | `ctor_set`, `del_object`, `is_scalar`, `uint64_of_nat`, `box` | 17 | 7 | #527 |
 | [`callsLawful`](#callsLawful) | namespace check | the functions of the set `A` that the theorem takes | 23 | 16 | #405 |
-| [`ExtRename`](#ExtRename) | behaviour of C | all outside functions of the program | 126 | 5 | #86 |
-| [`ExtRenameOn`](#ExtRenameOn) | behaviour of C | each function in the set `A` of the theorem | 94 | 32 | #405 |
+| [`ExtRename`](#ExtRename) | behaviour of C | all outside functions of the program | 127 | 5 | #86 |
+| [`ExtRenameOn`](#ExtRenameOn) | behaviour of C | each function in the set `A` of the theorem | 95 | 32 | #405 |
 | [`ExtRenameFrom`](#ExtRenameFrom) | behaviour of C | each function in the set `A` of the theorem | 23 | 14 | #502 |
 | [`ExtDeadOn`](#ExtDeadOn) | behaviour of C | each function in the set `A` of the theorem | 18 | 2 | #405 |
 | [`ExtDeadOnFrom`](#ExtDeadOnFrom) | behaviour of C | each function in the set `A` of the theorem | 21 | 14 | #502 |
 | [`ExtDeadFrom`](#ExtDeadFrom) | behaviour of C | all outside functions of the program | 15 | 1 | #502 |
 | [`ExtNorm`](#ExtNorm) | domain clause | each outside function | 124 | 34 | #69 |
-| [`ObjExt`](#ObjExt) | behaviour of C | each outside function | 45 | 22 | #433 |
-| [`ExternDet`](#ExternDet) | domain clause | each outside function | 67 | 15 | #7 |
-| [`ExternSerial`](#ExternSerial) | domain clause | each outside function | 18 | 2 | #7 |
+| [`ObjExt`](#ObjExt) | behaviour of C | each outside function | 46 | 22 | #433 |
+| [`ExternDet`](#ExternDet) | domain clause | each outside function | 68 | 15 | #7 |
+| [`ExternSerial`](#ExternSerial) | domain clause | each outside function | 19 | 2 | #7 |
 | [`ExtOwnSig`](#ExtOwnSig) | behaviour of C | each function to which the table `extSig` gives a row | 59 | 14 | #133 |
 | [`RowLaw`](#RowLaw) | behaviour of C | the function of the row, one of 101 in `ownership.json` | 5 | 1 | #452 |
 | [`OracleAgree`](#OracleAgree) | domain clause | each callee in the table of the theorem | 66 | 11 | #268 |
@@ -163,7 +165,7 @@ These finds have no row:
 - `LeanNative.Proofs.Ingest.ConstFoldSound.srcExt`: `constExt` for a constant of the table without arguments, and `ext` for every other call; `fold_sound` takes a run with it.
 - `LeanNative.Proofs.Passes.Own.extConst`: a model made in Lean, in which each call gives the immediate 0 and leaves the heap; it says nothing about C.
 - `LeanNative.Proofs.Passes.PipelineRefines.model'`: a model made in Lean for the examples `joint_firing`, `range_firing`, `projModule_run` and `typeModule_run`; it says nothing about C.
-- `LeanNative.Proofs.Passes.UnpackLoopsPass.model2`: a model made in Lean for the examples `loop_firing`, `loop_build` and `loop_own`: the store of an object field, and otherwise `model'`; it says nothing about C.
+- `LeanNative.Proofs.Passes.UnpackLoopsPass.model2`: a model made in Lean for the examples `loop_firing`, `loop_build`, `loop_own` and `sink_firing`: the store of an object field, and otherwise `model'`; it says nothing about C.
 - `LeanNative.Semantics.LCNFImpure.LProg.mk`: puts a program together from its functions and the outside functions.
 - `LeanNative.Semantics.ProgEnv.mk`: puts a program together from its functions and the outside functions.
 - `LeanNative.Proofs.Passes.ModRefines.progOf`: puts a program together from its functions and the outside functions.
@@ -171,6 +173,7 @@ These finds have no row:
 - `LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm`: a condition on the start of a function; it only has the form of outside functions.
 - `LeanNative.Proofs.Passes.ModRefines.startsFrom`: a condition on the start of a function; it only has the form of outside functions.
 - `LeanNative.Transform.UnpackLoops.Plan.mk`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Transform.UnpackLoops.Plan.start`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
 - `LeanNative.Analysis.UnpackPlan.prune`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
 - `LeanNative.Proofs.Ingest.ingest_sound_final.hP`: the premise that `ProgInFragment` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
 - `LeanNative.Proofs.Ingest.ingest_sound_final.hPF`: the premise that `progSimFrag` answers `true`; a decided check of the functions of the source program (`decls`); it does not look at the outside functions that the program holds.
@@ -209,6 +212,10 @@ These finds have no row:
 - `LeanNative.Analysis.UnpackPlan.planOf`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
 - `LeanNative.Analysis.UnpackPlan.search`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
 - `LeanNative.Analysis.UnpackPlan.settle`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.sunk`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.sizeLimit`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.settleSunk`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
+- `LeanNative.Analysis.UnpackPlan.planWith`: makes or reads a plan of the compiler (`UnpackLoops.Plan`). Two of its fields, `keep` and `share`, have the form of outside functions, but they are decisions of the compiler that give a `Bool`.
 - `LeanNative.Transform.UnpackLoops.Plan.keep`: a field of a plan of the compiler: whether an object stays virtual. It gives a `Bool` and only has the form of outside functions.
 - `LeanNative.Transform.UnpackLoops.Plan.share`: a field of a plan of the compiler: whether a join point stays one. It gives a `Bool` and only has the form of outside functions.
 
@@ -306,9 +313,9 @@ Freeing the cell of an object takes away this cell alone: what its fields point 
 - **C functions:** `lean_native_rt_del_object`.
 - **Domain:** An immediate, or a live object without the mark `pers`. The law asks nothing about the count.
 - **Outside the domain:** A persistent object that has no mark in the model is in the domain: `delPtr` and the law ask only that the mark is absent, not for the count 1. `CountsAgree` allows such a cell while its count is at least 2. C could not free it alone, because it lies in one block with others. The law speaks of the heap of the model only, and no relation between that heap and the memory of C was found in the repository that has such a cell and a law for `del_object`: the relation of `RtWitness` marks its persistent objects. So there is no proof here that the law is false for one.
-- **Used by:** `made_shim`, `of_imp`, `setter_adds`, `shimAgree_part`, `sim_main`, `tgt_shim`.
+- **Used by:** `delete_of_shims`, `made_shim`, `of_imp`, `setter_adds`, `shimAgree_part`, `sim_main`, `tgt_shim`.
 - **Final theorems:** `ingest_sound_closed`, `ingest_sound_closed_world`, `ingest_sound_final`, `ingest_sound_folded`, `ingest_sound_part`, `ingest_sound_part_world`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`.
-- **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`.
+- **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `delShallow` in `LeanNative/Tests/RuntimeLawTests.lean`: the cell is freed and its children stay; the object is always exclusive.
 - **Since:** #526, #531.
 - **How to remove or narrow it:** Ask for the count 1. The compiler calls it after a check that the object is exclusive, but the rule `delPtr` of `LCNFEvalOn` does not ask for it.
@@ -489,9 +496,9 @@ The test for a scalar answers 1 for an immediate below 2^63 and 0 for every othe
 - **Domain:** Objects: immediates of any size, and pointers, live or not.
 - **Outside the domain:** `lowBit_small` in `LeanNative/Proofs/Passes/RangeSpecWitness.lean`: for a word the answer of C is the lowest bit, so the law without the condition on objects is false for the word 3.
 - **Outside the domain:** An immediate of 2^63 or more is in the domain, but no word stands for it. C boxes 2^63 to the word 1 and answers 1; the law asks for 0. Whether the final theorems can go without this case is open.
-- **Used by:** `anyWord_range`, `model2_range`, `strExt_range`, `tests_ok`, `withHeld_range`.
-- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`.
-- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`.
+- **Used by:** `anyWord_range`, `model2_range`, `strExt_range`, `tests_ok`, `wide_step`, `withHeld_range`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`, `runModule_refines`.
+- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: numbers below and from 2^63, the latter as big numbers on the heap.
 - **Since:** #433.
 - **How to remove or narrow it:** Ask that an immediate is below 2^63. The start states of the final theorems do not bound immediates, so this needs a premise there.
@@ -505,7 +512,7 @@ For an immediate below 2^63 the result is that number. For any other value the r
 - **Domain:** All values; the word is fixed for immediates below 2^63 only. Values that are no objects are in the domain too.
 - **Outside the domain:** `fixed_refused` in `LeanNative/Proofs/Continuity/RtUnbox.lean`: one oracle, `shifts`, does not meet the laws together with the older form of `RangeShimSpec.unbox`, in which the word depends only on the value and the heap. For a pointer `shifts` answers `unbox` with the pointer shifted right by one bit; memory and addresses stay. Proved for the relation `Holds 2`, a table that declares `unbox` (`rtTable table'`), each `Stops` and each `Safe` that admits the heap of the witness; neither for every oracle that gives half the address nor for every relation. `two_maps` and `unbox_laws` show that the present form can hold.
 - **Used by:** `model2_range`, `strExt_range`, `unbox_imm`, `unboxed`, `withHeld_range`.
-- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`, `runModule_refines`.
 - **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: the word for a small number, some word for a pointer.
 - **Since:** #433.
@@ -519,9 +526,9 @@ Boxing a word below 2^63 gives the immediate and changes nothing. The call retur
 - **C functions:** `lean_native_rt_box`.
 - **Domain:** Words of type `i64` below 2^63.
 - **Outside the domain:** For 2^63 the C function gives the word of the number 0.
-- **Used by:** `anyWord_range`, `finish_ok`, `model2_range`, `simulation`, `strExt_range`, `withHeld_range`.
-- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`.
-- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.RangeSpec`.
+- **Used by:** `anyWord_range`, `finish_ok`, `model2_range`, `simulation`, `strExt_range`, `wide_step`, `withHeld_range`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`, `runModule_refines`.
+- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: words below 2^63.
 - **Since:** #433.
 - **How to remove or narrow it:** Verify `lean_box`: a shift and an or.
@@ -533,8 +540,8 @@ If an arithmetic function on two small numbers has a result, and the exact resul
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_nat_add`, `lean_native_rt_nat_sub`, `lean_native_rt_nat_mul`, `lean_native_rt_nat_div`, `lean_native_rt_nat_mod`.
 - **Domain:** Both operands and the result are immediates below 2^63.
-- **Used by:** `anyWord_range`, `callRule_ok`, `model2_range`, `strExt_range`, `withHeld_range`.
-- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`.
+- **Used by:** `anyWord_range`, `callRule_ok`, `model2_range`, `strExt_range`, `wide_step`, `withHeld_range`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`, `runModule_refines`.
 - **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: all five functions, compared with `Arith.eval`.
 - **Since:** #433.
@@ -547,8 +554,8 @@ If a comparison of two small numbers has a result, it is 1 or 0 as the numbers s
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_nat_dec_lt`, `lean_native_rt_nat_dec_le`, `lean_native_rt_nat_dec_eq`.
 - **Domain:** Both operands are immediates below 2^63.
-- **Used by:** `anyWord_range`, `callRule_ok`, `model2_range`, `strExt_range`, `withHeld_range`.
-- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`.
+- **Used by:** `anyWord_range`, `callRule_ok`, `model2_range`, `strExt_range`, `wide_step`, `withHeld_range`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`, `runModule_refines`.
 - **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.RangeSpec`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: all three functions, compared with `Cmp.eval`.
 - **Since:** #433.
@@ -562,8 +569,8 @@ If the conversion of a small number to a machine word has a result, it is the nu
 - **C functions:** `lean_native_rt_uint8_of_nat`, `lean_native_rt_uint32_of_nat`, `lean_native_rt_uint64_of_nat`, `lean_native_rt_usize_of_nat`.
 - **Domain:** Immediates below 2^63.
 - **Used by:** `anyWord_range`, `callRule_ok`, `model2_range`, `strExt_range`, `withHeld_range`.
-- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`.
-- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`, `runModule_refines`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: the functions of the table `ofNat`.
 - **Since:** #433.
 - **How to remove or narrow it:** Verify the functions of `lean.h`.
@@ -577,7 +584,7 @@ If the conversion of a machine word to a number has a result, the argument was a
 - **Domain:** All arguments. That the word has the type of the function is a conclusion.
 - **Outside the domain:** C cannot tell a word of type `i64` from one of type `usize`, so the outside semantics has to refuse the other type.
 - **Used by:** `anyWord_range`, `callRule_ok`, `model2_range`, `strExt_range`, `withHeld_range`.
-- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`, `runModule_refines`.
 - **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.Replace.ArrayWrapper`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: words of the right type.
 - **Since:** #433.
@@ -592,7 +599,7 @@ If a function for a length has a result, it is an immediate that is not larger t
 - **Domain:** All arguments for which the outside semantics has a result.
 - **Outside the domain:** A model with an array longer than the bound breaks the law, for example the array of 2^61 elements that `ArrayShimSpec.arrayGetSize` allows. Memory cannot hold such an array.
 - **Used by:** `anyWord_range`, `callRule_ok`, `model2_range`, `strExt_range`, `withHeld_range`.
-- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`, `runModule_refines`.
 - **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.BitpackArray`, `LeanNative.Transform.Decision.UnboxScalarArray`, `LeanNative.Transform.Eligible.UnboxScalarArray`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnboxScalarArray`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: the bound, on small objects.
 - **Since:** #433.
@@ -612,7 +619,7 @@ The test for a scalar answers 1 for an immediate below 2^63 and 0 for every othe
 - **Outside the domain:** An immediate of 2^63 or more, as for `RangeShimSpec.test`.
 - **Used by:** `entry`.
 - **Final theorems:** none in the map.
-- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`.
+- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `natShim` in `LeanNative/Tests/RuntimeLawTests.lean`: numbers below 2^63, numbers from 2^63 as big numbers on the heap.
 - **Since:** #317.
 - **How to remove or narrow it:** The same as `RangeShimSpec.test`. No final theorem uses `NatShimSpec`: the pipeline does not run the pass that needs it.
@@ -666,9 +673,9 @@ The conversion gives the number as a 64-bit word, changes nothing, and returns.
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_uint64_of_nat`.
 - **Domain:** Immediates below 2^63.
-- **Used by:** `fast`.
+- **Used by:** `fast`, `natWord_of_cast`.
 - **Final theorems:** none in the map.
-- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `natShim` in `LeanNative/Tests/RuntimeLawTests.lean`: small numbers.
 - **Since:** #317.
 - **How to remove or narrow it:** Verify the function of `lean.h`. No final theorem uses `NatShimSpec`: the pipeline does not run the pass that needs it.
@@ -828,7 +835,7 @@ The test for a scalar answers 1 for an immediate and 0 for a pointer to a live o
 - **Domain:** Immediates that have a word (below 2^63), and pointers to live objects.
 - **Used by:** `base_laws`, `cons_laws`, `laws_congr`, `objPre_step`, `shift_laws`, `unbox_laws`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`.
-- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`.
+- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: numbers and pointers.
 - **Since:** #509.
 - **How to remove or narrow it:** Follows from the definition of the pointers in `Rel`, if they are even: C looks at one bit.
@@ -842,7 +849,7 @@ Boxing a word gives the word that stands for the immediate, and the heap is as b
 - **Domain:** Words of type `i64` below 2^63.
 - **Used by:** `base_laws`, `cons_laws`, `laws_congr`, `letLit_step`, `obj_op_step`, `shift_laws`, `unbox_laws`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`.
-- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.RangeSpec`.
+- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: words below 2^63.
 - **Since:** #509.
 - **How to remove or narrow it:** Verify `lean_box`: a shift and an or.
@@ -870,7 +877,7 @@ Boxing a 32-bit word gives the immediate that LNIR0 says, and the heap is as bef
 - **Domain:** Words of type `i32`.
 - **Used by:** `base_laws`, `cons_laws`, `laws_congr`, `obj_op_step`, `shift_laws`, `unbox_laws`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`.
-- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.RangeSpec`.
+- **Compiler code:** `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `byHand` in `LeanNative/Tests/RuntimeLawTests.lean`: cases of `box_uint32`, for the laws on addresses and types; no test compares the result with this law.
 - **Since:** #509.
 - **How to remove or narrow it:** Verify `lean_box_uint32` on a 64-bit machine.
@@ -1196,28 +1203,63 @@ Storing an object in a field of an exclusive constructor changes exactly that fi
 - **Kind:** behaviour of C.
 - **C functions:** `lean_native_rt_ctor_set`.
 - **Domain:** A live object with count 1, a tag below 244, at most 255 fields, the index in range; the value is an object, which may be dead.
-- **Used by:** 25 declarations in 10 modules, named in `verification/continuity/runtime-laws.json`.
+- **Used by:** 13 declarations in 7 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `runModule_refines`.
 - **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `objSetter` in `LeanNative/Tests/RuntimeLawTests.lean`: tags 0 to 243, up to 255 fields, freed objects and the object itself as the value.
 - **Since:** #527.
 - **How to remove or narrow it:** For a stored pointer to a live object that is not the object itself, and for an immediate, it follows from `ShimAgreeOn.oset` (for `CtorObj`, or any condition that the object satisfies) together with `ExternDet` and `ExternSerial` (`setter_of_oset` in `SetterContract.lean`). For a dead pointer and for the object itself it does not (`setter_adds`): there the law says more. Verify `lean_ctor_set`: one store.
 
+## <a id="ObjDeleteSpec"></a>`ObjDeleteSpec`
+
+`LeanNative.Proofs.Passes.UnpackExt.ObjDeleteSpec` in `LeanNative/Proofs/Passes/UnpackExt.lean`.
+
+After the call the cell of the object is gone and nothing else has changed: what its fields point to stays, with its counts. Only this direction: that the call returns is not claimed.
+
+- **Kind:** behaviour of C.
+- **C functions:** `lean_native_rt_del_object`.
+- **Domain:** A live object without the mark `pers`. The law asks nothing about the count.
+- **Outside the domain:** The same as for `ShimAgreeOn.del`: a persistent object that has no mark in the model is in the domain, and C could not free it alone.
+- **Used by:** `UnpackShims`, `delete_of_shims`, `joint_unpack`, `loop_firing`, `model2_shims`, `runModule_refines`, `sink_firing`, `unpackLoops_modRefines_own`, `wide_step`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `runModule_refines`.
+- **Compiler code:** `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.UnpackLoops`.
+- **Test:** `delShallow` in `LeanNative/Tests/RuntimeLawTests.lean`: the cell is freed and its children stay; the object is always exclusive.
+- **Since:** #526.
+- **How to remove or narrow it:** It follows from `ShimAgreeOn.del` together with `ExternDet` and `ExternSerial` (`delete_of_shims` in `SetterContract.lean`), so it says nothing new about C; `since` is the number of that law. The theorems that do not take these three laws take this one in addition, inside `UnpackLawful`.
+
+## <a id="NatWordSpec"></a>`NatWordSpec`
+
+`LeanNative.Proofs.Passes.UnpackExt.NatWordSpec` in `LeanNative/Proofs/Passes/UnpackExt.lean`.
+
+The conversion of a small `Nat` gives the number as a 64-bit word, changes nothing, and returns.
+
+- **Kind:** behaviour of C.
+- **C functions:** `lean_native_rt_uint64_of_nat`.
+- **Domain:** Immediates below 2^63.
+- **Used by:** `UnpackShims`, `joint_unpack`, `loop_firing`, `model2_shims`, `natWord_of_cast`, `runModule_refines`, `sink_firing`, `unpackLoops_modRefines_own`, `wide_step`.
+- **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `runModule_refines`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
+- **Test:** `natShim` in `LeanNative/Tests/RuntimeLawTests.lean`: small numbers.
+- **Since:** #317.
+- **How to remove or narrow it:** It is one direction of `NatShimSpec.cast` (`natWord_of_cast` in `UnpackExt.lean`), so it says nothing new about C; `since` is the number of that law. Before, no final theorem used that law. Verify the function of `lean.h`.
+
 ## <a id="UnpackLawful"></a>`UnpackLawful`
 
 `LeanNative.Proofs.Passes.UnpackLoopsPass.UnpackLawful` in `LeanNative/Proofs/Passes/UnpackWitness.lean`.
 
-What the stage `unpackLoops` needs: it leaves the module as it is, or three things hold: the setter of object fields obeys `ObjSetterSpec`, the set `A` contains the setter, and the module calls outside only functions of `A`, whose laws on addresses are assumed.
+What the stage `unpackLoops` needs: it leaves the module as it is, or three things hold: the runtime obeys `UnpackShims` (`ObjSetterSpec`, `ObjDeleteSpec`, `NatWordSpec` and `RangeShimSpec`), the set `A` contains the four functions that the new code calls (`UnpackLoops.reserved`), and the module calls outside only functions of `A`, whose laws on addresses are assumed.
 
 - **Kind:** domain clause.
-- **C functions:** `lean_native_rt_ctor_set`.
+- **C functions:** `lean_native_rt_ctor_set`, `lean_native_rt_del_object`, `lean_native_rt_is_scalar`, `lean_native_rt_uint64_of_nat`, `lean_native_rt_box`.
 - **Domain:** All modules; for one that the stage does not change it holds without an assumption. `Measure.lean` evaluates the parts that a program decides; no build does.
 - **Used by:** 17 declarations in 6 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`.
-- **Compiler code:** `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.UnpackLoops`.
-- **Test:** `objSetter` in `LeanNative/Tests/RuntimeLawTests.lean`: the part about C.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Analysis.UnpackPlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.IR.IngestValidate`, `LeanNative.IR.LCNFIngest`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
+- **Test:** `objSetter` in `LeanNative/Tests/RuntimeLawTests.lean`: the part about the setter.
+- **Test:** `delShallow` in `LeanNative/Tests/RuntimeLawTests.lean`: the part about `del_object`.
+- **Test:** `natShim` in `LeanNative/Tests/RuntimeLawTests.lean`: the word of a small number; the rows of `RangeShimSpec` name the tests of the others.
 - **Since:** #527.
-- **How to remove or narrow it:** The parts about `A` are decided for each module. The part about C is `ObjSetterSpec`.
+- **How to remove or narrow it:** The parts about `A` are decided for each module. The part about C is `UnpackShims`; each of its laws has a row.
 
 ## <a id="callsLawful"></a>`callsLawful`
 
@@ -1249,7 +1291,7 @@ An outside function does not look at addresses: when the addresses from `n₀` o
 - **Outside the domain:** **`lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`** return the address of an object that the Lean runtime holds, and a renaming may move it.
 - **Outside the domain:** `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer give a number made from the address.
 - **Outside the domain:** `lean_native_rt_apply_*` and compiled functions outside the module run other code, for example the function in a closure. The law must hold for that code too, and nothing checks it. A closure of `ptrAddrUnsafe` breaks it.
-- **Used by:** 126 declarations in 50 modules, named in `verification/continuity/runtime-laws.json`.
+- **Used by:** 127 declarations in 51 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `bitpackArray_contractFrom`, `installPar_refines`, `perceus_upFrom_contract`, `unboxScalarArray_contractFrom`, `unbox_passSoundFrom`.
 - **Compiler code:** the law names no C function.
 - **Test:** `laws` in `LeanNative/Tests/RuntimeLawTests.lean`: values and heaps under other addresses. Each function runs in three states of memory; `judge` compares the runs.
@@ -1269,7 +1311,7 @@ An outside function does not look at addresses: when the addresses from `n₀` o
 - **Outside the domain:** **`lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`** return the address of an object that the Lean runtime holds, and a renaming may move it.
 - **Outside the domain:** `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer give a number made from the address.
 - **Outside the domain:** `lean_native_rt_apply_*` and compiled functions outside the module run other code, for example the function in a closure. The law must hold for that code too, and nothing checks it. A closure of `ptrAddrUnsafe` breaks it.
-- **Used by:** 94 declarations in 30 modules, named in `verification/continuity/runtime-laws.json`.
+- **Used by:** 95 declarations in 31 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `installPar_observes`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim`, `pipeline_lower_sim_fn`, `pipeline_lower_sim_fnJ`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_refines`.
 - **Compiler code:** the law names no C function.
 - **Test:** `laws` in `LeanNative/Tests/RuntimeLawTests.lean`: values and heaps under other addresses. Each function runs in three states of memory; `judge` compares the runs.
@@ -1381,7 +1423,7 @@ An outside function returns an object where its signature says object, and leave
 - **Kind:** behaviour of C.
 - **C functions:** each outside function.
 - **Domain:** Functions outside the module with a signature, arguments that are objects where it says so, and a heap in which every object field is an object.
-- **Used by:** 45 declarations in 18 modules, named in `verification/continuity/runtime-laws.json`.
+- **Used by:** 46 declarations in 19 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`, `lcnf_build_emit_llvm_sim_fn_from`, `lcnf_pipeline_emit_llvm_sim_fn_from`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, `optimizeModule_modRefinesOn_own_ranges`, `optimizeModule_refines`, `optimizeModule_refinesUp`, `optimizeModule_refinesUpFrom`, `pipeline_emit_llvm_rt_counts`, `pipeline_emit_llvm_rt_from`, `pipeline_emit_llvm_sim_fn_from`, `pipeline_lower_sim_fnJ_from`, `pipeline_lower_sim_fn_from`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem_from`, `pipeline_lower_sim_from`, `runModule_passSound`, `runModule_refines`.
 - **Compiler code:** the law names no C function.
 - **Test:** `laws` in `LeanNative/Tests/RuntimeLawTests.lean`: results and fields that must be objects. Each function runs in three states of memory; `judge` compares the runs.
@@ -1398,7 +1440,7 @@ What `ext` admits for one call is closed under conjunction: if it admits each of
 - **C functions:** each outside function.
 - **Domain:** All outside functions, arguments and heaps.
 - **Outside the domain:** An `ext` that admits a postcondition when some possible result satisfies it, for a function with two possible results: it admits `= 0` and `= 1`, but not both together.
-- **Used by:** 67 declarations in 30 modules, named in `verification/continuity/runtime-laws.json`.
+- **Used by:** 68 declarations in 30 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `installPar_observes`, `installPar_refines`, `lcnf_part_emit_llvm_sim_fn`, `lcnf_part_emit_llvm_sim_fn_world`, `lcnf_pipeline_emit_llvm_sim_fn`, `optimizeAll_modRefinesOn_own`, `optimizeAll_modRefinesOn_own_ranges`, `optimizeModule_modRefinesOn_own`, `optimizeModule_modRefinesOn_own_ranges`, `pipeline_emit_llvm_sim_fn`, `pipeline_lower_sim`, `pipeline_lower_sim_fn`, `pipeline_lower_sim_fnJ`, `pipeline_lower_sim_fn_obj_calls_mem`, `pipeline_lower_sim_fn_obj_mem`.
 - **Compiler code:** the law names no C function.
 - **Test:** none.
@@ -1415,7 +1457,7 @@ A call for which `ext` admits a postcondition has at least one outcome: some val
 - **C functions:** each outside function.
 - **Domain:** All outside functions, arguments and heaps for which `ext` admits something.
 - **Outside the domain:** An `ext` that admits every postcondition for a call that does not return, or that ends the process.
-- **Used by:** 18 declarations in 11 modules, named in `verification/continuity/runtime-laws.json`.
+- **Used by:** 19 declarations in 11 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `installPar_observes`, `installPar_refines`.
 - **Compiler code:** the law names no C function.
 - **Test:** none.
@@ -1587,7 +1629,7 @@ Boxing a word gives the word of the immediate, unboxing it gives the number back
 - **Domain:** Words `n` with 2n + 1 below 2^64, and for `unbox` the words that stand for an immediate.
 - **Used by:** 34 declarations in 10 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `pipeline_lower_sim_fn_obj_calls_mem`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem`, `pipeline_lower_sim_fn_obj_mem_from`, `sipRoundV1Boxed_emitted_llvm_bytemem_correct`, `sipRoundV1Boxed_pipeline_bytemem_correct`.
-- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `rangeShim` in `LeanNative/Tests/RuntimeLawTests.lean`: words below 2^63.
 - **Since:** #405.
 - **How to remove or narrow it:** Verify `lean_box` and `lean_unbox`: a shift each. `strictRt` in `ObjLawCex.lean` is a model of the runtime with the asserts of `lean.h`, and meets it; it is not the C code.
@@ -1638,7 +1680,7 @@ Boxing a 32-bit word gives the word of the immediate; unboxing gives the low 32 
 - **Domain:** All 32-bit words, and for `unbox_uint32` the words that stand for an immediate. For a target with 64-bit pointers.
 - **Used by:** 37 declarations in 10 modules, named in `verification/continuity/runtime-laws.json`.
 - **Final theorems:** `pipeline_lower_sim_fn_obj_calls_mem`, `pipeline_lower_sim_fn_obj_calls_mem_from`, `pipeline_lower_sim_fn_obj_mem`, `pipeline_lower_sim_fn_obj_mem_from`, `sipRoundV1Boxed_emitted_llvm_bytemem_correct`, `sipRoundV1Boxed_pipeline_bytemem_correct`.
-- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`.
+- **Compiler code:** `LeanNative.Analysis.RangePlan`, `LeanNative.Backend.LLVMLower`, `LeanNative.Backend.RuntimeAbi`, `LeanNative.Transform.NatCountdownSpec`, `LeanNative.Transform.RangeSpec`, `LeanNative.Transform.UnpackLoops`.
 - **Test:** `byHand` in `LeanNative/Tests/RuntimeLawTests.lean`: cases of the two functions, for the laws on addresses and types.
 - **Since:** #202.
 - **How to remove or narrow it:** Verify the two functions of `lean.h`. `strictRt` in `ObjLawCex.lean` is a model of the runtime with the asserts of `lean.h`, and meets it; it is not the C code.

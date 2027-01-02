@@ -2075,7 +2075,7 @@
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "classifyFromIngested"
      },
-     "note": "keeps the fields of the objects of a loop in arguments; runs first, and leaves no record of a decision"
+     "note": "keeps the fields of an object in variables until a path needs the object, also over loops and join points; runs first, and leaves no record of a decision"
     },
     {
      "file": "LeanNative/Transform/Decision/Pipeline.lean",
@@ -2124,7 +2124,7 @@
     {
      "name": "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines",
      "role": "general",
-     "note": "The new stage alone, for every plan and module, under the contract of the setter `obj-setter`. It does not assume that a call of an outside function leaves unused cells alone: before each such call that stays, the new code has built the objects again."
+     "note": "The new stage alone, for every plan and module, under the contracts `obj-setter`, `obj-delete`, `nat-word` and `range-shim` of the functions of the runtime that the new code calls or whose work it does itself. It does not assume that a call of an outside function leaves unused cells alone: before each such call that stays, the new code has built the objects again."
     },
     {
      "name": "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp",
@@ -2247,6 +2247,16 @@
      "note": "Three plans that the check refuses: a worker with the name of a function, two workers with one name, and a module that defines the setter itself."
     },
     {
+     "name": "LeanNative.Proofs.Passes.UnpackSinkWitness.sink_firing",
+     "role": "instance",
+     "note": "The same for a function without a loop. A fresh object passes a join point and an addition of two `Nat`s. After a test for small operands it is built only in the branch that returns it; where the operands or the sum are not small it is built before the call."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.UnpackSinkWitness.untested_not_refines",
+     "role": "refutation",
+     "note": "The addition in registers without the test for small operands does not refine the call."
+    },
+    {
      "name": "LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own",
      "role": "instance",
      "note": "All premises of `optimizeAll_modRefinesOn_own` hold together, for the module of `loop_build`."
@@ -2330,7 +2340,7 @@
     "`unpackLoops` gives no record of what it did, so the file that `--opt-facts` writes does not name it. The command `lean-native optimize` runs it too.",
     "No theorem speaks of the stack that the code needs after `unpackLoops`. The lowering promises constant stack for self calls in tail position only (`LLVMLower.markFn`). `stackKept` refuses workers that lead to each other. Code that stays after a self call of a worker is seen only by `UnpackPlan.settle` (`losesStack`), so not in a plan from elsewhere. `UnpackLoopsTests` looks at the emitted calls.",
     "The emission theorems that start before `unpackLoops` (`build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`) speak of `selected`, the choice of `--backend=hybrid`. They do not cover `--backend=lnir`, nor a build where `Par.unmark` changes the optimized module.",
-    "The ownership table has no row for `lean_native_rt_ctor_set`. So a function that reaches a call that `unpackLoops` put in fails the ownership check, also if it passed before the stage."
+    "The ownership table has no row for `lean_native_rt_ctor_set`, which fills an object that `unpackLoops` builds again. So a function that reaches a call that `unpackLoops` put in fails the ownership check, also if it passed before the stage."
    ],
    "tests": [
     {
@@ -4483,6 +4493,14 @@
    "by": "runtime law",
    "states": "[`ObjSetterSpec`](runtime-laws.md#ObjSetterSpec): the contract of `lean_native_rt_ctor_set` on a live constructor object with one reference. For a stored pointer to a live object that is not the object itself, it follows from `shim-agree`, `extern-det` and `extern-serial` (`SetterContract.setter_of_oset`); for the other pointers it does not (`SetterContract.setter_adds`)."
   },
+  "obj-delete": {
+   "by": "runtime law",
+   "states": "[`ObjDeleteSpec`](runtime-laws.md#ObjDeleteSpec): after `lean_native_rt_del_object` on a live object without the mark `pers` its cell is gone and nothing else has changed. It follows from `shim-agree`, `extern-det` and `extern-serial` (`SetterContract.delete_of_shims`)."
+  },
+  "nat-word": {
+   "by": "runtime law",
+   "states": "[`NatWordSpec`](runtime-laws.md#NatWordSpec): `lean_native_rt_uint64_of_nat` gives the word of a `Nat` below 2^63. It is one direction of the registered law `NatShimSpec.cast` (`UnpackExt.natWord_of_cast`)."
+  },
   "init-ok": {
    "by": "runtime law",
    "states": "[`SetterSpec`](runtime-laws.md#SetterSpec) holds, or the two stages that move scalar initializers leave this module unchanged. Nobody evaluates the second half for a program."
@@ -4671,7 +4689,7 @@
   },
   "unpack-lawful": {
    "by": "runtime law",
-   "states": "[`UnpackLawful`](runtime-laws.md#UnpackLawful): the stage `unpackLoops` leaves the module as it is, or else `obj-setter` holds, `lean_native_rt_ctor_set` is in `A`, and the module calls outside only functions of `A` at entry. So where the stage changes a module, the laws on addresses are assumed for the setter too."
+   "states": "[`UnpackLawful`](runtime-laws.md#UnpackLawful): the stage `unpackLoops` leaves the module as it is, or else `obj-setter`, `obj-delete`, `nat-word` and `range-shim` hold (`UnpackShims`), the four functions of the runtime that the new code calls (`UnpackLoops.reserved`: `lean_native_rt_ctor_set`, `is_scalar`, `uint64_of_nat` and `box`) are in `A`, and the module calls outside only functions of `A` at entry. So where the stage changes a module, the laws on addresses are assumed for these four too."
   },
   "pipe-own-ok": {
    "by": "nobody",
@@ -12750,6 +12768,45 @@
    "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp LeanNative.Proofs.Passes.UnpackLoopsPass.model2 LeanNative.Proofs.Passes.PipelineUp.startAdm LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule (LeanNative.Transform.optimizeAll LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule)",
    "statement": "cd5514a5138a4bd5a170c9df84093112a8ab2aac5b87fb14d20df707f92c62ec"
   },
+  "LeanNative.Proofs.Passes.UnpackSinkWitness.sink_firing": {
+   "file": "LeanNative/Proofs/Passes/UnpackSinkWitness.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "a",
+     "type": "List.find? (fun x => x.name == fn) LeanNative.Proofs.Passes.UnpackSinkWitness.sinkModule.decls = some d",
+     "in": "LeanNative.Proofs.Passes.ModRefines.ModRefines",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "(fun f ps r e h => LeanNative.Proofs.Passes.UnpackLoopsPass.unpackAdm f ps r e h ∧ LeanNative.Proofs.Passes.ObjTypes.objAdm f ps r e h) fn d.params roots env h",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "law": "adm-start"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.ObsClosed roots Q",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "law": "obs-closed"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf LeanNative.Proofs.Passes.UnpackLoopsPass.model2 LeanNative.Proofs.Passes.UnpackSinkWitness.sinkModule) env [] h d.body Q",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "law": "run"
+    }
+   ],
+   "gives": "LeanNative.Proofs.Passes.ModRefines.ModRefines LeanNative.Proofs.Passes.UnpackLoopsPass.model2 (fun f ps r e h => LeanNative.Proofs.Passes.UnpackLoopsPass.unpackAdm f ps r e h ∧ LeanNative.Proofs.Passes.ObjTypes.objAdm f ps r e h) LeanNative.Proofs.Passes.UnpackSinkWitness.sinkModule (LeanNative.Transform.UnpackLoops.runModule (fun x => LeanNative.Proofs.Passes.UnpackSinkWitness.sinkPlan) LeanNative.Proofs.Passes.UnpackSinkWitness.sinkModule) ∧ List.map (fun d => LeanNative.Proofs.Passes.UnpackSinkWitness.built [] d.body) LeanNative.Proofs.Passes.UnpackSinkWitness.sinkModule.decls = [[1, 1]] ∧ List.map (fun d => LeanNative.Proofs.Passes.UnpackSinkWitness.built [] d.body) (LeanNative.Transform.UnpackLoops.runModule (fun x => LeanNative.Proofs.Passes.UnpackSinkWitness.sinkPlan) LeanNative.Proofs.Passes.UnpackSinkWitness.sinkModule).decls = [[0, 1, 1, 1, 1, 1]]",
+   "statement": "1b3b3b83aaf2acdbad6356b6398bb8c1bd7c5bce13fe4f2d0515f0684ae18363"
+  },
+  "LeanNative.Proofs.Passes.UnpackSinkWitness.untested_not_refines": {
+   "file": "LeanNative/Proofs/Passes/UnpackSinkWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "¬LeanNative.Proofs.Passes.ModRefines.ModRefines LeanNative.Proofs.Passes.UnpackLoopsPass.model2 (fun x x_1 x_2 x_3 x_4 => True) LeanNative.Proofs.Passes.UnpackSinkWitness.addModule LeanNative.Proofs.Passes.UnpackSinkWitness.untested",
+   "statement": "a3507ba88e96228ca9511c4b610858cc58d3c5efd265dab08b746366552f73c9"
+  },
   "LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing": {
    "file": "LeanNative/Proofs/Passes/UnpackWitness.lean",
    "package": "main",
@@ -12786,8 +12843,8 @@
    "file": "LeanNative/Proofs/Passes/UnpackWitness.lean",
    "package": "main",
    "premises": [],
-   "gives": "(LeanNative.Transform.UnpackLoops.build (have __src := LeanNative.Proofs.Passes.UnpackLoopsPass.loopPlan; { workers := [{ name := \"run\", fn := \"go\", pats := [LeanNative.Transform.UnpackLoops.Pat.cell 0 [] [LeanNative.IR.ScalarTy.i64]] }], inline := __src.inline, wanted := __src.wanted, decls := __src.decls, limit := __src.limit, keep := __src.keep, share := __src.share, fuse := __src.fuse }) LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule).isNone = true ∧ (LeanNative.Transform.UnpackLoops.build (have __src := LeanNative.Proofs.Passes.UnpackLoopsPass.loopPlan; { workers := LeanNative.Proofs.Passes.UnpackLoopsPass.loopPlan.workers ++ LeanNative.Proofs.Passes.UnpackLoopsPass.loopPlan.workers, inline := __src.inline, wanted := __src.wanted, decls := __src.decls, limit := __src.limit, keep := __src.keep, share := __src.share, fuse := __src.fuse }) LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule).isNone = true ∧ (LeanNative.Transform.UnpackLoops.build LeanNative.Proofs.Passes.UnpackLoopsPass.loopPlan (have __src := LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule; { moduleName := __src.moduleName, decls := LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule.decls ++ [{ name := LeanNative.Transform.UnpackLoops.setter, params := [], retTy := LeanNative.IR.LNIRType.unit, body := LeanNative.IR.LNIR0.Code.unreachable }], externSigs := __src.externSigs, constReads := __src.constReads })).isNone = true",
-   "statement": "a8fc87179fe899f3eff461233d98029620d4ffcf9c903382a84956a480828caf"
+   "gives": "(LeanNative.Transform.UnpackLoops.build (have __src := LeanNative.Proofs.Passes.UnpackLoopsPass.loopPlan; { workers := [{ name := \"run\", fn := \"go\", pats := [LeanNative.Transform.UnpackLoops.Pat.cell 0 [] [LeanNative.IR.ScalarTy.i64]] }], inline := __src.inline, wanted := __src.wanted, decls := __src.decls, limit := __src.limit, keep := __src.keep, share := __src.share, early := __src.early, fuse := __src.fuse, guards := __src.guards, plain := __src.plain }) LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule).isNone = true ∧ (LeanNative.Transform.UnpackLoops.build (have __src := LeanNative.Proofs.Passes.UnpackLoopsPass.loopPlan; { workers := LeanNative.Proofs.Passes.UnpackLoopsPass.loopPlan.workers ++ LeanNative.Proofs.Passes.UnpackLoopsPass.loopPlan.workers, inline := __src.inline, wanted := __src.wanted, decls := __src.decls, limit := __src.limit, keep := __src.keep, share := __src.share, early := __src.early, fuse := __src.fuse, guards := __src.guards, plain := __src.plain }) LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule).isNone = true ∧ (LeanNative.Transform.UnpackLoops.build LeanNative.Proofs.Passes.UnpackLoopsPass.loopPlan (have __src := LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule; { moduleName := __src.moduleName, decls := LeanNative.Proofs.Passes.UnpackLoopsPass.loopModule.decls ++ [{ name := LeanNative.Transform.UnpackLoops.setter, params := [], retTy := LeanNative.IR.LNIRType.unit, body := LeanNative.IR.LNIR0.Code.unreachable }], externSigs := __src.externSigs, constReads := __src.constReads })).isNone = true",
+   "statement": "cc0697a42b9a91c006ae3f6e15bbfc9fc08705b16596120c6e04de688c214bc5"
   },
   "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines": {
    "file": "LeanNative/Proofs/Passes/UnpackLoopsPass.lean",
@@ -12800,8 +12857,26 @@
      "law": "obj-setter"
     },
     {
+     "name": "hdel",
+     "type": "LeanNative.Proofs.Passes.UnpackExt.ObjDeleteSpec ext",
+     "in": "",
+     "law": "obj-delete"
+    },
+    {
+     "name": "hword",
+     "type": "LeanNative.Proofs.Passes.UnpackExt.NatWordSpec ext",
+     "in": "",
+     "law": "nat-word"
+    },
+    {
+     "name": "range",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
+     "in": "",
+     "law": "range-shim"
+    },
+    {
      "name": "hA",
-     "type": "A LeanNative.Transform.UnpackLoops.setter = true",
+     "type": "∀ (fn : String), fn ∈ LeanNative.Transform.UnpackLoops.reserved → A fn = true",
      "in": "",
      "law": "unpack-lawful"
     },
@@ -12849,7 +12924,7 @@
     }
    ],
    "gives": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext (fun f ps r e h => LeanNative.Proofs.Passes.UnpackLoopsPass.unpackAdm f ps r e h ∧ LeanNative.Proofs.Passes.ObjTypes.objAdm f ps r e h) m (LeanNative.Transform.UnpackLoops.runModule plan m)",
-   "statement": "7e93be4e7a3f34e979617b5fc506074088ab64a5a4ea5eb834a49c6598571022"
+   "statement": "e505a486f7ad5c2c3f3f99a4fc35b7a9207b121b75a8ef23c202910fc1febfd8"
   },
   "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from": {
    "file": "LeanNative/Proofs/Continuity/UnpackEmit.lean",
@@ -14805,27 +14880,29 @@
   },
   {
    "id": "runtime-object-setter",
-   "statement": "The setter of object fields `lean_native_rt_ctor_set` stores exactly the one field, changes no count and returns unit, also when the stored pointer is no longer live ([`ObjSetterSpec`](runtime-laws.md#ObjSetterSpec)). For a module that the stage changes, the two laws on addresses are assumed for it as well.",
-   "where": "`opt`: `unpackLoops` fills with it the objects that it builds again. The theorems of `ingest`, `heap` and `print` that start before this stage (`lcnf_build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`) assume it too, inside `unpack-lawful`.",
+   "statement": "The setter of object fields `lean_native_rt_ctor_set` stores exactly the one field, changes no count and returns unit, also when the stored pointer is no longer live ([`ObjSetterSpec`](runtime-laws.md#ObjSetterSpec)). `lean_native_rt_del_object` frees one cell and does nothing else ([`ObjDeleteSpec`](runtime-laws.md#ObjDeleteSpec)). For a module that the stage changes, the two laws on addresses are assumed for the setter as well.",
+   "where": "`opt`: `unpackLoops` fills with the setter the objects that it builds again, and leaves out the call that frees an object it never built. The theorems of `ingest`, `heap` and `print` that start before this stage (`lcnf_build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`) assume both too, inside `unpack-lawful`.",
    "if_false": "Wrong result, without a message, in a module that the stage changes. No other module needs it.",
-   "today": "`RuntimeLawTests.lean` tests it on the compiled function, with the limits of index, tag and number of fields, and finds planted faults.",
-   "close": "Prove it over the LLVM text of the function, as `rt_llvm_ctor_set_get_uint64_roundtrip` does for the 64-bit scalar setter.",
+   "today": "`RuntimeLawTests.lean` tests the setter on the compiled function, with the limits of index, tag and number of fields, and finds planted faults. It tests `del_object` on exclusive constructor cells.",
+   "close": "Prove them over the LLVM text of the two functions, as `rt_llvm_ctor_set_get_uint64_roundtrip` does for the 64-bit scalar setter.",
    "effort": "S",
    "laws": [
     "obj-setter",
+    "obj-delete",
     "unpack-lawful"
    ]
   },
   {
    "id": "runtime-nat",
-   "statement": "The shims on small `Nat`s and on sizes compute the numbers, below 2^63 ([`RangeShimSpec`](runtime-laws.md#RangeShimSpec), [`ShimAgreeOn`](runtime-laws.md#ShimAgreeOn)).",
-   "where": "`opt`: `range-spec`.",
-   "if_false": "Wrong result, without a message in counted loops.",
+   "statement": "The shims on small `Nat`s and on sizes compute the numbers, below 2^63 ([`RangeShimSpec`](runtime-laws.md#RangeShimSpec), [`NatWordSpec`](runtime-laws.md#NatWordSpec), [`ShimAgreeOn`](runtime-laws.md#ShimAgreeOn)).",
+   "where": "`opt`: `range-spec`, and `unpackLoops` where it does an operation on small `Nat`s without the call.",
+   "if_false": "Wrong result, without a message, where one of the two stages changed the code.",
    "today": "The code in `lean.h` is short. `RuntimeLawTests.lean` tests the law on the compiled functions.",
    "close": "Parse the bitcode of these shims and prove the statement in `execFn`, as for `box` and `unbox`.",
    "effort": "M",
    "laws": [
     "range-shim",
+    "nat-word",
     "shim-agree"
    ]
   },

@@ -344,6 +344,7 @@
   "LeanNative.Proofs.Passes.ScalarSetter.Fields": "fcc9c6c998b2eb23",
   "LeanNative.Proofs.Passes.ScalarSetter.bytes": "fc9a972ce6cc4047",
   "LeanNative.Proofs.Passes.ScalarSetter.fresh": "0838833b74162303",
+  "LeanNative.Proofs.Passes.UnpackExt.UnpackShims": "bfa8188733460126",
   "LeanNative.Proofs.Passes.ValNorm.HeapNorm": "cb414a01841920c4",
   "LeanNative.Proofs.Passes.ValNorm.ValNorm": "e06aa44e3ae74538",
   "LeanNative.Replace.ArrayFits": "f1e6175156513156",
@@ -409,7 +410,12 @@
   "LeanNative.Transform.RangeSpec.ofNat": "9bc9659e07cbffaf",
   "LeanNative.Transform.RangeSpec.sizes": "4548a62931e536c9",
   "LeanNative.Transform.RangeSpec.toNat": "1b547e9c0eb4a457",
+  "LeanNative.Transform.UnpackLoops.boxSym": "a33cdd53d17530f4",
+  "LeanNative.Transform.UnpackLoops.deleter": "392ef3e1f72bad09",
+  "LeanNative.Transform.UnpackLoops.reserved": "02df3adc16426165",
+  "LeanNative.Transform.UnpackLoops.scalarSym": "6f5a2bf116c9ed33",
   "LeanNative.Transform.UnpackLoops.setter": "732f18ef32c9958d",
+  "LeanNative.Transform.UnpackLoops.wordSym": "06554076dcb479f0",
   "LeanNative.Transform.unpackLoops": "355dce128a4a689b",
   "ThreadRules.LL.Calls": "34eedfd1582c1c2b",
   "ThreadRules.LL.Cell": "ac08e2fd0c6fd550",
@@ -683,7 +689,7 @@
    "statement": "9b9b704c35d56137f75691e22b0420dafa2eaa0f5326a869080a50fdab9e4b77",
    "source": "cbb3581eb3afcc0156c9153baf92d7c0dcca888ef47c0ee83a6461359db8710d",
    "users": {
-    "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
+    "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.delete_of_shims", "LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.tgt_shim"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
@@ -691,7 +697,7 @@
     "LeanNative.Proofs.Ingest.IngestSimHeap": ["LeanNative.Proofs.Ingest.ShimAgreeOn.of_imp"],
     "LeanNative.Proofs.Ingest.IngestSoundness": ["LeanNative.Proofs.Ingest.sim_main"]
    },
-   "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest"],
+   "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded", "LeanNative.Proofs.Ingest.ingest_sound_closed", "LeanNative.Proofs.Ingest.ingest_sound_closed_world", "LeanNative.Proofs.Ingest.ingest_sound_final", "LeanNative.Proofs.Ingest.ingest_sound_part", "LeanNative.Proofs.Ingest.ingest_sound_part_world"]
   },
   {
@@ -1084,10 +1090,11 @@
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.strExt_range"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
     "LeanNative.Proofs.Passes.RangeSpecJumps": ["LeanNative.Proofs.Passes.RangeSpecRules.tests_ok"],
+    "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.wide_step"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
-   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec"],
-   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
+   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
+   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
    "law": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec.unbox",
@@ -1123,7 +1130,7 @@
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
    "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec"],
-   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
+   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
    "law": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec.box",
@@ -1155,10 +1162,11 @@
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
     "LeanNative.Proofs.Passes.RangeSpecProofs": ["LeanNative.Proofs.Passes.RangeSpecRules.simulation"],
     "LeanNative.Proofs.Passes.RangeSpecRules": ["LeanNative.Proofs.Passes.RangeSpecRules.finish_ok"],
+    "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.wide_step"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.RangeSpec"],
-   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
+   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
+   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
    "law": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec.arith",
@@ -1185,10 +1193,11 @@
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.strExt_range"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
     "LeanNative.Proofs.Passes.RangeSpecRules": ["LeanNative.Proofs.Passes.RangeSpecRules.callRule_ok"],
+    "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.wide_step"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
    "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.RangeSpec"],
-   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
+   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
    "law": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec.cmp",
@@ -1215,10 +1224,11 @@
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.strExt_range"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
     "LeanNative.Proofs.Passes.RangeSpecRules": ["LeanNative.Proofs.Passes.RangeSpecRules.callRule_ok"],
+    "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.wide_step"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
    "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.RangeSpec"],
-   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
+   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
    "law": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec.ofNat",
@@ -1247,8 +1257,8 @@
     "LeanNative.Proofs.Passes.RangeSpecRules": ["LeanNative.Proofs.Passes.RangeSpecRules.callRule_ok"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
-   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec"],
-   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
+   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
    "law": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec.toNat",
@@ -1282,7 +1292,7 @@
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
    "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.Replace.ArrayWrapper"],
-   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
+   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
    "law": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec.size",
@@ -1316,7 +1326,7 @@
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
    "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.BitpackArray", "LeanNative.Transform.Decision.UnboxScalarArray", "LeanNative.Transform.Eligible.UnboxScalarArray", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnboxScalarArray"],
-   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
+   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
    "law": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec.test",
@@ -1345,7 +1355,7 @@
    "users": {
     "LeanNative.Proofs.Passes.NatCountdownSpecProofs": ["LeanNative.Proofs.Passes.NatCountdownSpecProofs.entry"]
    },
-   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec"],
+   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": []
   },
   {
@@ -1447,9 +1457,10 @@
    "statement": "001dda5373692638789ed2177d608f71f3e05bda3f21e45bc2660ee53962325d",
    "source": "4452f5126d8b98dd0c1395bc9f06240b7dde90e850d7e62860c86ac12b841eef",
    "users": {
-    "LeanNative.Proofs.Passes.NatCountdownSpecProofs": ["LeanNative.Proofs.Passes.NatCountdownSpecProofs.fast"]
+    "LeanNative.Proofs.Passes.NatCountdownSpecProofs": ["LeanNative.Proofs.Passes.NatCountdownSpecProofs.fast"],
+    "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.natWord_of_cast"]
    },
-   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": []
   },
   {
@@ -1818,7 +1829,7 @@
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.laws_congr"],
     "LeanNative.Proofs.Lowering.RtInstr": ["LeanNative.Proofs.Lowering.RtSim.objPre_step"]
    },
-   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec"],
+   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from"]
   },
   {
@@ -1849,7 +1860,7 @@
     "LeanNative.Proofs.Lowering.RtInstr": ["LeanNative.Proofs.Lowering.RtSim.letLit_step"],
     "LeanNative.Proofs.Lowering.RtStep": ["LeanNative.Proofs.Lowering.RtSim.obj_op_step"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.RangeSpec"],
+   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from"]
   },
   {
@@ -1908,7 +1919,7 @@
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.laws_congr"],
     "LeanNative.Proofs.Lowering.RtStep": ["LeanNative.Proofs.Lowering.RtSim.obj_op_step"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.RangeSpec"],
+   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from"]
   },
   {
@@ -2431,7 +2442,11 @@
      "symbol": "faults",
      "what": "`Sum`, over small and big numbers; the planted `nat_add`, which cuts off large sums, must break this law and no other"
     },
-        {"file": "LeanNative/Tests/RuntimeLawTests.lean", "symbol": "judge", "what": "its case `.sum`: on Linux, in the runs of the linked `nat_add`, an immediate result below 2^63 must not be below any operand that is a `Nat`; single runs, no proof"}
+    {
+     "file": "LeanNative/Tests/RuntimeLawTests.lean",
+     "symbol": "judge",
+     "what": "its case `.sum`: on Linux, in the runs of the linked `nat_add`, an immediate result below 2^63 must not be below any operand that is a `Nat`; single runs, no proof"
+    }
    ],
    "since": [
     554
@@ -2527,24 +2542,88 @@
    "statement": "8e80fa4ecea865b191933eaa48b1778b59cff0a563f589df4bcf62380b16db65",
    "source": "90be7ff299020e2b171bddabb1f42cc7fc4acfe803d70b78c1e593afa3f5394c",
    "users": {
-    "LeanNative.Proofs.Continuity.JointFinal": ["LeanNative.Proofs.Continuity.JointWitness.program_emitted"],
-    "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.joint_obj"],
-    "LeanNative.Proofs.Continuity.JointTogether": ["LeanNative.Proofs.Continuity.Joint.joint_together"],
-    "LeanNative.Proofs.Continuity.JointWitness": ["LeanNative.Proofs.Continuity.JointWitness.program_unpack"],
+    "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.joint_obj", "LeanNative.Proofs.Continuity.Joint.joint_unpack"],
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
-    "LeanNative.Proofs.Continuity.UnpackEmit": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from_on", "LeanNative.Proofs.Continuity.unpackLoops_of_laws"],
-    "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.setter_extOn", "LeanNative.Proofs.Passes.UnpackExt.wide_step"],
-    "LeanNative.Proofs.Passes.UnpackLoopsPass": ["LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines_at"],
-    "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own"],
-    "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build", "LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing", "LeanNative.Proofs.Passes.UnpackLoopsPass.model2_store", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_refinesUpFrom"]
+    "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.UnpackShims", "LeanNative.Proofs.Passes.UnpackExt.setter_extOn", "LeanNative.Proofs.Passes.UnpackExt.wide_step", "LeanNative.Proofs.Passes.UnpackExt.wide_store"],
+    "LeanNative.Proofs.Passes.UnpackLoopsPass": ["LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"],
+    "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own"],
+    "LeanNative.Proofs.Passes.UnpackSinkWitness": ["LeanNative.Proofs.Passes.UnpackSinkWitness.sink_firing"],
+    "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing", "LeanNative.Proofs.Passes.UnpackLoopsPass.model2_shims", "LeanNative.Proofs.Passes.UnpackLoopsPass.model2_store"]
    },
    "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
+   "law": "LeanNative.Proofs.Passes.UnpackExt.ObjDeleteSpec",
+   "says": "After the call the cell of the object is gone and nothing else has changed: what its fields point to stays, with its counts. Only this direction: that the call returns is not claimed.",
+   "c": ["lean_native_rt_del_object"],
+   "kind": "behaviour of C",
+   "domain": "A live object without the mark `pers`. The law asks nothing about the count.",
+   "outside": [
+    {
+     "says": "The same as for `ShimAgreeOn.del`: a persistent object that has no mark in the model is in the domain, and C could not free it alone."
+    }
+   ],
+   "tests": [
+    {
+     "file": "LeanNative/Tests/RuntimeLawTests.lean",
+     "symbol": "delShallow",
+     "what": "the cell is freed and its children stay; the object is always exclusive"
+    }
+   ],
+   "since": [
+    526
+   ],
+   "close": "It follows from `ShimAgreeOn.del` together with `ExternDet` and `ExternSerial` (`delete_of_shims` in `SetterContract.lean`), so it says nothing new about C; `since` is the number of that law. The theorems that do not take these three laws take this one in addition, inside `UnpackLawful`.",
+   "statement": "4a64f5ee890d23e8ff7add918cbde0d34d8ac5cbd9534cb27ee84132a9f17f63",
+   "source": "d67bd2b7c9d25b6cceaa24a65056f8cb3654c4ebd23cb2807cdba5418ca7a8f6",
+   "users": {
+    "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.joint_unpack"],
+    "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.delete_of_shims"],
+    "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.UnpackShims", "LeanNative.Proofs.Passes.UnpackExt.wide_step"],
+    "LeanNative.Proofs.Passes.UnpackLoopsPass": ["LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"],
+    "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own"],
+    "LeanNative.Proofs.Passes.UnpackSinkWitness": ["LeanNative.Proofs.Passes.UnpackSinkWitness.sink_firing"],
+    "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing", "LeanNative.Proofs.Passes.UnpackLoopsPass.model2_shims"]
+   },
+   "code": ["LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.UnpackLoops"],
+   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
+  },
+  {
+   "law": "LeanNative.Proofs.Passes.UnpackExt.NatWordSpec",
+   "says": "The conversion of a small `Nat` gives the number as a 64-bit word, changes nothing, and returns.",
+   "c": ["lean_native_rt_uint64_of_nat"],
+   "kind": "behaviour of C",
+   "domain": "Immediates below 2^63.",
+   "outside": [],
+   "tests": [
+    {
+     "file": "LeanNative/Tests/RuntimeLawTests.lean",
+     "symbol": "natShim",
+     "what": "small numbers"
+    }
+   ],
+   "since": [
+    317
+   ],
+   "close": "It is one direction of `NatShimSpec.cast` (`natWord_of_cast` in `UnpackExt.lean`), so it says nothing new about C; `since` is the number of that law. Before, no final theorem used that law. Verify the function of `lean.h`.",
+   "statement": "5908e7cb67f722f4f520b159fb04177223be164ad100629be074d5c174734b92",
+   "source": "ad566563fec7a6a7eb3a7db3d89f0e9cc4a59838019b9931f24950465138ebc9",
+   "users": {
+    "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.joint_unpack"],
+    "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.UnpackShims", "LeanNative.Proofs.Passes.UnpackExt.natWord_of_cast", "LeanNative.Proofs.Passes.UnpackExt.wide_step"],
+    "LeanNative.Proofs.Passes.UnpackLoopsPass": ["LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"],
+    "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own"],
+    "LeanNative.Proofs.Passes.UnpackSinkWitness": ["LeanNative.Proofs.Passes.UnpackSinkWitness.sink_firing"],
+    "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing", "LeanNative.Proofs.Passes.UnpackLoopsPass.model2_shims"]
+   },
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
+   "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
+  },
+  {
    "law": "LeanNative.Proofs.Passes.UnpackLoopsPass.UnpackLawful",
-   "says": "What the stage `unpackLoops` needs: it leaves the module as it is, or three things hold: the setter of object fields obeys `ObjSetterSpec`, the set `A` contains the setter, and the module calls outside only functions of `A`, whose laws on addresses are assumed.",
-   "c": ["lean_native_rt_ctor_set"],
+   "says": "What the stage `unpackLoops` needs: it leaves the module as it is, or three things hold: the runtime obeys `UnpackShims` (`ObjSetterSpec`, `ObjDeleteSpec`, `NatWordSpec` and `RangeShimSpec`), the set `A` contains the four functions that the new code calls (`UnpackLoops.reserved`), and the module calls outside only functions of `A`, whose laws on addresses are assumed.",
+   "c": ["lean_native_rt_ctor_set", "lean_native_rt_del_object", "lean_native_rt_is_scalar", "lean_native_rt_uint64_of_nat", "lean_native_rt_box"],
    "kind": "domain clause",
    "domain": "All modules; for one that the stage does not change it holds without an assumption. `Measure.lean` evaluates the parts that a program decides; no build does.",
    "outside": [],
@@ -2552,15 +2631,25 @@
     {
      "file": "LeanNative/Tests/RuntimeLawTests.lean",
      "symbol": "objSetter",
-     "what": "the part about C"
+     "what": "the part about the setter"
+    },
+    {
+     "file": "LeanNative/Tests/RuntimeLawTests.lean",
+     "symbol": "delShallow",
+     "what": "the part about `del_object`"
+    },
+    {
+     "file": "LeanNative/Tests/RuntimeLawTests.lean",
+     "symbol": "natShim",
+     "what": "the word of a small number; the rows of `RangeShimSpec` name the tests of the others"
     }
    ],
    "since": [
     527
    ],
-   "close": "The parts about `A` are decided for each module. The part about C is `ObjSetterSpec`.",
-   "statement": "01a3ebaf7f51403c6eb583d98671a9444f1122c766f0eb5a386d49e21e44e2a0",
-   "source": "506ffcf67b9e93e3793a656f5b7e1a7c8c300fee51fbc33cf3f26276cdad194f",
+   "close": "The parts about `A` are decided for each module. The part about C is `UnpackShims`; each of its laws has a row.",
+   "statement": "843678ca7ea95939e61c62ca1ef2670649dc241be35ecd235b86b09807ba2f21",
+   "source": "c1e24fbffd3b4eb7d05ff59475fe2ec8c5229a00b51564f6dfadfbbe1cb8f60a",
    "users": {
     "LeanNative.Proofs.Continuity.JointFinal": ["LeanNative.Proofs.Continuity.JointWitness.program_emitted"],
     "LeanNative.Proofs.Continuity.JointTogether": ["LeanNative.Proofs.Continuity.Joint.joint_together"],
@@ -2569,7 +2658,7 @@
     "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_refinesUpFrom"]
    },
-   "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.UnpackLoops"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
   },
   {
@@ -2689,6 +2778,7 @@
     "LeanNative.Proofs.Passes.UnboxSim": ["LeanNative.Proofs.Passes.UnboxSim.unbox_sim"],
     "LeanNative.Proofs.Passes.UnboxSimAlloc": ["LeanNative.Proofs.Passes.UnboxSim.sim_alloc"],
     "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own"],
+    "LeanNative.Proofs.Passes.UnpackSinkWitness": ["LeanNative.Proofs.Passes.UnpackSinkWitness.sink_firing"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build", "LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing", "LeanNative.Proofs.Passes.UnpackLoopsPass.model2_rename"],
     "LeanNative.Proofs.Passes.Wave4UnboxSelectRules": ["LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_unbox_elides_boxed64_across_rcDec"]
    },
@@ -2761,6 +2851,7 @@
     "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.extLocal_extOn"],
     "LeanNative.Proofs.Passes.UnpackLoopsPass": ["LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"],
     "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own"],
+    "LeanNative.Proofs.Passes.UnpackSinkWitness": ["LeanNative.Proofs.Passes.UnpackSinkWitness.sink_firing"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build", "LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_refinesUpFrom"]
    },
    "code": [],
@@ -3072,6 +3163,7 @@
     "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.objExt_extOn", "LeanNative.Proofs.Passes.UnpackExt.wide_objExt"],
     "LeanNative.Proofs.Passes.UnpackLoopsPass": ["LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines_at"],
     "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own"],
+    "LeanNative.Proofs.Passes.UnpackSinkWitness": ["LeanNative.Proofs.Passes.UnpackSinkWitness.sink_firing"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build", "LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing", "LeanNative.Proofs.Passes.UnpackLoopsPass.model2_objExt", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_refinesUpFrom"]
    },
    "code": [],
@@ -3105,7 +3197,7 @@
     "LeanNative.Proofs.Continuity.JointTogether": ["LeanNative.Proofs.Continuity.Joint.joint_together"],
     "LeanNative.Proofs.Continuity.ObjInterproc": ["LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct"],
     "LeanNative.Proofs.Continuity.RV32EmitSailBridge": ["LeanNative.Proofs.Continuity.core_emit_fn"],
-    "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds", "LeanNative.Proofs.Continuity.SetterContract.setter_of_oset"],
+    "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.delete_of_shims", "LeanNative.Proofs.Continuity.SetterContract.setter_adds", "LeanNative.Proofs.Continuity.SetterContract.setter_of_oset"],
     "LeanNative.Proofs.Continuity.SipRoundSlice": ["LeanNative.Proofs.Continuity.rotl64Sip_emitted_llvm_correct", "LeanNative.Proofs.Continuity.sipRoundV0_emitted_llvm_correct", "LeanNative.Proofs.Continuity.sipRoundV1_emitted_llvm_correct"],
     "LeanNative.Proofs.Equivalence.DisposableSpec": ["LeanNative.Proofs.Equivalence.diffSquares_equiv_via_phi", "LeanNative.Proofs.Equivalence.equiv_of_disposable_spec", "LeanNative.Proofs.Equivalence.refines_of_disposable_spec"],
     "LeanNative.Proofs.Ingest.IngestSoundWitness": ["LeanNative.Proofs.Ingest.IngestSoundWitness.freeSetTag_not_serialDet"],
@@ -3153,7 +3245,7 @@
    "users": {
     "LeanNative.Proofs.Continuity.JointCalls": ["LeanNative.Proofs.Continuity.Joint.joint_serial"],
     "LeanNative.Proofs.Continuity.JointTogether": ["LeanNative.Proofs.Continuity.Joint.joint_together"],
-    "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds", "LeanNative.Proofs.Continuity.SetterContract.setter_of_oset"],
+    "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.delete_of_shims", "LeanNative.Proofs.Continuity.SetterContract.setter_adds", "LeanNative.Proofs.Continuity.SetterContract.setter_of_oset"],
     "LeanNative.Proofs.Equivalence.DisposableSpec": ["LeanNative.Proofs.Equivalence.diffSquares_equiv_via_phi", "LeanNative.Proofs.Equivalence.equiv_of_disposable_spec", "LeanNative.Proofs.Equivalence.refines_of_disposable_spec"],
     "LeanNative.Proofs.Ingest.IngestSoundWitness": ["LeanNative.Proofs.Ingest.IngestSoundWitness.freeSetTag_not_serialDet"],
     "LeanNative.Proofs.Par.Refine": ["ThreadRules.installPar_observes", "ThreadRules.installPar_refines", "ThreadRules.step1"],
@@ -3553,7 +3645,7 @@
     "LeanNative.Proofs.Lowering.ObjUnbox8": ["LeanNative.Proofs.Lowering.ObjRel.unbox8_step"],
     "LeanNative.Proofs.Lowering.ObjWitness": ["LeanNative.Proofs.Lowering.ObjRel.rtOracleC_objShims", "LeanNative.Proofs.Lowering.ObjRel.swz_end_to_end"]
    },
-   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_emitted_llvm_bytemem_correct", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from"]
   },
   {
@@ -3679,7 +3771,7 @@
     "LeanNative.Proofs.Lowering.ObjSim": ["LeanNative.Proofs.Lowering.ObjRel.ObjShims", "LeanNative.Proofs.Lowering.ObjRel.oO_step", "LeanNative.Proofs.Lowering.ObjRel.obj_sim", "LeanNative.Proofs.Lowering.ObjRel.opO_step", "LeanNative.Proofs.Lowering.ObjRel.pure_sim"],
     "LeanNative.Proofs.Lowering.ObjWitness": ["LeanNative.Proofs.Lowering.ObjRel.rtOracleC_objShims", "LeanNative.Proofs.Lowering.ObjRel.swz_end_to_end"]
    },
-   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_emitted_llvm_bytemem_correct", "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from"]
   },
   {

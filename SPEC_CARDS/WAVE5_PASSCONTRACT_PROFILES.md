@@ -37,7 +37,7 @@
 - `PassContract.retLitMutant_not_contract` (`PassContract.lean`): proves `¬ PassContract ... (fun _ => retLitModule 2#64)` on `retLitModule 1#64`.
 
 ### Unchecked (Caller Obligations & TCB — `4/6` entries in `TRUSTED.md`; lines in `verification/continuity/TRUSTED_SIZE.md`)
-- External C runtime shim laws (`ExtRenameFrom`, `ExtDeadOnFrom`, `RangeShimSpec`, `SetterSpec`, `ObjExt`, and `UnpackLawful` for the stage `unpackLoops`, which runs before them: for a module that it changes, `ObjSetterSpec`, the two address laws also for `lean_native_rt_ctor_set`, and calls only to functions of `A` before the stage) remain explicit theorem hypotheses as documented in `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md`.
+- External C runtime shim laws (`ExtRenameFrom`, `ExtDeadOnFrom`, `RangeShimSpec`, `SetterSpec`, `ObjExt`, and `UnpackLawful` for the stage `unpackLoops`, which runs before them: for a module that it changes, `UnpackShims` (`ObjSetterSpec`, `ObjDeleteSpec`, `NatWordSpec`, `RangeShimSpec`), the two address laws also for the four functions of `UnpackLoops.reserved`, and calls only to functions of `A` before the stage) remain explicit theorem hypotheses as documented in `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md`.
 - Valgrind Callgrind `Ir` instruction-fetch counts (`profile_kind: "valgrind_callgrind_Ir"`) are deterministic hardware-independent dynamic instruction weights used strictly for open-corpus ranking in the Observatory (never labeled as wall-clock CPU sampling or latency claims).
 
 ### Outside Scope

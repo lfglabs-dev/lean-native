@@ -10,8 +10,9 @@ import LeanNative.Transform.UnpackLoops
 /-! The laws that the theorems assume of C functions, tested against the compiled runtime.
 
 `ExtRenameOn`, `ExtDeadOn`, `ExtNorm`, `ObjExt`, `SetterSpec`, `RangeShimSpec` and `ArrayShimSpec` are premises of
-`PipelineUp.optimizeModule_refinesUp` about functions written in C, and with `ObjSetterSpec` of
-`UnpackLoopsPass.optimizeAll_refinesUp`. `NatShimSpec` is a premise of the theorem about the pass `NatCountdownSpec`, which
+`PipelineUp.optimizeModule_refinesUp` about functions written in C, and with `ObjSetterSpec`, `ObjDeleteSpec` and
+`NatWordSpec` of `UnpackLoopsPass.optimizeAll_refinesUp`. The cases for `ShimAgreeOn.del` test `ObjDeleteSpec`, those for
+`NatShimSpec.cast` test `NatWordSpec`. `NatShimSpec` is a premise of the theorem about the pass `NatCountdownSpec`, which
 the pipeline does not run. `Frame` is what the LNIR0 rules, and the laws `inc`, `dec` and
 `exclusive` of `RtLawsOn`, say of persistent objects. **This is testing, not proof**: a law can still
 be false for an input that is not among the cases, and a law allows a function to have several results while a run

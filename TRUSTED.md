@@ -110,12 +110,16 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     verified immediate slot in place (`fsetReplaceImm`), and
     `array_uset` on an exclusive all-immediate array overwrites an in-bounds `usize` slot in place.
     A build runs the stage `UnpackLoops` before that pipeline (`UnpackLoopsPass.optimizeAll_refinesUp`). For a module
-    that this stage changes, the theorem assumes one more law, and it assumes `ExtDeadOn` and `ExtRenameOn` also for
-    `lean_native_rt_ctor_set`. The law is `ObjSetterSpec`: on a live constructor object (tag below 244) with one
+    that this stage changes, the theorem assumes more: `UnpackShims`, and `ExtDeadOn` and `ExtRenameOn` also for the
+    four functions that the new code calls (`lean_native_rt_ctor_set`, `is_scalar`, `uint64_of_nat` and `box`).
+    `UnpackShims` is `RangeShimSpec` and three laws. `ObjSetterSpec`: on a live constructor object (tag below 244) with one
     reference and at most 255 fields, `lean_native_rt_ctor_set` with an index in range stores the object in that
     field, changes no count and nothing else, and returns unit. It holds also for a pointer to an object that is gone
-    or to the object itself. `RuntimeLawTests` tests it; it is not proved for the C code. For a module that the stage
-    leaves as it is, nothing is added.
+    or to the object itself. `ObjDeleteSpec`: after `lean_native_rt_del_object` on a live object its cell is gone and
+    nothing else has changed; it follows from `ShimAgreeOn.del`, `ExternDet` and `ExternSerial`, which the theorems from
+    LCNF on assume (`SetterContract.delete_of_shims`). `NatWordSpec`: `lean_native_rt_uint64_of_nat` gives the word of a
+    `Nat` below 2^63, one direction of `NatShimSpec.cast`. `RuntimeLawTests` tests them; they are not proved for the C
+    code. For a module that the stage leaves as it is, nothing is added.
   - The 12 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before

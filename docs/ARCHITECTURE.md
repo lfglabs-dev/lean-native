@@ -102,7 +102,7 @@ Contributors adding new optimizations must plug into one of the established veri
 3. **Reduced-Product Abstract Interpretation (`LeanNative/Analysis/{AiPcc,AiPccJoin}.lean`)**:
    Extend `Tnum x WrappedInterval x StridedCong` transfer functions or WTO cutpoint invariant proposals to discharge guards and bounds checks.
 4. **Static `LNIR0 -> LNIR0` Pass (`LeanNative/Transform/*.lean`)**:
-   Implement a total (`0 partial`) transformation over `LNIR0.Code`, prove `RefinesOn` against `OmniEval` (with ownership/frame invariants where needed), and compose into `Pipeline.optimizeModuleCore`. One pass is outside of this list: a build runs `Pipeline.optimizeAll`, that is `unpackLoops` (`Transform/UnpackLoops.lean`, loop state in registers instead of objects) and then `optimizeModuleCore`.
+   Implement a total (`0 partial`) transformation over `LNIR0.Code`, prove `RefinesOn` against `OmniEval` (with ownership/frame invariants where needed), and compose into `Pipeline.optimizeModuleCore`. One pass is outside of this list: a build runs `Pipeline.optimizeAll`, that is `unpackLoops` (`Transform/UnpackLoops.lean`: loop state in registers instead of objects, and a fresh object is built only on the path that needs it) and then `optimizeModuleCore`.
 5. **Reference-Proved Replacement (`@[csimp]` or Internal Compiler Equivalence)**:
    Prove `@fRef = @fOpt` in pure kernel Lean 4 (`only [propext, Classical.choice, Quot.sound]`), register in `AxiomAudit.pureKernelTheorems`, and validate with `N >= 11` A/A + A/B benchmarks.
 6. **Checked Dataflow Schedule (`LeanNative.Dataflow` + `checkScheduleLegal`, proposed `G10`, [`ADR-0004`](DECISIONS/ADR-0004-semantic-dataflow-and-schedule-synthesis.md))**:

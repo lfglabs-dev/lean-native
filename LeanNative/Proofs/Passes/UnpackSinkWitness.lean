@@ -52,8 +52,8 @@ theorem sink_firing :
       (UnpackLoops.runModule (fun _ => sinkPlan) sinkModule) ∧
     (sinkModule.decls.map fun d => built [] d.body) = [[1, 1]] ∧
     ((UnpackLoops.runModule (fun _ => sinkPlan) sinkModule).decls.map fun d => built [] d.body) = [[0, 1, 1, 1, 1, 1]] :=
-  ⟨runModule_refines model2_shims (fun _ _ => rfl) (extRenameOn_all model2_rename) _ (extCallsIn_all _)
-    (model2_objExt _), by decide +kernel, by decide +kernel⟩
+  ⟨runModule_refines model2_shims.store model2_shims.delete model2_shims.word model2_shims.range (fun _ _ => rfl)
+    (extRenameOn_all model2_rename) _ (extCallsIn_all _) (model2_objExt _), by decide +kernel, by decide +kernel⟩
 
 /-! ## Without the test -/
 
