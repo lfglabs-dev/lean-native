@@ -214,7 +214,7 @@ LEADER_AGAIN = WORK / "leader-again"
 # in the theorem, with the real `kernel-install` alone
 killed("build-exe killed in the gate", FORGE + f"\necho $$ > {LEADER_AGAIN}", LEADER_AGAIN)
 # in `clang`, with a process below `kernel-install` that would live on, under two shells as `sh`
-for shell in ["dash", "bash"]:
+for shell in filter(shutil.which, ["dash", "bash"]):
     d = WORK / f"sh-{shell}"; d.mkdir(); (d / "sh").symlink_to(shutil.which(shell))
     HANG_ON.touch()
     killed(f"build-exe killed in clang, sh is {shell}", "", HANG,

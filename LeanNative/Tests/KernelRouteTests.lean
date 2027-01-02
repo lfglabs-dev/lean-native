@@ -374,6 +374,13 @@ run_cmd
       if let some status := status then IO.FS.writeFile (dir / "status") status
     let found := (← KernelRoute.procsOfProc 5 dir).qsort (·.1 < ·.1)
     unless found == #[(7, 5, none), (8, 5, some 12), (9, 6, some 0)] do throw (IO.userError s!"{found}")
+    -- a `stat` that is there and cannot be read: the process may live, so there is no list
+    IO.FS.createDirAll (dir / "11" / "stat")
+    unless ← fails (discard <| KernelRoute.procsOfProc 5 dir) do throw (IO.userError "a list without a process that is there")
+
+-- a `ps` that fails has not shown that there is no process
+run_cmd
+  unless ← fails (discard <| KernelRoute.procsOfPs "false") do throwError "the status of `ps` is not looked at"
 
 -- a list that fails after a finished `kernel-install` does not make its success an error
 run_cmd
@@ -408,9 +415,11 @@ def living (pid : Nat) : IO Bool := do
   let procs ← if ← System.FilePath.pathExists "/proc/self/stat" then KernelRoute.procsOfProc 0 else KernelRoute.procsOfPs
   return procs.any (·.1 == pid)
 
-/-- Polls until `pid` has ended, for half a minute. -/
+/-- Polls until `pid` has ended, for half a minute by the clock: the processes that must not live on would end by themselves
+    after 100 seconds, and a look at all processes can take longer than the pause. -/
 def ends (pid : Nat) : IO Bool := do
-  for _ in [0:3000] do
+  let start ← IO.monoMsNow
+  while (← IO.monoMsNow) < start + 30000 do
     unless ← living pid do return true
     IO.sleep 10
   return false
@@ -450,11 +459,13 @@ run_cmd
 /-! ## Signals without a list of processes, and a mark that cannot be taken away -/
 
 /-- Runs `supervise` without a list, or with a list that fails, over a command that leaves a process behind. Whether that
-    process still lives. -/
+    process still lives, and that standard error says it. -/
 def leftBehind (lister : IO (Option (Nat → IO (Array (Option Nat))))) : IO Bool :=
   within fun dir => do
     let script := "sleep 100 >/dev/null 2>&1 & echo $! > $1/pid; exit 0"
-    let _ ← (KernelRoute.supervise dir {} { cmd := "sh", args := #["-c", script, "sh", dir.toString] } { lister }).toBaseIO
+    let (said, _) ← IO.FS.withIsolatedStreams (isolateStderr := true)
+      (KernelRoute.supervise dir {} { cmd := "sh", args := #["-c", script, "sh", dir.toString] } { lister }).toBaseIO
+    if (said.splitOn "what kernel-install left behind").length != 2 then throw (.userError s!"not said: {said}")
     let some pid := (← IO.FS.readFile (dir / "pid")).trimAscii.toString.toNat? | throw (.userError "no process")
     IO.sleep 100
     let alive ← living pid
@@ -468,6 +479,26 @@ run_cmd
 run_cmd
   if (← KernelRoute.lister?).isSome then unless ← leftBehind (pure (some fun _ => throw (.userError "no list"))) do
     throwError "a signal without a list, after an error"
+
+-- two looks that find nothing count only in a row: here an error is between them, and the third look finds the process
+run_cmd
+  if ← System.FilePath.pathExists "/proc/self/stat" then
+    let looks ← IO.mkRef 0
+    let list : Nat → IO (Array (Option Nat)) := fun group => do
+      looks.modify (· + 1)
+      match ← looks.get with
+      | 1 => return #[]
+      | 2 => throw (.userError "no list")
+      | 3 => return #[]
+      | _ => return ((← KernelRoute.procsOfProc group).filter (·.2.1 == group)).map (·.2.2)
+    within fun dir => do
+      let script := "sleep 100 >/dev/null 2>&1 & echo $! > $1/pid; mv $1/permit $1/installed"
+      -- no look before the mark, for that one would count
+      let clock : IO Nat := pure 0
+      IO.FS.writeFile (dir / KernelRoute.doneFile) ""
+      discard <| KernelRoute.supervise dir {} { cmd := "sh", args := #["-c", script, "sh", dir.toString] } { lister := pure (some list), clock }
+      let some pid := (← IO.FS.readFile (dir / "pid")).trimAscii.toString.toNat? | throw (.userError "no process")
+      unless ← ends pid do throw (IO.userError "two looks with an error between them count as two in a row")
 
 -- a rename of the permit that fails for another reason than its absence: the mark can still come
 run_cmd

@@ -140,7 +140,8 @@ def kibOfStatus (text : String) : Option Nat := do
       kib := kib + (← size.toNat?)
   return kib
 
-/-- Linux. `group` is the only one whose memory is read. A process that is there, but whose memory cannot be read, is listed. -/
+/-- Linux. `group` is the only one whose memory is read. A process that is there, but whose memory cannot be read, is listed.
+    One that the system hides from this user is another user's and is not listed. Any other error is an error of the list. -/
 def procsOfProc (group : Nat) (root : System.FilePath := "/proc") : IO (Array Proc) := do
   let mut found := #[]
   for entry in ← root.readDir do
@@ -164,7 +165,10 @@ def procsOfProc (group : Nat) (root : System.FilePath := "/proc") : IO (Array Pr
             let _ ← IO.FS.readBinFile (entry.path / "stat")
             pure none
       found := found.push (pid, pgrp, kib)
-    catch _ => continue -- it has ended
+    catch
+      | .noFileOrDirectory .. | .noSuchThing .. => continue -- it has ended
+      | .permissionDenied .. => continue
+      | e => throw e
   return found
 
 /-- The lines of `ps -o pid=,pgid=,rss=,stat=`. -/
@@ -174,8 +178,9 @@ def procsOfPsText (text : String) : Array Proc :=
     if state.startsWith "Z" then none else return (← pid.toNat?, ← pgrp.toNat?, kib.toNat?)
 
 /-- The same from `ps`, for a system without `/proc`. Swapped memory does not count there. -/
-def procsOfPs : IO (Array Proc) := do
-  let out ← IO.Process.output { cmd := "ps", args := #["-A", "-o", "pid=,pgid=,rss=,stat="] }
+def procsOfPs (cmd : String := "ps") : IO (Array Proc) := do
+  let out ← IO.Process.output { cmd, args := #["-A", "-o", "pid=,pgid=,rss=,stat="] }
+  unless out.exitCode == 0 do throw (.userError s!"{cmd}: exit code {out.exitCode}")
   return procsOfPsText out.stdout
 
 /-- The way to list the processes of a group with their memory, if there is one: the list has to show this process. -/
@@ -211,6 +216,7 @@ def killListed {cfg} (child : IO.Process.Child cfg) (list? : Option (Nat → IO 
 /-- Runs `kernel-install` as `spawn` says, in a process group of its own, and ends when no process of the group is left.
     The first part of the result is the limit that stopped it. Where the processes cannot be listed only the time is limited
     and only the first process is waited for; what it leaves behind is not signalled, for its number may then be another's.
+    The same holds if the list fails again and again after the first process. Both are said on standard error.
     A memory that cannot be read is said, on standard error and with the limit; the memory of the other processes counts. -/
 def supervise (dir : System.FilePath) (limits : Limits) (spawn : IO.Process.SpawnArgs) (probe : Probe := {}) :
     IO (Option String × Except IO.Error IO.Process.Output) := do
@@ -279,6 +285,7 @@ where
       (code : UInt32) (stdout stderr : Task (Except IO.Error String)) : IO (Except IO.Error IO.Process.Output) := do
     let _ ← revoke dir
     -- without a list no signal: the first process is collected, and its number may be another's
+    let mut looked := false
     if let some list := list? then
       -- the group counts as empty when two looks in a row find nothing, for a process that starts another and ends can
       -- be missed once. A signal is sent only right after a look that found a process
@@ -294,10 +301,12 @@ where
             IO.sleep 5
         | .error _ =>
           -- no signal without a look. The work of the first process is done, so this is not its error
+          empty := 0
           failed := failed + 1
           IO.sleep 5
-      if failed == 20 then
-        IO.eprintln "[lean-native] the processes cannot be listed; what kernel-install left behind is not ended"
+      looked := empty == 2
+    unless looked do
+      IO.eprintln "[lean-native] the processes cannot be listed; what kernel-install left behind, if anything, is not ended"
     -- only a process that has left the group can still hold the pipes
     for _ in [0:2000] do
       if (← IO.hasFinished stdout) && (← IO.hasFinished stderr) then
@@ -415,7 +424,8 @@ def endGroup (pid : Nat) (group : Option Nat) (shell : Array String := #["sh"]) 
   killGroup pid shell
 
 /-- A process group of its own gets no Ctrl-C from the terminal, and no one limits it when `build-exe` is gone. So it
-    watches `build-exe`, and ends with all its processes. -/
+    watches `build-exe`, and ends with all its processes. Not so on a file system without locks, where it does not see the end of
+    `build-exe`, and where no list shows that it leads its group: then only it ends, and says so. -/
 def endWithParent (dir : System.FilePath) : IO Unit := do
   unless ← (dir / aliveFile).pathExists do return
   let alive ← IO.FS.Handle.mk (dir / aliveFile) .readWrite

@@ -795,7 +795,7 @@
    "edge": "handover",
    "items": [
     {
-     "what": "A kernel that cannot be installed in the second process, or an error, a signal or a limit of time or memory there before the program is finished: `build-exe` ends the process and its group, and the build goes on without the kernel and with the reason in the receipt",
+     "what": "A kernel that cannot be installed in the second process, or an error, a signal or a limit of time or memory there before the program is finished: `build-exe` ends the process and, where it can list them, the others of its group, and the build goes on without the kernel and with the reason in the receipt",
      "then": "another route",
      "where": [
       {
