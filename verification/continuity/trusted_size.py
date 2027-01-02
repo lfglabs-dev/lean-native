@@ -36,12 +36,20 @@ def total(sizes, *uses):
     return sum(f for f, _ in found), sum(n for _, n in found)
 
 
+def without_option(sizes):
+    """Files and lines of the product that matter without an option of `report.ONLY_WITH_OPTION`."""
+    found = [(f, n) for use, path, f, n in rows(sizes) if use != 'experimental' and path not in report.ONLY_WITH_OPTION]
+    return sum(f for f, _ in found), sum(n for _, n in found)
+
+
 def page(sizes):
     out = ['# Size of the trusted code', '',
            'Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit',
            f'({report.TRUST_RATCHET["max_trusted_file_entries"]}, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.', '',
            '**The product trusts {:,} files with {:,} lines of this repository:** its entries and the files that `TRUSTED.md` names'
-           .format(*total(sizes, 'product', 'named')), 'without an entry. What is outside this repository comes on top; see the end.', '']
+           .format(*total(sizes, 'product', 'named')), 'without an entry. What is outside this repository comes on top; see the end.', '',
+           '**Without any option {:,} files with {:,} lines of these matter.** The others act only with an option, which stands beside them'
+           .format(*without_option(sizes)), 'in the table below. `--backend`, which chooses the route, does not count as an option here.', '']
     titles = {'product': '## In use by the product\nThe entries of `TRUSTED.md`.',
               'experimental': '## Experimental, not relied on yet\nModels of processors for the machine code backend. No claim '
                               'about the product uses them, and `TRUSTED.md` does not\nlist them. When it does, they move to '
@@ -56,10 +64,14 @@ def page(sizes):
             'definitions in the statements of the theorems, such as the meaning of the loop language: read those with the theorem.', '',
             '## Named in `TRUSTED.md` without an entry',
             'Its text relies on these files, but they do not count for the limit of entries. They count for the size of the product.',
-            '', '| File | Files | Lines |', '|---|---:|---:|']
-    out += [f'| `{path}` | {f:,} | {n:,} |' for use, path, f, n in rows(sizes) if use == 'named']
-    for title, uses in (('Total', ['named']), ('Entries and named files', ['product', 'named'])):
-        out.append('| **{}** | **{:,}** | **{:,}** |'.format(title, *total(sizes, *uses)))
+            '', '| File | Files | Lines | Only with |', '|---|---:|---:|---|']
+    only = {path: f'`{option}`' for path, option in report.ONLY_WITH_OPTION.items()}
+    out += [f'| `{path}` | {f:,} | {n:,} | {only.get(path, "")} |' for use, path, f, n in rows(sizes) if use == 'named']
+    for title, size in (('Total', total(sizes, 'named')), ('Entries and named files', total(sizes, 'product', 'named')),
+                        ('The same without any option', without_option(sizes))):
+        out.append('| **{}** | **{:,}** | **{:,}** | |'.format(title, *size))
+    out += ['', 'Not counted, although `TRUSTED.md` names them:', '']
+    out += [f'- `{path}`: {why}.' for path, why in report.NAMED_BUT_NOT_TRUSTED.items()]
     lean = (report.ROOT / 'lean-toolchain').read_text(encoding='utf-8').strip().rpartition(':')[2]
     out += ['', '## Trusted without a size here', 'These are not in this repository. They are far larger than everything above.', '',
             '| What | Version | |', '|---|---|---|']
