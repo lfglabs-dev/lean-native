@@ -31,11 +31,22 @@ run_cmd do
     for imp in env.header.moduleData[i.toNat]!.imports do
       unless inside.contains imp.module || imports.any (·.module == imp.module) do
         imports := imports.push { module := imp.module }
-  let mut constants : Std.HashMap Name ConstantInfo := {}
-  for (name, _) in declared do
-    let some c := env.find? name | throwError "{name} is not in the environment"
-    constants := constants.insert name c
-  let _ ← (← importModules imports {}).replay constants
+  -- Lean makes the lemmas that it needs about a definition, such as `f.eq_2`, where it needs them. So two modules may declare the same theorem,
+  -- and `env` shows only one of the two. Each is taken from its own module here. The second one is checked under another name.
+  let base ← importModules imports {}
+  let mut once : Std.HashMap Name ConstantInfo := {}
+  let mut twice : Std.HashMap Name ConstantInfo := {}
+  for m in modules do
+    let some i := env.getModuleIdx? m | throwError "{m} is not imported"
+    for c in env.header.moduleData[i.toNat]!.constants do
+      let some first := (base.find? c.name).or once[c.name]? | once := once.insert c.name c
+      let (.thmInfo here, .thmInfo there) := (c, first) | throwError "{c.name} is declared twice, and not as a theorem"
+      unless here.type == there.type && here.levelParams == there.levelParams do throwError "{c.name} is declared twice, with two statements"
+      let other := Name.num (.str c.name "audited") twice.size
+      if env.contains other then throwError "{other} is already declared"
+      twice := twice.insert other (.thmInfo { here with name := other, all := [other] })
+      todo := todo ++ here.value.getUsedConstants.map (·, c.name)
+  let _ ← (← base.replay once).replay twice
   let mut seen : NameSet := {}
   let mut bad : Array String := #[]
   while !todo.isEmpty do
