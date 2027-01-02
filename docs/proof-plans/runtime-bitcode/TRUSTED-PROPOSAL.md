@@ -19,8 +19,8 @@ puts them in front of the library. Proposed, after the sentence that ends with "
 
 In the entry "Constant reads, project FFI calls, toolchain modules and their second compile", under **Does:**
 
-> With `--runtime-bitcode` the link step is `RuntimeBitcode.linkWith` (`LeanNative/Driver/RuntimeBitcode.lean`): it checks the digests, compares the symbols of a new object with the member of `libleanrt.a`, reads the linker's trace, and links
-> again as without the option when something is not right.
+> With `--runtime-bitcode` the link step is `RuntimeBitcode.linkWith` (`LeanNative/Driver/RuntimeBitcode.lean`): it checks the digests, compares the symbols of a new object with the member of `libleanrt.a`, gives the linker on ARM64 the
+> target features of C code for functions that name none (`-mattr=+v8a,+outline-atomics`), reads the linker's trace, and links again as without the option when something is not right.
 
 Under **Trusted:**
 

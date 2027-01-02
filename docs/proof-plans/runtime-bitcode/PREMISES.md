@@ -35,7 +35,10 @@ x86-64: 524 of 524 and 263 of 268; not run, and not enabled.
 - *Types.* The allocator keeps its free list in the bytes of freed objects. With type rules a store into a new object can be moved over the allocator's store into the same bytes; a small test showed it. Hence `-fno-strict-aliasing`.
 - *`malloc` attribute.* `lean.h` and mimalloc mark allocation functions so. LLVM may then assume that the result points to memory that nothing else reaches, while inside the allocator the same bytes are the free list. Without the option the callers
   see the attribute too, but never the allocator's own accesses next to it.
-- *Exceptions.* `object.cpp` throws for object tags that cannot occur (`lean_unreachable`). `-fno-exceptions` is not used, so the meaning is that of Lean.
+- *Exceptions.* `object.cpp` throws for object tags that cannot occur (`lean_unreachable`); `-fno-exceptions` is not used. But `stock.o` and the shims are C, where clang marks calls of the runtime as calls that do not
+  throw. Without the option the throw is hidden from the optimizer behind the border of the object. With it the optimizer sees throw and call together and may assume that this does not happen. So no exception of the runtime may reach C code.
+- *Target features.* On ARM64 the linker gets `-mattr=+v8a,+outline-atomics`, so that it inlines into functions of `lnir.o`, which name no features. Those are then compiled with the two features that
+  all C code of the program has: every ARM64 processor has the first, the second calls a helper that asks the processor.
 
 *Evidence.* The tests in `RESULT.md`: the repository's runtime, tail-call and ownership tests with the objects forced into every static link, programs with threads and tasks, and the answers of all measured programs at nine orders of their functions.
 Tests of some programs do not prove it for others.

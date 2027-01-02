@@ -49,8 +49,10 @@ functions are identical on ARM64 and 263 on x86-64; the others differ in registe
 | page size (ARM64: 16 KiB here) | asked at start, `sysconf(_SC_PAGESIZE)` | same |
 | `LEAN_USE_GMP` | on | on. The experiment's `leanrt.sh` leaves it out: then `mpz` has another layout than in the other members, and two symbols are missing |
 | **type-based aliasing** | on | **off**, `-fno-strict-aliasing` |
+| **target features at the link (ARM64)** | none for `lnir.o` | `-mattr=+v8a,+outline-atomics`, only on a link with the bitcode |
 
-The last line is a deliberate difference. In the release the allocator and the code that writes object headers are in different objects. Optimized together, type rules let LLVM
+The last two are deliberate. LLVM inlines a function only into callers with all its target features; clang gives these two to C code, the functions of `lnir.o` name none. Without the flag the linker
+inlined the allocator into **no** native function, and the option gained nothing; a test reads the linker's remarks. Aliasing: in the release the allocator and the code that writes object headers are in different objects. Optimized together, type rules let LLVM
 move a header's store over the allocator's store to its free list; a small test showed such a move. The repository compiles its own shims without type rules for the same reason (`runtimeBitcodeArgs`).
 
 ## 3. What is trusted more
