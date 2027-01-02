@@ -5,6 +5,7 @@ import Plans.Narrow
 import Plans.Witness
 import Plans.ByteWitness
 import Plans.ByteLanesCodes
+import Plans.JoinedWitness
 
 /-! `lake env lean test/Axioms.lean`: only propext, Classical.choice and Quot.sound may appear. -/
 open Entry
@@ -206,3 +207,24 @@ open Entry
 #print axioms Entry.crc32Lanes_computes
 #print axioms Entry.crc32cLanes_computes
 #print axioms Entry.hashLanes_computes
+
+#print axioms Entry.objectCall_of
+#print axioms Entry.same_byte
+#print axioms Entry.push_apart
+#print axioms Entry.holds_still
+#print axioms Entry.holds_sent
+#print axioms Entry.array_entry
+#print axioms Entry.wrapper_computes
+#print axioms Entry.word_entry
+#print axioms Entry.word_alone
+
+#print axioms Entry.emit_wrapper
+#print axioms Entry.entry_code
+#print axioms Entry.filter_joined
+#print axioms Entry.byteCell_inj
+#print axioms Entry.byteCell_other
+#print axioms Entry.byte_stores
+#print axioms Entry.byte_cells
+#print axioms Entry.byte_holds
+#print axioms Entry.word_met
+#print axioms Entry.word_joined
