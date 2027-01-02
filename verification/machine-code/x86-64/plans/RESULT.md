@@ -64,13 +64,62 @@ this code changes them (`Vec.Step`), but no theorem here states it.
 The object's header, reference counts, and what is done after status 0 belong to the caller. The statement is about one thread of the model;
 for whole machines, with interrupts and page faults, there is `call_total`, which has not been put into this form.
 
-### What a statement for `ByteArray → word` would need (not done)
-- The layout: the bytes of a `ByteArray` lie unboxed from offset 24 on. So a premise "byte `i` at 24 + i is `xs[i]`" for `slots`, and the size in bytes in RSI; no second object, so
-  `buffer`, `once` and `slotClear` go. `FoldCall` in `Plans/FoldUser.lean` is the pattern, with boxed slots.
-- The result: the word in the low bits of RAX, what the bits above hold, RAX = 0 at a refusal, and memory unchanged but the return address (`Folded`).
-- The run condition: for the folds over `Array` it is a mask alone (`folding`). Whether a size bound is needed must be found out from the new guard.
-- A class theorem needs plans that read unboxed bytes, one or many at a time. The plans here read slots of 8 bytes, and `planOf` has no term for a `ByteArray`. The terms would come first.
-- Witnesses as above. A refusal can not be told from the value 0 by RAX, only by the status in RDX.
+## Ordered folds over the bytes of a `ByteArray`
+
+**`ComputesWord size bytes mask f`** (`Plans/ByteComputes.lean`): the machine code `bytes` computes `f : ByteArray → β`, for a word type `β`. Like `ComputesArray` it speaks of every
+file that `Image.check` accepts with these bytes, every load and every checked call, and names no plan, term or search. RDI is the object, RSI its length, RDX the feature word.
+Each execution comes back with the word in RAX, extended with zeros, and status 1 in RDX; or, only if a bit of `mask` is missing, with 0 in both. Nothing is written but the return address of a `call`; the
+callee-saved registers and DF are kept. It holds for every length, 0 too, and no byte behind the array has to be readable. The head of the module lists the differences from `ComputesArray`.
+MXCSR is not among the registers that `Vec.Reaches` names: `step_mxcsr` says of each step that it keeps it.
+
+| theorem | what it says |
+|---|---|
+| `computes_word` | **the class**: for every loop `F : BFold` and every `f` that it is (`F.Is f`), bytes that `Entry.check` accepts compute `f`, with mask 3 (SSE2, CMOV). The second kernel may be any one with `Right F k` |
+| `split_right` | every kernel that `splitK` makes is right: blocks of 64 bytes in lanes of AVX-512, for a step `s ↦ φ s ⋄ g b` where `φ` is a product and `⋄` is `+`, or `φ` is linear over GF(2) and `⋄` is exclusive or |
+| `foldl_bytes`, `forIn_bytes`, `index_bytes`, `range_bytes` | `xs.foldl`, `for b in xs`, and index loops are folds over the bytes |
+| `table_is` | the table loop `T[(c ^^^ b) &&& 255]! ^^^ (c >>> 8)` is in the class, for any table and any two constants |
+| `crc32_computes`, `crc32c_computes`, `hash_computes`, `adler_computes` | 477, 480, 168 and 150 bytes compute the functions of `Plans/ByteLoops.lean`, one byte at a time |
+| `crc32Lanes_computes`, `crc32cLanes_computes`, `hashLanes_computes` | 8235, 8241 and 1550 bytes compute them, with a kernel for blocks. `crc32c` differs from `crc32` in one constant |
+| `bytes_premises`, `hash_unique`, `hash_not` | the premises hold together in one state; the bytes of the hash compute only functions with one certain value on 4 given bytes, so not a wrong function |
+| `array_entry`, `wrapper_computes` (`Plans/Joined.lean`) | from `ComputesArray … f`, with `(f xs).size ≤ xs.size`, to the part of `Contracts` about the machine code, and to the wrapper, for every `f` |
+| `word_entry`, `word_alone` | from `ComputesWord … f` to the value, the status and the unchanged heap after the call; with all bits of `mask` in the feature word RAX alone is `f xs` |
+| `filter_joined`, `word_joined` (`Plans/JoinedWitness.lean`) | the two joined theorems used once each; `word_met` has all premises of the second in one state |
+
+The functions are written here and are in no benchmark. The bytes come from `compile` (`test/bytes.sh`); what the searches found is written down as a hint, and the checker alone decides.
+
+### Premises
+Those of `ComputesArray` about file, loader, pages, processor, control, stack and other threads. About the arguments: RSI is the length, byte `i` is at `24 + i`, these bytes are readable and the push does not hit them.
+The reference count is not mentioned. `Plans/Joined.lean` **assumes more of the runtime**, as hypotheses: `Stores` (an object that is `xs` has its bytes from 24 on, within its extent; it cannot be derived here, because
+`IsObject` describes the bytes of arrays of `UInt32` only), and, as `Entry/Joined.lean` does, `FeatureWordTrue`, `HeapHolds` and `machineCall` or `wordCall`, `Others`, and the ordinary code.
+
+### Which of them are faster
+Instructions for one call, from the time stamp counter of the emulator Bochs 3.0, which adds one for each instruction. The C loops are those of `test/bytes_run.c`, from clang at `-O2` for plain x86-64. **No time was taken on a processor.**
+
+| length | 16 | 64 | 100 | 256 | 1024 | 5000 |
+|---|---|---|---|---|---|---|
+| CRC-32, C loop with a table | 131 | 443 | 677 | 1691 | 6683 | 32527 |
+| `crc32` | 1615 | 6367 | 9931 | 25375 | 101407 | 495031 |
+| `crc32Lanes` | 1627 | 1026 | 4590 | 1620 | 3996 | 17064 |
+| hash, C loop | 227 | 827 | 1277 | 3227 | 12827 | 62527 |
+| `hash` | 430 | 1630 | 2530 | 6430 | 25630 | 125030 |
+| `hashLanes` | 458 | 158 | 1094 | 398 | 1358 | 6526 |
+| Adler, C loop | 198 | 702 | 1080 | 2718 | 10782 | 52530 |
+| `adler` | 368 | 1376 | 2132 | 5408 | 21536 | 105032 |
+
+- **No loop one byte at a time gains anything.** A kernel is code without data, so a table becomes eight rows of a bit matrix, each of which computes the index again: 99 instructions for a byte, against 6.5.
+- The blocks take 3.1 instructions for a byte of a CRC and 1.25 for the hash. The up to 63 bytes behind the last block go through the slow loop.
+- So a caller should use these entries only with AVX-512 and from some length on: by this count about 2000 bytes for a CRC and about 200 for the hash if the rest may be 63 bytes long. It can do so with the feature word: with 0 the entry declines.
+- The `crc32` instruction of the processor, which these plans do not use, is the better way for CRC-32C.
+
+### Tests
+`test/bytes_run.c` compares the seven entries with values that Lean computes (`test/ByteExpected.lean`), for lengths 0 to 5000, at the end of a page. Under qemu-user 7.2, which has no AVX-512: 875175 calls, 0 failures.
+The kernels for blocks ran under Bochs with the same values, 15159 calls for each entry, 0 failures. **None of them has run on a real x86-64 processor.**
+
+### Not done
+- No wrapper for a word in the compiler, and no theorem about one; `build-exe` does not use these entries.
+- No search finds the `BFold` of a compiled function: the instances name it, with a short proof of `F.Is f`.
+- No blocks for more than one state word (Adler), for steps that are not of the form above (FNV-1a), for CRCs with the high bit first, or for CRCs of 64 bits (over 3200 parts).
+- A table that is not linear over GF(2) becomes a chain of comparisons; a large one gets no entry.
 
 ## Not done
 - `build-exe` does not use the plans yet. It would need a wrapper for a result that is a word, and an entry in the driver's route.
