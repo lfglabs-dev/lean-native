@@ -167,6 +167,13 @@ def is_machine_code_path(path: str, cone: set[str]) -> bool:
     return path in cone
 
 
+def is_mlir_bridge_path(path: str) -> bool:
+    """The bridge has copies of what it takes from the root, so it reads its own files and the script of its job."""
+    if path in (MACHINE_CODE + "Audit.lean", MACHINE_CODE + "ci_build.py"):
+        return True
+    return path.startswith("verification/lean-mlir-bridge/") and not path.endswith(".md")
+
+
 def is_benchmark_path(path: str) -> bool:
     if path == "LeanNative/Driver/Optimize.lean":
         return True
@@ -190,6 +197,7 @@ def classify(files: list[str], event_name: str, graph: dict[str, list[str]]) -> 
     optin = {key: False for key in OPTIN_ROOTS}
     proofs_cone = machine_code_cone(graph)
     machine_code = event_name != "pull_request"
+    mlir_bridge = event_name != "pull_request"
     bridges = False
     benchmark = False
     force_all = False
@@ -205,10 +213,13 @@ def classify(files: list[str], event_name: str, graph: dict[str, list[str]]) -> 
             benchmark = True
         if is_machine_code_path(path, proofs_cone):
             machine_code = True
+        if is_mlir_bridge_path(path):
+            mlir_bridge = True
     if force_all:
         optin = {key: True for key in OPTIN_ROOTS}
         bridges = True
         machine_code = True
+        mlir_bridge = True
     optin_any = any(optin.values())
     tier1 = event_name in {"push", "schedule", "workflow_dispatch"} or optin_any or bridges or benchmark
     if event_name != "pull_request":
@@ -227,6 +238,7 @@ def classify(files: list[str], event_name: str, graph: dict[str, list[str]]) -> 
         "benchmark": benchmark,
         "tier1": tier1,
         "machine_code": machine_code,
+        "mlir_bridge": mlir_bridge,
     }
 
 
@@ -338,8 +350,20 @@ def self_test(root: Path) -> None:
         if classify(files, "pull_request", graph)["machine_code"] is not expect:
             raise SystemExit(f"{files}: machine_code expected {expect}")
     for event in ("push", "schedule", "workflow_dispatch"):
-        if not classify(["README.md"], event, graph)["machine_code"]:
-            raise SystemExit(f"{event}: the machine-code job must run")
+        got = classify(["README.md"], event, graph)
+        if not (got["machine_code"] and got["mlir_bridge"]):
+            raise SystemExit(f"{event}: the machine-code and bridge jobs must run")
+    for files, expect in (
+        (["verification/lean-mlir-bridge/LeanNative/Backend/LLVMAst/PP.lean"], True),
+        (["verification/lean-mlir-bridge/lean-toolchain"], True),
+        (["verification/machine-code/Audit.lean"], True),
+        ([".github/workflows/ci.yml"], True),
+        (["verification/lean-mlir-bridge/README.md"], False),
+        (["verification/machine-code/image/Image/Check.lean"], False),
+        (["LeanNative/Backend/LLVMAst/PP.lean"], False),  # its copy must change too: check_lean_mlir_bridge_sync.py
+    ):
+        if classify(files, "pull_request", graph)["mlir_bridge"] is not expect:
+            raise SystemExit(f"{files}: mlir_bridge expected {expect}")
     chain = {
         "verification/machine-code/p/P.lean": ["LeanNative/A.lean"],
         "LeanNative/A.lean": ["LeanNative/Deleted.lean"],
