@@ -121,7 +121,7 @@ theorem parseBody_cons (tenv : TypeEnv) (line : String) (lines : List String)
     (hop : parseStableHLOOp tenv line = some op)
     (hrest : parseBody (bindResult tenv op) lines = some ops) :
     parseBody tenv (("    " ++ line) :: lines) = some (op :: ops) := by
-  simp [parseBody, String.toList_append, hop, hrest]
+  simp [parseBody, withResult_eq, String.toList_append, hop, hrest]
 
 /-- Multi-character separators split fields whose characters exclude the separator head. -/
 theorem scanHLOFields_intercalate_head (c : Char) (sep : List Char)
@@ -2769,6 +2769,7 @@ theorem parseBody_roundtrip (tenv : TypeEnv) (ops : List StableHLOOp)
   induction ops generalizing tenv with
   | nil => rfl
   | cons op ops ih =>
+    rw [ppBody, withResult_eq]
     exact parseBody_cons tenv _ _ op ops
       (parseStableHLOOp_roundtrip tenv op h.1)
       (ih (bindResult tenv op) h.2)
@@ -2915,7 +2916,7 @@ private theorem ppBody_no_newline :
       ∀ line ∈ ppBody tenv ops, '\n' ∉ line.toList
   | _, [], _, _, hmem => by simp [ppBody] at hmem
   | tenv, op :: ops, ⟨hop, hrest⟩, line, hmem => by
-    simp only [ppBody, List.mem_cons] at hmem
+    simp only [ppBody, withResult_eq, List.mem_cons] at hmem
     rcases hmem with rfl | hmem
     · simp [String.toList_append, ppStableHLOOp_no_newline tenv op hop]
     · exact ppBody_no_newline (bindResult tenv op) ops hrest line hmem
@@ -3087,7 +3088,7 @@ theorem parseFuncOp_roundtrip (f : FuncOp) (hf : CanonicalFuncOp f) :
         · decide)
       have hnl : String.singleton '\n' = "\n" := rfl
       rw [hnl] at hp
-      have hne_bl : bLines ≠ [] := by simp [bLines, ppBody]
+      have hne_bl : bLines ≠ [] := by simp [bLines, ppBody, withResult_eq]
       have heq : ppFuncOp ⟨name, params, result, op0 :: ops⟩ =
           String.intercalate "\n" (header :: (bLines ++ ["  }"])) := by
         have hinter : String.intercalate "\n" (header :: (bLines ++ ["  }"])) =
@@ -3111,7 +3112,7 @@ theorem parseFuncOp_roundtrip (f : FuncOp) (hf : CanonicalFuncOp f) :
       intro heq
       have hbl_eq : bLines = [""] := by
         have := congrArg List.reverse heq; simpa using this
-      simp only [bLines, ppBody, List.cons.injEq] at hbl_eq
+      simp only [bLines, ppBody, withResult_eq, List.cons.injEq] at hbl_eq
       have hch := congrArg String.toList hbl_eq.1
       simp [String.toList_append] at hch
     have hpbody : parseBody tenv0 bLines = some (op0 :: ops) :=
