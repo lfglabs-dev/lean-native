@@ -40,7 +40,9 @@ Implements `--backend=lnir|lake-llvm|hybrid` end-to-end compilation:
    validated `--lto=off|thin`), verifies exact symbol sets on the machine code of `stock.o` and `lnir.o`
    via `nm`, and links against Lean's runtime. `thin` is the default where `canFatLto`: `stock.o` then
    takes part in the link-time optimization (`defaultLtoMode`).
-4. In `--backend=lnir` (zero-`EmitC`), classification fails closed unless every declaration —
+4. In `--backend=lnir` (zero-`EmitC`), a module with start-up actions (`refuseStartup`) or with an import
+   besides `Init` (`refuseImports`) is refused, and
+   classification fails closed unless every declaration —
    including the stock entry `_lean_main` — lowers natively with no `initFallbacks`,
    `isInitOrClosedSym` decls, or `constReads`; no `stock.c`/`stock.o` is emitted or compiled at all,
    `driver_main.c` initializes the Lean runtime directly (`initialize_Init(1)`, no
@@ -930,14 +932,33 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := dfStats.rewritten, dataflowFallback := dfStats.fallback }
     return (closedMod, recp)
 
+/-- `--backend=lnir` refuses a module that imports more than the toolchain's `Init`: `lnirDriverMainC` runs the initializer of
+    `Init` and no other. Each module that was loaded must be the toolchain's, not only `Init` itself. -/
+def refuseImports (mode : BackendMode) : CoreM Unit := do
+  if mode != .lnir then return
+  let env ← Lean.getEnv
+  let own := compiledModule? env
+  let imports := own.elim env.header.imports (env.header.moduleData[·]!.imports)
+  let loaded := env.header.moduleNames.filter fun m => !(own.isSome && m == env.mainModule)
+  unless imports.all (·.module == `Init) && (← loaded.allM (isToolchainModule ·)) do
+    throwError "[lean-native] --backend=lnir standalone driver supports only Init imports"
+
+/-- `--backend=lnir` refuses a module with start-up actions: `lnirDriverMainC` does not run them. -/
+def refuseStartup (mode : BackendMode) : CoreM Unit := do
+  if mode != .lnir then return
+  if let (n, what) :: _ := startupActions (← Lean.getEnv) then
+    throwError "[lean-native] --backend=lnir fail-closed: '{n}' has the attribute [{what}], and a program built by this backend runs \
+      no start-up actions of its module; `--backend=hybrid` and `--backend=lake-llvm` start a program as stock Lean does"
+
 /-- Ingest the module in the current environment and run `IngestValidate.validateDecl` on every
     declaration. A rejected declaration leaves the module as an `ingest_validate_rejected` fallback,
-    so it is never proved or compiled; under `--backend=lnir` (or `strict`) it throws. `mutate`
+    so it is never proved or compiled; under `--backend=lnir` (or `strict`) it throws, and so does `refuseStartup` before. `mutate`
     corrupts the ingest output before validation (negative tests only). `loops` are the copies of the `while` loop to let
     through: `acceptedCopies` on the source route, none on the route from a compiled module. -/
 def ingestValidatedForMode (filePath : String) (mode : BackendMode) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (pkgPfx : String := "") (loops : List Lean.Name := [])
     (read? : Option LCNFIngest.UserCode := none) : CoreM (LNIR0.Module × List (String × String)) := do
+  refuseStartup mode
   let (rawMod, fallbacks, rejected) ←
     IngestValidate.ingestValidatedModule filePath pkgPfx mutate (mode != .lakeLlvm) loops read?
   if (strict || mode == .lnir) && !rejected.isEmpty then
@@ -949,12 +970,12 @@ private def autoPrebuiltOleanEnabled : IO Bool := do
   return v == "1" || v == "true"
 
 /-- Try pre-elaborated `.olean` ingestion (prior to `classifyFromIngested` so `.lnir` mode rejections
-    still propagate fail-closed), returning `(rawMod, initFallbacks, directImportNames, cOut)`. The
+    still propagate fail-closed), returning `(rawMod, initFallbacks, cOut)`. The
     ingest output passes `ingestValidatedForMode` exactly as on the source route. -/
 private def ingestFromOleanRaw (label : String) (modName : Lean.Name) (mode : BackendMode)
     (strict : Bool) (mutate : LNIR0.Module → LNIR0.Module) (validationStarted : IO.Ref Bool)
     (enableDataflow : Bool := false) :
-    IO (LNIR0.Module × List (String × String) × List Lean.Name × String × List (String × Lean.Expr) × Bool) := do
+    IO (LNIR0.Module × List (String × String) × String × List (String × Lean.Expr) × Bool) := do
   let emitStockC := mode != .lnir
   let user ← IO.mkRef none
   withImportedOlean modName (before := do user.set (← readUserCode validationStarted)) fun pkgPfx pkg? directImports => do
@@ -962,9 +983,10 @@ private def ingestFromOleanRaw (label : String) (modName : Lean.Name) (mode : Ba
     let rawC ← if emitStockC then Lean.Compiler.LCNF.emitC modName else pure ""
     let fixedC := if emitStockC then rewriteSelfInitInEmitC env modName pkg? directImports rawC else ""
     validationStarted.set true
+    refuseImports mode
     let (rawMod, initFallbacks) ← ingestValidatedForMode label mode strict mutate pkgPfx (read? := ← user.get)
     let cands ← if enableDataflow then stockCandidates pkgPfx else pure []
-    return (rawMod, initFallbacks, (directImports.map (·.module)).toList, fixedC, cands,
+    return (rawMod, initFallbacks, fixedC, cands,
       ← onlyInitAndStd env.header.moduleNames)
 
 /-- Resolve the `.olean` candidate and effective source path for `filePath` / `--from-olean <Mod>`:
@@ -1020,20 +1042,15 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
-      let (rawMod, initFallbacks, directImportMods, cOut, cands, staticRuntime) ←
+      let (rawMod, initFallbacks, cOut, cands, staticRuntime) ←
         ingestFromOleanRaw label targetMod mode strict mutate validationStarted enableDataflow
-      if mode == .lnir && directImportMods.any (· != `Init) then
-        throw <| IO.userError "[lean-native] --backend=lnir standalone driver supports only Init imports"
       let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch (← ltoMode)
         enableDataflow cands (facts := facts)
       return (closedMod, { recp with staticRuntime }, cOut))
     fun effectiveSrcPath =>
       withElaboratedFile effectiveSrcPath `Main (rewrites := rewrites) do
         let user ← readUserCode (← IO.mkRef false) -- before every other refusal
-        if mode == .lnir then
-          let env ← Lean.getEnv
-          if env.header.imports.any (fun imp => imp.module != `Init) then
-            Lean.throwError "[lean-native] --backend=lnir standalone driver supports only Init imports"
+        refuseImports mode
         -- Zero-EmitC `--backend=lnir`: no `EmitC` stock C is generated at all (`stockC = ""`).
         let cOut ← if mode == .lnir then pure "" else Lean.Compiler.LCNF.emitC `Main
         let (rawMod, initFallbacks) ←

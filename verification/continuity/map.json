@@ -928,7 +928,7 @@
        "symbol": "installRefusal"
       },
       {
-       "file": "LeanNative/Driver/Par.lean",
+       "file": "LeanNative/IR/LCNFIngest.lean",
        "symbol": "hasStartup"
       }
      ]
@@ -1044,6 +1044,20 @@
       {
        "file": "LeanNative/Driver/BuildExe.lean",
        "symbol": "buildExecutableFromClassified"
+      }
+     ]
+    },
+    {
+     "what": "A module with an entry in Lean's tables of `[init]` and `[builtin_init]`, also one read from its `.olean`, unless the file is a `module` and the entry is marked `meta` (stock's `main` does not run it); or a module with a constant with Lean code that stock computes at start-up, except a boxed value that the compiler made for a closed term",
+     "then": "the build stops",
+     "where": [
+      {
+       "file": "LeanNative/Driver/BuildExe.lean",
+       "symbol": "refuseStartup"
+      },
+      {
+       "file": "LeanNative/IR/LCNFIngest.lean",
+       "symbol": "ingestLocalImpureModule"
       }
      ]
     }
@@ -3453,11 +3467,15 @@
      }
     }
    ],
-   "assumes": "The fixed C text starts the runtime as Lean does, without the initializers of the program's module.",
+   "assumes": "The fixed C text starts the runtime as Lean does, without the initializer of the program's module. What that initializer would do besides static data and the compiler's boxed values for closed terms is refused, and so is any import but `Init`; this is checked and tested, not proved.",
    "tests": [
     {
      "file": "LeanNative/Tests/BackendPlanPolicyTests.lean",
      "ci": false
+    },
+    {
+     "file": "LeanNative/Tests/StartupActionTests.lean",
+     "ci": true
     }
    ]
   },
@@ -15006,7 +15024,7 @@
    "statement": "A program that lowers whole needs no initializer of its module.",
    "where": "Route `lnir`.",
    "if_false": "Constant not set: crash or wrong result.",
-   "today": "The route refuses programs with outside signatures or constants that it must read.",
+   "today": "The route refuses modules with start-up actions, and programs with outside signatures or constants that it must read.",
    "close": "A theorem that a module accepted by the branch `.lnir` reads no `__lnir_const_` symbol.",
    "effort": "S",
    "edges": [
