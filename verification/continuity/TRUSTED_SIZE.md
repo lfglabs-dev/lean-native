@@ -3,10 +3,10 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 39 files with 18,972 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 39 files with 19,041 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
-**Without any option 32 files with 15,869 lines of these matter.** The others act only with an option, which stands beside them
+**Without any option 32 files with 15,938 lines of these matter.** The others act only with an option, which stands beside them
 in the table below. `--backend`, which chooses the route, does not count as an option here.
 
 ## In use by the product
@@ -58,7 +58,7 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Driver/FoldFusion.lean` | 1 | 371 |  |
 | `LeanNative/Driver/KernelBase.lean` | 1 | 35 |  |
 | `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |  |
-| `LeanNative/Driver/KernelRoute.lean` | 1 | 423 |  |
+| `LeanNative/Driver/KernelRoute.lean` | 1 | 492 |  |
 | `LeanNative/Driver/Main.lean` | 1 | 735 |  |
 | `LeanNative/Driver/Par.lean` | 1 | 339 |  |
 | `LeanNative/Driver/ParHeads.lean` | 1 | 81 | `--dataflow-workers` |
@@ -74,9 +74,9 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Transform/Replace/Decode.lean` | 1 | 285 |  |
 | `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |  |
 | `LeanNative/Transform/SimdLoopSpecialize.lean` | 1 | 1,494 | `--simd` |
-| **Total** | **34** | **13,788** | |
-| **Entries and named files** | **39** | **18,972** | |
-| **The same without any option** | **32** | **15,869** | |
+| **Total** | **34** | **13,857** | |
+| **Entries and named files** | **39** | **19,041** | |
+| **The same without any option** | **32** | **15,938** | |
 
 Not counted, although `TRUSTED.md` names them:
 
