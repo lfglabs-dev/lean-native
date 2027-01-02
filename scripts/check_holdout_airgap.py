@@ -4,9 +4,11 @@
 Enforces two invariants required by the Maxwell / Autoresearch governance contract:
 1. Static airgap & zero-recognizer check (`--check`, default):
    - No non-test Lean module under `LeanNative/**/*.lean` (excluding `LeanNative/Tests/**`)
-     may dispatch on a string literal (ordinary, escaped, multiline, raw `r#"..."#`, or inside
-     `s!"{...}"` / `m!"{...}"` interpolation holes) or Lean `Name` literal (including hierarchical
-     `` `Foo.bar `` and French-quoted `` `«bar» ``) naming any of the 13 public benchmarks or any
+     may dispatch on a string literal (ordinary, escaped, string-gapped, multiline, raw `r"..."`/`r#"..."#`,
+     or inside `s!"{...}"` / `m!"{...}"` / `throwError*` / `logNamed*` / `trace[...]` interpolation holes,
+     evaluated under both interpolated and plain-string readings), a Lean `Name` literal (including
+     hierarchical `` `Foo.bar `` and French-quoted `` `«bar» ``), or a bare identifier (outside exact
+     internal AST/local pins in `INTERNAL_BARE_IDENT_PINS`) naming any of the 13 public benchmarks or any
      of the 8 sealed `lean-native` holdout stems, or reference `native-benchmarks/blind` or
      `benchmarks/ordinary/{programs,suite.json}`.
    - No Autoresearch or discovery script (`autoresearch/**`, `scripts/**` excluding CI/holdout
@@ -24,6 +26,7 @@ Stdlib only (Python 3.11+).
 from __future__ import annotations
 
 import argparse
+import ctypes
 import os
 import re
 import shlex
@@ -182,6 +185,8 @@ def _is_ident_rest(ch: str) -> bool:
 def _tokenize_once(
     text: str,
     disabled_quotes: frozenset[int],
+    *,
+    enable_interp: bool = True,
 ) -> tuple[list[tuple[int, str]], list[tuple[int, list[str]]], str, int | None]:
     """Single lexing pass; returns `(strings, backtick_names, code_only, invalid_interp_quote_pos)`."""
     strings: list[tuple[int, str]] = []
@@ -193,6 +198,9 @@ def _tokenize_once(
     line = 1
     delim_depth = 0
     prev_kw: str | None = None
+    prev_was_dot = False
+    ident_before_dot: str | None = None
+    shadowed_kws: set[str] = set()
     # Active interpolation holes: `[open_quote_pos, brace_depth, outer_delim_depth, saved_arg_frames]`
     interp_stack: list[list] = []
     # Delimiter-depth-scoped pending `interpolatedStr` frames at the current hole level:
@@ -200,12 +208,11 @@ def _tokenize_once(
     arg_frames: list[list] = []
 
     def finish_atom_on_ws_or_sep() -> None:
-        while arg_frames:
+        if arg_frames:
             top = arg_frames[-1]
             if top[0] == delim_depth and top[1] == "args" and top[3] == "atom":
                 top[2] -= 1
                 top[3] = None
-            break
 
     def before_non_quote_token(ch_tok: str, no_ws_before: bool) -> None:
         while arg_frames:
@@ -213,14 +220,16 @@ def _tokenize_once(
             if top[0] != delim_depth:
                 break
             if top[1] == "need_bracket":
-                if ch_tok == "[":
+                # Lean 4's tokens are atomic `"trace["` and `"trace_goal["` (no whitespace allowed before `[`):
+                if ch_tok == "[" and no_ws_before:
                     top[1] = "in_bracket"
                     return
                 arg_frames.pop()
                 continue
             if top[1] == "args":
                 if top[3] == "atom":
-                    if ch_tok == "." or (ch_tok == "[" and no_ws_before):
+                    # Continue the same `term:max` / `identWithPartialTrailingDot` argument across `.field` and `noWs` `[idx]`:
+                    if no_ws_before and (ch_tok == "." or prev_was_dot or ch_tok == "["):
                         return
                     top[2] -= 1
                     top[3] = None
@@ -236,7 +245,18 @@ def _tokenize_once(
                 top[3] = "atom"
 
     def arm_for_keyword(seg: str) -> None:
+        if not enable_interp:
+            return
         if prev_kw in BINDER_INTRO_KEYWORDS:
+            shadowed_kws.add(seg)
+            return
+        if seg in shadowed_kws:
+            return
+        # Qualified names (`Lean.throwError`, `Macro.throwError`, `Macro.throwErrorAt`) are functions taking
+        # `MessageData`, NOT `interpolatedStr` syntax keywords; only `Macro.trace[...]` is an interpolated macro:
+        if prev_was_dot:
+            if seg == "trace" and ident_before_dot == "Macro":
+                arg_frames.append([delim_depth, "need_bracket", 0, None])
             return
         if seg in INTERP_0ARG:
             arg_frames.append([delim_depth, "args", 0, None])
@@ -248,7 +268,7 @@ def _tokenize_once(
             arg_frames.append([delim_depth, "args", 2, None])
 
     def consume_string_segment(is_interp: bool, quote_pos: int) -> int | None:
-        nonlocal i, line, delim_depth, arg_frames, prev_kw
+        nonlocal i, line, delim_depth, arg_frames, prev_kw, prev_was_dot, ident_before_dot
         start_line = line
         buf: list[str] = []
         while i < n:
@@ -279,6 +299,8 @@ def _tokenize_once(
                 delim_depth = 0
                 arg_frames = []
                 prev_kw = None
+                prev_was_dot = False
+                ident_before_dot = None
                 code_chars.append(" ")
                 return None
             buf.append(c)
@@ -297,12 +319,16 @@ def _tokenize_once(
         if ch in {" ", "\t", "\r"}:
             finish_atom_on_ws_or_sep()
             saw_ws = True
+            prev_was_dot = False
+            ident_before_dot = None
             code_chars.append(ch)
             i += 1
             continue
         if ch == "\n":
             finish_atom_on_ws_or_sep()
             saw_ws = True
+            prev_was_dot = False
+            ident_before_dot = None
             line += 1
             code_chars.append("\n")
             i += 1
@@ -312,6 +338,8 @@ def _tokenize_once(
         if ch == "-" and nxt == "-":
             finish_atom_on_ws_or_sep()
             saw_ws = True
+            prev_was_dot = False
+            ident_before_dot = None
             while i < n and text[i] != "\n":
                 i += 1
             continue
@@ -320,6 +348,8 @@ def _tokenize_once(
         if ch == "/" and nxt == "-":
             finish_atom_on_ws_or_sep()
             saw_ws = True
+            prev_was_dot = False
+            ident_before_dot = None
             depth = 1
             i += 2
             while i < n and depth > 0:
@@ -346,6 +376,8 @@ def _tokenize_once(
                 before_non_quote_token("'", no_ws_before)
                 mark_atom_started()
                 prev_kw = None
+                prev_was_dot = False
+                ident_before_dot = None
                 code_chars.append(" ")
                 i += 3
                 continue
@@ -355,6 +387,8 @@ def _tokenize_once(
                     before_non_quote_token("'", no_ws_before)
                     mark_atom_started()
                     prev_kw = None
+                    prev_was_dot = False
+                    ident_before_dot = None
                     code_chars.append(" ")
                     i = end_esc + 1
                     continue
@@ -368,6 +402,8 @@ def _tokenize_once(
                 before_non_quote_token("r", no_ws_before)
                 mark_atom_started()
                 prev_kw = None
+                prev_was_dot = False
+                ident_before_dot = None
                 hashes = j - (i + 1)
                 closing = '"' + ("#" * hashes)
                 start_line = line
@@ -392,7 +428,8 @@ def _tokenize_once(
                 arg_frames[-1][3] = None
             is_interp = False
             if (
-                i not in disabled_quotes
+                enable_interp
+                and i not in disabled_quotes
                 and arg_frames
                 and arg_frames[-1][0] == delim_depth
                 and arg_frames[-1][1] == "args"
@@ -406,6 +443,8 @@ def _tokenize_once(
                 mark_atom_started()
             quote_pos = i
             prev_kw = None
+            prev_was_dot = False
+            ident_before_dot = None
             i += 1
             code_chars.append(" ")
             bad_q = consume_string_segment(is_interp=is_interp, quote_pos=quote_pos)
@@ -448,12 +487,14 @@ def _tokenize_once(
                 before_non_quote_token("`", no_ws_before)
                 mark_atom_started()
                 prev_kw = None
+                prev_was_dot = False
+                ident_before_dot = None
                 backtick_names.append((start_line, comps))
                 code_chars.append(" ")
                 i = j
                 continue
 
-        # 7. Top-level French-quoted raw identifier `«...»` (before hole `{`/`}` check so `«{»`/`«}»` never desync!)
+        # 7. Top-level French-quoted raw identifier `«...»` (never a syntax keyword in Lean 4: never calls `arm_for_keyword`!)
         if ch == "«":
             before_non_quote_token("«", no_ws_before)
             start_line = line
@@ -468,13 +509,10 @@ def _tokenize_once(
             line += nl
             code_chars.append("\n" * nl if nl else " ")
             backtick_names.append((start_line, [seg]))
-            full_seg = seg
-            if i < n and text[i] == "!" and not (i + 1 < n and text[i + 1] == "="):
-                full_seg = seg + "!"
-                i += 1
             mark_atom_started()
-            arm_for_keyword(full_seg)
-            prev_kw = full_seg
+            prev_kw = seg
+            prev_was_dot = False
+            ident_before_dot = None
             continue
 
         # 8. Interpolation hole `{` / `}` tracking
@@ -485,6 +523,8 @@ def _tokenize_once(
                 interp_stack[-1][1] += 1
                 delim_depth += 1
                 prev_kw = None
+                prev_was_dot = False
+                ident_before_dot = None
                 code_chars.append(ch)
                 i += 1
                 continue
@@ -493,6 +533,8 @@ def _tokenize_once(
                     arg_frames.pop()
                 interp_stack[-1][1] -= 1
                 prev_kw = None
+                prev_was_dot = False
+                ident_before_dot = None
                 i += 1
                 if interp_stack[-1][1] == 0:
                     q_pos, _, saved_depth, saved_frames = interp_stack.pop()
@@ -530,10 +572,12 @@ def _tokenize_once(
                 mark_atom_started()
                 arm_for_keyword(tok)
             prev_kw = tok
+            prev_was_dot = False
+            ident_before_dot = None
             continue
 
-        # 10. Parentheses / brackets / angle-brackets & statement separators
-        if ch in {"(", "[", "{"}:
+        # 10. Parentheses / brackets / anonymous-constructor `⟨...⟩` & statement separators
+        if ch in {"(", "[", "{", "⟨"}:
             before_non_quote_token(ch, no_ws_before)
             if arg_frames and arg_frames[-1][0] == delim_depth:
                 top = arg_frames[-1]
@@ -541,11 +585,13 @@ def _tokenize_once(
                     top[3] = "group"
             delim_depth += 1
             prev_kw = None
+            prev_was_dot = False
+            ident_before_dot = None
             code_chars.append(ch)
             i += 1
             continue
 
-        if ch in {")", "]", "}"}:
+        if ch in {")", "]", "}", "⟩"}:
             if delim_depth == 0 and interp_stack:
                 # Unmatched outer closing delimiter inside a speculative interpolation hole -> rollback that quote!
                 return strings, backtick_names, "".join(code_chars), interp_stack[-1][0]
@@ -562,6 +608,8 @@ def _tokenize_once(
                 elif top[1] == "args" and top[3] == "group":
                     top[3] = "atom"
             prev_kw = None
+            prev_was_dot = False
+            ident_before_dot = None
             code_chars.append(ch)
             i += 1
             continue
@@ -570,6 +618,8 @@ def _tokenize_once(
             while arg_frames and arg_frames[-1][0] == delim_depth:
                 arg_frames.pop()
             prev_kw = None
+            prev_was_dot = False
+            ident_before_dot = None
             code_chars.append(ch)
             i += 1
             continue
@@ -581,12 +631,20 @@ def _tokenize_once(
                 k += 1
             mark_atom_started()
             prev_kw = None
+            prev_was_dot = False
+            ident_before_dot = None
             code_chars.append(text[i:k])
             i = k
             continue
 
         before_non_quote_token(ch, no_ws_before)
-        if ch != ".":
+        if ch == "." and no_ws_before:
+            ident_before_dot = prev_kw
+            prev_was_dot = True
+            prev_kw = None
+        else:
+            prev_was_dot = False
+            ident_before_dot = None
             prev_kw = None
         code_chars.append(ch)
         i += 1
@@ -597,11 +655,19 @@ def _tokenize_once(
     return strings, backtick_names, "".join(code_chars), None
 
 
-def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, list[str]]], str]:
+def tokenize_lean_source(
+    text: str,
+    *,
+    enable_interp: bool = True,
+) -> tuple[list[tuple[int, str]], list[tuple[int, list[str]]], str]:
     """Lex Lean 4.37.1 source with automatic rollback on shadowed/unclosed speculative interpolation holes."""
     disabled: set[int] = set()
     for _ in range(16):
-        strings, backtick_names, code_only, bad_q = _tokenize_once(text, frozenset(disabled))
+        strings, backtick_names, code_only, bad_q = _tokenize_once(
+            text,
+            frozenset(disabled),
+            enable_interp=enable_interp,
+        )
         if bad_q is None or bad_q in disabled:
             return strings, backtick_names, code_only
         disabled.add(bad_q)
@@ -631,21 +697,22 @@ CUSTOM_INTERP_SYNTAX_RE = re.compile(r"\binterpolatedStr(?:NoAntiquot|Fn|Kind|Li
 BARE_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_'?!]*")
 
 
-def scan_compiler_lean(rel_path: str, text: str) -> list[str]:
+def _scan_one_reading(rel_path: str, text: str, *, enable_interp: bool) -> list[str]:
     errors: list[str] = []
-    strings, backtick_names, code_only = tokenize_lean_source(text)
+    strings, backtick_names, code_only = tokenize_lean_source(text, enable_interp=enable_interp)
     for lineno, line in enumerate(code_only.splitlines(), start=1):
         if FORBIDDEN_HOLDOUT_PATH_RE.search(line):
             errors.append(f"{rel_path}:{lineno}: forbidden holdout/blind path reference in compiler code")
         if CUSTOM_INTERP_SYNTAX_RE.search(line):
             errors.append(f"{rel_path}:{lineno}: custom interpolatedStr syntax is forbidden in non-test compiler code")
-        for tok in BARE_IDENT_RE.findall(line):
-            if (rel_path, tok) in INTERNAL_BARE_IDENT_PINS:
-                continue
-            if tok in SEALED_HOLDOUT_STEMS:
-                errors.append(f"{rel_path}:{lineno}: forbidden sealed-holdout identifier `{tok}` in compiler code")
-            elif tok in PUBLIC_SUITE_STEMS:
-                errors.append(f"{rel_path}:{lineno}: forbidden benchmark-name identifier `{tok}` in compiler code")
+        if enable_interp:
+            for tok in BARE_IDENT_RE.findall(line):
+                if (rel_path, tok) in INTERNAL_BARE_IDENT_PINS:
+                    continue
+                if tok in SEALED_HOLDOUT_STEMS:
+                    errors.append(f"{rel_path}:{lineno}: forbidden sealed-holdout identifier `{tok}` in compiler code")
+                elif tok in PUBLIC_SUITE_STEMS:
+                    errors.append(f"{rel_path}:{lineno}: forbidden benchmark-name identifier `{tok}` in compiler code")
     norm_lits: list[tuple[int, str]] = []
     for lineno, s in strings:
         if FORBIDDEN_HOLDOUT_PATH_RE.search(s):
@@ -691,6 +758,17 @@ def scan_compiler_lean(rel_path: str, text: str) -> list[str]:
                 elif part in PUBLIC_SUITE_STEMS:
                     errors.append(f"{rel_path}:{lineno}: forbidden benchmark-name Lean Name component `{part}")
     return errors
+
+
+def scan_compiler_lean(rel_path: str, text: str) -> list[str]:
+    """Scan both interpolated (`enable_interp=True`) and plain-string (`enable_interp=False`) readings,
+    rejecting if either reading detects a forbidden stem or path (eliminating parity-flip ambiguity in
+    files that omit `import Lean` or shadow macro heads)."""
+    errs = _scan_one_reading(rel_path, text, enable_interp=True)
+    for e in _scan_one_reading(rel_path, text, enable_interp=False):
+        if e not in errs:
+            errs.append(e)
+    return errs
 
 
 DISCOVERY_EXTRA_RE = re.compile(r"(?:benchmarks/ordinary\b|[\"']benchmarks[\"']\s*[/,]\s*[\"']ordinary[\"'])")
@@ -855,6 +933,70 @@ def probe_physical_backend(
     return None
 
 
+def _unshare_setup_and_exec(
+    dir_targets_json: str,
+    file_targets_json: str,
+    empty_file_str: str,
+    unshare_bin: str,
+    cmd: list[str],
+) -> None:
+    """Internal helper invoked inside `unshare --user --map-root-user --mount`:
+    applies direct `libc.mount(2)` overlays (bypassing `/bin/mount` `/proc/self/mounts` `uid=`/`gid=` option
+    merging and preserving all kernel `MNT_LOCK_*` flags via `os.statvfs`) before dropping into a nested child
+    user namespace (`--map-user=1000`, without `--mount`)."""
+    import json as _json
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mount.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_ulong,
+        ctypes.c_char_p,
+    ]
+    libc.mount.restype = ctypes.c_int
+
+    MS_RDONLY = 1
+    MS_NOSUID = 2
+    MS_NODEV = 4
+    MS_REMOUNT = 32
+    MS_BIND = 4096
+
+    for d_str in _json.loads(dir_targets_json):
+        rc = libc.mount(
+            b"tmpfs",
+            os.fsencode(d_str),
+            b"tmpfs",
+            MS_RDONLY | MS_NOSUID | MS_NODEV,
+            b"size=4096,mode=0555",
+        )
+        if rc != 0:
+            err = ctypes.get_errno()
+            sys.stderr.write(f"ERROR: mount(tmpfs -> {d_str}) failed: {os.strerror(err)} (errno={err})\n")
+            raise SystemExit(2)
+
+    empty_b = os.fsencode(empty_file_str)
+    for f_str in _json.loads(file_targets_json):
+        f_b = os.fsencode(f_str)
+        rc1 = libc.mount(empty_b, f_b, None, MS_BIND, None)
+        if rc1 != 0:
+            err = ctypes.get_errno()
+            sys.stderr.write(f"ERROR: mount(MS_BIND -> {f_str}) failed: {os.strerror(err)} (errno={err})\n")
+            raise SystemExit(2)
+        # Preserve every active mountpoint flag (`ST_NOSUID`, `ST_NODEV`, `ST_NOEXEC`, `ST_RELATIME`, ...)
+        # required by Linux `can_change_locked_flags` (`do_reconfigure_mnt`, `data=NULL` -> zero fs-option parsing):
+        cur_flags = os.statvfs(f_str).f_flag
+        rc2 = libc.mount(None, f_b, None, MS_BIND | MS_REMOUNT | MS_RDONLY | cur_flags, None)
+        if rc2 != 0:
+            err = ctypes.get_errno()
+            sys.stderr.write(
+                f"ERROR: mount(MS_BIND|MS_REMOUNT|MS_RDONLY -> {f_str}) failed: {os.strerror(err)} (errno={err})\n"
+            )
+            raise SystemExit(2)
+
+    os.execv(unshare_bin, [unshare_bin, "--user", "--map-user=1000", "--map-group=1000", "--", *cmd])
+
+
 def exec_airgapped(
     cmd: list[str],
     root: Path,
@@ -890,29 +1032,31 @@ def exec_airgapped(
             return subprocess.run(bwrap_cmd).returncode
 
     if backend == "unshare":
+        import json as _json
+
         unshare = which_fn("unshare")
         assert unshare is not None
         with tempfile.TemporaryDirectory() as stage:
-            q_stage = shlex.quote(stage)
-            q_empty = shlex.quote(str(Path(stage) / "empty"))
-            steps = [f"mount -t tmpfs -o ro,size=4096,mode=0555 tmpfs {shlex.quote(str(d))}" for d in dir_targets]
-            if file_targets:
-                # Mount a fresh tmpfs owned by the new user namespace (zero inherited MNT_LOCK_* flags from /dev),
-                # create a 0-byte 0444 regular file (`S_IFREG`), remount that tmpfs superblock read-only (`SB_RDONLY`),
-                # and bind-mount it onto each file target in a single `MS_BIND` syscall (avoiding devtmpfs remount EPERM):
-                steps.extend([
-                    f"mount -t tmpfs -o size=4096,mode=0755 tmpfs {q_stage}",
-                    f": > {q_empty}",
-                    f"chmod 0444 {q_empty}",
-                    f"mount -o remount,ro,mode=0555 {q_stage}",
-                ])
-                steps.extend(f"mount --bind {q_empty} {shlex.quote(str(f))}" for f in file_targets)
-            # Drop into a nested child user namespace (`CLONE_NEWUSER` without `--mount`) mapped to non-root uid 1000:
-            # the mount namespace remains owned by the parent user namespace, so `ns_capable(mnt_ns->user_ns, CAP_SYS_ADMIN)`
-            # is false in the child and `umount`/`mount` on the read-only overlays fails with EPERM.
-            steps.append(f"exec {shlex.quote(unshare)} --user --map-user=1000 --map-group=1000 -- \"$@\"")
-            shell_body = " && ".join(steps)
-            full = [unshare, "--user", "--map-root-user", "--mount", "sh", "-c", shell_body, "airgap", *cmd]
+            os.chmod(stage, 0o755)
+            empty_file = Path(stage) / "empty_file"
+            empty_file.write_bytes(b"")
+            os.chmod(empty_file, 0o444)
+            full = [
+                unshare,
+                "--user",
+                "--map-root-user",
+                "--mount",
+                "--",
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--_internal-unshare-mount",
+                _json.dumps([str(d) for d in dir_targets]),
+                _json.dumps([str(f) for f in file_targets]),
+                str(empty_file),
+                unshare,
+                "--",
+                *cmd,
+            ]
             return subprocess.run(full).returncode
 
     sys.stderr.write(
@@ -970,12 +1114,22 @@ def run_self_test(root: Path, require_physical: bool = False) -> None:
         ('throwError interpolated hole', 'def bad (fn : String) : MetaM Unit := do throwError "{if fn == "chacha20" then "a" else "b"}"'),
         ('throwErrorAt computed-bang-arg hole', 'def bad (fn : String) : MetaM Unit := do throwErrorAt (foo! x) "{if fn == "chacha20" then "a" else "b"}"'),
         ('logNamedError interpolated hole', 'def bad (fn : String) : MetaM Unit := do logNamedError lean.unknownIdentifier "{if fn == "chacha20" then "a" else "b"}"'),
+        ('logNamedError comment-hidden hole', 'def bad (fn : String) : MetaM Unit := logNamedError lean.unknownIdentifier "{ " /- " ++ (if fn == "chacha20" then "a" else "b") ++ " -/ " }"'),
+        ('throwErrorAt dotted-arg comment-hidden hole', 'def bad (fn : String) : MetaM Unit := throwErrorAt ctx.stx "{ " /- " ++ (if fn == "hashmap_churn" then "a" else "b") ++ " -/ " }"'),
+        ('throwErrorAt angle-arg comment-hidden hole', 'def bad (fn : String) : MetaM Unit := throwErrorAt ⟨a, b⟩ "{ " /- " ++ (if fn == "hashmap_churn" then "a" else "b") ++ " -/ " }"'),
         ('logNamedWarningAt 2-arg interpolated hole', 'def bad (fn : String) : MetaM Unit := do logNamedWarningAt (foo! stx) lean.unknownIdentifier "{if fn == "crc32c" then "a" else "b"}"'),
+        ('logNamedWarningAt 2-arg comment-hidden hole', 'def bad (fn : String) : MetaM Unit := logNamedWarningAt ctx.stx lean.unknownIdentifier "{ " /- " ++ (if fn == "records" then "a" else "b") ++ " -/ " }"'),
+        ('Macro.trace bracket interpolated hole', 'def bad (fn : String) : MacroM Unit := do Macro.trace[Elab] "{ " /- " ++ (if fn == "chacha20" then "a" else "b") ++ " -/ " }"'),
         ('trace_goal bracket interpolated hole', 'def bad (fn : String) : MetaM Unit := do trace_goal[grind] "{if fn == "chacha20" then "a" else "b"}"'),
         ('panic! "{" parity-flip desync attempt', 'def bad (fn : String) : Bool := fn == (panic! "{" ++ "hashmap_churn").drop 1'),
         ('user myFn! "{" parity-flip desync attempt', 'def myFn! (s : String) := s\ndef bad (fn : String) := fn == (myFn! "{" ++ "hashmap_churn").drop 1'),
         ('bare trace var parity-flip desync attempt', 'def c (trace : Bool) (fn : String) : Bool := trace && f "{ /-" && fn == "chacha20"\ndef z := "-/ }"'),
+        ('trace [1] whitespace-bracket parity-flip attempt', 'def bad (trace : List Nat → String → String) (fn : String) : Bool := trace [1] "{ /-" == "" && fn == "chacha20"\ndef z := "-/ }"'),
+        ('qualified Lean.throwError parity-flip attempt', 'def bad (fn : String) : MetaM Bool := do\n  if fn == "zz" then Lean.throwError "{ /-"\n  return fn == "chacha20"\ndef z := "-/ }"'),
+        ('French-quoted «throwError» parity-flip attempt', 'def «throwError» (_ : String) := ""\ndef bad (fn : String) : Bool := «throwError» "{ /-" == "" && fn == "chacha20"\ndef z := "-/ }"'),
+        ('French-quoted «s!» parity-flip attempt', 'def «s!» (_ : String) := ""\ndef bad (fn : String) : Bool := «s!» "{ /-" == "" && fn == "hashmap_churn"\ndef z := "-/ }"'),
         ('shadowed local throwError "{" parity-flip attempt', 'def bad (fn : String) : Bool := let throwError (s : String) := s\n  fn == (throwError "{" ++ "hashmap_churn").drop 1'),
+        ('shadowed local throwError balanced-comment parity-flip attempt', 'def w (fn : String) : Bool := let throwError (s : String) := s\n  let _ := throwError "{ /-"\n  let ok := "hashmap_churn"\n  let _ := "-/ }"\n  fn == ok'),
         ('custom «interpolatedStr» syntax attempt', 'def x := «interpolatedStr»'),
         ('custom interpolatedStrNoAntiquot attempt', 'def x := interpolatedStrNoAntiquot'),
         ('qualified string literal Main.chacha20', 'def bad (n : Name) : Bool := n.toString == "Main.chacha20"'),
@@ -989,6 +1143,14 @@ def run_self_test(root: Path, require_physical: bool = False) -> None:
     for label, src in compiler_mutants:
         if not scan_compiler_lean("LeanNative/IR/Mutant.lean", src):
             raise SystemExit(f"failed to reject compiler mutant ({label}): {src!r}")
+
+    # 2b. Verify multi-argument dotted-identifier interpolation actually decodes inner string segments (Astra R3-02):
+    tok_strs, _, _ = tokenize_lean_source(
+        'def t (fn : String) := logNamedWarningAt (foo! stx) lean.unknownIdentifier "{if fn == "crc32c" then "a" else "b"}"'
+    )
+    decoded_segs = [s for _, s in tok_strs]
+    if "crc32c" not in decoded_segs:
+        raise SystemExit(f"expected 'crc32c' in decoded interpolated segments, got {decoded_segs}")
 
     # 3. Discovery-script path mutants (must all be rejected):
     discovery_mutants = [
@@ -1106,6 +1268,17 @@ def run_self_test(root: Path, require_physical: bool = False) -> None:
 
 
 def main() -> int:
+    if len(sys.argv) >= 7 and sys.argv[1] == "--_internal-unshare-mount":
+        sep_idx = sys.argv.index("--", 6)
+        _unshare_setup_and_exec(
+            sys.argv[2],
+            sys.argv[3],
+            sys.argv[4],
+            sys.argv[5],
+            sys.argv[sep_idx + 1 :],
+        )
+        return 0
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="lean-native repository root")
     parser.add_argument("--native-benchmarks", type=Path, default=None, help="native-benchmarks checkout path")
