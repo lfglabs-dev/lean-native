@@ -107,13 +107,16 @@ run_cmd withHarness fun h => do
   for backend in ["--backend=hybrid", "--backend=lake-llvm"] do
     ends s!"says, {backend}" [h.path "says.lean", backend] 7 "" "X\n"
     ends s!"unreadBool, {backend}" [h.path "unreadBool.lean", backend] 1 "end of file"
-  -- Constants that the compiler made for a closed term are no start-up work. A user's constant is, also with such a name.
-  IO.FS.writeFile (h.path "boxed.lean") (program ("@[inline] def scan (l : List String) : Nat × UInt32 := Id.run do\n" ++
+  -- Constants that the compiler made for a closed term are no start-up work. A user's constant with such a name is refused for the name.
+  let scan := "@[inline] def scan (l : List String) : Nat × UInt32 := Id.run do\n" ++
     "  let mut m : UInt32 := 1\n  let mut p := 0\n  for s in l do\n    m := m + 1\n    p := p + s.length\n  return (p, m)\n" ++
-    "def go (l : List String) : Nat × UInt32 := scan l\n" ++ slow "scan._closed_0._boxed_const_9"))
+    "def go (l : List String) : Nat × UInt32 := scan l\n"
+  IO.FS.writeFile (h.path "boxed.lean") (program scan)
   let plan ← cli ["backend-plan", h.path "boxed.lean", "--backend=hybrid"]
-  let boxed := (plan.stdout.splitOn "\"").eraseDups.filter (has · "___boxed__const__")
-  unless plan.exitCode == 0 && boxed == ["l_scan___closed__0___boxed__const__9"] do h.fail s!"boxed: {boxed}, {plan.stderr}"
+  unless plan.exitCode == 0 && !has plan.stdout "_boxed__const_" do h.fail s!"boxed: {plan.stdout}, {plan.stderr}"
+  IO.FS.writeFile (h.path "taken.lean") (program (scan ++ slow "scan._closed_0._boxed_const_9"))
+  for backend in ["--backend=lnir", "--backend=hybrid"] do
+    stops s!"taken, {backend}" ["backend-plan", h.path "taken.lean", backend] "has a name that Lean's compiler gives to parts"
   -- From a compiled module, whose attributes are those of an import. Importing it runs `[init]`, so these do nothing there.
   for (name, src, want) in [
       ("Quiet", program "initialize bad 1\n", some init),
