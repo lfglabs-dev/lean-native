@@ -205,25 +205,43 @@ run_cmd
 run_cmd Elab.Command.liftCoreM do
   let dir ← IO.FS.createTempDir
   try
-    let ended : Except IO.Error IO.Process.Output := .ok { exitCode := 0, stdout := "out", stderr := "" }
-    let kind (d : System.FilePath) (e := ended) : CoreM String := do
-      match ← (KernelRoute.outcome d e).toBaseIO with
-      | .ok (.ok (.ok o)) => return s!"installed {o.stdout}"
-      | .ok (.ok (.error _)) => return "error of the build"
+    let file := (dir / "program").toString
+    let ended (code : UInt32) : Except IO.Error IO.Process.Output := .ok { exitCode := code, stdout := "out", stderr := "said\n" }
+    let none' : Except IO.Error IO.Process.Output := .error (.userError "no output")
+    let kind (d : System.FilePath) (e := ended 0) (stopped : Option String := none) : CoreM String := do
+      match ← (KernelRoute.outcome d file stopped e).toBaseIO with
+      | .ok (.ok (.ok o)) => return s!"installed {o.exitCode} {o.stdout} {o.stderr.replace dir.toString ""}"
+      | .ok (.ok (.error e)) => return s!"error of the build: {(toString e).replace dir.toString ""}"
       | .ok (.error why) => return s!"ordinary build: {why}"
       | .error _ => return "ordinary build after an error"
-    let want (what expected : String) := unless what == expected do throwError "{what}, not {expected}"
-    want (← kind dir) "ordinary build: kernel-install failed"
-    want (← kind dir (.error (.userError "no output"))) "ordinary build after an error"
+    let want (what expected : String) := unless what.startsWith expected do throwError "{what}, not {expected}"
+    want (← kind dir) "ordinary build: kernel-install failed: exit code 0"
+    want (← kind dir (ended 139)) "ordinary build: kernel-install failed: exit code 139"
+    want (← kind dir none') "ordinary build after an error"
+    want (← kind dir none' (some "limit: x")) "ordinary build: limit: x"
     IO.FS.writeFile (dir / KernelRoute.refusalFile) "no"
     want (← kind dir) "ordinary build: no"
     -- a lookup that fails for another reason than a missing file: `pathExists` says `false` here too
     if ← (dir / KernelRoute.refusalFile / KernelRoute.doneFile).pathExists then throwError "a file below a file"
     want (← kind (dir / KernelRoute.refusalFile)) "error of the build"
-    want (← kind (dir / KernelRoute.refusalFile) (.error (.userError "no output"))) "error of the build"
-    IO.FS.writeFile (dir / KernelRoute.doneFile) ""
-    want (← kind dir) "installed out"
-    want (← kind dir (.error (.userError "no output"))) "error of the build"
+    want (← kind (dir / KernelRoute.refusalFile) none') "error of the build"
+    -- the mark has to be a digest, and that of the program in place. With an error of its own 2 need not have moved it
+    let mark := IO.FS.writeFile (dir / KernelRoute.doneFile)
+    IO.FS.writeFile file "program"
+    let digest ← Par.sha256Of file
+    for text in ["", (digest.dropEnd 1).toString, digest.toUpper, digest ++ "\n"] do
+      mark text
+      want (← kind dir) "error of the build: [lean-native] the mark of kernel-install is damaged"
+    mark digest
+    want (← kind dir) "installed 0 out said\n"
+    want (← kind dir (ended 1)) "installed 1 out said\n"
+    want (← kind dir (ended 137)) "installed 137 out said\n[lean-native] kernel-install ended with exit code 137 after its mark\n"
+    want (← kind dir none') "error of the build: no output"
+    IO.FS.writeFile file "another"
+    want (← kind dir) "error of the build: [lean-native] /program is not the program that kernel-install linked"
+    want (← kind dir (ended 1)) "installed 1 out said\n[lean-native] /program is not the program that kernel-install linked"
+    IO.FS.removeFile file
+    want (← kind dir) "error of the build: [lean-native] /program is missing"
     -- a directory that was there before is neither used nor removed; a new one is removed, also after an error
     let stage := dir / "stage"
     let tried (act : CoreM Unit) : CoreM Bool := try KernelRoute.withStage stage act; pure true catch _ => pure false
@@ -240,5 +258,76 @@ run_cmd Elab.Command.liftCoreM do
       unless (← tried here) == ok && (← (dir / "ran").pathExists) && !(← stage.pathExists) do throwError "stage"
       IO.FS.removeFile (dir / "ran")
   finally IO.FS.removeDirAll dir
+
+/-! ## The permit, and the limits -/
+
+/-- Runs `act` in a new directory. -/
+def within {α} (act : System.FilePath → IO α) : IO α := do
+  let dir ← IO.FS.createTempDir
+  try act dir finally IO.FS.removeDirAll dir
+
+def fails (act : IO Unit) : IO Bool := do return (← act.toBaseIO) matches .error _
+
+-- the mark is made once, not without the permit, and not after it was taken away; no file is made instead
+run_cmd
+  within fun dir => do
+    let ensure (b : Bool) (what : String) := unless b do throw (IO.userError what)
+    ensure (← fails (KernelRoute.begin dir "a")) "a mark without a permit"
+    ensure (← dir.readDir).isEmpty "a file without a permit"
+    IO.FS.writeFile (dir / KernelRoute.permitFile) ""
+    KernelRoute.begin dir "a"
+    ensure ((← IO.FS.readFile (dir / KernelRoute.doneFile)) == "a") "another mark"
+    ensure (← fails (KernelRoute.begin dir "b")) "two marks"
+    ensure (!(← KernelRoute.revoke dir)) "taken away after the mark"
+    ensure ((← IO.FS.readFile (dir / KernelRoute.doneFile)) == "a") "the mark was changed"
+  within fun dir => do
+    let ensure (b : Bool) (what : String) := unless b do throw (IO.userError what)
+    IO.FS.writeFile (dir / KernelRoute.permitFile) ""
+    ensure (← KernelRoute.revoke dir) "not taken away"
+    ensure (← fails (KernelRoute.begin dir "a")) "a mark after the permit was taken away"
+    ensure (!(← (dir / KernelRoute.doneFile).pathExists)) "a mark"
+
+-- both at once, many times: one of them wins, never both and never none
+run_cmd
+  for _ in [0:300] do
+    within fun dir => do
+      IO.FS.writeFile (dir / KernelRoute.permitFile) ""
+      let mark ← IO.asTask (prio := .dedicated) (KernelRoute.begin dir "a")
+      let revoked ← KernelRoute.revoke dir
+      let marked := (← IO.wait mark) matches .ok _
+      unless marked != revoked && marked == (← (dir / KernelRoute.doneFile).pathExists) do
+        throw (IO.userError s!"marked {marked}, taken away {revoked}")
+
+/-- `sh` in place of `kernel-install`, with `dir` as `$1`. -/
+def shell (script : String) (gate link : KernelRoute.Limit := { seconds := 60, mib := 4096 }) : IO (String × Bool) :=
+  within fun dir => do
+    let (stopped, out) ← KernelRoute.supervise dir { gate, link } { cmd := "sh", args := #["-c", script, "sh", dir.toString] }
+    let out ← IO.ofExcept out
+    return (stopped.getD s!"{out.exitCode} {out.stdout}{out.stderr}", ← (dir / KernelRoute.doneFile).pathExists)
+
+run_cmd
+  let none' : KernelRoute.Limit := { seconds := 0, mib := 4096 }
+  let mark := "mv $1/permit $1/installed; "
+  for (got, want) in [
+      (← shell "echo a; echo b >&2; exit 3", "3 a\nb\n", false),
+      (← shell "kill -9 $$", "137 ", false),
+      (← shell "sleep 100" (gate := none'), "limit: the gate took more than 0 s", false),
+      -- only the limit of its own part holds
+      (← shell ": > $1/accepted; sleep 100" (link := none'), "limit: the link took more than 0 s", false),
+      (← shell (mark ++ "sleep 0.3; echo late") (link := none'), "0 late\n", true)] do
+    unless got == want do throwError "{got}, not {want}"
+  -- a process left behind holds the output open; it is ended, so its text does not come
+  let (got, _) ← shell "(sleep 100; echo late) & echo early"
+  unless got == "0 early\n" do throwError "{got}"
+
+-- both ways to list the processes show this one and its memory; `ps` need not be there where `/proc` is
+run_cmd
+  let self := (← IO.Process.getPID).toNat
+  let lists ← [KernelRoute.procsOfProc 0, KernelRoute.procsOfPs].mapM fun list => do return (← list.toBaseIO).toOption.getD #[]
+  unless lists.any (·.any (·.1 == self)) do throwError "no list of the processes"
+  for list in lists do
+    unless list.isEmpty || list.any (·.1 == self) do throwError "a list without this process"
+  if let some (_, group, _) := lists.head!.find? (·.1 == self) then
+    unless (← KernelRoute.procsOfProc group).any (fun p => p.1 == self && p.2.2 > 1000) do throwError "no memory"
 
 end LeanNative.Tests.KernelRoute

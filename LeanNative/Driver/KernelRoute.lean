@@ -15,8 +15,12 @@ are extracted, and going on from there gives another program around the kernel t
 So 2 does not authenticate the program: the proof is about the function in the hashed `.olean`, and it authorizes a
 replacement in another artifact, the module and C text of 1. Nothing compares the two; the receipt says so.
 2 links in a directory of its own and marks its work as done before it moves or writes any output that was asked for. A
-refusal, an error or a signal before the mark leaves no output, and 1 goes on with the ordinary build. After the mark the
-build is that of 2: an error in writing the outputs is the error of `build-exe`, as in the ordinary build. -/
+refusal, an error, a signal or a limit before the mark leaves no output, and 1 goes on with the ordinary build. After the
+mark the build is that of 2: an error in writing the outputs is the error of `build-exe`, as in the ordinary build.
+
+The mark is the permit, a file that 1 makes before it starts 2, renamed by 2 with the digest of the linked program in it
+(`begin`). Before 1 stops 2 it renames the permit too (`revoke`). Only one rename of a file succeeds, so either the mark is
+there and no limit applies any more, or it can never come. -/
 
 namespace LeanNative.Driver.KernelRoute
 open Lean LeanNative.IR LeanNative.Replace
@@ -53,9 +57,16 @@ structure Table where
 
 def tableFile := "table.json"
 def refusalFile := "refusal"
-/-- The mark: everything that can refuse the kernel is behind, and publishing begins. The remarks run of `--clang-remarks`
-    comes after it, so its error is the error of the build and not a refusal. -/
+/-- The mark: everything that can refuse the kernel is behind, and publishing begins. It holds the SHA-256 of the linked
+    program. The remarks run of `--clang-remarks` comes after it, so its error is the error of the build and not a refusal. -/
 def doneFile := "installed"
+/-- What becomes the mark. 1 makes it, and 2 cannot. -/
+def permitFile := "permit"
+def revokedFile := "revoked"
+/-- 2 says with it that the gate has accepted the theorem, and that the wider limit applies. -/
+def acceptedFile := "accepted"
+/-- Locked by 1 as long as it runs. 2 ends itself and its group when it gets the lock. -/
+def aliveFile := "alive"
 /-- Where 2 leaves the working directory if `LEAN_NATIVE_KEEP_WORK_DIR` asks for it. -/
 def keepVar := "LEAN_NATIVE_KEEP_WORK_DIR"
 def proofModule : Name := `KernelProof
@@ -88,16 +99,184 @@ def writeTable (dir : System.FilePath) (o : KernelOffer.Offer) (program : Progra
 
 export LeanNative.IR (present)
 
+/-! ### The limits of `kernel-install`
+
+They hold for its whole process group, with `clang`, `lld` and `sha256sum`, and only before the mark. -/
+
+/-- Time, and resident and swapped memory. -/
+structure Limit where
+  seconds : Nat
+  mib : Nat
+
+/-- Measured on an ARM64 Linux machine with 14 cores: `divisor_sum` takes 0.4 s and 0.6 GiB until `clang` starts, and then
+    0.2 s and 1.1 GiB until the mark; with 4000 more functions in the program it is 25 s and 1.2 GiB, then 25 s and 2.4 GiB.
+    Pages that processes share count for each. -/
+structure Limits where
+  /-- until the gate has accepted the theorem -/
+  gate : Limit := { seconds := 120, mib := 8192 }
+  /-- from there to the mark: the rest of the program is compiled and linked -/
+  link : Limit := { seconds := 1800, mib := 16384 }
+
+/-- The program that decides, and its limits. The tests put others in place. -/
+structure Child where
+  cmd : Option String := none
+  limits : Limits := {}
+
+/-- A process that has not ended: its number, its group and its memory in KiB. -/
+abbrev Proc := Nat × Nat × Nat
+
+/-- Linux. `group` is the only one whose memory is read. -/
+def procsOfProc (group : Nat) : IO (Array Proc) := do
+  let mut found := #[]
+  for entry in ← System.FilePath.readDir "/proc" do
+    let some pid := entry.fileName.toNat? | continue
+    try
+      -- `pid (name) state parent group …`, and the name is any bytes
+      let stat ← IO.FS.readBinFile (entry.path / "stat")
+      let rest := (List.range stat.size).reverse.find? (stat[·]! == ')'.toUInt8)
+      let some text := String.fromUTF8? (stat.extract (rest.getD 0 + 2) stat.size) | continue
+      let state :: _ :: pgrp :: _ := text.splitOn " " | continue
+      if state == "Z" || state == "X" then continue
+      let some pgrp := pgrp.toNat? | continue
+      let mut kib := 0
+      if pgrp == group then
+        for line in ← IO.FS.lines (entry.path / "status") do
+          if line.startsWith "VmRSS:" || line.startsWith "VmSwap:" then
+            kib := kib + ((line.splitOn " ").filterMap (·.toNat?)).sum
+      found := found.push (pid, pgrp, kib)
+    catch _ => continue -- it has ended
+  return found
+
+/-- The same from `ps`, for a system without `/proc`. Swapped memory does not count there. -/
+def procsOfPs : IO (Array Proc) := do
+  let out ← IO.Process.output { cmd := "ps", args := #["-A", "-o", "pid=,pgid=,rss=,stat="] }
+  return (out.stdout.splitOn "\n").toArray.filterMap fun line => do
+    let [pid, pgrp, kib, state] := (line.splitOn " ").filter (!·.isEmpty) | none
+    if state.startsWith "Z" then none else return (← pid.toNat?, ← pgrp.toNat?, ← kib.toNat?)
+
+/-- The way to list the processes of a group with their memory, if there is one: the list has to show this process. -/
+def lister? : IO (Option (Nat → IO (Array Nat))) := do
+  let self := (← IO.Process.getPID).toNat
+  for list in [procsOfProc, fun _ => procsOfPs] do
+    if (← try list self catch _ => pure #[]).any (·.1 == self) then
+      return some fun group => return (← list group).filterMap fun (_, pgrp, kib) => if pgrp == group then some kib else none
+  return none
+
+/-- Takes the permit away. `true`: there is no mark and there never will be. -/
+def revoke (dir : System.FilePath) : IO Bool := do
+  try IO.FS.rename (dir / permitFile) (dir / revokedFile); return true
+  catch _ => return (← (present (dir / doneFile)).toBaseIO) matches .ok false
+
+/-- Runs `kernel-install` as `spawn` says, in a process group of its own, and ends when no process of the group is left.
+    The first part of the result is the limit that stopped it. Where the processes cannot be listed only the time is limited,
+    the first process is waited for and the others are only killed. -/
+def supervise (dir : System.FilePath) (limits : Limits) (spawn : IO.Process.SpawnArgs) :
+    IO (Option String × Except IO.Error IO.Process.Output) := do
+  IO.FS.writeFile (dir / permitFile) ""
+  let alive ← IO.FS.Handle.mk (dir / aliveFile) .write
+  -- a file system without locks: then 2 does not see the end of this process
+  let locked ← try alive.lock; pure true catch _ => pure false
+  unless locked do IO.FS.removeFile (dir / aliveFile)
+  let list? ← lister?
+  let child ← IO.Process.spawn { spawn with stdin := .null, stdout := .piped, stderr := .piped, setsid := true }
+  let group := child.pid.toNat
+  try
+    let mut stopped := none
+    let stdout ← IO.asTask (prio := .dedicated) child.stdout.readToEnd
+    let stderr ← IO.asTask (prio := .dedicated) child.stderr.readToEnd
+    let mut (limit, what) := (limits.gate, "the gate")
+    let mut start ← IO.monoMsNow
+    let mut nextLook := start
+    let mut code? ← child.tryWait
+    while code?.isNone && stopped.isNone do
+      if ← (dir / doneFile).pathExists then
+        -- no limit after the mark
+        code? := some (← child.wait)
+        break
+      if what == "the gate" && (← (dir / acceptedFile).pathExists) then
+        (limit, what, start) := (limits.link, "the link", ← IO.monoMsNow)
+      let now ← IO.monoMsNow
+      let mut over := none
+      if now - start > limit.seconds * 1000 then over := some s!"{limit.seconds} s"
+      else if let some list := list? then
+        if now ≥ nextLook then
+          if (← try list group catch _ => pure #[]).sum > limit.mib * 1024 then over := some s!"{limit.mib} MiB"
+          -- a long list of processes must not slow the build down
+          let after ← IO.monoMsNow
+          nextLook := after + max 100 (20 * (after - now))
+      if let some bound := over then
+        if ← revoke dir then
+          stopped := some (s!"limit: {what} took more than {bound}" ++
+            if list?.isNone then "; memory was not limited, for the processes cannot be listed" else "")
+          break
+      IO.sleep 5
+      code? ← child.tryWait
+    if stopped.isSome then child.kill
+    let code ← match code? with | some code => pure code | none => child.wait
+    return (stopped, ← collect dir child list? group code stdout stderr)
+  catch e =>
+    -- nothing may live on after an error here either
+    let _ ← revoke dir
+    child.kill
+    let _ ← child.wait
+    throw e
+  finally if locked then alive.unlock
+where
+  /-- After the first process: the rest of the group, and the output. -/
+  collect {cfg} (dir : System.FilePath) (child : IO.Process.Child cfg) (list? : Option (Nat → IO (Array Nat))) (group : Nat)
+      (code : UInt32) (stdout stderr : Task (Except IO.Error String)) : IO (Except IO.Error IO.Process.Output) := do
+    let _ ← revoke dir
+    match list? with
+    | none => child.kill
+    | some list =>
+      -- twice, for a process that starts another and ends can be missed once. The number of the group belongs to no other
+      -- as long as one of its processes lives, so only then a signal is sent
+      let mut empty := 0
+      while empty < 2 do
+        if (← list group).isEmpty then empty := empty + 1
+        else
+          empty := 0
+          child.kill
+          IO.sleep 5
+    -- only a process that has left the group can still hold the pipes
+    for _ in [0:2000] do
+      if (← IO.hasFinished stdout) && (← IO.hasFinished stderr) then
+        return do return { exitCode := code, stdout := ← stdout.get, stderr := ← stderr.get }
+      IO.sleep 5
+    return .error (.userError "[lean-native] the output of kernel-install has no end: a process outside its group holds it")
+
+/-- What is wrong with the program at `outBin`, which the mark names by its digest. -/
+def fault? (dir : System.FilePath) (outBin : String) : IO (Option String) := do
+  let digest ← IO.FS.readFile (dir / doneFile)
+  unless digest.length == 64 && digest.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do
+    return some "the mark of kernel-install is damaged"
+  unless ← present outBin do return some s!"{outBin} is missing after kernel-install marked its work as done"
+  unless (← Par.sha256Of outBin) == digest do return some s!"{outBin} is not the program that kernel-install linked"
+  return none
+
+/-- The mark is there: `out` is what `build-exe` passes on. A success needs the program of the mark at `outBin`. An error of
+    `kernel-install` stays as it is, with what is known about the program. -/
+def checked (dir : System.FilePath) (outBin : String) (out : IO.Process.Output) : IO IO.Process.Output := do
+  let fault := (← fault? dir outBin).map (s!"[lean-native] {·}\n")
+  if out.exitCode == 0 then
+    if let some fault := fault then throw (.userError (fault ++ "No other build was made; the outputs are not to be used."))
+    return out
+  let ended := if out.exitCode ≥ 128 then s!"[lean-native] kernel-install ended with exit code {out.exitCode} after its mark\n" else ""
+  return { out with stderr := out.stderr ++ ended ++ fault.getD "" }
+
 /-- After `kernel-install`. `.ok`: the mark is there, so the kernel stays, whether or not the output of `kernel-install`
-    could be read. An outcome that is not known counts as this, with the error: the outputs may be written already. -/
-def outcome (dir : System.FilePath) (ended : Except IO.Error IO.Process.Output) :
+    could be read and its program is in place. An outcome that is not known counts as this, with the error: the outputs may
+    be written already. -/
+def outcome (dir : System.FilePath) (outBin : String) (stopped : Option String) (ended : Except IO.Error IO.Process.Output) :
     IO (Except String (Except IO.Error IO.Process.Output)) := do
   match ← (present (dir / doneFile)).toBaseIO with
   | .error e => return .ok (.error e)
-  | .ok true => return .ok ended
+  | .ok true => return .ok (← (do checked dir outBin (← EIO.ofExcept ended)).toBaseIO)
   | .ok false =>
-    let _ ← EIO.ofExcept ended
-    return .error (← try IO.FS.readFile (dir / refusalFile) catch _ => pure "kernel-install failed")
+    if let some why := stopped then return .error why
+    let out ← EIO.ofExcept ended
+    return .error (← try IO.FS.readFile (dir / refusalFile)
+      catch _ => pure s!"kernel-install failed: exit code {out.exitCode}")
 
 /-- Runs `act` with a new directory `stage`. One that was there before is an error and is not touched. -/
 def withStage {α} (stage : System.FilePath) (act : CoreM α) : CoreM α := do
@@ -108,7 +287,8 @@ def withStage {α} (stage : System.FilePath) (act : CoreM α) : CoreM α := do
     is over, and `build-exe` ends with it. Otherwise the reason why the caller goes on as if nothing had been tried: no error
     leaves here before the kernel stays, no output was touched, and the steps of the search are not counted. Once it stays,
     an error is an error of the build. -/
-def attempt (args : List String) (outBin : String) (program : Program) : CoreM (Except String UInt32) := do
+def attempt (args : List String) (outBin : String) (program : Program)
+    (child : Child := {}) : CoreM (Except String UInt32) := do
   let steps ← IO.getNumHeartbeats
   try withCurrHeartbeats do
     let o ← match ← tryCatchRuntimeEx (KernelOffer.find program.module program.stockC)
@@ -133,17 +313,39 @@ where
       let stage := System.FilePath.mk s!"{outBin}.stage-{← IO.monoNanosNow}"
       withStage stage do
         let keep ← IO.getEnv keepVar
-        let ended ← EIO.toBaseIO <| IO.Process.output {
-          cmd := (← IO.appPath).toString
+        let cmd ← child.cmd.getDM (return (← IO.appPath).toString)
+        let ran ← EIO.toBaseIO <| supervise dir child.limits {
+          cmd
           args := #["kernel-install", dir.toString, stage.toString] ++ args
           env := #[("LEAN_ABORT_ON_PANIC", "1"), (keepVar, keep.map fun _ => (dir / "work").toString)] }
-        let r ← outcome dir ended
+        let r ← outcome dir outBin (ran.toOption.bind (·.1)) (ran.bind (·.2))
         if r matches .ok _ then
           if let some d := keep then try IO.FS.rename (dir / "work") d catch _ => pure ()
         return r
     finally try IO.FS.removeDirAll dir catch _ => pure ()
 
 /-! ## 2. In the process that decides -/
+
+/-- Makes the mark, once: the permit is then gone. An error if there is none, or if 1 has taken it. -/
+def begin (dir : System.FilePath) (digest : String) : IO Unit := do
+  -- this mode does not create a file
+  let permit ← IO.FS.Handle.mk (dir / permitFile) .readWrite
+  permit.putStr digest
+  permit.flush
+  IO.FS.rename (dir / permitFile) (dir / doneFile)
+
+/-- A process group of its own gets no Ctrl-C from the terminal, and no one limits it when `build-exe` is gone. So it
+    watches `build-exe`, and ends with all its processes. -/
+def endWithParent (dir : System.FilePath) : IO Unit := do
+  unless ← (dir / aliveFile).pathExists do return
+  let alive ← IO.FS.Handle.mk (dir / aliveFile) .readWrite
+  let _ ← IO.asTask (prio := .dedicated) do
+    repeat
+      if ← alive.tryLock then
+        let group := toString (← IO.Process.getPID)
+        try let _ ← IO.Process.output { cmd := "sh", args := #["-c", "kill -9 -- \"-$1\"", "sh", group] } catch _ => pure ()
+        IO.Process.exit 1
+      IO.sleep 250
 
 /-- An error is the reason for the receipt. -/
 abbrev Install := ExceptT String IO
@@ -162,7 +364,7 @@ structure Installed where
   fields : List (String × Json)
 
 def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (ltoMode : String)
-    (facts : Option OptFacts.Sink := none) : Install Installed := do
+    (facts : Option OptFacts.Sink := none) (accepted : IO Unit := pure ()) : Install Installed := do
   searchPathRef.set []
   let table : Table ← ExceptT.mk (return Json.parse (← IO.FS.readFile (dir / tableFile)) >>= fromJson?)
   let own ← IO.FS.createTempDir
@@ -175,6 +377,7 @@ def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (l
     IO.FS.writeFile (own / "table") s!"Main\t{dir / "Main.olean"}\t{table.main}\n{proofModule}\t{dir / "KernelProof.olean"}\t{table.proof}\n"
     let a ← ExceptT.mk <| Gate.accept
       { toolchain, lib := ← libDir, manifest := own / "manifest", table := own / "table", fn := table.fn, thm := table.thm } own
+    accepted
     let fn := table.fn.toName
     let f := LCNFIngest.mangleDeclName "" fn
     let p := table.program

@@ -517,6 +517,7 @@ def install(name, fn="f", thm="forF", main=old, proof=proofs, program=PROGRAM, s
     (d / "Main.olean").write_bytes(main); (d / "KernelProof.olean").write_bytes(proof)
     table = dict(fn=fn, thm=thm, main=digest(d / "Main.olean"), proof=digest(d / "KernelProof.olean"), program=program)
     (d / "table.json").write_text(json.dumps(table))
+    (d / "permit").write_text("")  # what becomes the mark; `build-exe` makes it
     spoil(d)
     exe = d / "exe"
     (d / "stage").mkdir()
@@ -524,6 +525,7 @@ def install(name, fn="f", thm="forF", main=old, proof=proofs, program=PROGRAM, s
                        text=True, env=dict(ENV, LEAN_ABORT_ON_PANIC="1"))
     done = r.returncode == 0 and (d / "installed").exists()
     if done != exe.exists(): bad(f"table {name}: a program without its mark, or the mark without a program")
+    if done and ((d / "installed").read_text() != digest(exe) or (d / "permit").exists()): bad(f"table {name}: the mark is not the digest")
     return exe if done else None, (d / "refusal").read_text() if (d / "refusal").exists() else f"exit {r.returncode}"
 want = out(stock("Main"), small)
 for name, fn, thm in [("f", "f", "forF"), ("g", "g", "forG")]:
@@ -593,6 +595,7 @@ for name, (why, args) in {
  "no such code": ("install: not one definition in C", dict(program=dict(PROGRAM, stockC=PROGRAM["stockC"].replace("l_f(", "l_e(")))),
  "no parameter": ("install: no parameter", dict(fn="c", thm="constant")),
  **{"usize " + way: ("install: a value without its declared type", dict(program=make(USIZE))) for way, make in WAYS.items()},
+ "no permit": (r"internal: no such file or directory .*permit", dict(spoil=lambda d: (d / "permit").unlink())),
  "no table": (r"internal: no such file or directory .*table\.json", dict(spoil=lambda d: (d / "table.json").unlink())),
 }.items():
     exe, got = install(name, **args)
