@@ -35,6 +35,11 @@ jobs:
           set -euo pipefail
           python3 scripts/check_runtime_abi_sync.py --self-test
           python3 scripts/check_runtime_abi_sync.py
+          if command -v sudo >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          fi
+          python3 scripts/check_holdout_airgap.py --self-test --require-physical
+          python3 scripts/check_holdout_airgap.py --check
           python3 scripts/check_lean_mlir_bridge_sync.py --self-test
           python3 scripts/check_lean_mlir_bridge_sync.py
           python3 scripts/check_amdgpu_isa_sync.py --self-test
