@@ -21,7 +21,7 @@ def lit(b):
     return f'unpack {len(b)} [\n  ' + ',\n  '.join(lines) + ']'
 
 
-def code(name, f, loop, is_, right='no_fast', fast=''):
+def code(name, f, loop, is_):
     b = read(name + '.bin')
     return f'''
 /-- The entry of `{loop}`, as a number: the first byte is the lowest one. -/
@@ -29,7 +29,32 @@ def {name}Number : Nat :=
   {int.from_bytes(b, "little"):#x}
 
 /-- **These {len(b)} bytes compute `{f}`.** -/
-theorem {name}_computes : ComputesWord {len(b)} {name}Number 3 {f} := computes_found (name := "{name}") {fast}{is_} {right} (by decide +kernel)
+theorem {name}_computes : ComputesWord {len(b)} {name}Number 3 {f} := computes_found (name := "{name}") {is_} no_fast (by decide +kernel)
+'''
+
+
+def text(name):
+    return open(f'{sys.argv[1]}/{name}').read()
+
+
+def lanes(name, f, loop, is_):
+    b = read(name + '.bin')
+    return f'''
+/-- What the search found for the loop and for the blocks. Only a hint: the checker refuses a wrong one. -/
+def {name}Base : X86Lower.Found :=
+  {text(name + '.base')}
+
+def {name}Fast : X86Lower.Found :=
+  {text(name + '.fast')}
+
+/-- The entry of `{loop}`, as a number: the first byte is the lowest one. -/
+def {name}Number : Nat :=
+  {int.from_bytes(b, "little"):#x}
+
+/-- **These {len(b)} bytes compute `{f}`.** -/
+theorem {name}_computes : ComputesWord {len(b)} {name}Number 3 {f} :=
+  computes_digits (name := "{name}") (fast := splitK "{name}" {loop}) {is_} (fun _ => split_right)
+    (g := {name}Base) (g' := {name}Fast) (by decide +kernel)
 '''
 
 
@@ -54,11 +79,12 @@ import Plans.ByteSplitProof
 # Bytes with a second kernel in blocks of 64 bytes
 
 Made by `test/bytes.sh`, as `ByteCodes.lean`. The second kernel is what `splitK` gives for the loop, and it is right by `split_right`, for every loop. It
-runs if the feature word has AVX512F and AVX512DQ; otherwise the loop byte by byte answers.
+runs if the feature word has AVX512F and AVX512DQ; otherwise the loop byte by byte answers. The search for registers is too deep for the kernel here, so its
+result is written down, and the kernel runs the checker alone (`computes_digits`).
 -/
 
 namespace Entry''')
-    print(''.join(code(*c, '(fun _ => split_right)', f'(fast := splitK "{c[0]}" {c[2]}) ') for c in LANES))
+    print(''.join(lanes(*c) for c in LANES))
     print('end Entry')
 else:
     b = read('hash.bin')
