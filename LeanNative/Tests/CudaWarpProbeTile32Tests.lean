@@ -1,0 +1,16 @@
+import LeanNative.CUDA.WarpProbeTile32
+
+open LeanNative.CUDA
+open LeanNative.CUDA.WarpProbeTile32
+
+#check warpProbeTile32_hit_and_wildcard_witness
+#check warpProbeTile32_full_miss_witness
+#check warpProbeTile32_multi_tile_pack_layout
+#check warpProbeTile32_oversized_rejected
+#check unpredicatedWarpProbeTile32_dataRace
+
+#print axioms warpProbeTile32_hit_and_wildcard_witness
+#print axioms warpProbeTile32_full_miss_witness
+#print axioms warpProbeTile32_multi_tile_pack_layout
+#print axioms warpProbeTile32_oversized_rejected
+#print axioms unpredicatedWarpProbeTile32_dataRace
