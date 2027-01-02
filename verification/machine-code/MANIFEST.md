@@ -62,10 +62,14 @@ a run are errors, as for x86. So a change of the forms, or of another file that 
 pull request; `arm64/lower/HARDWARE.md` has the commands.
 
 ## CI
-One step of `roadmap-conformance.yml`, for every pull request against `main` and every push to `main`: fetch both trees, check, plant the faults, check the size and
-print its change against `main`. No Lean build. So CI does not check `emit_forms` or the other machine code theorems again; a job that builds
-the x86 lowering with its model costs about 5 minutes on 8 cores (17 minutes of CPU time), one for ARM 1.2 minutes (1.5), measured without
-the installation of Lean; the x86 job needs the fetched model.
+Two places. One step of `roadmap-conformance.yml`, for every pull request against `main` and every push to `main`: fetch both trees, check, plant the faults,
+check the size and print its change against `main`. No Lean build.
+
+The job `machine-code` of `ci.yml`: fetch both trees, check, then `ci_build.py`, which builds every `lean_lib` and `lean_exe` of every package below this
+directory and audits their axioms (`Audit.lean`). So a proof such as `emit_forms` is checked again there. It runs on every push to `main`, and on a pull request
+that changes a file of this directory other than Markdown, a file of the root that these packages import (`machine_code_cone` in `scripts/ci_classify.py`),
+or a build file of the root or of CI. It does not run the packages' test scripts (`run.sh`, `link.sh`, the programs `cases`, `tamper` and `gate`),
+the hardware tests, `difftest/` or `leanchecker`, and it does not build `verification/lean-mlir-bridge`.
 
 ## What a manifest does not show
 - **That the model is right.** It shows which text is trusted, that it is the reviewed one, and which evidence exists.
