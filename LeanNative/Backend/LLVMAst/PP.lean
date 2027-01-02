@@ -507,11 +507,11 @@ private theorem suffix_append (sep : String) (xs ys : List String) :
 
 private theorem head_suffix (sep x : String) (xs : List String) :
     sep.intercalate (x :: xs) = x ++ suffix sep xs := by
-  induction xs generalizing x with
-  | nil => simp [suffix]
+  induction xs generalizing x with -- by `rfl`: the bridge's toolchain has no lemmas for this
+  | nil => exact (show sep.intercalate [x] = x from rfl).trans (by simp [suffix])
   | cons y ys ih =>
-    rw [String.intercalate_cons_cons, ih, suffix]
-    simp only [String.append_assoc]
+    rw [show sep.intercalate (x :: y :: ys) = sep.intercalate ((x ++ sep ++ y) :: ys) from rfl, ih]
+    simp only [suffix, String.append_assoc]
 
 private theorem more_eq (sep : String) (emit : String → α → String) (pp : α → String)
     (h : ∀ s x, emit s x = s ++ pp x) (s : String) (xs : List α) :
@@ -527,7 +527,7 @@ private theorem joined_eq (sep : String) (emit : String → α → String) (pp :
     (h : ∀ s x, emit s x = s ++ pp x) (s : String) (xs : List α) :
     joined sep emit s xs = s ++ sep.intercalate (xs.map pp) := by
   cases xs with
-  | nil => simp [joined]
+  | nil => simp [joined, String.intercalate]
   | cons x xs =>
     rw [joined, more_eq sep emit pp h, h, List.map_cons, head_suffix, String.append_assoc]
 
