@@ -288,8 +288,8 @@ output with stock's; `verification/par-threads` and `verification/par-bytes` are
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1414 lines\
-`LeanNative/Driver/BuildExe.lean`, 1528 lines
+`LeanNative/IR/LCNFIngest.lean`, 1416 lines\
+`LeanNative/Driver/BuildExe.lean`, 1527 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -298,9 +298,10 @@ output with stock's; `verification/par-threads` and `verification/par-bytes` are
   `.olean` lies under `<sysroot>/lib/lean`, decided by `LeanNative/IR/ToolchainOrigin.lean`; its name
   plays no part. The same test exempts toolchain modules from the library symbol collision check.
   The `driver_main.c` of `--backend=lnir` runs the initializer of `Init` and none of the program's module. So that backend refuses a
-  module for which Lean's tables of `[init]` and `[builtin_init]` have an entry (`BuildExe.refuseStartup`), or that has a constant
-  with Lean code that stock's C code would compute at start-up; of those, only boxed values that the compiler makes for a closed
-  term are left out without a refusal, and only if no native code reads them.
+  module that imports any other module than the toolchain's `Init` (`BuildExe.refuseImports`), that has an entry in Lean's tables
+  of `[init]` and `[builtin_init]` (`BuildExe.refuseStartup`), or that has a constant with Lean code that stock's C code would
+  compute at start-up. Of those, only boxed values that the compiler makes for a closed term are left out without a refusal, and
+  only if no native code reads them. `LCNFIngest.isCompilerConst` tells closed terms and these values from the program's constants.
   An `unsafe` declaration is not lowered, with one closed exception (`LCNFIngest.loopTemplates`):
   the specialized `_at_` copies that the compiler makes of eight loop helpers of the toolchain —
   `repeatM.erased` (of `Init.While`),
@@ -586,7 +587,7 @@ tested by programs whose output is compared with that of stock Lean, which is no
     enough. The theorems take this as a premise (`args`), and no check compares it with the code that enters.
   - `find` (`LeanNative/Driver/KernelOffer.lean`) offers only what `loudCall?` and `followsStock` let pass:
     they need the environment of the elaboration, which `kernel-install` does not have. It offers nothing for a program
-    with actions that run before `main` (`hasStartup` in `LeanNative/Driver/Par.lean`); nothing asks this again.
+    with actions that run before `main` (`hasStartup` in `LeanNative/IR/LCNFIngest.lean`); nothing asks this again.
   - `K.decode` (`LeanNative/Transform/Replace/Decode.lean`), compiled, computes the function its theorem is
     about. `install` and `callsOnly` (`LeanNative/Transform/Replace/Install.lean`), compiled, are those of
     the theorem `install_ok`. They stay beside the definitions that the proofs import. `callsOnly` finds the addresses that

@@ -3467,7 +3467,7 @@
      }
     }
    ],
-   "assumes": "The fixed C text starts the runtime as Lean does, without the initializer of the program's module. What that initializer would do besides static data and closed terms is refused; this is checked and tested, not proved.",
+   "assumes": "The fixed C text starts the runtime as Lean does, without the initializer of the program's module. What that initializer would do besides static data and the compiler's boxed values for closed terms is refused, and so is any import but `Init`; this is checked and tested, not proved.",
    "tests": [
     {
      "file": "LeanNative/Tests/BackendPlanPolicyTests.lean",

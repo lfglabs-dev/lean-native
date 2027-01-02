@@ -294,12 +294,6 @@ def startupActions (env : Environment) : List (Lean.Name × String) :=
 /-- The module has start-up actions. -/
 def hasStartup (env : Environment) : Bool := !(startupActions env).isEmpty
 
-/-- A constant that the compiler made: a closed term, or `<closed term>._boxed_const_<i>`, which holds a boxed literal or constant.
-    A user's constant with the name of such a box does not count: it is a constant of the environment, and the box is not. -/
-def isCompilerConst (env : Environment) (n : Lean.Name) : Bool :=
-  Lean.isClosedTermName env n ||
-    (n matches .str .. && n.getString!.startsWith "_boxed_const_" && Lean.isClosedTermName env n.getPrefix && !env.contains n)
-
 /-- The `stock.c` wrapper reading nullary constant `sym`. -/
 def constReadSym (sym : String) : String := "__lnir_const_" ++ sym
 
@@ -1027,6 +1021,14 @@ def isMadePart (s : String) : Bool :=
 /-- Whether `s` is `stem` and a number as the compiler prints it. -/
 def isNumbered (stem s : String) : Bool :=
   (s.dropPrefix? stem).any fun n => n.toNat?.any (toString · == n.toString)
+
+/-- A constant that the compiler made: a closed term `f._closed_<i>`, which stock computes when it is first read, or
+    `f._closed_<i>._boxed_const_<j>`, which holds a boxed literal or constant. Lean's table of closed terms is not written to an
+    `.olean`, so the name decides; but what the user declared is a constant of the environment, and what the compiler made is not. -/
+def isCompilerConst (env : Environment) (n : Name) : Bool :=
+  let closed : Name → Bool := fun | .str _ s => isNumbered "_closed_" s | _ => false
+  let name := n.eraseMacroScopes
+  !env.contains n && (closed name || (name matches .str .. && isNumbered "_boxed_const_" name.getString! && closed name.getPrefix))
 
 /-- Whether the compiler gives such names to the parts that it makes of a definition. -/
 def isMadeName : Name → Bool

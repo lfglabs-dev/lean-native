@@ -64,7 +64,9 @@ private def refused : List (String × String × String) := [
   ("moduleFile", program "initialize bad 3\n" "module\n", init),
   ("plain", program (slow "my_set"), constant),
   ("closedName", program (slow "my_closed_set"), constant),
-  ("initName", program (slow "a___init_b"), constant)]
+  ("initName", program (slow "a___init_b"), constant),
+  ("closedNumber", program (slow "none._closed_0"), constant),
+  ("closedBox", program (slow "none._closed_0._boxed_const_x"), constant)]
 
 /-- Nothing to do at start-up, so these still build. `import Std` is no such program: `lnir` refuses every import but `Init`. -/
 private def honest : List (String × String) := [
@@ -102,6 +104,8 @@ run_cmd withHarness fun h => do
   -- The actions do run where the build does not refuse them.
   let command := h.path "command.lean"
   stops "plan" ["backend-plan", command, "--backend=lnir"] init
+  IO.FS.writeFile (h.path "importsStd.lean") (program "" "import Std\n")
+  stops "plan, import" ["backend-plan", h.path "importsStd.lean", "--backend=lnir"] "supports only Init imports"
   ends "hybrid" [command, "--backend=hybrid"] 1 "end of file"
   ends "lake-llvm" [command, "--backend=lake-llvm"] 1 "end of file"
   for backend in ["--backend=hybrid", "--backend=lake-llvm"] do
@@ -114,6 +118,9 @@ run_cmd withHarness fun h => do
   IO.FS.writeFile (h.path "boxed.lean") (program scan)
   let plan ← cli ["backend-plan", h.path "boxed.lean", "--backend=hybrid"]
   unless plan.exitCode == 0 && !has plan.stdout "_boxed__const_" do h.fail s!"boxed: {plan.stdout}, {plan.stderr}"
+  IO.FS.writeFile (h.path "boxedMacro.lean") (program ("macro \"gen\" : command => `(\n" ++ scan ++ ")\ngen\n"))
+  let plan ← cli ["backend-plan", h.path "boxedMacro.lean", "--backend=hybrid"]
+  unless plan.exitCode == 0 && !has plan.stdout "_boxed__const_" do h.fail s!"boxedMacro: {plan.stdout}, {plan.stderr}"
   IO.FS.writeFile (h.path "taken.lean") (program (scan ++ slow "scan._closed_0._boxed_const_9"))
   for backend in ["--backend=lnir", "--backend=hybrid"] do
     stops s!"taken, {backend}" ["backend-plan", h.path "taken.lean", backend] "has a name that Lean's compiler gives to parts"
@@ -122,7 +129,10 @@ run_cmd withHarness fun h => do
       ("Quiet", program "initialize bad 1\n", some init),
       ("QuietModule", program "initialize bad 1\n" "module\n", some init),
       ("Builtin", program "@[builtin_init] private def act : IO Unit := bad 3\n" "module\n", some builtin),
-      ("Honest", program "", none)] do
+      ("Honest", program "", none),
+      ("ClosedTerm", program "@[noinline] def less (x : UInt32) : UInt32 := x - 5\n@[noinline] def mk (y : UInt32) : UInt32 := y + less 8\n", none),
+      ("ClosedName", program (slow "my_closed_set"), some constant),
+      ("ClosedNumber", program (slow "none._closed_0") "module\n", some constant)] do
     IO.FS.writeFile (h.path s!"{name}.lean") src
     let olean ← IO.Process.output { cmd := h.lean, args := #["-o", h.path s!"{name}.olean", h.path s!"{name}.lean", s!"--root={h.dir}"] }
     unless olean.exitCode == 0 do h.fail s!"{name}: {olean.stderr}{olean.stdout}"

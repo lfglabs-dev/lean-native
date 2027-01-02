@@ -878,7 +878,7 @@ nothing → driver_main.c. **trusted**. Routes: `lnir`.
 Done by:
 - `lnirDriverMainC` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`
 
-Assumed: The fixed C text starts the runtime as Lean does, without the initializer of the program's module. What that initializer would do besides static data and closed terms is refused; this is checked and tested, not proved.
+Assumed: The fixed C text starts the runtime as Lean does, without the initializer of the program's module. What that initializer would do besides static data and the compiler's boxed values for closed terms is refused, and so is any import but `Init`; this is checked and tested, not proved.
 
 Tests: `LeanNative/Tests/BackendPlanPolicyTests.lean` (not in CI); `LeanNative/Tests/StartupActionTests.lean`.
 
