@@ -84,71 +84,86 @@ FORBIDDEN_HOLDOUT_PATH_RE = re.compile(
     r"(?:benchmarks/)?ordinary(?:/(?:programs\b|suite\.json\b)|[\"']\s*\)\.(?:r?glob|iterdir|walk)))"
 )
 
-INTERP_DIRECT_KEYWORDS: frozenset[str] = frozenset({
+# Exhaustive closed sets of `interpolatedStr` syntax/macro heads in Lean 4.37.1 (`src/lean` + `Init` + `Lake`):
+INTERP_0ARG: frozenset[str] = frozenset({
+    "s!",
+    "m!",
+    "f!",
+    "v!",
+    "println!",
+    "reportIssue!",
+    "reportDbgIssue!",
+    "reportEMatchIssue!",
     "throwError",
-    "logInfo",
-    "logWarning",
-    "logError",
     "dbg_trace",
 })
 
-INTERP_MULTIARG_KEYWORDS: frozenset[str] = frozenset({
-    "throwErrorAt",
-    "throwNamedError",
-    "throwNamedErrorAt",
-    "logInfoAt",
-    "logWarningAt",
-    "logErrorAt",
+INTERP_BRACKET: frozenset[str] = frozenset({
     "trace",
+    "trace_goal",
 })
 
-SIMPLE_ESCAPES: dict[str, str] = {
+INTERP_1ARG: frozenset[str] = frozenset({
+    "throwErrorAt",
+    "throwNamedError",
+    "logNamedError",
+    "logNamedWarning",
+})
+
+INTERP_2ARG: frozenset[str] = frozenset({
+    "throwNamedErrorAt",
+    "logNamedErrorAt",
+    "logNamedWarningAt",
+})
+
+BINDER_INTRO_KEYWORDS: frozenset[str] = frozenset({
+    "let",
+    "def",
+    "abbrev",
+    "theorem",
+    "opaque",
+    "axiom",
+    "fun",
+})
+
+QUOTABLE_ESCAPES: dict[str, str] = {
     "\\": "\\",
     '"': '"',
     "'": "'",
     "n": "\n",
     "r": "\r",
     "t": "\t",
-    "0": "\0",
 }
 
+LEAN_WHITESPACE: frozenset[str] = frozenset({" ", "\t", "\r", "\n"})
+HEX_DIGITS: frozenset[str] = frozenset("0123456789abcdefABCDEF")
 
-def _consume_escape(text: str, i: int) -> tuple[str, int]:
-    """Given `text[i] == '\\'`, decode one Lean escape sequence (including string gaps) and return `(decoded, next_i)`."""
+
+def _consume_escape(text: str, i: int, *, in_string: bool = True, is_interp: bool = False) -> tuple[str, int]:
+    """Decode one Lean 4.37.1 escape sequence at `text[i] == '\\'` matching `Init/Meta/Defs.lean`
+    (`decodeQuotedChar` + `decodeStringGap`) and `Lean/Parser/StrInterpolation.lean` (`\\{`)."""
     n = len(text)
     if i + 1 >= n:
         return "\\", i + 1
     nxt = text[i + 1]
-    # Lean 4 string gap: `\` followed by `\n` (or `\r\n`) and horizontal `[ \t]*` whitespace decodes to `""`:
-    if nxt == "\n":
-        k = i + 2
-        while k < n and text[k] in {" ", "\t"}:
-            k += 1
-        return "", k
-    if nxt == "\r" and i + 2 < n and text[i + 2] == "\n":
-        k = i + 3
-        while k < n and text[k] in {" ", "\t"}:
-            k += 1
-        return "", k
-    if nxt in SIMPLE_ESCAPES:
-        return SIMPLE_ESCAPES[nxt], i + 2
+    if nxt in QUOTABLE_ESCAPES:
+        return QUOTABLE_ESCAPES[nxt], i + 2
+    if is_interp and nxt == "{":
+        return "{", i + 2
     if nxt == "x" and i + 3 < n:
         hx = text[i + 2 : i + 4]
-        if all(c in "0123456789abcdefABCDEF" for c in hx):
+        if all(c in HEX_DIGITS for c in hx):
             return chr(int(hx, 16)), i + 4
     if nxt == "u" and i + 5 < n:
-        if text[i + 2] == "{":
-            end = text.find("}", i + 3)
-            if end != -1:
-                hx = text[i + 3 : end]
-                if 1 <= len(hx) <= 6 and all(c in "0123456789abcdefABCDEF" for c in hx):
-                    cp = int(hx, 16)
-                    if cp <= 0x10FFFF:
-                        return chr(cp), end + 1
-        else:
-            hx = text[i + 2 : i + 6]
-            if all(c in "0123456789abcdefABCDEF" for c in hx):
-                return chr(int(hx, 16)), i + 6
+        hx = text[i + 2 : i + 6]
+        if all(c in HEX_DIGITS for c in hx):
+            return chr(int(hx, 16)), i + 6
+    # Lean 4.37.1 `decodeStringGap`: `\` followed by 1+ whitespace chars (`' '`, `'\t'`, `'\r'`, `'\n'`) -> `""`:
+    if in_string and nxt in LEAN_WHITESPACE:
+        k = i + 2
+        while k < n and text[k] in LEAN_WHITESPACE:
+            k += 1
+        return "", k
     return nxt, i + 2
 
 
@@ -164,13 +179,11 @@ def _is_ident_rest(ch: str) -> bool:
     return _is_ident_body(ch) or ch == "!"
 
 
-def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, list[str]]], str]:
-    """Lex Lean 4 source into:
-    - `strings`: list of `(start_line, decoded_string_segment)` for every string / raw-string / interpolated chunk
-    - `backtick_names`: list of `(start_line, components)` for every `` `Foo.bar `` / `` ``Foo.«bar» `` literal and
-      top-level French-quoted `«...»` identifier
-    - `code_only`: source with comments and string/char/French-quoted contents blanked (preserving newlines)
-    """
+def _tokenize_once(
+    text: str,
+    disabled_quotes: frozenset[int],
+) -> tuple[list[tuple[int, str]], list[tuple[int, list[str]]], str, int | None]:
+    """Single lexing pass; returns `(strings, backtick_names, code_only, invalid_interp_quote_pos)`."""
     strings: list[tuple[int, str]] = []
     backtick_names: list[tuple[int, list[str]]] = []
     code_chars: list[str] = []
@@ -178,14 +191,64 @@ def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[i
     n = len(text)
     i = 0
     line = 1
-    # Stack of active interpolated strings; each entry is the `{` brace nesting depth >= 1 inside an interpolation hole.
-    interp_stack: list[int] = []
-    # `"direct"` after `<ident>!` / `throwError` / `logInfo` / `dbg_trace` (allows only whitespace/comments before `"`);
-    # `"multi"` after `throwErrorAt` / `trace` / `logInfoAt` (stays armed across target/class arg until `"` or statement boundary).
-    interp_pending: str | None = None
+    delim_depth = 0
+    prev_kw: str | None = None
+    # Active interpolation holes: `[open_quote_pos, brace_depth, outer_delim_depth, saved_arg_frames]`
+    interp_stack: list[list] = []
+    # Delimiter-depth-scoped pending `interpolatedStr` frames at the current hole level:
+    # `[base_delim_depth, kind ("args" | "need_bracket" | "in_bracket"), remaining_args, atom_active]`
+    arg_frames: list[list] = []
 
-    def consume_string_segment(is_interp: bool) -> None:
-        nonlocal i, line, interp_pending
+    def finish_atom_on_ws_or_sep() -> None:
+        while arg_frames:
+            top = arg_frames[-1]
+            if top[0] == delim_depth and top[1] == "args" and top[3] == "atom":
+                top[2] -= 1
+                top[3] = None
+            break
+
+    def before_non_quote_token(ch_tok: str, no_ws_before: bool) -> None:
+        while arg_frames:
+            top = arg_frames[-1]
+            if top[0] != delim_depth:
+                break
+            if top[1] == "need_bracket":
+                if ch_tok == "[":
+                    top[1] = "in_bracket"
+                    return
+                arg_frames.pop()
+                continue
+            if top[1] == "args":
+                if top[3] == "atom":
+                    if ch_tok == "." or (ch_tok == "[" and no_ws_before):
+                        return
+                    top[2] -= 1
+                    top[3] = None
+                if top[2] == 0 and top[3] is None:
+                    arg_frames.pop()
+                    continue
+            break
+
+    def mark_atom_started() -> None:
+        if arg_frames:
+            top = arg_frames[-1]
+            if top[0] == delim_depth and top[1] == "args" and top[2] > 0 and top[3] is None:
+                top[3] = "atom"
+
+    def arm_for_keyword(seg: str) -> None:
+        if prev_kw in BINDER_INTRO_KEYWORDS:
+            return
+        if seg in INTERP_0ARG:
+            arg_frames.append([delim_depth, "args", 0, None])
+        elif seg in INTERP_BRACKET:
+            arg_frames.append([delim_depth, "need_bracket", 0, None])
+        elif seg in INTERP_1ARG:
+            arg_frames.append([delim_depth, "args", 1, None])
+        elif seg in INTERP_2ARG:
+            arg_frames.append([delim_depth, "args", 2, None])
+
+    def consume_string_segment(is_interp: bool, quote_pos: int) -> int | None:
+        nonlocal i, line, delim_depth, arg_frames, prev_kw
         start_line = line
         buf: list[str] = []
         while i < n:
@@ -197,7 +260,7 @@ def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[i
                 i += 1
                 continue
             if c == "\\":
-                dec, nxt_i = _consume_escape(text, i)
+                dec, nxt_i = _consume_escape(text, i, in_string=True, is_interp=is_interp)
                 nl = text[i:nxt_i].count("\n")
                 if nl:
                     line += nl
@@ -208,28 +271,38 @@ def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[i
             if c == '"':
                 i += 1
                 strings.append((start_line, "".join(buf)))
-                return
+                return None
             if is_interp and c == "{":
                 i += 1
                 strings.append((start_line, "".join(buf)))
-                interp_stack.append(1)
-                interp_pending = None
+                interp_stack.append([quote_pos, 1, delim_depth, arg_frames])
+                delim_depth = 0
+                arg_frames = []
+                prev_kw = None
                 code_chars.append(" ")
-                return
+                return None
             buf.append(c)
             i += 1
+        if is_interp:
+            return quote_pos
         strings.append((start_line, "".join(buf)))
+        return None
 
+    saw_ws = True
     while i < n:
         ch = text[i]
         nxt = text[i + 1] if i + 1 < n else ""
 
-        # 0. Whitespace (preserves `interp_pending` across spaces/newlines between `s!` / `throwError` and `"..."`)
+        # 0. Whitespace
         if ch in {" ", "\t", "\r"}:
+            finish_atom_on_ws_or_sep()
+            saw_ws = True
             code_chars.append(ch)
             i += 1
             continue
         if ch == "\n":
+            finish_atom_on_ws_or_sep()
+            saw_ws = True
             line += 1
             code_chars.append("\n")
             i += 1
@@ -237,12 +310,16 @@ def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[i
 
         # 1. Line comment `-- ...`
         if ch == "-" and nxt == "-":
+            finish_atom_on_ws_or_sep()
+            saw_ws = True
             while i < n and text[i] != "\n":
                 i += 1
             continue
 
         # 2. Nested block comment `/- ... -/`
         if ch == "/" and nxt == "-":
+            finish_atom_on_ws_or_sep()
+            saw_ws = True
             depth = 1
             i += 2
             while i < n and depth > 0:
@@ -260,46 +337,37 @@ def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[i
                     i += 1
             continue
 
-        # 3. Interpolation hole `{` / `}` tracking
-        if interp_stack:
-            if ch == "{":
-                interp_stack[-1] += 1
-                interp_pending = None
-                code_chars.append(ch)
-                i += 1
-                continue
-            if ch == "}":
-                interp_stack[-1] -= 1
-                interp_pending = None
-                i += 1
-                if interp_stack[-1] == 0:
-                    interp_stack.pop()
-                    consume_string_segment(is_interp=True)
-                else:
-                    code_chars.append("}")
-                continue
+        no_ws_before = not saw_ws
+        saw_ws = False
 
-        # 4. Character literal `'c'` or `'\\...'` (distinct from identifier prime `x'` or `«foo»'`)
+        # 3. Character literal `'c'` or `'\\...'` (before brace/guillemet checks so `'{'`, `'}'`, `'«'` never desync!)
         if ch == "'" and (i == 0 or (not _is_ident_rest(text[i - 1]) and text[i - 1] != "»")):
             if i + 2 < n and text[i + 1] != "\\" and text[i + 1] != "\n" and text[i + 2] == "'":
-                interp_pending = None
+                before_non_quote_token("'", no_ws_before)
+                mark_atom_started()
+                prev_kw = None
                 code_chars.append(" ")
                 i += 3
                 continue
             if i + 1 < n and text[i + 1] == "\\":
-                _, end_esc = _consume_escape(text, i + 1)
+                _, end_esc = _consume_escape(text, i + 1, in_string=False, is_interp=False)
                 if end_esc < n and text[end_esc] == "'" and "\n" not in text[i : end_esc + 1]:
-                    interp_pending = None
+                    before_non_quote_token("'", no_ws_before)
+                    mark_atom_started()
+                    prev_kw = None
                     code_chars.append(" ")
                     i = end_esc + 1
                     continue
 
-        # 5. Raw string literal `r"..."` or `r#"..."#` (`k >= 0` `#` delimiters)
+        # 4. Raw string literal `r"..."` or `r#"..."#` (`k >= 0` `#` delimiters)
         if ch == "r" and nxt in {"#", '"'} and (i == 0 or (not _is_ident_rest(text[i - 1]) and text[i - 1] != "»")):
             j = i + 1
             while j < n and text[j] == "#":
                 j += 1
             if j < n and text[j] == '"':
+                before_non_quote_token("r", no_ws_before)
+                mark_atom_started()
+                prev_kw = None
                 hashes = j - (i + 1)
                 closing = '"' + ("#" * hashes)
                 start_line = line
@@ -315,19 +383,37 @@ def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[i
                 line += nl_count
                 code_chars.append("\n" * nl_count if nl_count else " ")
                 strings.append((start_line, raw))
-                interp_pending = None
                 continue
 
-        # 6. Ordinary or interpolated string literal `"..."`
+        # 5. Ordinary or interpolated string literal `"..."`
         if ch == '"':
-            is_interp = interp_pending is not None
-            interp_pending = None
+            if arg_frames and arg_frames[-1][0] == delim_depth and arg_frames[-1][1] == "args" and arg_frames[-1][3] == "atom":
+                arg_frames[-1][2] -= 1
+                arg_frames[-1][3] = None
+            is_interp = False
+            if (
+                i not in disabled_quotes
+                and arg_frames
+                and arg_frames[-1][0] == delim_depth
+                and arg_frames[-1][1] == "args"
+                and arg_frames[-1][2] == 0
+                and arg_frames[-1][3] is None
+            ):
+                arg_frames.pop()
+                is_interp = True
+            else:
+                before_non_quote_token('"', no_ws_before)
+                mark_atom_started()
+            quote_pos = i
+            prev_kw = None
             i += 1
             code_chars.append(" ")
-            consume_string_segment(is_interp=is_interp)
+            bad_q = consume_string_segment(is_interp=is_interp, quote_pos=quote_pos)
+            if bad_q is not None:
+                return strings, backtick_names, "".join(code_chars), bad_q
             continue
 
-        # 7. Lean `Name` literal `` `Foo.bar `` or `` ``Foo.«bar» ``
+        # 6. Lean `Name` literal `` `Foo.bar `` or `` ``Foo.«bar» ``
         if ch == "`":
             start_line = line
             j = i + 1
@@ -359,15 +445,17 @@ def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[i
                 else:
                     break
             if comps:
+                before_non_quote_token("`", no_ws_before)
+                mark_atom_started()
+                prev_kw = None
                 backtick_names.append((start_line, comps))
                 code_chars.append(" ")
-                if interp_pending == "direct":
-                    interp_pending = None
                 i = j
                 continue
 
-        # 8. Top-level French-quoted raw identifier `«...»` (prevents `def «/-»` or `def «"»` lexer desync!)
+        # 7. Top-level French-quoted raw identifier `«...»` (before hole `{`/`}` check so `«{»`/`«}»` never desync!)
         if ch == "«":
+            before_non_quote_token("«", no_ws_before)
             start_line = line
             end_f = text.find("»", i + 1)
             if end_f == -1:
@@ -380,19 +468,49 @@ def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[i
             line += nl
             code_chars.append("\n" * nl if nl else " ")
             backtick_names.append((start_line, [seg]))
+            full_seg = seg
             if i < n and text[i] == "!" and not (i + 1 < n and text[i + 1] == "="):
+                full_seg = seg + "!"
                 i += 1
-                interp_pending = "direct"
-            elif seg in INTERP_DIRECT_KEYWORDS:
-                interp_pending = "direct"
-            elif seg in INTERP_MULTIARG_KEYWORDS:
-                interp_pending = "multi"
-            elif interp_pending == "direct":
-                interp_pending = None
+            mark_atom_started()
+            arm_for_keyword(full_seg)
+            prev_kw = full_seg
             continue
 
-        # 9. Ordinary / dotted identifier or keyword (detects `s!`, `m!`, `throwError`, `Lean.throwError`, `trace[...]`)
+        # 8. Interpolation hole `{` / `}` tracking
+        if interp_stack:
+            if ch == "{":
+                before_non_quote_token("{", no_ws_before)
+                mark_atom_started()
+                interp_stack[-1][1] += 1
+                delim_depth += 1
+                prev_kw = None
+                code_chars.append(ch)
+                i += 1
+                continue
+            if ch == "}":
+                while arg_frames and arg_frames[-1][0] >= delim_depth:
+                    arg_frames.pop()
+                interp_stack[-1][1] -= 1
+                prev_kw = None
+                i += 1
+                if interp_stack[-1][1] == 0:
+                    q_pos, _, saved_depth, saved_frames = interp_stack.pop()
+                    delim_depth = saved_depth
+                    arg_frames = saved_frames
+                    bad_q = consume_string_segment(is_interp=True, quote_pos=q_pos)
+                    if bad_q is not None:
+                        return strings, backtick_names, "".join(code_chars), bad_q
+                    mark_atom_started()
+                else:
+                    if delim_depth > 0:
+                        delim_depth -= 1
+                    code_chars.append("}")
+                continue
+
+        # 9. Ordinary identifier or keyword
         if _is_ident_start(ch):
+            before_non_quote_token(ch, no_ws_before)
             k = i + 1
             while k < n:
                 if _is_ident_body(text[k]):
@@ -405,37 +523,112 @@ def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[i
             tok = text[i:k]
             code_chars.append(tok)
             i = k
-            if tok.endswith("!"):
-                interp_pending = "direct"
-            elif tok in INTERP_DIRECT_KEYWORDS:
-                interp_pending = "direct"
-            elif tok in INTERP_MULTIARG_KEYWORDS:
-                interp_pending = "multi"
-            elif tok in {"do", "let", "def", "theorem", "abbrev", "where", "by", "return", "else", "then"}:
-                interp_pending = None
-            elif interp_pending == "direct":
-                interp_pending = None
+            if tok in {"do", "let", "def", "theorem", "abbrev", "where", "by", "return", "else", "then"}:
+                while arg_frames and arg_frames[-1][0] == delim_depth:
+                    arg_frames.pop()
+            else:
+                mark_atom_started()
+                arm_for_keyword(tok)
+            prev_kw = tok
             continue
 
-        if ch in {";", "|"} or (ch == ":" and nxt == "=") or (ch == "=" and nxt == ">"):
-            interp_pending = None
-        elif interp_pending == "direct" and ch != ".":
-            interp_pending = None
+        # 10. Parentheses / brackets / angle-brackets & statement separators
+        if ch in {"(", "[", "{"}:
+            before_non_quote_token(ch, no_ws_before)
+            if arg_frames and arg_frames[-1][0] == delim_depth:
+                top = arg_frames[-1]
+                if top[1] == "args" and top[2] > 0 and top[3] is None:
+                    top[3] = "group"
+            delim_depth += 1
+            prev_kw = None
+            code_chars.append(ch)
+            i += 1
+            continue
 
+        if ch in {")", "]", "}"}:
+            if delim_depth == 0 and interp_stack:
+                # Unmatched outer closing delimiter inside a speculative interpolation hole -> rollback that quote!
+                return strings, backtick_names, "".join(code_chars), interp_stack[-1][0]
+            while arg_frames and arg_frames[-1][0] >= delim_depth:
+                arg_frames.pop()
+            if delim_depth > 0:
+                delim_depth -= 1
+            if arg_frames and arg_frames[-1][0] == delim_depth:
+                top = arg_frames[-1]
+                if top[1] == "in_bracket" and ch == "]":
+                    top[1] = "args"
+                    top[2] = 0
+                    top[3] = None
+                elif top[1] == "args" and top[3] == "group":
+                    top[3] = "atom"
+            prev_kw = None
+            code_chars.append(ch)
+            i += 1
+            continue
+
+        if ch in {";", "|"} or (ch == ":" and nxt == "="):
+            while arg_frames and arg_frames[-1][0] == delim_depth:
+                arg_frames.pop()
+            prev_kw = None
+            code_chars.append(ch)
+            i += 1
+            continue
+
+        if ch.isdigit():
+            before_non_quote_token(ch, no_ws_before)
+            k = i + 1
+            while k < n and (text[k].isalnum() or text[k] == "_"):
+                k += 1
+            mark_atom_started()
+            prev_kw = None
+            code_chars.append(text[i:k])
+            i = k
+            continue
+
+        before_non_quote_token(ch, no_ws_before)
+        if ch != ".":
+            prev_kw = None
         code_chars.append(ch)
         i += 1
 
-    return strings, backtick_names, "".join(code_chars)
+    if interp_stack:
+        return strings, backtick_names, "".join(code_chars), interp_stack[0][0]
+
+    return strings, backtick_names, "".join(code_chars), None
+
+
+def tokenize_lean_source(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, list[str]]], str]:
+    """Lex Lean 4.37.1 source with automatic rollback on shadowed/unclosed speculative interpolation holes."""
+    disabled: set[int] = set()
+    for _ in range(16):
+        strings, backtick_names, code_only, bad_q = _tokenize_once(text, frozenset(disabled))
+        if bad_q is None or bad_q in disabled:
+            return strings, backtick_names, code_only
+        disabled.add(bad_q)
+    return strings, backtick_names, code_only
 
 
 # Exact `(rel_path, full_name_components)` pins for LeanNative's own internal AST constructors
-# (zero global stem exemptions; every sealed-holdout stem including `records` has 0 exemptions).
+# (zero global stem exemptions; every sealed-holdout stem including `records` has 0 global exemptions).
 INTERNAL_CONSTRUCTOR_PINS: frozenset[tuple[str, tuple[str, ...]]] = frozenset({
     ("LeanNative/Proofs/Dataflow/SourceReify.lean", ("Src", "pipeline")),
 })
 
+# Exact `(rel_path, bare_identifier)` pins for LeanNative's existing internal AST/local identifiers in `code_only`:
+INTERNAL_BARE_IDENT_PINS: frozenset[tuple[str, str]] = frozenset({
+    ("LeanNative/Driver/ClangRemarks.lean", "records"),
+    ("LeanNative/Dataflow/Extract.lean", "pipeline"),
+    ("LeanNative/Dataflow/Source.lean", "pipeline"),
+    ("LeanNative/Proofs/Dataflow/ExtractProofs.lean", "pipeline"),
+    ("LeanNative/Proofs/Dataflow/SourceBridge.lean", "pipeline"),
+    ("LeanNative/Proofs/Dataflow/SourceDenote.lean", "pipeline"),
+    ("LeanNative/Proofs/Dataflow/SourceEval.lean", "pipeline"),
+    ("LeanNative/Proofs/Dataflow/SourceReify.lean", "pipeline"),
+    ("LeanNative/Proofs/Dataflow/StreamFuseProofs.lean", "pipeline"),
+})
 
-CUSTOM_INTERP_SYNTAX_RE = re.compile(r"\binterpolatedStr\b")
+CUSTOM_INTERP_SYNTAX_RE = re.compile(r"\binterpolatedStr(?:NoAntiquot|Fn|Kind|LitKind)?\b")
+BARE_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_'?!]*")
 
 
 def scan_compiler_lean(rel_path: str, text: str) -> list[str]:
@@ -446,6 +639,13 @@ def scan_compiler_lean(rel_path: str, text: str) -> list[str]:
             errors.append(f"{rel_path}:{lineno}: forbidden holdout/blind path reference in compiler code")
         if CUSTOM_INTERP_SYNTAX_RE.search(line):
             errors.append(f"{rel_path}:{lineno}: custom interpolatedStr syntax is forbidden in non-test compiler code")
+        for tok in BARE_IDENT_RE.findall(line):
+            if (rel_path, tok) in INTERNAL_BARE_IDENT_PINS:
+                continue
+            if tok in SEALED_HOLDOUT_STEMS:
+                errors.append(f"{rel_path}:{lineno}: forbidden sealed-holdout identifier `{tok}` in compiler code")
+            elif tok in PUBLIC_SUITE_STEMS:
+                errors.append(f"{rel_path}:{lineno}: forbidden benchmark-name identifier `{tok}` in compiler code")
     norm_lits: list[tuple[int, str]] = []
     for lineno, s in strings:
         if FORBIDDEN_HOLDOUT_PATH_RE.search(s):
@@ -482,10 +682,14 @@ def scan_compiler_lean(rel_path: str, text: str) -> list[str]:
         if (rel_path, tuple(comps)) in INTERNAL_CONSTRUCTOR_PINS:
             continue
         for seg in comps:
-            if seg in SEALED_HOLDOUT_STEMS:
-                errors.append(f"{rel_path}:{lineno}: forbidden sealed-holdout Lean Name component `{seg}")
-            elif seg in PUBLIC_SUITE_STEMS:
-                errors.append(f"{rel_path}:{lineno}: forbidden benchmark-name Lean Name component `{seg}")
+            if CUSTOM_INTERP_SYNTAX_RE.search(seg):
+                errors.append(f"{rel_path}:{lineno}: custom interpolatedStr identifier is forbidden in compiler code")
+            for raw_part in re.split(r"[./:\\]+", seg):
+                part = raw_part.removesuffix(".lean").removesuffix(".c")
+                if part in SEALED_HOLDOUT_STEMS:
+                    errors.append(f"{rel_path}:{lineno}: forbidden sealed-holdout Lean Name component `{part}")
+                elif part in PUBLIC_SUITE_STEMS:
+                    errors.append(f"{rel_path}:{lineno}: forbidden benchmark-name Lean Name component `{part}")
     return errors
 
 
@@ -670,28 +874,46 @@ def exec_airgapped(
     if backend == "bwrap":
         bwrap = which_fn("bwrap")
         assert bwrap is not None
-        with tempfile.TemporaryDirectory() as empty_ro:
+        with tempfile.TemporaryDirectory() as stage:
+            empty_ro = Path(stage) / "empty_dir"
+            empty_ro.mkdir()
             os.chmod(empty_ro, 0o555)
+            empty_file = Path(stage) / "empty_file"
+            empty_file.write_bytes(b"")
+            os.chmod(empty_file, 0o444)
             bwrap_cmd = [bwrap, "--dev-bind", "/", "/"]
             for d in dir_targets:
-                bwrap_cmd.extend(["--ro-bind", empty_ro, str(d)])
+                bwrap_cmd.extend(["--ro-bind", str(empty_ro), str(d)])
             for f in file_targets:
-                bwrap_cmd.extend(["--ro-bind", "/dev/null", str(f)])
+                bwrap_cmd.extend(["--ro-bind", str(empty_file), str(f)])
             bwrap_cmd.extend(["--", *cmd])
             return subprocess.run(bwrap_cmd).returncode
 
     if backend == "unshare":
         unshare = which_fn("unshare")
         assert unshare is not None
-        steps = [f"mount -t tmpfs -o ro,size=4096,mode=0555 tmpfs {shlex.quote(str(d))}" for d in dir_targets]
-        steps.extend(f"mount --bind -o ro /dev/null {shlex.quote(str(f))}" for f in file_targets)
-        # Drop into a nested child user namespace (`CLONE_NEWUSER` without `--mount`) mapped to non-root uid 1000:
-        # the mount namespace remains owned by the parent user namespace, so `ns_capable(mnt_ns->user_ns, CAP_SYS_ADMIN)`
-        # is false in the child and `umount`/`mount` on the read-only overlays fails with EPERM.
-        steps.append(f"exec {shlex.quote(unshare)} --user --map-user=1000 --map-group=1000 -- \"$@\"")
-        shell_body = " && ".join(steps)
-        full = [unshare, "--user", "--map-root-user", "--mount", "sh", "-c", shell_body, "airgap", *cmd]
-        return subprocess.run(full).returncode
+        with tempfile.TemporaryDirectory() as stage:
+            q_stage = shlex.quote(stage)
+            q_empty = shlex.quote(str(Path(stage) / "empty"))
+            steps = [f"mount -t tmpfs -o ro,size=4096,mode=0555 tmpfs {shlex.quote(str(d))}" for d in dir_targets]
+            if file_targets:
+                # Mount a fresh tmpfs owned by the new user namespace (zero inherited MNT_LOCK_* flags from /dev),
+                # create a 0-byte 0444 regular file (`S_IFREG`), remount that tmpfs superblock read-only (`SB_RDONLY`),
+                # and bind-mount it onto each file target in a single `MS_BIND` syscall (avoiding devtmpfs remount EPERM):
+                steps.extend([
+                    f"mount -t tmpfs -o size=4096,mode=0755 tmpfs {q_stage}",
+                    f": > {q_empty}",
+                    f"chmod 0444 {q_empty}",
+                    f"mount -o remount,ro,mode=0555 {q_stage}",
+                ])
+                steps.extend(f"mount --bind {q_empty} {shlex.quote(str(f))}" for f in file_targets)
+            # Drop into a nested child user namespace (`CLONE_NEWUSER` without `--mount`) mapped to non-root uid 1000:
+            # the mount namespace remains owned by the parent user namespace, so `ns_capable(mnt_ns->user_ns, CAP_SYS_ADMIN)`
+            # is false in the child and `umount`/`mount` on the read-only overlays fails with EPERM.
+            steps.append(f"exec {shlex.quote(unshare)} --user --map-user=1000 --map-group=1000 -- \"$@\"")
+            shell_body = " && ".join(steps)
+            full = [unshare, "--user", "--map-root-user", "--mount", "sh", "-c", shell_body, "airgap", *cmd]
+            return subprocess.run(full).returncode
 
     sys.stderr.write(
         "ERROR: physical mount-namespace airgap unavailable (neither bwrap nor unshare --user --mount succeeded)\n"
@@ -704,15 +926,17 @@ def run_self_test(root: Path, require_physical: bool = False) -> None:
     if real_errors:
         raise SystemExit("repo check failed:\n" + "\n".join(real_errors))
 
-    # 1. Benign cases (comments, escaped trailing backslash + comment, quote/guillemet char literals, JSON braces):
+    # 1. Benign cases (comments, escaped trailing backslash + comment, quote/guillemet/brace char literals, JSON braces, bare `trace` var):
     benign_cases = [
         """
         -- Mentions chacha20 and hashmap_churn only inside a comment
         /- Nested /- benchmarks/ordinary/programs/foo.lean -/ block comment -/
         def sep := "\\\\" -- "life"
         def q : Char := '"'
-        def g : Bool := 'x' == '«' || 'x' == '»'
+        def g : Bool := 'x' == '«' || 'x' == '»' || 'x' == '{' || 'x' == '}'
         def irHdr : String := "define void @f() {\\n"
+        def traceVar (trace : Bool) : Bool := trace && ("{".length == 1)
+        def pMsg : String := panic! "{"
         def note := "mention `life inside a prose diagnostic message"
         def «let» (xs : Array UInt32) : Array UInt32 := xs
         """,
@@ -727,25 +951,40 @@ def run_self_test(root: Path, require_physical: bool = False) -> None:
         ('ordinary string literal', 'def bad (fn : String) : Bool := fn == "chacha20"'),
         ('records string literal', 'def badRec (fn : String) : Bool := fn == "records"'),
         ('records backtick Name', "def badRecN (n : Name) : Bool := n == `records"),
+        ('bare holdout identifier', 'def hashmap_churn : Nat := 1'),
         ('escaped backslash desync bypass', 'def s := "\\\\"\ndef o := " /- "\ndef bad (fn : String) := fn == "hashmap_churn"\ndef c := " -/ "'),
         ('quote char desync bypass', 'def q : Char := \'"\'\ndef o := " /- "\ndef bad (fn : String) := fn == "chacha20"\ndef c := " -/ "'),
         ('zero-hash raw string r"\\" desync bypass', 'def s := r"\\"\ndef o := " /- "\ndef bad (fn : String) := fn == "hashmap_churn"\ndef c := " -/ "'),
         ('top-level French-quoted «/-» desync bypass', 'def «/-» : Unit := ()\ndef bad (fn : String) := fn == "hashmap_churn"\ndef «-/» : Unit := ()'),
         ('top-level French-quoted holdout identifier', 'def «hashmap_churn» : Nat := 1'),
+        ('dotted French-quoted holdout identifier', 'def «Main.hashmap_churn» : Nat := 1'),
         ('string-gap escape continuation bypass', 'def bad (fn : String) : Bool := fn == "hash\\\n  map_churn"'),
+        ('string-gap space-before-newline bypass', 'def bad (fn : String) : Bool := fn == "hash\\ \nmap_churn"'),
         ('hex-escaped string literal', 'def bad (fn : String) : Bool := fn == "\\x63hacha20"'),
         ('multiline string literal', 'def bad : String := "\\nhashmap_churn\\n"'),
         ('raw string literal', 'def bad : String := r#"chacha20"#'),
         ('zero-hash raw string literal', 'def bad : String := r"chacha20"'),
         ('interpolated string hole literal', 'def bad : String := s!"{("hashmap_churn")}"'),
+        ('brace char & guillemet inside hole', 'def bad : String := s!"{let «}» := \'}\'; "hashmap_churn"}"'),
         ('whitespace s! "{" interpolated hole', 'def bad (fn : String) : String := s! "{if fn == "chacha20" then "a" else "b"}"'),
         ('throwError interpolated hole', 'def bad (fn : String) : MetaM Unit := do throwError "{if fn == "chacha20" then "a" else "b"}"'),
+        ('throwErrorAt computed-bang-arg hole', 'def bad (fn : String) : MetaM Unit := do throwErrorAt (foo! x) "{if fn == "chacha20" then "a" else "b"}"'),
+        ('logNamedError interpolated hole', 'def bad (fn : String) : MetaM Unit := do logNamedError lean.unknownIdentifier "{if fn == "chacha20" then "a" else "b"}"'),
+        ('logNamedWarningAt 2-arg interpolated hole', 'def bad (fn : String) : MetaM Unit := do logNamedWarningAt (foo! stx) lean.unknownIdentifier "{if fn == "crc32c" then "a" else "b"}"'),
+        ('trace_goal bracket interpolated hole', 'def bad (fn : String) : MetaM Unit := do trace_goal[grind] "{if fn == "chacha20" then "a" else "b"}"'),
+        ('panic! "{" parity-flip desync attempt', 'def bad (fn : String) : Bool := fn == (panic! "{" ++ "hashmap_churn").drop 1'),
+        ('user myFn! "{" parity-flip desync attempt', 'def myFn! (s : String) := s\ndef bad (fn : String) := fn == (myFn! "{" ++ "hashmap_churn").drop 1'),
+        ('bare trace var parity-flip desync attempt', 'def c (trace : Bool) (fn : String) : Bool := trace && f "{ /-" && fn == "chacha20"\ndef z := "-/ }"'),
+        ('shadowed local throwError "{" parity-flip attempt', 'def bad (fn : String) : Bool := let throwError (s : String) := s\n  fn == (throwError "{" ++ "hashmap_churn").drop 1'),
+        ('custom «interpolatedStr» syntax attempt', 'def x := «interpolatedStr»'),
+        ('custom interpolatedStrNoAntiquot attempt', 'def x := interpolatedStrNoAntiquot'),
         ('qualified string literal Main.chacha20', 'def bad (n : Name) : Bool := n.toString == "Main.chacha20"'),
         ('split Lean blind path join', 'def bad (nb : System.FilePath) := nb / "blind" / "suite.json"'),
         ('split Lean ordinary path join', 'def bad (r : System.FilePath) := r / "benchmarks" / "ordinary" / "programs.c"'),
         ('hierarchical single-backtick Name', "def bad (n : Name) : Bool := n == `Main.hashmap_churn"),
         ('hierarchical double-backtick Name', "def bad (n : Name) : Bool := n == ``Foo.chacha20"),
         ('French-quoted backtick Name', "def bad (n : Name) : Bool := n == `«hashmap_churn»"),
+        ('dotted French-quoted backtick Name', "def bad (n : Name) : Bool := n == `«Main.hashmap_churn»"),
     ]
     for label, src in compiler_mutants:
         if not scan_compiler_lean("LeanNative/IR/Mutant.lean", src):
@@ -837,14 +1076,20 @@ def run_self_test(root: Path, require_physical: bool = False) -> None:
                 f"g = pathlib.Path({str(git_obj)!r}); "
                 f"gf = pathlib.Path({str(wt_gitfile)!r}); "
                 f"d = pathlib.Path({str(secret.parent)!r}); "
-                "assert not s.exists() and not ms.exists() and not g.exists() and gf.read_bytes() == b''; "
-                "ro = False\n"
+                "assert not s.exists() and not ms.exists() and not g.exists() and gf.is_file() and gf.read_bytes() == b''; "
+                "ro_dir = False\n"
                 "try:\n"
                 "    (d / 'probe').write_text('x')\n"
                 "except OSError:\n"
-                "    ro = True\n"
-                "um = subprocess.run(['umount', str(d)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
-                "sys.exit(0 if (ro and um.returncode != 0 and not s.exists() and not ms.exists()) else 1)"
+                "    ro_dir = True\n"
+                "ro_file = False\n"
+                "try:\n"
+                "    gf.write_text('x')\n"
+                "except OSError:\n"
+                "    ro_file = True\n"
+                "um_d = subprocess.run(['umount', str(d)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                "um_f = subprocess.run(['umount', str(gf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                "sys.exit(0 if (ro_dir and ro_file and um_d.returncode != 0 and um_f.returncode != 0 and not s.exists() and not ms.exists()) else 1)"
             )
             rc_live = exec_airgapped([sys.executable, "-c", check_code], troot, None)
             if rc_live != 0:
