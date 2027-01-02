@@ -375,4 +375,23 @@ def freed (k : Code) : Code :=
 -- An object from outside is freed as before.
 #guard unpackLoops (one (.call 2 .obj "look" [1] <| freed (.ret 2))) == one (.call 2 .obj "look" [1] <| freed (.ret 2))
 
+/-! ## Components -/
+
+/-- A graph of 12 names with about `e` edges, made from `seed`. -/
+def graph (e seed : Nat) : List (String × String) :=
+  (List.range e).map fun i =>
+    let r := (seed * 7919 + i * 104729 + (seed + i) * (seed + 3 * i) * 31) % 144
+    (toString (r / 12), toString (r % 12))
+
+/-- Two names have the same component if and only if each leads to the other. -/
+def sameAsWalks (calls : List (String × String)) : Bool :=
+  let fs := (List.range 12).map toString
+  let comp := components (nextOf calls) fs
+  let to := fs.map fun f => (f, leadsTo calls 12 [f])
+  fs.all fun f => fs.all fun g =>
+    (comp[f]? == comp[g]?) == ((to.lookup f).any (·.contains g) && (to.lookup g).any (·.contains f))
+
+#guard (List.range 40).all fun seed => [0, 3, 8, 12, 16, 24, 40].all fun e => sameAsWalks (graph e seed)
+#guard sameAsWalks ((List.range 12).map fun i => (toString i, toString ((i + 1) % 12)))
+
 end LeanNative.Tests.Sink

@@ -1,4 +1,3 @@
-import Lean.Util.SCC
 import Std.Data.TreeMap
 import Std.Data.TreeSet
 import LeanNative.Transform.UnpackLoops
@@ -569,6 +568,30 @@ def ends : Code → List (String × Bool)
   | .jmp .. | .ret _ | .unreachable => []
 end
 
+/-- Goes on with a walk in depth. `open'` are the names that are not done, each with the names that it still has to look at. Returns what
+    is seen, and the names that are done with the last one first. A step takes a name from a list or ends a name, so as many steps are enough as
+    there are names and edges, twice the names. -/
+def walk (next : Next) : Nat → List (String × List String) → Std.TreeSet String → List String → Std.TreeSet String × List String
+  | 0, _, seen, done => (seen, done)
+  | _ + 1, [], seen, done => (seen, done)
+  | n + 1, (f, []) :: open', seen, done => walk next n open' seen (f :: done)
+  | n + 1, (f, g :: gs) :: open', seen, done =>
+    if seen.contains g then walk next n ((f, gs) :: open') seen done
+    else walk next n ((g, next.getD g []) :: (f, gs) :: open') (seen.insert g) done
+
+/-- For each of `fs` one name for all that it leads to and that lead to it (Kosaraju: the names as a walk ends them, last first, then a walk
+    against the edges from each). Not `Lean.SCC.scc`, which the kernel can not evaluate. -/
+def components (next : Next) (fs : List String) : Std.TreeMap String String :=
+  let edges := fs.flatMap fun f => (next.getD f []).map (f, ·)
+  let back := nextOf (edges.map fun (f, g) => (g, f))
+  let fuel := 2 * fs.length + edges.length + 2
+  let from' (next : Next) (f : String) (seen : Std.TreeSet String) (done : List String) :=
+    if seen.contains f then (seen, done) else walk next fuel [(f, next.getD f [])] (seen.insert f) done
+  let order := (fs.foldl (fun (seen, done) f => from' next f seen done) (({} : Std.TreeSet String), [])).2
+  (order.foldl (fun (seen, t) f =>
+    let (seen, fs) := from' back f seen []
+    (seen, fs.foldl (·.insert · f) t)) (({} : Std.TreeSet String), ({} : Std.TreeMap String String))).2
+
 /-- The functions of `new` that may need stack for a round where those of `old` needed none: `new` changes or adds them, and
     one of their calls leads back to them and is not a self call whose result is returned at once. An address that is taken
     counts as such a call. A cycle without these functions is in `old` too, call for call: on a cycle through several
@@ -577,9 +600,9 @@ def losesStack (old new : Module) : List String :=
   let before : Std.TreeMap String Decl := old.decls.foldl (fun t d => t.insertIfNew d.name d) {}
   let all := new.decls.map fun d => (d, ends d.body ++ (ThreadRules.takenAddrs d.body).map (·, false))
   let next : Next := all.foldl (fun t (d, cs) => t.insert d.name (cs.map (·.1) ++ t.getD d.name [])) {}
+  let names := Std.TreeSet.ofList (new.decls.map (·.name))
   -- two functions lead to each other if they are in one component
-  let comps := Lean.SCC.scc (new.decls.map (·.name)) fun f => (next.getD f []).filter next.contains
-  let comp : Std.TreeMap String Nat := comps.zipIdx.foldl (fun t (fs, i) => fs.foldl (·.insert · i) t) {}
+  let comp := components (next.map fun _ gs => gs.filter names.contains) names.toList
   (all.filter fun (d, cs) => before[d.name]? != some d &&
     cs.any fun (g, atOnce) => if g == d.name then !atOnce else comp[g]?.isSome && comp[g]? == comp[d.name]?).map (·.1.name)
 
