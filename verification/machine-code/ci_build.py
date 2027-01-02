@@ -69,7 +69,7 @@ MODEL_TESTS = [("x86-64/kernels", "x86-64/port/x86-model/x86/lean", "X86.Proofs.
 # A theorem that the kernel has not seen, and one that it has.
 PLANTED = """import Lean
 open Lean Elab Command
-{}run_cmd liftCoreM <| addDecl (.thmDecl {{ name := `planted, levelParams := [], type := mkConst ``{}, value := mkConst ``True.intro }})
+{}run_cmd liftCoreM <| addDecl (.thmDecl {{ name := `planted, levelParams := [], type := mkConst ``{}, value := mkConst ``{} }})
 """
 
 
@@ -218,15 +218,23 @@ def audit(package: Path, config: dict) -> None:
 
 
 def audit_test(package: Path) -> None:
-    """The audit refuses a proof that the kernel was told not to check, and takes the same with the right type."""
-    for before, claim, accepted in (("set_option debug.skipKernelTC true in\n", "False", False), ("", "True", True)):
+    """The audit refuses a proof that the kernel was told not to check, and takes one that is right. The same when a module from elsewhere,
+    which is not audited, declares the theorem too and has a right proof."""
+    skip = "set_option debug.skipKernelTC true in\n"
+    for before, claim, proof, elsewhere, accepted in ((skip, "False", "True.intro", False, False), ("", "True", "True.intro", False, True),
+                                                      (skip, "True", "False", True, False), ("", "True", "True.intro", True, True)):
+        sources = {"Planted": PLANTED.format(before, claim, proof)}
+        if elsewhere:
+            sources = {"Elsewhere": "theorem planted : True := trivial\n", **sources, "Both": "import Elsewhere\nimport Planted\n"}
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "Planted.lean").write_text(PLANTED.format(before, claim), encoding="utf-8")
-            run(["lake", "env", "lean", "-R", tmp, "-o", f"{tmp}/Planted.olean", f"{tmp}/Planted.lean"], package)
+            for name, text in sources.items():
+                (Path(tmp) / f"{name}.lean").write_text(text, encoding="utf-8")
+                run(["lake", "env", "sh", "-c", 'LEAN_PATH="$1:$LEAN_PATH" exec lean -R "$1" -o "$1/$2.olean" "$1/$2.lean"', "sh", tmp, name], package)
             proc = subprocess.run(["lake", "env", "lean", str(HERE / "Audit.lean")], cwd=package, text=True, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, env={**os.environ, "LEAN_PATH": tmp, "MODULES": "Planted"})
+                                  stderr=subprocess.STDOUT,
+                                  env={**os.environ, "LEAN_PATH": tmp, "MODULES": "Planted Both" if elsewhere else "Planted"})
         if (proc.returncode == 0) != accepted or ("audit: " if accepted else "declaration type mismatch") not in proc.stdout:
-            fail(f"the audit of a planted proof of {claim}: exit {proc.returncode}: {proc.stdout}")
+            fail(f"the audit of a planted proof of {claim} by {proof}: exit {proc.returncode}: {proc.stdout}")
 
 
 def bridge() -> None:
