@@ -79,6 +79,11 @@ import LeanNative.Tests.BucketTableTests
 import LeanNative.Tests.TreeWalkTests
 import LeanNative.Tests.DivisorFoldTests
 import LeanNative.Tests.SegmentScanTests
+import LeanNative.Tests.ParityButterflyTests
+import LeanNative.Tests.LinearBitFoldTests
+import LeanNative.Tests.VectorScalarizeTests
+import LeanNative.Tests.SortedSearchTests
+import LeanNative.Tests.MatrixTransposeTests
 import LeanNative.Tests.SourceRewriteTests
 import LeanNative.Tests.Wave9CoverageTests
 import LeanNative.Tests.Wave10RepIsoTests

@@ -244,6 +244,11 @@ import LeanNative.Transform.Eligible.Pipeline
 import LeanNative.Driver.ClangRemarks
 import LeanNative.Driver.DivisorLaws
 import LeanNative.Driver.SegmentLaws
+import LeanNative.Driver.ButterflyLaws
+import LeanNative.Driver.Gf2FoldLaws
+import LeanNative.Driver.VectorLaws
+import LeanNative.Driver.SortedSearchLaws
+import LeanNative.Driver.MatrixTransposeLaws
 import LeanNative.Transform.Replace.Decode
 import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Lowering.LowerNoAlloca
@@ -1442,6 +1447,124 @@ def pureKernelTheoremsPart1 : List Name :=
   , ``LeanNative.Driver.SegmentLaws.nested_to_bounded_max_i64
   , ``LeanNative.Driver.SegmentLaws.nested_to_general_max_i64
   , ``LeanNative.Driver.SegmentLaws.nested_to_max_int
+  , ``LeanNative.Driver.ButterflyLaws.bv_pp_add_pp
+  , ``LeanNative.Driver.ButterflyLaws.bv_sub_eq
+  , ``LeanNative.Driver.ButterflyLaws.bv_neg_add
+  , ``LeanNative.Driver.ButterflyLaws.bv_neg_neg
+  , ``LeanNative.Driver.ButterflyLaws.bv_pp_sub_pp
+  , ``LeanNative.Driver.ButterflyLaws.bv_pm_add_pm
+  , ``LeanNative.Driver.ButterflyLaws.bv_pm_sub_pm
+  , ``LeanNative.Driver.ButterflyLaws.bv_pp_add_pm
+  , ``LeanNative.Driver.ButterflyLaws.bv_pm_add_pp
+  , ``LeanNative.Driver.ButterflyLaws.bv_pp_sub_pm
+  , ``LeanNative.Driver.ButterflyLaws.bv_pm_sub_pp
+  , ``LeanNative.Driver.ButterflyLaws.lawful_opsU32
+  , ``LeanNative.Driver.ButterflyLaws.lawful_opsU64
+  , ``LeanNative.Driver.ButterflyLaws.lawful_opsI32
+  , ``LeanNative.Driver.ButterflyLaws.lawful_opsI64
+  , ``LeanNative.Driver.ButterflyLaws.lawful_opsInt
+  , ``LeanNative.Driver.ButterflyLaws.nat_testBit_one
+  , ``LeanNative.Driver.ButterflyLaws.u64_bit0
+  , ``LeanNative.Driver.ButterflyLaws.u32_bit0
+  , ``LeanNative.Driver.ButterflyLaws.par64_eq_testBit
+  , ``LeanNative.Driver.ButterflyLaws.par64_zero
+  , ``LeanNative.Driver.ButterflyLaws.bool_xor_swap
+  , ``LeanNative.Driver.ButterflyLaws.bool_bne_eq_xor
+  , ``LeanNative.Driver.ButterflyLaws.u64_ushr_xor
+  , ``LeanNative.Driver.ButterflyLaws.u64_xor_swap
+  , ``LeanNative.Driver.ButterflyLaws.par64_xor
+  , ``LeanNative.Driver.ButterflyLaws.par32_eq_par64
+  , ``LeanNative.Driver.ButterflyLaws.u64_toNat_of_lt
+  , ``LeanNative.Driver.ButterflyLaws.par64_pow2
+  , ``LeanNative.Driver.ButterflyLaws.testBit_eq_div_mod
+  , ``LeanNative.Driver.ButterflyLaws.testBit_lt_pow2
+  , ``LeanNative.Driver.ButterflyLaws.add_mul_pow2_testBit_low
+  , ``LeanNative.Driver.ButterflyLaws.add_pow2_u64_eq_xor
+  , ``LeanNative.Driver.ButterflyLaws.u64_and_distrib_xor
+  , ``LeanNative.Driver.ButterflyLaws.pair_bit_props
+  , ``LeanNative.Driver.ButterflyLaws.fold_split_add
+  , ``LeanNative.Driver.ButterflyLaws.fold_combine_add
+  , ``LeanNative.Driver.ButterflyLaws.fold_combine_sub
+  , ``LeanNative.Driver.ButterflyLaws.dyadicSum_pair
+  , ``LeanNative.Driver.ButterflyLaws.findLog2_spec
+  , ``LeanNative.Driver.ButterflyLaws.butterflyPair_size
+  , ``LeanNative.Driver.ButterflyLaws.butterflyPair_getElem?
+  , ``LeanNative.Driver.ButterflyLaws.butterflyStage_block_inv
+  , ``LeanNative.Driver.ButterflyLaws.butterflyStage_size
+  , ``LeanNative.Driver.ButterflyLaws.butterflyStage_spec
+  , ``LeanNative.Driver.ButterflyLaws.fold_push_eq_ofFn
+  , ``LeanNative.Driver.ButterflyLaws.slowTransform_eq_fastTransform
+  , ``LeanNative.Driver.ButterflyLaws.ofFn_eq_fold_push
+  , ``LeanNative.Driver.ButterflyLaws.array_range_map_eq_fold_push
+  , ``LeanNative.Driver.ButterflyLaws.u64_and_comm
+  , ``LeanNative.Driver.ButterflyLaws.par64Bne_eq_par64
+  , ``LeanNative.Driver.ButterflyLaws.signedStep_not
+  , ``LeanNative.Driver.ButterflyLaws.signedStep_beq_false
+  , ``LeanNative.Driver.ButterflyLaws.fold_to_fastTransform
+  , ``LeanNative.Driver.Gf2FoldLaws.nat_testBit_one
+  , ``LeanNative.Driver.Gf2FoldLaws.u32_bit0
+  , ``LeanNative.Driver.Gf2FoldLaws.u32_and1_bne0
+  , ``LeanNative.Driver.Gf2FoldLaws.bitStep32_bne0
+  , ``LeanNative.Driver.Gf2FoldLaws.bitStep32_eq_zero
+  , ``LeanNative.Driver.Gf2FoldLaws.bitStep32_one_eq
+  , ``LeanNative.Driver.Gf2FoldLaws.u32_ushr_xor
+  , ``LeanNative.Driver.Gf2FoldLaws.u32_xor_swap
+  , ``LeanNative.Driver.Gf2FoldLaws.bitStep32_zero
+  , ``LeanNative.Driver.Gf2FoldLaws.bitStep32_xor
+  , ``LeanNative.Driver.Gf2FoldLaws.steps32_zero
+  , ``LeanNative.Driver.Gf2FoldLaws.steps32_xor
+  , ``LeanNative.Driver.Gf2FoldLaws.steps32_add
+  , ``LeanNative.Driver.Gf2FoldLaws.bitStep32_of_even
+  , ``LeanNative.Driver.Gf2FoldLaws.steps32_shl_k
+  , ``LeanNative.Driver.Gf2FoldLaws.steps32_shl8_general
+  , ``LeanNative.Driver.Gf2FoldLaws.steps32_shl8
+  , ``LeanNative.Driver.Gf2FoldLaws.u32_shl8_shl8
+  , ``LeanNative.Driver.Gf2FoldLaws.u32_shl16_shl8
+  , ``LeanNative.Driver.Gf2FoldLaws.steps32_shl16
+  , ``LeanNative.Driver.Gf2FoldLaws.steps32_shl24
+  , ``LeanNative.Driver.Gf2FoldLaws.u32_byte_decomp
+  , ``LeanNative.Driver.Gf2FoldLaws.u32_low8_eq_toUInt8
+  , ``LeanNative.Driver.Gf2FoldLaws.four_bytes_eq_steps32
+  , ``LeanNative.Driver.Gf2FoldLaws.eight_bytes_eq_steps32
+  , ``LeanNative.Driver.Gf2FoldLaws.fold_push_size32
+  , ``LeanNative.Driver.Gf2FoldLaws.tableStage32_size
+  , ``LeanNative.Driver.Gf2FoldLaws.buildTable32_size
+  , ``LeanNative.Driver.Gf2FoldLaws.fold_push_preserve
+  , ``LeanNative.Driver.Gf2FoldLaws.fold_push_new
+  , ``LeanNative.Driver.Gf2FoldLaws.tableStage32_preserve
+  , ``LeanNative.Driver.Gf2FoldLaws.tableStage32_new
+  , ``LeanNative.Driver.Gf2FoldLaws.buildTable32_spec
+  , ``LeanNative.Driver.Gf2FoldLaws.mask8_toNat_lt
+  , ``LeanNative.Driver.Gf2FoldLaws.shr24_toNat_lt
+  , ``LeanNative.Driver.Gf2FoldLaws.toNat_toUInt32_of_lt256
+  , ``LeanNative.Driver.Gf2FoldLaws.shr24_eq_toUInt8_toUInt32
+  , ``LeanNative.Driver.Gf2FoldLaws.sliceWord32Hi_spec_of_table
+  , ``LeanNative.Driver.Gf2FoldLaws.sliceWord32Lo_spec_of_table
+  , ``LeanNative.Driver.Gf2FoldLaws.sliceWord32Hi_spec
+  , ``LeanNative.Driver.Gf2FoldLaws.sliceWord32Lo_spec
+  , ``LeanNative.Driver.Gf2FoldLaws.prefixFold32_zero
+  , ``LeanNative.Driver.Gf2FoldLaws.prefixFold32_succ
+  , ``LeanNative.Driver.Gf2FoldLaws.prefixFold32_eq_of_eq
+  , ``LeanNative.Driver.Gf2FoldLaws.prefixFold32_full
+  , ``LeanNative.Driver.Gf2FoldLaws.fastFold32_of_table
+  , ``LeanNative.Driver.Gf2FoldLaws.slowFold32_eq_fastFold32
+  , ``LeanNative.Driver.Gf2FoldLaws.fold_to_fastFold32
+  , ``LeanNative.Driver.Gf2FoldLaws.list_foldl_eq_fold
+  , ``LeanNative.Driver.Gf2FoldLaws.array_foldl_eq_fold
+  , ``LeanNative.Driver.Gf2FoldLaws.list_toArray_foldl_eq_fold
+  , ``LeanNative.Driver.Gf2FoldLaws.byteArray_foldl_eq_fold
+  , ``LeanNative.Driver.VectorLaws.slet_bind
+  , ``LeanNative.Driver.VectorLaws.slet_congr
+  , ``LeanNative.Driver.VectorLaws.slet_push
+  , ``LeanNative.Driver.VectorLaws.eval_let_vec
+  , ``LeanNative.Driver.VectorLaws.vec_get_nat
+  , ``LeanNative.Driver.VectorLaws.vec_get_fin
+  , ``LeanNative.Driver.VectorLaws.vec_set_list
+  , ``LeanNative.Driver.VectorLaws.vec_set_slet
+  , ``LeanNative.Driver.VectorLaws.vec_zipWith_list
+  , ``LeanNative.Driver.VectorLaws.fold_peel_front
+  , ``LeanNative.Driver.VectorLaws.fold_zero_eq
+  , ``LeanNative.Driver.VectorLaws.fold_const_ignore_proof
   , ``LeanNative.Transform.Decision.PerceusReuse.sink_applied
   , ``LeanNative.Transform.Decision.PerceusReuse.fusion_applied
   , ``LeanNative.Transform.Decision.SignedDivBranch.judge_applied
@@ -4467,8 +4590,48 @@ def pureKernelTheoremsSlowFunction : List Name :=
   , ``LeanNative.Transform.Decision.RangeSpec.trace_fst
   ]
 
+/-- Wave C5.2 additional pure-kernel laws (`SortedSearchLaws` & `MatrixTransposeLaws`). -/
+def pureKernelTheoremsWaveC5_2Extra : List Name :=
+  [ ``LeanNative.Driver.SortedSearchLaws.isFirst_unique
+  , ``LeanNative.Driver.SortedSearchLaws.slowFirst_isFirst
+  , ``LeanNative.Driver.SortedSearchLaws.worker_isFirst
+  , ``LeanNative.Driver.SortedSearchLaws.bsearchStep_preserves
+  , ``LeanNative.Driver.SortedSearchLaws.bsearch_converges_32
+  , ``LeanNative.Driver.SortedSearchLaws.fastFirst_isFirst
+  , ``LeanNative.Driver.SortedSearchLaws.slowFirst_eq_fastFirst
+  , ``LeanNative.Driver.SortedSearchLaws.worker_eq_fastFirst
+  , ``LeanNative.Driver.SortedSearchLaws.adj_to_le
+  , ``LeanNative.Driver.SortedSearchLaws.mono_of_adj_pred
+  , ``LeanNative.Driver.SortedSearchLaws.mono_lower_u32
+  , ``LeanNative.Driver.SortedSearchLaws.mono_upper_u32
+  , ``LeanNative.Driver.SortedSearchLaws.mono_lower_u64
+  , ``LeanNative.Driver.SortedSearchLaws.mono_upper_u64
+  , ``LeanNative.Driver.SortedSearchLaws.mono_lower_i32
+  , ``LeanNative.Driver.SortedSearchLaws.mono_upper_i32
+  , ``LeanNative.Driver.SortedSearchLaws.mono_lower_i64
+  , ``LeanNative.Driver.SortedSearchLaws.mono_upper_i64
+  , ``LeanNative.Driver.SortedSearchLaws.mono_lower_nat
+  , ``LeanNative.Driver.SortedSearchLaws.mono_upper_nat
+  , ``LeanNative.Driver.SortedSearchLaws.mono_lower_int
+  , ``LeanNative.Driver.SortedSearchLaws.mono_upper_int
+  , ``LeanNative.Driver.SortedSearchLaws.ite_eq_ite_decide
+  , ``LeanNative.Driver.MatrixTransposeLaws.fold_push_size
+  , ``LeanNative.Driver.MatrixTransposeLaws.fold_push_get_old
+  , ``LeanNative.Driver.MatrixTransposeLaws.fold_push_get_new
+  , ``LeanNative.Driver.MatrixTransposeLaws.fold2_push_spec
+  , ``LeanNative.Driver.MatrixTransposeLaws.buildTranspose_size
+  , ``LeanNative.Driver.MatrixTransposeLaws.buildTranspose_get
+  , ``LeanNative.Driver.MatrixTransposeLaws.slowMatMul_eq_fastMatMul
+  , ``LeanNative.Driver.MatrixTransposeLaws.fold_to_fastMatMul
+  , ``LeanNative.Driver.MatrixTransposeLaws.dep_fold_to_fastMatMul
+  , ``LeanNative.Driver.MatrixTransposeLaws.comm_i32_mul
+  , ``LeanNative.Driver.MatrixTransposeLaws.comm_i64_mul
+  , ``LeanNative.Driver.MatrixTransposeLaws.fastInBoundsMatMul_eq_fastMatMul
+  , ``LeanNative.Driver.MatrixTransposeLaws.guarded_fold_to_fastInBoundsMatMul
+  ]
+
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12 ++ pureKernelTheoremsJoint ++ pureKernelTheoremsF2Products ++ pureKernelTheoremsWayBack ++ pureKernelTheoremsSlowFunction
+def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsPersistent ++ pureKernelTheoremsWave12 ++ pureKernelTheoremsJoint ++ pureKernelTheoremsF2Products ++ pureKernelTheoremsWayBack ++ pureKernelTheoremsSlowFunction ++ pureKernelTheoremsWaveC5_2Extra
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/
