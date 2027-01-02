@@ -281,13 +281,20 @@ def keepArgs : List Bool → List VarId → List VarId
   | false :: ks, _ :: as => keepArgs ks as
   | _, _ => []
 
+/-- The program's own module, if the environment was made from its `.olean` (`importCompiled`) and not by elaborating its source. The
+    name alone does not show it: a source file, which is elaborated as `Main`, can import another module named `Main`. But only a
+    `module` file can say `import all`, and the environment that `importCompiled` makes is not marked as one. -/
+def compiledModule? (env : Environment) : Option ModuleIdx :=
+  let alone := env.header.imports.size == 1 && env.header.imports.all fun i => i.importAll && i.module == env.mainModule
+  if alone && !env.header.isModule then env.getModuleIdx? env.mainModule else none
+
 /-- The declarations of the compiled module with `[init]` or `[builtin_init]`, and which of the two. `initialize` and
     `builtin_initialize` set them too. This asks the two extensions, not the module's constants: after `--from-olean` the module is an
     imported one, and the exported entries of a `module` file do not have its `initialize` actions. A `meta initialize` is in
     the list as well, although the initializer that stock's `main` calls leaves it out. -/
 def startupActions (env : Environment) : List (Lean.Name × String) :=
   [(Lean.regularInitAttr, "init"), (Lean.builtinInitAttr, "builtin_init")].flatMap fun (attr, what) =>
-    let read := (env.getModuleIdx? env.mainModule).elim #[] fun idx =>
+    let read := (compiledModule? env).elim #[] fun idx =>
       attr.ext.getModuleEntries env idx ++ attr.ext.getModuleEntries env idx (level := .private) ++ attr.ext.getModuleIREntries env idx
     ((attr.ext.getState env).1.reverse ++ read.toList.map (·.1)).eraseDups.map (·, what)
 
@@ -947,7 +954,7 @@ def copyOfPart : Lean.Name → Lean.Name
 
 /-- Whether the local code was read from a compiled module, and not made from the source just now. Such code can hold a copy
     of an older loop than the one that `whileRefusal?` looks at. -/
-def isHydrated (env : Lean.Environment) : Bool := (env.getModuleIdx? env.mainModule).isSome
+def isHydrated (env : Lean.Environment) : Bool := (compiledModule? env).isSome
 
 /-- C-ABI view of callee `fn` (`none` when it has no impure signature or uses `Float`). It is `stockOnly`
     when its symbol `clashesWithPool`: without a record, a call would use the mangled name of `fn`, which can be
@@ -1028,7 +1035,7 @@ def isNumbered (stem s : String) : Bool :=
 def isCompilerConst (env : Environment) (n : Name) : Bool :=
   let closed : Name → Bool := fun | .str _ s => isNumbered "_closed_" s | _ => false
   let name := n.eraseMacroScopes
-  !env.contains n && (closed name || (name matches .str .. && isNumbered "_boxed_const_" name.getString! && closed name.getPrefix))
+  !(env.setExporting false).contains n && (closed name || (name matches .str .. && isNumbered "_boxed_const_" name.getString! && closed name.getPrefix))
 
 /-- Whether the compiler gives such names to the parts that it makes of a definition. -/
 def isMadeName : Name → Bool
@@ -1245,12 +1252,11 @@ def UserCode.read (env : Environment) : IO UserCode := do
   let names := env.header.moduleNames
   let own ← names.mapM (isToolchainModule ·)
   -- `importCompiled` imports the program's own module, and it alone. The libraries can hide constants with its names.
-  let compiled := env.header.imports.size == 1 && env.header.imports.all fun i => i.importAll && i.module == env.mainModule
-  let program? := if compiled then (env.getModuleIdx? env.mainModule).map (env.header.moduleData[·]!) else none
+  let program? := (compiledModule? env).map (env.header.moduleData[·]!)
   let (isModule, imports) := program?.elim (env.header.isModule, env.header.imports) fun d => (d.isModule, d.imports)
   let mut user : UserCode := { views := [(env, own.map some)], isModule }
   let mut (_, read) ← (importModulesCore #[]).run
-  let mine := names.map fun m => if compiled && m == env.mainModule then some false else none
+  let mine := names.map fun m => if program?.isSome && m == env.mainModule then some false else none
   if isModule && (own.zip mine).any (· == (false, none)) then
     -- once for all environments, since each time takes as much memory as its files have
     (_, read) ← (importModulesCore ((names.zip own).filterMap fun (m, toolchain) => if toolchain then some { module := m } else none)).run

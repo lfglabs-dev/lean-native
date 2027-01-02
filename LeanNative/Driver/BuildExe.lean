@@ -913,12 +913,14 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     return (closedMod, recp)
 
 /-- `--backend=lnir` refuses a module that imports more than the toolchain's `Init`: `lnirDriverMainC` runs the initializer of
-    `Init` and no other. -/
+    `Init` and no other. Each module that was loaded must be the toolchain's, not only `Init` itself. -/
 def refuseImports (mode : BackendMode) : CoreM Unit := do
   if mode != .lnir then return
   let env ← Lean.getEnv
-  let imports := (env.getModuleIdx? env.mainModule).elim env.header.imports (env.header.moduleData[·]!.imports)
-  unless imports.all (·.module == `Init) && (← isToolchainModule `Init) do
+  let own := compiledModule? env
+  let imports := own.elim env.header.imports (env.header.moduleData[·]!.imports)
+  let loaded := env.header.moduleNames.filter fun m => !(own.isSome && m == env.mainModule)
+  unless imports.all (·.module == `Init) && (← loaded.allM (isToolchainModule ·)) do
     throwError "[lean-native] --backend=lnir standalone driver supports only Init imports"
 
 /-- `--backend=lnir` refuses a module with start-up actions: `lnirDriverMainC` does not run them. -/

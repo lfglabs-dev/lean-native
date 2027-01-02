@@ -33,6 +33,7 @@ private def unreadBool (constant : String) : String := program ("@[noinline] def
 private def init := "has the attribute [init]"
 private def builtin := "has the attribute [builtin_init]"
 private def constant := "(nullary_or_closed_const)"
+private def onlyInit := "supports only Init imports"
 
 /-- Name, source and the reason. The compiler before this check built all of them for `lnir` but `prints`, `plain` and the two with
     `Macro` in the name, which it refused for another reason. -/
@@ -105,7 +106,7 @@ run_cmd withHarness fun h => do
   let command := h.path "command.lean"
   stops "plan" ["backend-plan", command, "--backend=lnir"] init
   IO.FS.writeFile (h.path "importsStd.lean") (program "" "import Std\n")
-  stops "plan, import" ["backend-plan", h.path "importsStd.lean", "--backend=lnir"] "supports only Init imports"
+  stops "plan, import" ["backend-plan", h.path "importsStd.lean", "--backend=lnir"] onlyInit
   ends "hybrid" [command, "--backend=hybrid"] 1 "end of file"
   ends "lake-llvm" [command, "--backend=lake-llvm"] 1 "end of file"
   for backend in ["--backend=hybrid", "--backend=lake-llvm"] do
@@ -121,6 +122,11 @@ run_cmd withHarness fun h => do
   IO.FS.writeFile (h.path "boxedMacro.lean") (program ("macro \"gen\" : command => `(\n" ++ scan ++ ")\ngen\n"))
   let plan ← cli ["backend-plan", h.path "boxedMacro.lean", "--backend=hybrid"]
   unless plan.exitCode == 0 && !has plan.stdout "_boxed__const_" do h.fail s!"boxedMacro: {plan.stdout}, {plan.stderr}"
+  -- A command can leave the file in the state in which the environment hides private constants. They are still the user's.
+  IO.FS.writeFile (h.path "exporting.lean") (program (slow "none._closed_0" ++
+    "elab \"export_on\" : command => Lean.modifyEnv (·.setExporting true)\n") "module\npublic meta import Lean\n" ++ "export_on\n")
+  let plan ← cli ["backend-plan", h.path "exporting.lean", "--backend=hybrid"]
+  unless plan.exitCode == 0 && has plan.stdout "none___closed__0" do h.fail s!"exporting: {plan.stdout}, {plan.stderr}"
   IO.FS.writeFile (h.path "taken.lean") (program (scan ++ slow "scan._closed_0._boxed_const_9"))
   for backend in ["--backend=lnir", "--backend=hybrid"] do
     stops s!"taken, {backend}" ["backend-plan", h.path "taken.lean", backend] "has a name that Lean's compiler gives to parts"
@@ -132,12 +138,46 @@ run_cmd withHarness fun h => do
       ("Honest", program "", none),
       ("ClosedTerm", program "@[noinline] def less (x : UInt32) : UInt32 := x - 5\n@[noinline] def mk (y : UInt32) : UInt32 := y + less 8\n", none),
       ("ClosedName", program (slow "my_closed_set"), some constant),
-      ("ClosedNumber", program (slow "none._closed_0") "module\n", some constant)] do
+      ("ClosedNumber", program (slow "none._closed_0") "module\n", some constant),
+      ("ClosedPrivate", program ((slow "none._closed_0").replace "def none" "private def none") "module\n", some constant)] do
     IO.FS.writeFile (h.path s!"{name}.lean") src
     let olean ← IO.Process.output { cmd := h.lean, args := #["-o", h.path s!"{name}.olean", h.path s!"{name}.lean", s!"--root={h.dir}"] }
     unless olean.exitCode == 0 do h.fail s!"{name}: {olean.stderr}{olean.stdout}"
     match want with
     | some want => stops name ["build-exe", "--from-olean", name, "--backend=lnir", "-o", h.path "out"] want
     | none => ends name ["--from-olean", name, "--backend=lnir"] 7 ""
+  -- A source file is elaborated as `Main`. A library module with this name is not the program.
+  let compile (name src : String) : IO Unit := do
+    IO.FS.writeFile (h.path s!"{name}.lean") src
+    let olean ← IO.Process.output { cmd := h.lean, args := #["-o", h.path s!"{name}.olean", h.path s!"{name}.lean", s!"--root={h.dir}"] }
+    unless olean.exitCode == 0 do h.fail s!"{name}: {olean.stderr}{olean.stdout}"
+  compile "Loud" "module\nbuiltin_initialize IO.println \"X\"\n"
+  compile "Main" "module\npublic def marker : UInt32 := 1\n"
+  for (name, head) in [("ImportsMain", "import Main\nimport Loud\n"), ("ImportsMainOnly", "import Main\n"),
+      ("ImportsAllMain", "module\nimport all Main\nimport Loud\n")] do
+    IO.FS.writeFile (h.path s!"{name}.lean") (program "" head)
+    stops name ["build-exe", h.path s!"{name}.lean", "--backend=lnir", "-o", h.path "out"] onlyInit
+    stops s!"{name}, plan" ["backend-plan", h.path s!"{name}.lean", "--backend=lnir"] onlyInit
+  -- The toolchain's `Init`, in which one module is another one with an action.
+  let lib := (← LeanNative.IR.resolveLeanSysroot) / "lib" / "lean"
+  let mine := System.FilePath.mk (h.path "mine")
+  IO.FS.createDirAll (mine / "Init")
+  let link (dir mine : System.FilePath) (take : String → Bool) : IO Unit := do
+    for f in ← dir.readDir do
+      if take f.fileName then discard <| IO.Process.run { cmd := "ln", args := #["-s", f.path.toString, (mine / f.fileName).toString] }
+  link lib mine (·.startsWith "Init.")
+  link (lib / "Init") (mine / "Init") (!·.startsWith "LetFun.")
+  let src := System.FilePath.mk (h.path "src")
+  IO.FS.createDirAll (src / "Init")
+  IO.FS.writeFile (src / "Init" / "LetFun.lean") ("module\nprelude\nimport Init.System.IO\n" ++
+    "public def letFun {α : Sort u} {β : α → Sort v} (v : α) (f : (x : α) → β x) : β v := f v\nbuiltin_initialize throw .unexpectedEof\n")
+  let olean ← IO.Process.output { cmd := h.lean, args := #["-R", src.toString, "-o", (mine / "Init" / "LetFun.olean").toString, (src / "Init" / "LetFun.lean").toString] }
+  unless olean.exitCode == 0 do h.fail s!"LetFun: {olean.stderr}{olean.stdout}"
+  IO.FS.writeFile (h.path "Changed.lean") (program "")
+  for cmd in [["build-exe", "-o", h.path "out"], ["backend-plan"]] do
+    let args := (["--run", h.path "Cli.lean"] ++ cmd ++ [h.path "Changed.lean", "--backend=lnir"]).toArray
+    let env := h.env.map fun (k, v) => if k == "LEAN_PATH" then (k, v.map (s!"{mine}:" ++ ·)) else (k, v)
+    let r ← IO.Process.output { cmd := h.lean, args, env }
+    unless r.exitCode != 0 && has r.stderr onlyInit do h.fail s!"changed Init, {cmd}: exit {r.exitCode}, {r.stderr}"
 
 end LeanNative.Tests.StartupAction
