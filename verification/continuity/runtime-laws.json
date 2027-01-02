@@ -470,6 +470,7 @@
    "statement": "35d46fe5ff3cb74109a5c69f15ccab0975fb069e1685771688d911ce4f46c581",
    "source": "5eabdf4a81cb2becb53f39d3f61263171191604c2b91d71af0038c113c0abcde",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_shims"],
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
     "LeanNative.Proofs.Ingest.IngestPartWitness": ["LeanNative.Proofs.Ingest.IngestPartWitness.made_shim"],
@@ -516,6 +517,7 @@
    "statement": "1097fb1add5e149410f4a9e36b383dd3ed48870db4fc6ff9deda2ec86d4ba350",
    "source": "98b803e9bf866d7d674c0c6a1355d9df8276db9d4ec8f751b06f360fefcd1fef",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_shims"],
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds", "LeanNative.Proofs.Continuity.SetterContract.setter_of_oset"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.tgt_shim"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
@@ -562,6 +564,7 @@
    "statement": "7f80226a389baeff5851ce86a53f523fe2d626ceae56bee62d15c8e65565d15b",
    "source": "169d1425b09946038ca20655cbcbb6955d3e5b9160fa8157741f03b1d1de242c",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_shims"],
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.tgt_shim"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
@@ -607,6 +610,7 @@
    "statement": "da3e61ee0e17c99427c0749a7a0dfca9833bf85d7276035434aab5c3c0f1a64f",
    "source": "d0966417e39ff8c299fe4148e8cde3629844a6fdcd7294e4bc98fb233637cab3",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_shims"],
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.tgt_shim"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
@@ -652,6 +656,7 @@
    "statement": "cd8745dd815a349204a787796fbe8c2d817e144d1c14c192f327e18aad10c95e",
    "source": "0d3ece48fd5146137a6b597b28a28857e8d4cafb7d9cef3f3f357a08014351fb",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_shims"],
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.tgt_shim"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
@@ -689,6 +694,7 @@
    "statement": "9b9b704c35d56137f75691e22b0420dafa2eaa0f5326a869080a50fdab9e4b77",
    "source": "cbb3581eb3afcc0156c9153baf92d7c0dcca888ef47c0ee83a6461359db8710d",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_shims"],
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.delete_of_shims", "LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
     "LeanNative.Proofs.Ingest.IngestApplyWitness": ["LeanNative.Proofs.Ingest.IngestApplyWitness.tgt_shim"],
     "LeanNative.Proofs.Ingest.IngestPart": ["LeanNative.Proofs.Ingest.shimAgree_part"],
@@ -721,6 +727,7 @@
    "statement": "131f69422c554da19b0df8c0ec86b9bd2946f9deb0007d725019e827d5f0d73e",
    "source": "5d85fe32c9027bb36240cdbffe118eef81c14a5fdf7e06eeefaf362a05dc7b45",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_array"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.arr_spec", "LeanNative.Proofs.Continuity.Joint.joint_array"],
     "LeanNative.Proofs.Passes.ArrayShim": ["LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_array"],
@@ -751,6 +758,7 @@
    "statement": "cd189995074ff8fda082d5338cbc79379d8944811c12736d42c4925bb04c21a8",
    "source": "49bf81ea6a396d1ee88b18f60b739da39d53a26193aad0ff4edd10137df8aa7d",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_array"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.arr_spec", "LeanNative.Proofs.Continuity.Joint.joint_array"],
     "LeanNative.Proofs.Passes.ArrayShim": ["LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn"],
     "LeanNative.Proofs.Passes.BitpackArrayProofs": ["LeanNative.Proofs.Passes.BitpackArrayProofs.rewrite_sim"],
@@ -786,6 +794,7 @@
    "statement": "25acad64f7130572a173a667ceae9e4b8f7dc3356fcbc6e6010a1789f65b95a0",
    "source": "cc0e0cd62669f0e2e3607e4c1d26586ce912a4df4d00de9322edba15bb5fc9ae",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_array"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.arr_spec", "LeanNative.Proofs.Continuity.Joint.joint_array"],
     "LeanNative.Proofs.Passes.ArrayShim": ["LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_array"],
@@ -816,6 +825,7 @@
    "statement": "c1b14675f731879de3031d07320485254a0e759f0ba47c193e26c4ef3dc4c0ff",
    "source": "826220c19e170421ca95d56eafc3a1bee3a7c19aef1f6587987ebbca4d7f5d67",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_array"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.arr_spec", "LeanNative.Proofs.Continuity.Joint.joint_array"],
     "LeanNative.Proofs.Passes.ArrayShim": ["LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn"],
     "LeanNative.Proofs.Passes.BitpackArrayProofs": ["LeanNative.Proofs.Passes.BitpackArrayProofs.packRegion_sound"],
@@ -851,6 +861,7 @@
    "statement": "6db77f5ed07298b9fa2a35942fc632e0ecae33dc04a1e8cc56ce66bf6a3d1ce8",
    "source": "fdcdee545325f326f2cdc3b041f0144d2a5c932f8dc331c7fca0e90b39a1028b",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_array"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.arr_spec", "LeanNative.Proofs.Continuity.Joint.joint_array"],
     "LeanNative.Proofs.Passes.ArrayShim": ["LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn"],
     "LeanNative.Proofs.Passes.BitpackArrayProofs": ["LeanNative.Proofs.Passes.BitpackArrayProofs.packRegion_sound"],
@@ -886,6 +897,7 @@
    "statement": "810661d6aaaced4fb1910dc61f457f40b93b8e5f0c19e436731cceb7726ac1ad",
    "source": "7cfdd39fbf483a612d50dedd8f5769115b166b062ac4e6aee721e682e23acfe9",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_array"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.arr_spec", "LeanNative.Proofs.Continuity.Joint.joint_array"],
     "LeanNative.Proofs.Passes.ArrayShim": ["LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_array"],
@@ -920,6 +932,7 @@
    "statement": "d096811b066b49519cb4e35934a57aab1c0778f70121ef1b5082844a7fe17848",
    "source": "d1a25cdbfd1671074e225dc637c5f6074ddd081180fd2b352ab74f2258f78e09",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_array"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.arr_spec", "LeanNative.Proofs.Continuity.Joint.joint_array"],
     "LeanNative.Proofs.Passes.ArrayShim": ["LeanNative.Proofs.Passes.ArrayShim.ArrayShimSpec.fsetExcl", "LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_array"],
@@ -954,6 +967,7 @@
    "statement": "d64c334152516abc9b783707212c99f9a0434677cea394f7ce3103598d556147",
    "source": "4b5d0b03db3829e72a34c4f40cf71a8c2930bd2fe52ce3b664718ecce962c209",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_array"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.arr_spec", "LeanNative.Proofs.Continuity.Joint.joint_array"],
     "LeanNative.Proofs.Passes.ArrayShim": ["LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn"],
     "LeanNative.Proofs.Passes.BitpackArrayProofs": ["LeanNative.Proofs.Passes.BitpackArrayProofs.packRegion_sound"],
@@ -985,6 +999,7 @@
    "statement": "baf888931ec6fc644a3d063fd166b27a8ba31ab884b2a019f346f24466953f71",
    "source": "9ec4690939d96e858a1ec6288f63cb8c90aa5535f858cb02e3cbc8ebfa696353",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_array"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.arr_spec", "LeanNative.Proofs.Continuity.Joint.joint_array"],
     "LeanNative.Proofs.Passes.ArrayShim": ["LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn"],
     "LeanNative.Proofs.Passes.BitpackArrayProofs": ["LeanNative.Proofs.Passes.BitpackArrayProofs.packRegion_sound"],
@@ -1016,6 +1031,7 @@
    "statement": "7abc99208d507303690151d746b76a151ba889eb38f3e54b9fdaf2354f2c68b9",
    "source": "f5acc066185e0eae689454a2e9c91ae39e9ca6bdfc13dd54afbe260592ec2135",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_array"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.arr_spec", "LeanNative.Proofs.Continuity.Joint.joint_array"],
     "LeanNative.Proofs.Passes.ArrayShim": ["LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn"],
     "LeanNative.Proofs.Passes.BitpackArrayProofs": ["LeanNative.Proofs.Passes.BitpackArrayProofs.packRegion_sound"],
@@ -1047,6 +1063,7 @@
    "statement": "35ba0ce4005a5d55105f3e066cd8e277f8d89626cfb33564046830f4f3d1db0c",
    "source": "27f4bfa4cae8b20f2d0e33bf35463c5956e23d80bef9d9ba4abff36569b2c707",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_array"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.arr_spec", "LeanNative.Proofs.Continuity.Joint.joint_array"],
     "LeanNative.Proofs.Passes.ArrayShim": ["LeanNative.Proofs.Passes.ArrayShim.arrayShimSpec_extOn"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_array"],
@@ -1086,6 +1103,7 @@
    "statement": "4879c86c4f277a261b97e87ef8feeb035ccb030c3c0d3a92230ff92d5ba1a355",
    "source": "4ae840064f3c69ec10d4e5d2f8c16deb4d73b2ab2739bd8784526883ef00201e",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_range"],
     "LeanNative.Proofs.Continuity.RtUnbox": ["LeanNative.Proofs.Continuity.RtUnbox.anyWord_range"],
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.strExt_range"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
@@ -1093,7 +1111,7 @@
     "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.wide_step"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
+   "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
@@ -1123,6 +1141,7 @@
    "statement": "875aa9c9e5208a4a9b1f8bdb72de397fc45e71b486cf5f8eef5173c2965c0504",
    "source": "11741eaaa4e23c849870271565adafddd8e9137471f2a2f40d0e380693f3119d",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_range"],
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.strExt_range"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
     "LeanNative.Proofs.Passes.RangeSpecJumps": ["LeanNative.Proofs.Passes.RangeSpecRules.unboxed"],
@@ -1157,6 +1176,7 @@
    "statement": "36f8ddc5fa1e80bd8ee890b7a71b5484a2aacdc435e0eaa904ce4b499ee173be",
    "source": "d8f9ee3788d6c4990e6504073b8440f6a8a85577a0046478812118a8647bf923",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_range"],
     "LeanNative.Proofs.Continuity.RtUnbox": ["LeanNative.Proofs.Continuity.RtUnbox.anyWord_range"],
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.strExt_range"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
@@ -1189,6 +1209,7 @@
    "statement": "0850d294acb6be545f47e4d8c9b02a9d88cd862fd82e2445a700241d7a4b2a68",
    "source": "60e3757596d5b94cc34cdced8125b24cc0405155d2b710f577916dcce25a8b73",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_range"],
     "LeanNative.Proofs.Continuity.RtUnbox": ["LeanNative.Proofs.Continuity.RtUnbox.anyWord_range"],
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.strExt_range"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
@@ -1220,6 +1241,7 @@
    "statement": "35fe0de54079669c3b1f6bbe2addc13fa37cde44b517c8c613821f164a7696df",
    "source": "bed64d88db9c9dd35a8735623e7af51f87f2b3a597d4320ae9dde9b59c527901",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_range"],
     "LeanNative.Proofs.Continuity.RtUnbox": ["LeanNative.Proofs.Continuity.RtUnbox.anyWord_range"],
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.strExt_range"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
@@ -1251,13 +1273,14 @@
    "statement": "d7c3352fe74893d0867b8f52956239ed70e552a1637c7f7ad9ad4cb06f13bfbb",
    "source": "37af9b24814f1f68225646e403c5f98bd8e552e200a989c69ff40eaf014ec939",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_range"],
     "LeanNative.Proofs.Continuity.RtUnbox": ["LeanNative.Proofs.Continuity.RtUnbox.anyWord_range"],
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.strExt_range"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
     "LeanNative.Proofs.Passes.RangeSpecRules": ["LeanNative.Proofs.Passes.RangeSpecRules.callRule_ok"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range"]
    },
-   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from", "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from", "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from", "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp", "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom", "LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
@@ -1285,6 +1308,7 @@
    "statement": "d7a2865d6c397a935a7c712538482d575f29a80e9e7afa3b18a12d467f3e2156",
    "source": "71089c79e0eb8c2bf6a93b12a4512b3f38dee32da46f5d570180814a040bda7d",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_range"],
     "LeanNative.Proofs.Continuity.RtUnbox": ["LeanNative.Proofs.Continuity.RtUnbox.anyWord_range"],
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.strExt_range"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
@@ -1319,6 +1343,7 @@
    "statement": "bcb82b273db23e7c647e7e6f5b3af42ef52c1257b63e1d831386f06c7b96da96",
    "source": "d2f0c25abb156dc5a619e79eed58fe2335b1cd0e6fbb6fe35e74e54e1d7de833",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_range"],
     "LeanNative.Proofs.Continuity.RtUnbox": ["LeanNative.Proofs.Continuity.RtUnbox.anyWord_range"],
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.strExt_range"],
     "LeanNative.Proofs.Passes.PipelineHeld": ["LeanNative.Proofs.Passes.PipelineHeld.withHeld_range"],
@@ -1355,7 +1380,7 @@
    "users": {
     "LeanNative.Proofs.Passes.NatCountdownSpecProofs": ["LeanNative.Proofs.Passes.NatCountdownSpecProofs.entry"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
+   "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": []
   },
   {
@@ -1460,7 +1485,7 @@
     "LeanNative.Proofs.Passes.NatCountdownSpecProofs": ["LeanNative.Proofs.Passes.NatCountdownSpecProofs.fast"],
     "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.natWord_of_cast"]
    },
-   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": []
   },
   {
@@ -1829,7 +1854,7 @@
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.laws_congr"],
     "LeanNative.Proofs.Lowering.RtInstr": ["LeanNative.Proofs.Lowering.RtSim.objPre_step"]
    },
-   "code": ["LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
+   "code": ["LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from"]
   },
   {
@@ -2489,6 +2514,7 @@
    "statement": "d1eff0ad15dcfb0117fc573a56443fe8a6b4f6f2cf583eb229ee2c0d393f699e",
    "source": "15a50f2f8c029fc7112d66bc38c193a6be98bbd18882e19fd92295a700d5857f",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_laws"],
     "LeanNative.Proofs.Continuity.EmitContinuity": ["LeanNative.Proofs.Continuity.jpHybridWit_emitted_end_to_end", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn"],
     "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
     "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
@@ -2542,6 +2568,7 @@
    "statement": "8e80fa4ecea865b191933eaa48b1778b59cff0a563f589df4bcf62380b16db65",
    "source": "90be7ff299020e2b171bddabb1f42cc7fc4acfe803d70b78c1e593afa3f5394c",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.delete_adds"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.joint_obj", "LeanNative.Proofs.Continuity.Joint.joint_unpack"],
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.setter_adds"],
     "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.UnpackShims", "LeanNative.Proofs.Passes.UnpackExt.setter_extOn", "LeanNative.Proofs.Passes.UnpackExt.wide_step", "LeanNative.Proofs.Passes.UnpackExt.wide_store"],
@@ -2578,6 +2605,7 @@
    "statement": "4a64f5ee890d23e8ff7add918cbde0d34d8ac5cbd9534cb27ee84132a9f17f63",
    "source": "d67bd2b7c9d25b6cceaa24a65056f8cb3654c4ebd23cb2807cdba5418ca7a8f6",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.delete_adds"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.joint_unpack"],
     "LeanNative.Proofs.Continuity.SetterContract": ["LeanNative.Proofs.Continuity.SetterContract.delete_of_shims"],
     "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.UnpackShims", "LeanNative.Proofs.Passes.UnpackExt.wide_step"],
@@ -2610,6 +2638,7 @@
    "statement": "5908e7cb67f722f4f520b159fb04177223be164ad100629be074d5c174734b92",
    "source": "ad566563fec7a6a7eb3a7db3d89f0e9cc4a59838019b9931f24950465138ebc9",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.delete_adds"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.joint_unpack"],
     "LeanNative.Proofs.Passes.UnpackExt": ["LeanNative.Proofs.Passes.UnpackExt.UnpackShims", "LeanNative.Proofs.Passes.UnpackExt.natWord_of_cast", "LeanNative.Proofs.Passes.UnpackExt.wide_step"],
     "LeanNative.Proofs.Passes.UnpackLoopsPass": ["LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"],
@@ -2617,7 +2646,7 @@
     "LeanNative.Proofs.Passes.UnpackSinkWitness": ["LeanNative.Proofs.Passes.UnpackSinkWitness.sink_firing"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing", "LeanNative.Proofs.Passes.UnpackLoopsPass.model2_shims"]
    },
-   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.RuntimeAbi", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines"]
   },
   {
@@ -2658,7 +2687,7 @@
     "LeanNative.Proofs.Passes.UnpackOwn": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_modRefines_own"],
     "LeanNative.Proofs.Passes.UnpackWitness": ["LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom", "LeanNative.Proofs.Passes.UnpackLoopsPass.unpackLoops_refinesUpFrom"]
    },
-   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.UnpackLoops"],
+   "code": ["LeanNative.Analysis.RangePlan", "LeanNative.Analysis.UnpackPlan", "LeanNative.Backend.LLVMLower", "LeanNative.Backend.RuntimeAbi", "LeanNative.IR.IngestValidate", "LeanNative.IR.LCNFIngest", "LeanNative.Transform.BitpackArray", "LeanNative.Transform.Decision.UnboxScalarArray", "LeanNative.Transform.Eligible.UnboxScalarArray", "LeanNative.Transform.NatCountdownSpec", "LeanNative.Transform.RangeSpec", "LeanNative.Transform.Replace.ArrayWrapper", "LeanNative.Transform.UnboxScalarArray", "LeanNative.Transform.UnpackLoops"],
    "theorems": ["LeanNative.Proofs.Continuity.build_emit_llvm_rt_from", "LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_modRefinesOn_own_ranges", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp", "LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUpFrom"]
   },
   {
@@ -2681,6 +2710,7 @@
    "statement": "9d96d407566c90fe599298475bac17a23b924aeacd91782718d253794fce5bc0",
    "source": "d5848cff3509edc72143538bcef809f6e6c0be5a36a2f406651a7ea2dc0c1736",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_laws"],
     "LeanNative.Proofs.Continuity.JointWitness": ["LeanNative.Proofs.Continuity.JointWitness.stage_laws"],
     "LeanNative.Proofs.Continuity.PrintContinuity": ["LeanNative.Proofs.Continuity.PrintContinuity.mixed_calls", "LeanNative.Proofs.Continuity.PrintContinuity.mixed_laws", "LeanNative.Proofs.Continuity.PrintContinuity.mixed_old_premises"],
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.ext_laws"],
@@ -2822,6 +2852,7 @@
    "statement": "5e020849dc70d1aa164f92030dc723d577be886b4e1c8b9b452be0bde102b7c7",
    "source": "0b759f5a751fc07d5303bcf2660c6e45e39b4adc2115ca1f05597dec71370d11",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_laws"],
     "LeanNative.Proofs.Continuity.EmitContinuity": ["LeanNative.Proofs.Continuity.jpHybridWit_emitted_end_to_end", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn"],
     "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
     "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
@@ -2891,6 +2922,7 @@
    "statement": "1efee240a0de1242087a575d59946dc1e12f99ffe91c0288b74ac542ff391db3",
    "source": "5431001bc4ee031b72980fdd80a8728279d15742765cb050c6a87b4162cf5fea",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_laws"],
     "LeanNative.Proofs.Continuity.JointWitness": ["LeanNative.Proofs.Continuity.JointWitness.stage_laws"],
     "LeanNative.Proofs.Continuity.PrintContinuity": ["LeanNative.Proofs.Continuity.PrintContinuity.mixed_laws"],
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.ext_laws", "LeanNative.Proofs.Continuity.RtWitness.strExt_laws"],
@@ -2996,6 +3028,7 @@
    "statement": "8827ef8e5747d375abcfc9e53e2bc993a45a58fa08b6e1580f79a356feb3d538",
    "source": "5d0dfe4eba4272d8ce9741213f29ccd21900aada854fe341eff3e6789f021d88",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_laws"],
     "LeanNative.Proofs.Continuity.JointWitness": ["LeanNative.Proofs.Continuity.JointWitness.stage_laws"],
     "LeanNative.Proofs.Continuity.PrintContinuity": ["LeanNative.Proofs.Continuity.PrintContinuity.mixed_laws"],
     "LeanNative.Proofs.Continuity.RtWitness": ["LeanNative.Proofs.Continuity.RtWitness.ext_laws", "LeanNative.Proofs.Continuity.RtWitness.strExt_laws"],
@@ -3078,6 +3111,7 @@
    "statement": "ab06726ddf75d571f4b6617961c4e35ff4d95f98087870aae67ceff2f87d6928",
    "source": "1c6c8fca85e4f0730e46fe4b179ecd7174b09a826ef352023a6d733e414bd074",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_laws"],
     "LeanNative.Proofs.Continuity.EmitContinuity": ["LeanNative.Proofs.Continuity.jpHybridWit_emitted_end_to_end", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn"],
     "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
     "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
@@ -3146,6 +3180,7 @@
    "statement": "9d32fb4e77100514458a8f84cdfd3127dc7dcc4d26dabee2b4ddd7dc2d4e0d18",
    "source": "1800d8f0ccc15aec0861b265feba2c37cc9b6a905dea689d20c99d7672a39325",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_laws"],
     "LeanNative.Proofs.Continuity.JointModel": ["LeanNative.Proofs.Continuity.Joint.joint_objExt"],
     "LeanNative.Proofs.Continuity.JointWitness": ["LeanNative.Proofs.Continuity.JointWitness.stage_laws"],
     "LeanNative.Proofs.Continuity.PrintContinuity": ["LeanNative.Proofs.Continuity.PrintContinuity.mixed_laws"],
@@ -3189,6 +3224,7 @@
    "statement": "1b0b13cc44a5538636f6788ca7b38a19d3fcb1744dcc3651f30a2a79846d9e06",
    "source": "eec7543045958ba497b4964eff93724dc497c7dc121de8c62bc848050c25c165",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.delete_adds", "LeanNative.Proofs.Continuity.DeleteContract.lax_det"],
     "LeanNative.Proofs.Continuity.EmitContinuity": ["LeanNative.Proofs.Continuity.jpHybridWit_emitted_end_to_end", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl", "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn"],
     "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
     "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
@@ -3362,6 +3398,7 @@
    "statement": "b132dc8eddfea0edaf4f3d50b7119dfc0d2b47f1c1eb8dce0717a55b20a6267d",
    "source": "57c011ffdc21f8e9ae9cd8cfd37f06c56988a29a0e168a7b0d6d5fa5f68c88d2",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_agree"],
     "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.inc64_openExt_oracleAgree", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_on", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
     "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
     "LeanNative.Proofs.Continuity.JointTogether": ["LeanNative.Proofs.Continuity.Joint.joint_together", "LeanNative.Proofs.Continuity.Joint.source_agrees"],
@@ -3410,6 +3447,7 @@
    "statement": "be5607ea05efad06ca62c43566bc9a415345d1f12525e1762e0b8b9cd337067d",
    "source": "746fce149cf546f38d084197d7a5a6cf55d3d346ec8b42002c7dd553b420d69e",
    "users": {
+    "LeanNative.Proofs.Continuity.DeleteContract": ["LeanNative.Proofs.Continuity.DeleteContract.lax_agree"],
     "LeanNative.Proofs.Continuity.IngestEmitContinuity": ["LeanNative.Proofs.Continuity.inc64_lcnf_emitted_end_to_end", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_any", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from_on", "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_on"],
     "LeanNative.Proofs.Continuity.IngestPartEmit": ["LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_on", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_any", "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world_on"],
     "LeanNative.Proofs.Continuity.JointTogether": ["LeanNative.Proofs.Continuity.Joint.joint_together"],
