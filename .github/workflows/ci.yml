@@ -48,6 +48,8 @@ jobs:
       bridges: ${{ steps.classify.outputs.bridges }}
       benchmark: ${{ steps.classify.outputs.benchmark }}
       tier1: ${{ steps.classify.outputs.tier1 }}
+      machine_code: ${{ steps.classify.outputs.machine_code }}
+      mlir_bridge: ${{ steps.classify.outputs.mlir_bridge }}
     steps:
       - name: Checkout lean-native
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -491,6 +493,84 @@ jobs:
           export LEAN_PATH
           lean LeanNativeTests.lean
 
+  # The Lake packages below verification/machine-code and what they prove. Runs on a pull request only when a
+  # file that their build reads changed (`machine_code_cone` in scripts/ci_classify.py), and if that is not known.
+  # It builds the part of the root that they import itself: to take the modules of `tier0` it would have to
+  # wait for that job, and the programs of the packages need C files that its artifact does not hold.
+  machine-code:
+    name: Machine-code proofs and their axioms
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.machine_code == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # Single modules of the plans need up to 8 GiB.
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - name: Checkout lean-native
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Restore Lean toolchain
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.elan
+          key: ${{ runner.os }}-${{ runner.arch }}-lean-native-elan-v1-${{ hashFiles('lean-toolchain') }}
+
+      - name: Setup Lean 4 toolchain
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$(tr -d '[:space:]' < lean-toolchain)"
+          ELAN_DIR="${ELAN_HOME:-$HOME/.elan}"
+          export ELAN_HOME="$ELAN_DIR"
+          if [ ! -x "$ELAN_DIR/bin/elan" ]; then
+            curl --retry 5 --retry-all-errors -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          "$ELAN_DIR/bin/elan" toolchain list | grep -Fq "$TOOLCHAIN" || "$ELAN_DIR/bin/elan" toolchain install "$TOOLCHAIN"
+          "$ELAN_DIR/bin/elan" default "$TOOLCHAIN"
+          echo "$ELAN_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch the CPU models and check their digests
+        run: |
+          set -euo pipefail
+          verification/machine-code/x86-64/fetch.sh
+          verification/machine-code/arm64/fetch.sh
+          python3 -I -B verification/machine-code/manifest.py
+
+      - name: Build the machine-code packages and audit their axioms
+        run: python3 -I -B verification/machine-code/ci_build.py
+
+  # Its own toolchain and Mathlib, built from source: the Mathlib cache has no file for this nightly.
+  lean-mlir-bridge:
+    name: lean-mlir bridge proofs and their axioms
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mlir_bridge == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LEAN_NUM_THREADS: "4"
+    steps:
+      - name: Checkout lean-native
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Lean 4 toolchain
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$(tr -d '[:space:]' < verification/lean-mlir-bridge/lean-toolchain)"
+          ELAN_DIR="${ELAN_HOME:-$HOME/.elan}"
+          export ELAN_HOME="$ELAN_DIR"
+          if [ ! -x "$ELAN_DIR/bin/elan" ]; then
+            curl --retry 5 --retry-all-errors -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          "$ELAN_DIR/bin/elan" toolchain list | grep -Fq "$TOOLCHAIN" || "$ELAN_DIR/bin/elan" toolchain install "$TOOLCHAIN"
+          echo "$ELAN_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Build the bridge and audit its axioms
+        run: python3 -I -B verification/machine-code/ci_build.py --bridge
+
   turbo-lean-audit:
     name: Tier-0 turbo-lean audit-spec (cached)
     needs: changes
@@ -900,8 +980,8 @@ jobs:
       contents: write
       id-token: write
     runs-on: ${{ vars.LEAN_NATIVE_LEAN_RUNNERS == 'true' && github.repository == 'lfglabs-dev/lean-native' && needs.changes.outputs.bridges != 'true' && 'lean-auto-max8c-max16g-ubuntu-2604' || 'ubuntu-24.04' }}
-    # It builds everything with one job, for memory, and took 57 to 60 minutes. No check depends on this limit.
-    timeout-minutes: 90
+    # It builds only what the cache ships. The tier-0 jobs, which it needs, compile every module. No check depends on this limit.
+    timeout-minutes: 60
     steps:
       - name: Checkout lean-native
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -974,7 +1054,8 @@ jobs:
           echo "binary=$TL_BIN" >> "$GITHUB_OUTPUT"
           "$TL_BIN" --no-daemon --no-telemetry --json hydrate-traces --project-dir . || true
           "$TL_BIN" --no-daemon --no-telemetry --json seed-oleans --project-dir . || true
-          "$TL_BIN" --no-daemon --no-telemetry --json build LeanNative lean-native LeanNativeProofs LeanNativeTests LeanNativeRoadmap LeanNative.Admission.Tests --project-dir . --trust-domain trusted
+          # Only entries that the kernel checked a second time (--audit) can be exported. These modules reach no `csimp` theorem, which the audit refuses.
+          "$TL_BIN" --no-daemon --no-telemetry --json build LeanNative.IR.Types LeanNative.IR.ColdName LeanNative.Backend.LLVMAst.Eval --project-dir . --trust-domain trusted --audit
           "$TL_BIN" --no-daemon --no-telemetry --json gc --max-reclaimable-bytes 2147483648 || true
       - name: Ensure zstd for compressed cone packs
         run: command -v zstd >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd; }
@@ -986,10 +1067,9 @@ jobs:
           producer: ${{ steps.producer.outputs.binary }}
           project-dir: .
           targets: |
-            LeanNative
-            lean-native
-            LeanNativeProofs
-            LeanNativeTests
+            LeanNative.IR.Types
+            LeanNative.IR.ColdName
+            LeanNative.Backend.LLVMAst.Eval
           stage-dir: ${{ runner.temp }}/lean-native-stage
 
       - name: Publish and restore the exact commit
