@@ -2561,7 +2561,7 @@
    "domain": "A live object without the mark `pers`. The law asks nothing about the count.",
    "outside": [
     {
-     "says": "The same as for `ShimAgreeOn.del`: a persistent object that has no mark in the model is in the domain, and C could not free it alone."
+     "says": "A persistent object: `lean_del_object` frees every object that is no tagged scalar, that one too, and the law does not speak of it. Also the same as for `ShimAgreeOn.del`: a persistent object that has no mark in the model is in the domain, and C could not free it alone."
     }
    ],
    "tests": [
@@ -2574,7 +2574,7 @@
    "since": [
     526
    ],
-   "close": "It follows from `ShimAgreeOn.del` together with `ExternDet` and `ExternSerial` (`delete_of_shims` in `SetterContract.lean`), so it says nothing new about C; `since` is the number of that law. The theorems that do not take these three laws take this one in addition, inside `UnpackLawful`.",
+   "close": "It follows from `ShimAgreeOn.del` together with `ExternDet` and `ExternSerial` (`delete_of_shims` in `SetterContract.lean`), so it says nothing new about C; `since` is the number of that law. No theorem takes all three. The theorems about a build take this law, inside `UnpackLawful`, and their other premises do not give it (`delete_adds` in `DeleteContract.lean`).",
    "statement": "4a64f5ee890d23e8ff7add918cbde0d34d8ac5cbd9534cb27ee84132a9f17f63",
    "source": "d67bd2b7c9d25b6cceaa24a65056f8cb3654c4ebd23cb2807cdba5418ca7a8f6",
    "users": {
@@ -2623,7 +2623,7 @@
   {
    "law": "LeanNative.Proofs.Passes.UnpackLoopsPass.UnpackLawful",
    "says": "What the stage `unpackLoops` needs: it leaves the module as it is, or three things hold: the runtime obeys `UnpackShims` (`ObjSetterSpec`, `ObjDeleteSpec`, `NatWordSpec` and `RangeShimSpec`), the set `A` contains the four functions that the new code calls (`UnpackLoops.reserved`), and the module calls outside only functions of `A`, whose laws on addresses are assumed.",
-   "c": ["lean_native_rt_ctor_set", "lean_native_rt_del_object", "lean_native_rt_is_scalar", "lean_native_rt_uint64_of_nat", "lean_native_rt_box"],
+   "c": ["lean_native_rt_ctor_set", "lean_native_rt_del_object", "lean_native_rt_is_scalar", "lean_native_rt_uint64_of_nat", "lean_native_rt_box", "lean_native_rt_unbox", "lean_native_rt_nat_add", "lean_native_rt_nat_sub", "lean_native_rt_nat_mul", "lean_native_rt_nat_div", "lean_native_rt_nat_mod", "lean_native_rt_nat_dec_lt", "lean_native_rt_nat_dec_le", "lean_native_rt_nat_dec_eq", "lean_native_rt_uint8_of_nat", "lean_native_rt_uint32_of_nat", "lean_native_rt_usize_of_nat", "lean_native_rt_uint8_to_nat", "lean_native_rt_uint16_to_nat", "lean_native_rt_uint32_to_nat", "lean_native_rt_uint64_to_nat", "lean_native_rt_usize_to_nat", "lean_native_rt_array_get_size", "lean_native_rt_byte_array_size", "lean_native_rt_string_utf8_byte_size"],
    "kind": "domain clause",
    "domain": "All modules; for one that the stage does not change it holds without an assumption. `Measure.lean` evaluates the parts that a program decides; no build does.",
    "outside": [],

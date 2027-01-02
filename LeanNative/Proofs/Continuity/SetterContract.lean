@@ -10,12 +10,13 @@ not the object itself. The theorems hold for every `ok`; the final theorems have
 a constructor.
 
 * For such values and an object that satisfies `ok`, `ObjSetterSpec` follows from `oset`, `ExternDet` and
-  `ExternSerial` (`setter_of_oset`).
+  `ExternSerial` (`setter_of_oset`). No theorem about a build takes all three.
 * For a pointer to an object that is gone, or to the object itself, it does not follow (`setter_adds`). `UnpackLoops`
   needs the first: a field that the old code never reads again may hold such a pointer when the object is built again.
 
-`ObjDeleteSpec`, about `lean_native_rt_del_object`, adds nothing: it follows from `ShimAgreeOn.del`, `ExternDet` and
-`ExternSerial` (`delete_of_shims`).
+`ObjDeleteSpec`, about `lean_native_rt_del_object`, adds nothing to these three: it follows from `ShimAgreeOn.del`, `ExternDet`
+and `ExternSerial` (`delete_of_shims`). The theorems about a build do not take `ExternSerial`, and there it is a premise of
+its own (`DeleteContract.delete_adds`).
 -/
 
 namespace LeanNative.Proofs.Continuity.SetterContract
@@ -24,7 +25,7 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Transform
 open LeanNative.Semantics.Wave1Specs LeanNative.Proofs.Passes LeanNative.Semantics.LCNFImpure
 open LeanNative.Proofs.Ingest LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.UnpackExt
 
-/-- **`ObjSetterSpec` for values that `heapObjSet` takes** follows from premises that were there before. -/
+/-- **`ObjSetterSpec` for values that `heapObjSet` takes** follows from laws that are older than the stage. -/
 theorem setter_of_oset {ok : HeapObj → Prop} {ext : ExtOracle} {m : Module} (S : ShimAgreeOn ok (progOf ext m))
     (D : ExternDet (progOf ext m)) (E : ExternSerial (progOf ext m)) (a : Addr) (w : BitVec 64) (v : Val) (h : Heap)
     (o : HeapObj) (Q : Val → Heap → Prop) (hl : h.lookup? a = some o) (ho : ok o) (hr : o.rc = 1)
@@ -42,7 +43,7 @@ theorem setter_of_oset {ok : HeapObj → Prop} {ext : ExtOracle} {m : Module} (S
     h' = h.writeCell a { o with objs := o.objs.set w.toNat v }) ⟨rfl, rfl⟩))
   rw [h2, h3] at h1; exact h1
 
-/-- **`ObjDeleteSpec`** follows from premises that were there before. -/
+/-- **`ObjDeleteSpec`** follows from laws that are older than the stage. -/
 theorem delete_of_shims {ok : HeapObj → Prop} {ext : ExtOracle} {m : Module} (S : ShimAgreeOn ok (progOf ext m))
     (D : ExternDet (progOf ext m)) (E : ExternSerial (progOf ext m)) : ObjDeleteSpec ext := by
   intro a h o Q hl hp hq
@@ -55,7 +56,7 @@ theorem delete_of_shims {ok : HeapObj → Prop} {ext : ExtOracle} {m : Module} (
 def shy (ext : ExtOracle) : ExtOracle := fun fn args h Q =>
   ext fn args h Q ∧ (fn = setter → ∀ a w v, args = [.ptr a, w, v] → valWellFormed (h.eraseCell a) v = true)
 
-/-- **The premises that were there before do not give `ObjSetterSpec`**: `shy ext` keeps each and breaks it. -/
+/-- **The older laws do not give `ObjSetterSpec`**: `shy ext` keeps each and breaks it. -/
 theorem setter_adds {ok : HeapObj → Prop} {ext : ExtOracle} {m : Module} (S : ShimAgreeOn ok (progOf ext m))
     (D : ExternDet (progOf ext m)) (E : ExternSerial (progOf ext m)) :
     ShimAgreeOn ok (progOf (shy ext) m) ∧ ExternDet (progOf (shy ext) m) ∧ ExternSerial (progOf (shy ext) m) ∧

@@ -2376,7 +2376,7 @@
     "`unpackLoops` gives no record of what it did, so the file that `--opt-facts` writes does not name it. The command `lean-native optimize` runs it too.",
     "No theorem speaks of the stack that the code needs after `unpackLoops`. The lowering promises constant stack for self calls in tail position only (`LLVMLower.markFn`). `stackKept` refuses workers that lead to each other. Code that stays after a self call of a worker is seen only by `UnpackPlan.settle` (`losesStack`), so not in a plan from elsewhere. `UnpackLoopsTests` looks at the emitted calls.",
     "The emission theorems that start before `unpackLoops` (`build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`) speak of `selected`, the choice of `--backend=hybrid`. They do not cover `--backend=lnir`, nor a build where `Par.unmark` changes the optimized module.",
-    "The ownership table has no row for `lean_native_rt_ctor_set`, which fills an object that `unpackLoops` builds again. So a function that reaches a call that `unpackLoops` put in fails the ownership check, also if it passed before the stage."
+    "The ownership table has no row for three of the four functions that `unpackLoops` puts in: `lean_native_rt_ctor_set`, which fills an object that is built again, and `is_scalar` and `box`, which the operations on small `Nat`s call. Only `uint64_of_nat` has one. So a function that reaches a call that `unpackLoops` put in fails the ownership check, also if it passed before the stage."
    ],
    "tests": [
     {
@@ -4531,7 +4531,7 @@
   },
   "obj-delete": {
    "by": "runtime law",
-   "states": "[`ObjDeleteSpec`](runtime-laws.md#ObjDeleteSpec): after `lean_native_rt_del_object` on a live object without the mark `pers` its cell is gone and nothing else has changed. It follows from `shim-agree`, `extern-det` and `extern-serial` (`SetterContract.delete_of_shims`)."
+   "states": "[`ObjDeleteSpec`](runtime-laws.md#ObjDeleteSpec): after `lean_native_rt_del_object` on a live object without the mark `pers` its cell is gone and nothing else has changed. C's `lean_del_object` frees every object that is no tagged scalar, a persistent one too; the law is silent there. It follows from `shim-agree`, `extern-det` and `extern-serial` (`SetterContract.delete_of_shims`), but no theorem that takes `unpack-lawful` takes `extern-serial`, and the other premises do not give it (`DeleteContract.delete_adds`)."
   },
   "nat-word": {
    "by": "runtime law",
@@ -14916,7 +14916,7 @@
   },
   {
    "id": "runtime-object-setter",
-   "statement": "The setter of object fields `lean_native_rt_ctor_set` stores exactly the one field, changes no count and returns unit, also when the stored pointer is no longer live ([`ObjSetterSpec`](runtime-laws.md#ObjSetterSpec)). `lean_native_rt_del_object` frees one cell and does nothing else ([`ObjDeleteSpec`](runtime-laws.md#ObjDeleteSpec)). For a module that the stage changes, the two laws on addresses are assumed for the setter as well.",
+   "statement": "The setter of object fields `lean_native_rt_ctor_set` stores exactly the one field, changes no count and returns unit, also when the stored pointer is no longer live ([`ObjSetterSpec`](runtime-laws.md#ObjSetterSpec)). `lean_native_rt_del_object` on a live object that is not persistent frees its cell and does nothing else ([`ObjDeleteSpec`](runtime-laws.md#ObjDeleteSpec)). For a module that the stage changes, the two laws on addresses are assumed also for the four functions that the new code calls: `lean_native_rt_ctor_set`, `is_scalar`, `uint64_of_nat` and `box`.",
    "where": "`opt`: `unpackLoops` fills with the setter the objects that it builds again, and leaves out the call that frees an object it never built. The theorems of `ingest`, `heap` and `print` that start before this stage (`lcnf_build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from`, `build_emit_llvm_sim_fn_from`) assume both too, inside `unpack-lawful`.",
    "if_false": "Wrong result, without a message, in a module that the stage changes. No other module needs it.",
    "today": "`RuntimeLawTests.lean` tests the setter on the compiled function, with the limits of index, tag and number of fields, and finds planted faults. It tests `del_object` on exclusive constructor cells.",

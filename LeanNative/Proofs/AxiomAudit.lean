@@ -109,6 +109,7 @@ import LeanNative.Proofs.Passes.UnpackWitness
 import LeanNative.Proofs.Passes.UnpackOwn
 import LeanNative.Proofs.Passes.UnpackSinkWitness
 import LeanNative.Proofs.Continuity.SetterContract
+import LeanNative.Proofs.Continuity.DeleteContract
 import LeanNative.Proofs.Continuity.UnpackEmit
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
@@ -1710,6 +1711,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.SetterContract.setter_of_oset
   , ``LeanNative.Proofs.Continuity.SetterContract.delete_of_shims
   , ``LeanNative.Proofs.Continuity.SetterContract.setter_adds
+  , ``LeanNative.Proofs.Continuity.DeleteContract.delete_adds
+  , ``LeanNative.Proofs.Continuity.DeleteContract.lax_agree
   , ``LeanNative.Proofs.Continuity.build_emit_llvm_sim_fn_from
   , ``LeanNative.Proofs.Continuity.build_emit_llvm_rt_from
   , ``LeanNative.Proofs.Continuity.lcnf_build_emit_llvm_sim_fn_from

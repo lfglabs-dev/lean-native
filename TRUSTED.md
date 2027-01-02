@@ -141,9 +141,16 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     `UnpackShims` is `RangeShimSpec` and three laws. `ObjSetterSpec`: on a live constructor object (tag below 244) with one
     reference and at most 255 fields, `lean_native_rt_ctor_set` with an index in range stores the object in that
     field, changes no count and nothing else, and returns unit. It holds also for a pointer to an object that is gone
-    or to the object itself. `ObjDeleteSpec`: after `lean_native_rt_del_object` on a live object its cell is gone and
-    nothing else has changed; it follows from `ShimAgreeOn.del`, `ExternDet` and `ExternSerial`, which the theorems from
-    LCNF on assume (`SetterContract.delete_of_shims`). `NatWordSpec`: `lean_native_rt_uint64_of_nat` gives the word of a
+    or to the object itself. `ObjDeleteSpec`: after `lean_native_rt_del_object` on a live object without the mark `pers`
+    its cell is gone and nothing else has changed. The law says nothing about a persistent object. C does not test that:
+    `lean_del_object` frees every object that is no tagged scalar, a persistent one too. `ObjDeleteSpec` is a premise of its own, inside
+    `UnpackLawful`, in each theorem that takes `UnpackLawful`: `optimizeAll_refinesUp`, `optimizeAll_refinesUpFrom`, the two
+    `optimizeAll_modRefinesOn_own*`, `build_emit_llvm_sim_fn_from`, `build_emit_llvm_rt_from` and
+    `lcnf_build_emit_llvm_sim_fn_from` (with its forms `_on` and `_any`). It would follow from `ShimAgreeOn.del`, `ExternDet` and `ExternSerial`
+    (`SetterContract.delete_of_shims`), but none of them takes all three: of these only `lcnf_build_emit_llvm_sim_fn_from` takes
+    `ShimAgreeOn`, only the two about ownership take `ExternDet`, and none takes `ExternSerial` (no theorem from LCNF does;
+    `ThreadRules.installPar_refines` and `installPar_observes` do). `DeleteContract.delete_adds` shows that the other premises
+    do not give it. `NatWordSpec`: `lean_native_rt_uint64_of_nat` gives the word of a
     `Nat` below 2^63, one direction of `NatShimSpec.cast`. `RuntimeLawTests` tests them; they are not proved for the C
     code. For a module that the stage leaves as it is, nothing is added.
   - The 12 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
