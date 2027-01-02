@@ -103,7 +103,7 @@ def program():
     return data
 
 
-TREE = '6349f5bc83a79c4d71117c164a08226664951d16313e8737494f497d83e0b1ef'
+TREE = '2de0d3fd9103eb7d2ba09bbf27168585223f0e6f150bdbe4ed9d0d5e4927b5ca'
 MACHINE_TREE = 'd362df43171d1cc4b89b73494b83987935f2c276e0c7efabcabe6286a714f584'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -652,7 +652,9 @@ NOT_TRUSTED_MODULES = (
     ('operations on signed words: `signed_lookup` says that each gives what the function of Lean gives',
      'LeanNative/IR/SignedPrim.lean'),
     ('theorems and pure target definitions only; Lean\'s kernel checks them again in every program that uses them',
-     'LeanNative/Driver/WalkLaws.lean LeanNative/Driver/DivisorLaws.lean LeanNative/Driver/SegmentLaws.lean'),
+     """LeanNative/Driver/WalkLaws.lean LeanNative/Driver/DivisorLaws.lean LeanNative/Driver/SegmentLaws.lean
+     LeanNative/Driver/ButterflyLaws.lean LeanNative/Driver/Gf2FoldLaws.lean
+     LeanNative/Driver/VectorLaws.lean LeanNative/Driver/SortedSearchLaws.lean LeanNative/Driver/MatrixTransposeLaws.lean"""),
     ('reports and times; the output of the second run of clang is thrown away',
      'LeanNative/Driver/ClangRemarks.lean LeanNative/Driver/OptFacts.lean LeanNative/Driver/Telemetry.lean'),
     ('only the command optimize, which writes a source file with theorems that Lean checks when it is compiled',
@@ -675,7 +677,7 @@ NOT_TRUSTED_MODULES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = 'f42d5fac92eb6101d0663a63a27dd0ffe01c0260d4121cf922814c9d7abbc132'
+TRUSTED_TEXT = 'd5d464605513187458d14494e0b8b27b6410d46dab06c7f182e829e26eba01d1'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
