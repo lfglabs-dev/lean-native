@@ -18,7 +18,9 @@ The differences from `ComputesArray`:
 * The result is the whole of RAX: `f xs` extended with zeros. So nothing is read from memory after the call, and no byte but the return address that
   `call` pushes is written, if the code runs or not.
 * If the code declines, RAX is 0.
-* The result type is every word of `Word`, with `β` in place of `Array UInt32`.
+* The result type is every word of `Word` of at most 64 bits (`Came.fits`: a wider one would not fit into RAX), with `β` in place of `Array UInt32`.
+* Nothing is said about MXCSR (see below), and nothing about the registers that the calling convention of x86-64 Linux lets a function change: RCX, RSI, RDI, R8 to
+  R11, the flags but DF, and all of the vector registers. A caller must not have anything in them that it still needs.
 
 The object may be persistent or shared: nobody writes to it, and the premise does not speak of its reference count (`ByteObject.call`).
 -/
@@ -67,6 +69,8 @@ structure Came (ran : Bool) (r : β) (v : View) (call : Bool) (site : Nat) (back
   df : b.int.flags.df = a.int.flags.df
   upper : ∀ r : VReg, r.toNat < 16 → (b.vec.get r).extractLsb' 128 384 = (a.vec.get r).extractLsb' 128 384 ∨
     (b.vec.get r).extractLsb' 128 384 = 0
+  /-- The whole word is in RAX. -/
+  fits : m ≤ 64
 
 /-- With the word, or declined; the second one only if a bit of `mask` is missing. -/
 def CameBack (mask : Nat) (v : View) (call : Bool) (site : Nat) (back : U64) (r : β) (a : Vec.Registers) (mem : Contents)
@@ -204,14 +208,14 @@ theorem ByteCall.ready (s : ByteCall h fp v call back xs a mem) :
       exact ⟨⟨⟨r, fun q _ hq => absurd hq (none _ q)⟩, by unfold Unpushed; rw [es]; exact u⟩, none _ _⟩
   · rw [rsp_moved]; exact s.tail
 
-theorem came_of {right : ∀ k, fast = some k → Right F k} {r : β} (hr : (F.den (bytesIn xs)).setWidth 64 = (Word.bits r).setWidth 64) {site : Nat}
+theorem came_of (fits : m ≤ 64) {right : ∀ k, fast = some k → Right F k} {r : β} (hr : (F.den (bytesIn xs)).setWidth 64 = (Word.bits r).setWidth 64) {site : Nat}
     (d : Done (bytePlan name F fast) ((byteRule name F fast right).post [.bytes xs]) [.bytes xs] v call site back
       ((bytePlan name F fast).moved a) mem b mem') : Came (decide (Served 3 a)) r v call site back a mem b mem' := by
   have e := byte_runs (name := name) (F := F) (fast := fast) (a := a) (xs := xs)
   have es : slot call ((bytePlan name F fast).moved a) = slot call a := slot_moved
   refine ⟨d.rip, by rw [d.rsp, rsp_moved], by rw [d.status, e], ?_,
     fun c hp => d.memory c (fun _ q ⟨i, hi, _⟩ => absurd hi (Nat.not_lt_zero i)) (es ▸ hp),
-    fun r hr => (d.saved r hr).trans (movedGpr_other (not_abi (List.mem_cons_of_mem _ hr)) _ _), d.df, d.upper⟩
+    fun r hr => (d.saved r hr).trans (movedGpr_other (not_abi (List.mem_cons_of_mem _ hr)) _ _), d.df, d.upper, fits⟩
   cases c : decide (Served 3 a) with
   | false => exact d.notRun (e.trans c)
   | true =>
@@ -221,14 +225,15 @@ theorem came_of {right : ∀ k, fast = some k → Right F k} {r : β} (hr : (F.d
     rw [BitVec.setWidth_eq] at this
     exact this.trans hr
 
-/-- **The class theorem.** For every loop `F`, every function `f` that it is, every second kernel that is right, and whatever the searches for registers
+/-- **The class theorem.** For every loop `F`, every function `f` that it is, with a result of at most 64 bits, every second kernel that is right, and whatever the searches for registers
 find: if the checker of the entry accepts the bytes, they compute `f`. The mask is 3, SSE2 and CMOV: without AVX-512 the loop byte by byte answers. -/
 theorem computes_word {f : ByteArray → β} (is : F.Is f) (right : ∀ k, fast = some k → Right F k) {g g' : Found} {size bytes : Nat}
-    (hc : check (bytePlan name F fast) g g' (bits (bytesOf size bytes)) = true) : ComputesWord size bytes 3 f := by
+    (hc : check (bytePlan name F fast) g g' (bits (bytesOf size bytes)) = true)
+    (fits : m ≤ 64 := by decide) : ComputesWord size bytes 3 f := by
   intro file symbol allowed callers rep hk hv P n l hl site hs h fp v mem hm a back xs rip s
   refine (call_correct (r := byteRule name F fast right) hc hk hv hl hs ((size_bytesOf size bytes).symm ▸ hm) rip s.ready).trans
     fun _ _ d => .done ?_
-  have c := came_of (is xs (s.size ▸ (a.int.gpr.get .rsi).isLt)) d
+  have c := came_of fits (is xs (s.size ▸ (a.int.gpr.get .rsi).isLt)) d
   by_cases t : Served 3 a
   · rw [decide_eq_true t] at c; exact .inl c
   · rw [decide_eq_false t] at c; exact .inr ⟨t, c⟩

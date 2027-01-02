@@ -20,9 +20,9 @@ open Installed (Agree Used Unpushed bits isCall slot returnsTo)
 /-- "Lean". -/
 def word4 : ByteArray := ⟨#[76, 101, 97, 110]⟩
 
-/-- The object: a header with some count (here 7, so it is shared), the length, the capacity, the bytes. -/
+/-- The object: a header with some count (here 7, so it is shared), the size 1 of an element and the tag 248, the length, the capacity, the bytes. -/
 def word4Data : List Byte :=
-  [7#8, 0#8, 0#8, 0#8, 0#8, 0#8, 0#8, 0xf8#8] ++ [4#8, 0#8, 0#8, 0#8, 0#8, 0#8, 0#8, 0#8] ++ [4#8, 0#8, 0#8, 0#8, 0#8, 0#8, 0#8, 0#8] ++
+  [7#8, 0#8, 0#8, 0#8, 0#8, 0#8, 1#8, 0xf8#8] ++ [4#8, 0#8, 0#8, 0#8, 0#8, 0#8, 0#8, 0#8] ++ [4#8, 0#8, 0#8, 0#8, 0#8, 0#8, 0#8, 0#8] ++
     [76#8, 101#8, 97#8, 110#8]
 
 /-- The CPU at the `jmp`: the object at 0x2000, its length, the feature word; RSP is 0x3008. -/

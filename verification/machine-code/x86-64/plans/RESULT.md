@@ -77,7 +77,7 @@ MXCSR is not among the registers that `Vec.Reaches` names: `step_mxcsr` says of 
 | `computes_word` | **the class**: for every loop `F : BFold` and every `f` that it is (`F.Is f`), bytes that `Entry.check` accepts compute `f`, with mask 3 (SSE2, CMOV). The second kernel may be any one with `Right F k` |
 | `split_right` | every kernel that `splitK` makes is right: blocks of 64 bytes in lanes of AVX-512, for a step `s ↦ φ s ⋄ g b` where `φ` is a product and `⋄` is `+`, or `φ` is linear over GF(2) and `⋄` is exclusive or |
 | `foldl_bytes`, `forIn_bytes`, `index_bytes`, `range_bytes` | `xs.foldl`, `for b in xs`, and index loops are folds over the bytes |
-| `table_is` | the table loop `T[(c ^^^ b) &&& 255]! ^^^ (c >>> 8)` is in the class, for any table and any two constants |
+| `table_is` | the table loop `T[(c ^^^ b) &&& 255]! ^^^ (c >>> 8)` is in the class, for any table and any two constants. The theorem is about the value of `T[i]!`: for a table with fewer than 256 entries the compiled function also calls the panic handler, and the code does not |
 | `crc32_computes`, `crc32c_computes`, `hash_computes`, `adler_computes` | 477, 480, 168 and 150 bytes compute the functions of `Plans/ByteLoops.lean`, one byte at a time |
 | `crc32Lanes_computes`, `crc32cLanes_computes`, `hashLanes_computes` | 8235, 8241 and 1550 bytes compute them, with a kernel for blocks. `crc32c` differs from `crc32` in one constant |
 | `bytes_premises`, `hash_unique`, `hash_not` | the premises hold together in one state; the bytes of the hash compute only functions with one certain value on 4 given bytes, so not a wrong function |
@@ -93,7 +93,7 @@ The reference count is not mentioned. `Plans/Joined.lean` **assumes more of the 
 `IsObject` describes the bytes of arrays of `UInt32` only), and, as `Entry/Joined.lean` does, `FeatureWordTrue`, `HeapHolds` and `machineCall` or `wordCall`, `Others`, and the ordinary code.
 
 ### Which of them are faster
-Instructions for one call, from the time stamp counter of the emulator Bochs 3.0, which adds one for each instruction. The C loops are those of `test/bytes_run.c`, from clang at `-O2` for plain x86-64. **No time was taken on a processor.**
+Instructions for one call, from the time stamp counter of the emulator Bochs 3.0, which adds one for each instruction. The C loops are those of `test/bytes_run.c`, from clang at `-O2` for plain x86-64. **No time was taken on an x86-64 processor**; the times in `qemu.log` are those of an emulator and say nothing about one.
 
 | length | 16 | 64 | 100 | 256 | 1024 | 5000 |
 |---|---|---|---|---|---|---|
@@ -108,7 +108,7 @@ Instructions for one call, from the time stamp counter of the emulator Bochs 3.0
 
 - **No loop one byte at a time gains anything.** A kernel is code without data, so a table becomes eight rows of a bit matrix, each of which computes the index again: 99 instructions for a byte, against 6.5.
 - The blocks take 3.1 instructions for a byte of a CRC and 1.25 for the hash. The up to 63 bytes behind the last block go through the slow loop.
-- So a caller should use these entries only with AVX-512 and from some length on: by this count about 2000 bytes for a CRC and about 200 for the hash if the rest may be 63 bytes long. It can do so with the feature word: with 0 the entry declines.
+- So a caller should use these entries only with AVX-512 and from some length on: by this count about 2000 bytes for a CRC and about 200 for the hash if the rest may be 63 bytes long. It can do so with the feature word: with 0 the entry declines, which only the second result (RDX) tells from the word 0.
 - The `crc32` instruction of the processor, which these plans do not use, is the better way for CRC-32C.
 
 ### Tests
@@ -133,6 +133,6 @@ The kernels for blocks ran under Bochs with the same values, 15159 calls for eac
 | `test/run.sh 1 400` and `2 400`: machine code against the plain Lean function | 14540 and 14454 cases, 0 failures: 11110 and 11013 computed the value, the others were declined as they must be; 4 of 4 planted faults reported |
 | `lake build Wrong`: plans that differ from the right one in one place | 401 plans of 10 programs, all refused; 4 lying functions refused; a kernel of 3200 parts has a plan, one of 3202 has none |
 | `../../rules/test/gate.py` with `gate`: from the compiled function to the plan | 146 modules, 0 failures |
-| `test/Axioms.lean`, 25 theorems | propext, Classical.choice, Quot.sound |
+| `test/Axioms.lean`, 212 theorems | propext, Classical.choice, Quot.sound |
 | `tamper NAME`: each byte of an entry with all 255 other values | `emit_u32_Erv3_0_v`, `emit_u32_Tamv3_1_`, `emit_u32_Lv1000_xv5_`, `total_u32_u64_0_v`, `join_max_u32_u32_0_v`: 543 to 1185 bytes, 1157445 changes, 0 accepted |
 | `test/time/time.py`: against stock Lean and C, and `--steps` for the instructions for each element | needs `lean-native` and clang; no numbers here, they depend on the machine |

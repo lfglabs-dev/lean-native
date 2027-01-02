@@ -161,14 +161,16 @@ theorem bits_digits (size bytes : Nat) : Installed.bits (bytesOf size bytes) = d
 
 /-- `computes_word` with the bytes in this form. -/
 theorem computes_digits {name : String} {F : BFold w} {fast : Option K} {f : ByteArray → β} (is : F.Is f) (right : ∀ k, fast = some k → Right F k)
-    {g g' : Found} {size bytes : Nat} (hc : check (bytePlan name F fast) g g' (digits size bytes) = true) : ComputesWord size bytes 3 f :=
-  computes_word is right (by rw [bits_digits]; exact hc)
+    {g g' : Found} {size bytes : Nat} (hc : check (bytePlan name F fast) g g' (digits size bytes) = true) (fits : m ≤ 64 := by decide) :
+    ComputesWord size bytes 3 f :=
+  computes_word is right (by rw [bits_digits]; exact hc) fits
 
 /-- `computes_word` for what the search finds: the equation is for the kernel. -/
 theorem computes_found {name : String} {F : BFold w} {fast : Option K} {f : ByteArray → β} (is : F.Is f) (right : ∀ k, fast = some k → Right F k)
-    {size bytes : Nat} (hc : (compile (bytePlan name F fast)).map (·.bytes) = some (digits size bytes)) : ComputesWord size bytes 3 f := by
+    {size bytes : Nat} (hc : (compile (bytePlan name F fast)).map (·.bytes) = some (digits size bytes)) (fits : m ≤ 64 := by decide) :
+    ComputesWord size bytes 3 f := by
   obtain ⟨b, hb, e⟩ := Option.map_eq_some_iff.mp hc
-  exact computes_digits is right (e ▸ compile_check hb)
+  exact computes_digits is right (e ▸ compile_check hb) fits
 
 theorem no_fast {F : BFold w} (k : K) (h : none = some k) : Right F k := nomatch h
 
