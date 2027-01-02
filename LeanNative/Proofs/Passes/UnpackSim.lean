@@ -565,7 +565,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
         cases h
         have le := le_joinWorld W (params.mapIdx fun i p => { id := W.n + 1 + i, ty := p.ty }) body'
           (Nat.le_of_succ_le hn)
-        refine .jp (ih.2 (joinWorld W _ body' n1) G s hO env' _ K R f g k' _ (H.lift le H.rel) (envOK_mono le hE)
+        refine .jp (ih.2 (joinWorld W _ body' n1) G s hO env' _ K R f (left g body') k' _ (H.lift le H.rel) (envOK_mono le hE)
           (jsr_cons rfl (jrel_new le hE hj ?_) (jsr_mono le hj)) (kok_mono le hK) h3)
         rintro j s0 e0
         cases e0

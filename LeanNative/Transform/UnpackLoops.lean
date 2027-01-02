@@ -1,3 +1,5 @@
+import Std.Data.TreeMap
+import Std.Data.TreeSet
 import LeanNative.Analysis.ObjTypes
 import LeanNative.Transform.InlineGuard
 import LeanNative.Transform.ParCheck
@@ -526,6 +528,27 @@ def joins : List (Nat × LNIRType × Code) → Code → Code
 
 /-! ## The new code of a body -/
 
+mutual
+def testsAlts : List (Alt Code) → Nat
+  | [] => 0
+  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => max (tests b) (testsAlts r)
+def testsOpt : Option Code → Nat
+  | none => 0
+  | some d => tests d
+/-- At least the calls of `scalarSym` on any path of the code, up to a jump out of it. `small` makes two for an operation. -/
+def tests : Code → Nat
+  | .call _ _ f _ k => tests k + if f == scalarSym then 1 else 0
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => tests k
+  | .cases _ as d => max (testsAlts as) (testsOpt d)
+  | .jp _ _ b k => tests b + tests k
+  | .guard _ a b => max (tests a) (tests b)
+  | .jmp .. | .ret _ | .unreachable => 0
+end
+
+/-- What is left of `g` for the code before a join point with this body: a path through both has its tests in both. With
+    1 no operation gets a test; 0 would also mean that every object is built before a call that frees one. -/
+def left (g : Nat) (body : Code) : Nat := if g == 0 then 0 else max 1 (g - (tests body + 1) / 2)
+
 def lift {α : Type} (o : Option α) : Out α := match o with | some a => .ok a | none => .error .stop
 
 mutual
@@ -644,7 +667,7 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Nat → Cells → SEnv
         let j := SJP.mk id ps env jps body none
         let (body', n1) ← emit P decls f g (n + 1 + ps.length) s e (j :: jps') K body
         if n + 1 ≤ n1 then do
-          let (k', n2) ← emit P decls f g n1 s env (.mk id ps env jps body (some (n, s)) :: jps') K k
+          let (k', n2) ← emit P decls f (left g body') n1 s env (.mk id ps env jps body (some (n, s)) :: jps') K k
           return (.jp n (ps.mapIdx fun i p => { id := n + 1 + i, ty := p.ty }) body' k', n2)
         else .error .stop
       else emit P decls f g (n + 1) s env (.mk id ps env jps body none :: jps') K k
@@ -752,26 +775,40 @@ def build (P : Plan) (m : Module) : Option Module := do
 /-- Who calls whom. -/
 def callsOf (m : Module) : List (String × String) := m.decls.flatMap fun d => d.body.callees.map (d.name, ·)
 
-/-- The names that `calls` lead to from `seen`, with `seen`. -/
-def leadsTo (calls : List (String × String)) : Nat → List String → List String
-  | 0, seen => seen
-  | n + 1, seen =>
-    let more := (calls.filter fun (a, b) => seen.contains a && !seen.contains b).map (·.2)
-    if more.isEmpty then seen else leadsTo calls n (more ++ seen)
+/-- The names that each name calls. Trees and not hash tables, since a proof by evaluation runs this. -/
+abbrev Next := Std.TreeMap String (List String)
+
+def nextOf (calls : List (String × String)) : Next :=
+  calls.foldl (fun t (a, b) => t.insert a (b :: t.getD a [])) {}
+
+/-- `seen` and the names that `last` leads to. `last` are the ones that came in the round before; every name is in it once. -/
+def leadsFrom (next : Next) : Nat → List String → Std.TreeSet String → Std.TreeSet String
+  | 0, _, seen => seen
+  | n + 1, last, seen =>
+    let (more, seen) := (last.flatMap (next.getD · [])).foldl (fun (more, seen) b =>
+      if seen.contains b then (more, seen) else (b :: more, seen.insert b)) ([], seen)
+    if more.isEmpty then seen else leadsFrom next n more seen
+
+/-- The names that lead from `seen` in at most `n` calls, with `seen`. -/
+def leadsToIn (next : Next) (n : Nat) (seen : List String) : List String :=
+  (leadsFrom next n seen (.ofList seen)).toList
+
+def leadsTo (calls : List (String × String)) : Nat → List String → List String := leadsToIn (nextOf calls)
 
 /-- Whether no call of another function leads back to `f`. `f` may still call itself. -/
-def onlySelfCycle (calls : List (String × String)) (f : String) : Bool :=
-  !(leadsTo calls calls.length ((calls.filter fun (a, b) => a == f && b != f).map (·.2))).contains f
+def onlySelfCycle (next : Next) (f : String) : Bool :=
+  !(leadsToIn next next.size ((next.getD f []).filter (· != f))).contains f
 
 /-- **No worker is on a cycle through another function.** The lowering writes `musttail` before a self call only
     (`LLVMLower.markFn`). Workers that lead to each other, also through other functions, would need stack for every round
     where the old loop needed none. The inliner works on a whole module or not at all, and it can turn two functions that
     call each other into one self call: if it takes the old module, it must take the new one.
     This is necessary for constant stack and not enough: code may stay after a self call of a worker that the later stages
-    remove in the old loop. `UnpackPlan.losesStack` looks for that in what the later stages leave. -/
+    remove in the old loop. An empty plan changes nothing. `UnpackPlan.losesStack` looks for that in what the later stages leave. -/
 def stackKept (P : Plan) (m m' : Module) : Bool :=
-  let calls := callsOf m'
-  P.workers.all (fun w => onlySelfCycle calls w.name) && (!InlineGuard.inlineForwardOK m || InlineGuard.inlineForwardOK m')
+  let next := nextOf (callsOf m')
+  (P.workers.isEmpty && P.decls.isEmpty) ||
+    P.workers.all (fun w => onlySelfCycle next w.name) && (!InlineGuard.inlineForwardOK m || InlineGuard.inlineForwardOK m')
 
 /-- The pass. `plan` is untrusted. The code before and after must pass `ObjTypes.typed`, or the module stays as it is:
     the check shows that the runtime's setter is handed nothing but objects. `stackKept` is about the stack, of which
