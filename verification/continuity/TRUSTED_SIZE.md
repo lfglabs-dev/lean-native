@@ -3,10 +3,10 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 39 files with 19,041 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 41 files with 20,521 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
-**Without any option 32 files with 15,938 lines of these matter.** The others act only with an option, which stands beside them
+**Without any option 34 files with 17,418 lines of these matter.** The others act only with an option, which stands beside them
 in the table below. `--backend`, which chooses the route, does not count as an option here.
 
 ## In use by the product
@@ -15,11 +15,11 @@ The entries of `TRUSTED.md`.
 | Entry | Files | Lines |
 |---|---:|---:|
 | `runtime/lean_native_rt.c` | 1 | 577 |
-| `LeanNative/IR/LCNFIngest.lean` | 1 | 1,395 |
-| `LeanNative/Driver/BuildExe.lean` | 1 | 1,519 |
+| `LeanNative/IR/LCNFIngest.lean` | 1 | 1,425 |
+| `LeanNative/Driver/BuildExe.lean` | 1 | 1,556 |
 | `LeanNative/Driver/Silent.lean` | 1 | 673 |
 | `LeanNative/Driver/ReplaceGate.lean` | 1 | 1,020 |
-| **Total** | **5** | **5,184** |
+| **Total** | **5** | **5,251** |
 
 ## Experimental, not relied on yet
 Models of processors for the machine code backend. No claim about the product uses them, and `TRUSTED.md` does not
@@ -53,18 +53,20 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Driver/BackendMode.lean` | 1 | 230 |  |
 | `LeanNative/Driver/BucketLaws.lean` | 1 | 84 |  |
 | `LeanNative/Driver/BucketTable.lean` | 1 | 216 |  |
-| `LeanNative/Driver/Carried.lean` | 1 | 133 |  |
+| `LeanNative/Driver/Carried.lean` | 1 | 149 |  |
 | `LeanNative/Driver/CpuLevel.lean` | 1 | 117 | `--cpu` |
+| `LeanNative/Driver/DivisorFold.lean` | 1 | 673 |  |
 | `LeanNative/Driver/FoldFusion.lean` | 1 | 371 |  |
 | `LeanNative/Driver/KernelBase.lean` | 1 | 35 |  |
 | `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |  |
 | `LeanNative/Driver/KernelRoute.lean` | 1 | 492 |  |
-| `LeanNative/Driver/Main.lean` | 1 | 735 |  |
-| `LeanNative/Driver/Par.lean` | 1 | 339 |  |
+| `LeanNative/Driver/Main.lean` | 1 | 737 |  |
+| `LeanNative/Driver/Par.lean` | 1 | 333 |  |
 | `LeanNative/Driver/ParHeads.lean` | 1 | 81 | `--dataflow-workers` |
 | `LeanNative/Driver/ParRecognise.lean` | 1 | 472 |  |
 | `LeanNative/Driver/ParStack.lean` | 1 | 154 | `--dataflow-workers` |
-| `LeanNative/Driver/SourceRewrite.lean` | 1 | 317 |  |
+| `LeanNative/Driver/SegmentScan.lean` | 1 | 709 |  |
+| `LeanNative/Driver/SourceRewrite.lean` | 1 | 336 |  |
 | `LeanNative/Driver/TreeWalk.lean` | 1 | 388 |  |
 | `LeanNative/IR/ConstFold.lean` | 1 | 230 |  |
 | `LeanNative/IR/IngestValidate.lean` | 1 | 594 |  |
@@ -74,9 +76,9 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Transform/Replace/Decode.lean` | 1 | 285 |  |
 | `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |  |
 | `LeanNative/Transform/SimdLoopSpecialize.lean` | 1 | 1,494 | `--simd` |
-| **Total** | **34** | **13,857** | |
-| **Entries and named files** | **39** | **19,041** | |
-| **The same without any option** | **32** | **15,938** | |
+| **Total** | **36** | **15,270** | |
+| **Entries and named files** | **41** | **20,521** | |
+| **The same without any option** | **34** | **17,418** | |
 
 Not counted, although `TRUSTED.md` names them:
 
