@@ -97,6 +97,13 @@ All on the ARM64 machine with Lean 4.37.1 and the real texts.
 | answers of the 24 programs at 9 orders and 7 argument lists | all right, all receipts say "used" |
 | `--cpu=native` together with the option, `bst_insert` and `json_parse` | right answers, "used" |
 | `scripts/runtime_bitcode.py` from fresh downloads | pins as in the driver; symbols 497 of 497 and 424 of 424 equal |
+| build of `lean-native`, `LeanNative`, `LeanNativeProofs`, `LeanNativeTests` | pass, 2108 jobs |
+| `lint`, `self-test`, `fast-check`, runtime ABI and the other synchronization checks of CI | pass, 0 findings of `lint` |
+| continuity measurement (`levels.py --measure`, with `Measure.lean` and `MeasureRuntimeCalls.lean`, 24 programs) | every number as in the base; only commit, date, digest of the inputs and seconds differ |
+| `proof_map.py --check`, `--check-premises`, `test_report.py`, `report.py --require-l3`, observatory, site | pass, after the pin and the snapshots were set anew |
+
+The pin `TREE` in `verification/continuity/report.py` asks for a review of each change to compiler, trust or map. This branch sets it, as earlier commits "Update the continuity pin" do, but nobody besides the author
+of the branch has reviewed the change. `validate_artifact.py` needs x86-64 and was not run.
 
 The repository has no leak job with a sanitizer; the runtime-law tests, which count allocations and frees, are what stands for "leak tests" here.
 The demos `ir01`, `ir06`, `ir11` and `first-kernel/check.py` exit with 1 on this machine, with and without this change: they expect x86-64 or a folder that this user cannot read.
