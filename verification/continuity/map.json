@@ -1048,7 +1048,7 @@
      ]
     },
     {
-     "what": "A module with `[init]` or `[builtin_init]` in Lean's table of the attribute, also one read from its `.olean`, or with a constant with Lean code that stock computes at start-up, except a boxed value that the compiler made for a closed term",
+     "what": "A module with an entry in Lean's tables of `[init]` and `[builtin_init]`, also one read from its `.olean`, unless the file is a `module` and the entry is marked `meta` (stock's `main` does not run it); or a module with a constant with Lean code that stock computes at start-up, except a boxed value that the compiler made for a closed term",
      "then": "the build stops",
      "where": [
       {
