@@ -299,9 +299,11 @@ run_cmd
         throw (IO.userError s!"marked {marked}, taken away {revoked}")
 
 /-- `sh` in place of `kernel-install`, with `dir` as `$1`. -/
-def shell (script : String) (gate link : KernelRoute.Limit := { seconds := 60, mib := 4096 }) : IO (String × Bool) :=
+def shell (script : String) (gate link : KernelRoute.Limit := { seconds := 60, mib := 4096 })
+    (probe : System.FilePath → KernelRoute.Probe := fun _ => {}) : IO (String × Bool) :=
   within fun dir => do
     let (stopped, out) ← KernelRoute.supervise dir { gate, link } { cmd := "sh", args := #["-c", script, "sh", dir.toString] }
+      (probe dir)
     let out ← IO.ofExcept out
     return (stopped.getD s!"{out.exitCode} {out.stdout}{out.stderr}", ← (dir / KernelRoute.doneFile).pathExists)
 
@@ -328,6 +330,131 @@ run_cmd
   for list in lists do
     unless list.isEmpty || list.any (·.1 == self) do throwError "a list without this process"
   if let some (_, group, _) := lists.head!.find? (·.1 == self) then
-    unless (← KernelRoute.procsOfProc group).any (fun p => p.1 == self && p.2.2 > 1000) do throwError "no memory"
+    unless (← KernelRoute.procsOfProc group).any (fun p => p.1 == self && p.2.2.any (· > 1000)) do throwError "no memory"
+
+/-! ## The memory of a process -/
+
+-- as the kernel writes it: eight places, so from 10000000 kB on no blank is before the number
+run_cmd
+  let pad (n : Nat) := "".pushn ' ' (8 - (toString n).length) ++ toString n
+  let status (rss swap : Nat) := s!"Name:\tx y\nVmPeak:\t 99 kB\nVmRSS:\t{pad rss} kB\nVmSwap:\t{pad swap} kB\nThreads:\t1\n"
+  for (rss, swap) in [(5, 0), (1234567, 7), (12139080, 1), (123456789, 10000000)] do
+    unless KernelRoute.kibOfStatus (status rss swap) == some (rss + swap) do
+      throwError "{rss} and {swap} kB read as {KernelRoute.kibOfStatus (status rss swap)}"
+  for bad in ["VmRSS:\t?? kB\n", "VmRSS:\t12\n", "VmRSS:\t12 MB\n", "VmRSS:\t12 kB\nVmSwap:\n"] do
+    unless KernelRoute.kibOfStatus bad == none do throwError "read: {bad}"
+  -- a thread of the kernel has no such line
+  unless KernelRoute.kibOfStatus "Name:\tx\n" == some 0 do throwError "no memory"
+  -- `ps` with a size that is no number: the process is listed, its memory is not known
+  unless KernelRoute.procsOfPsText "  7  5  ?  S\n  8  5  12  R\n" == #[(7, 5, none), (8, 5, some 12)] do
+    throwError "ps: {KernelRoute.procsOfPsText "  7  5  ?  S\n  8  5  12  R\n"}"
+
+-- a memory that cannot be read is said with the limit; the rest of the group still counts
+run_cmd
+  let list : Nat → IO (Array (Option Nat)) := fun group => do
+    let members := (← KernelRoute.procsOfProc group).filter (·.2.1 == group)
+    return if members.isEmpty then #[] else #[none, some 4096]
+  if ← System.FilePath.pathExists "/proc/self/stat" then
+    let (got, _) ← shell "sleep 100" (gate := { seconds := 60, mib := 1 }) (probe := fun _ => { lister := pure (some list) })
+    unless got == "limit: the gate took more than 1 MiB; the memory of a process could not be read" do throwError "{got}"
+
+-- the gate accepts while the memory is read: what is read then is held against the limit of the link
+run_cmd
+  let probe (dir : System.FilePath) : KernelRoute.Probe := { lister := pure <| some fun group => do
+    if (← KernelRoute.procsOfProc group).any (·.2.1 == group) then
+      IO.FS.writeFile (dir / KernelRoute.acceptedFile) ""
+      return #[some (9 * 1024 * 1024)]
+    else return #[] }
+  if ← System.FilePath.pathExists "/proc/self/stat" then
+    let (got, _) ← shell "sleep 1; echo ok" (gate := ({} : KernelRoute.Limits).gate) (link := ({} : KernelRoute.Limits).link) (probe := probe)
+    unless got == "0 ok\n" do throwError "{got}"
+
+/-! ## The end of a group -/
+
+/-- Whether the process `pid` is there and has not ended. -/
+def living (pid : Nat) : IO Bool := do
+  let procs ← if ← System.FilePath.pathExists "/proc/self/stat" then KernelRoute.procsOfProc 0 else KernelRoute.procsOfPs
+  return procs.any (·.1 == pid)
+
+/-- Polls until `pid` has ended, for half a minute. -/
+def ends (pid : Nat) : IO Bool := do
+  for _ in [0:3000] do
+    unless ← living pid do return true
+    IO.sleep 10
+  return false
+
+/-- Runs `act` with a process in a group of its own and a process below it, which would live on. -/
+def withGroup {α} (act : (leader below : Nat) → IO α) : IO α := do
+  let child ← IO.Process.spawn { cmd := "sh", args := #["-c", "sleep 100 >/dev/null 2>&1 & echo $!; wait"]
+                                 stdin := .null, stdout := .piped, setsid := true }
+  let some below := (← child.stdout.getLine).trimAscii.toString.toNat? | throw (.userError "no process below")
+  try act child.pid.toNat below
+  finally
+    try child.kill catch _ => pure ()
+    let _ ← child.wait
+
+def shells : IO (List (Array String)) := do
+  let mut found := [#["dash"], #["bash"], #["sh"]]
+  if (← (IO.Process.output { cmd := "busybox", args := #["true"] }).toBaseIO) matches .ok _ then
+    found := #["busybox", "sh"] :: found
+  return found
+
+-- every shell ends the whole group, and a status that says otherwise is not lost
+run_cmd
+  for shell in ← shells do
+    withGroup fun leader below => do
+      if let some why ← KernelRoute.killGroup leader shell then throw (IO.userError s!"{shell}: {why}")
+      unless ← ends below do throw (IO.userError s!"{shell}: the process below lives on")
+  if (← KernelRoute.killGroup 1999999999 #["false"]).isNone then throwError "the status of the shell is not looked at"
+
+-- no signal unless the process leads the group
+run_cmd
+  withGroup fun leader below => do
+    for group in [some (leader + 1), none] do
+      if (← KernelRoute.endGroup leader group #["bash"]).isNone then
+        throw (IO.userError s!"a signal, with group {group} of {leader}")
+    IO.sleep 100
+    unless ← living below do throw (IO.userError "the group of another was ended")
+
+/-! ## Signals without a list of processes, and a mark that cannot be taken away -/
+
+/-- Runs `supervise` without a list, or with a list that fails, over a command that leaves a process behind. Whether that
+    process still lives. -/
+def leftBehind (lister : IO (Option (Nat → IO (Array (Option Nat))))) : IO Bool :=
+  within fun dir => do
+    let script := "sleep 100 >/dev/null 2>&1 & echo $! > $1/pid; exit 0"
+    let _ ← (KernelRoute.supervise dir {} { cmd := "sh", args := #["-c", script, "sh", dir.toString] } { lister }).toBaseIO
+    let some pid := (← IO.FS.readFile (dir / "pid")).trimAscii.toString.toNat? | throw (.userError "no process")
+    IO.sleep 100
+    let alive ← living pid
+    if alive then let _ ← IO.Process.output { cmd := "sh", args := #["-c", "kill -KILL $1", "sh", toString pid] }
+    return alive
+
+-- after the leader was collected its number can be another's: without a list no signal is sent
+run_cmd
+  unless ← leftBehind (pure none) do throwError "a signal without a list"
+
+run_cmd
+  unless ← leftBehind (pure (some fun _ => throw (.userError "no list"))) do
+    throwError "a signal without a list, after an error"
+
+-- a rename of the permit that fails for another reason than its absence: the mark can still come
+run_cmd
+  within fun dir => do
+    let ensure (b : Bool) (what : String) := unless b do throw (IO.userError what)
+    IO.FS.writeFile (dir / KernelRoute.permitFile) ""
+    IO.FS.createDir (dir / KernelRoute.revokedFile)
+    IO.FS.writeFile (dir / KernelRoute.revokedFile / "x") ""
+    ensure (!(← KernelRoute.revoke dir)) "the permit is there, and no mark shall come"
+    KernelRoute.begin dir "a"
+
+-- the limit holds also when the permit cannot be taken away
+run_cmd
+  let (got, marked) ← within fun dir => do
+    IO.FS.createDir (dir / KernelRoute.revokedFile)
+    IO.FS.writeFile (dir / KernelRoute.revokedFile / "x") ""
+    let (stopped, _) ← KernelRoute.supervise dir { gate := { seconds := 0, mib := 4096 } } { cmd := "sleep", args := #["100"] }
+    return (stopped, ← (dir / KernelRoute.doneFile).pathExists)
+  unless got == some "limit: the gate took more than 0 s" && !marked do throwError "{got}"
 
 end LeanNative.Tests.KernelRoute
