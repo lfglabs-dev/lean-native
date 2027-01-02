@@ -15051,7 +15051,7 @@
    "statement": "The two preprocessed texts are `mimalloc.cpp` and `object.cpp` of Lean 4.37.1, clang compiles them rightly, and LLD's optimizer keeps the meaning of a program of which it sees the bodies of the allocator and of the object runtime.",
    "where": "Only with `build-exe --runtime-bitcode`, which is off by default.",
    "if_false": "Wrong result or damaged memory, without a message.",
-   "today": "Digests pin the texts, the objects and the library that they replace. The symbols of each object are compared with the member of `libleanrt.a` when it is compiled. Compiled with Lean's own flags, the texts give the same machine code for 527 of 527 functions of `mimalloc.cpp.o` and 243 of 268 of `object.cpp.o` (`scripts/runtime_bitcode.py`). `RuntimeBitcodeTests.lean` runs programs with threads and tasks where the texts are present.",
+   "today": "Digests pin the texts, the objects and the library that they replace. The symbols of each object are compared with the member of `libleanrt.a` when it is compiled. Compiled with Lean's own flags, the texts give the same machine code for 527 of 527 functions of `mimalloc.cpp.o` and 243 of 268 of `object.cpp.o` (`scripts/runtime_bitcode.py`). `RuntimeBitcodeTests.lean` runs programs with threads and tasks where the texts are present. On ARM64 this link also names two target features for the functions that name none, as those of `lnir.o`: without them nothing of the runtime is inlined into native code.",
    "close": "Lean's release could hold the bitcode of its runtime. Then the texts and their compile would not be trusted here; the optimizer across the border still would.",
    "effort": "L",
    "edges": [
