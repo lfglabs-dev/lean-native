@@ -504,7 +504,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      LEAN_NUM_THREADS: "4"
+      # Single modules of the plans need up to 8 GiB.
+      LEAN_NUM_THREADS: "2"
     steps:
       - name: Checkout lean-native
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

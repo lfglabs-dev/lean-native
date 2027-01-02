@@ -66,7 +66,8 @@ Two places. One step of `roadmap-conformance.yml`, for every pull request agains
 check the size and print its change against `main`. No Lean build.
 
 The job `machine-code` of `ci.yml`: fetch both trees, check, then `ci_build.py`, which builds every `lean_lib` and `lean_exe` of every package below this
-directory and audits their axioms (`Audit.lean`). So a proof such as `emit_forms` is checked again there. It runs on every push to `main`, and on a pull request
+directory and audits their axioms (`Audit.lean`). So a proof such as `emit_forms` is checked again there. A Lean file that no target builds
+is an error, unless it is a script below `test` or `difftest` or one of the four that `ci_build.py` names. It runs on every push to `main`, and on a pull request
 that changes a file of this directory other than Markdown, a file of the root that these packages import (`machine_code_cone` in `scripts/ci_classify.py`),
 or a build file of the root or of CI. It does not run the packages' test scripts (`run.sh`, `link.sh`, the programs `cases`, `tamper` and `gate`),
 the hardware tests, `difftest/` or `leanchecker`.

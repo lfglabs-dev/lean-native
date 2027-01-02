@@ -1304,7 +1304,7 @@
   "machine-code": {
    "title": "machine code from Lean, by hand",
    "how": "no command of `lean-native` goes this way. The packages in `verification/machine-code/` have own commands: `x86-entry offer`, `accept`, `check`, `arm64-code object`, `check` and `image object`, `check`. A person must link the program",
-   "ci": "the packages are built and their axioms audited (job `machine-code` of `ci.yml`); no program is built or run. The manifests of the CPU models are checked too (`manifest.py`)"
+   "ci": "the packages are built, with their programs, and their axioms audited (job `machine-code` of `ci.yml`); none of these programs is run, and no program with a kernel in it is linked. The manifests of the CPU models are checked too (`manifest.py`)"
   }
  },
  "edges": [
