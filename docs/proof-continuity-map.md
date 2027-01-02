@@ -29,13 +29,13 @@ Five are classes of an edge, here from strong to weak. Two are lists beside the 
 
 ## Coverage at five levels
 
-Measured at commit `2cc947836633` on 2027-01-01, for the 24 programs in `benchmarks/ordinary/programs`, on the route `hybrid`, by
+Measured at commit `8e98f2d7fd67` on 2027-01-02, for the 24 programs in `benchmarks/ordinary/programs`, on the route `hybrid`, by
 
 ```sh
 lake build LeanNativeProofs && python3 -I verification/continuity/levels.py --measure
 ```
 
-It runs for each program `MeasureLevels.lean` (87 s in all, at most 6 s), `Measure.lean` (4520 s in all, at most 678 s), `MeasureRuntimeCalls.lean` (723 s in all, at most 79 s), `MeasureIngestBlockers.lean` (79 s in all, at most 5 s) and writes [`levels.json`](../verification/continuity/levels.json), which has a row for each function.
+It runs for each program `MeasureLevels.lean` (30 s in all, at most 2 s), `Measure.lean` (1024 s in all, at most 174 s), `MeasureRuntimeCalls.lean` (232 s in all, at most 19 s), `MeasureIngestBlockers.lean` (24 s in all, at most 1 s) and writes [`levels.json`](../verification/continuity/levels.json), which has a row for each function.
 
 The page does not say whether files have changed since then. `levels.json` has a digest for each group of files on which the numbers depend; `proof_map.py --check` compares them with the tree and prints a warning.
 
@@ -53,20 +53,20 @@ The passes of the route `hybrid` up to the optimization of LNIR0 and the choice 
 |---|---|---|---|---|---|---|---|
 | source-rewrite | [rewrite](#rewrite) | none | **validated** | no theorem; see [rewrite](#rewrite) | 1 of 24 | 1 | works on `Expr`, before LNIR0; Lean's kernel checks an equation for each rewrite; there is no general theorem |
 | const-fold | [fold](#fold) | `fold_sound` in `Ingest/ConstFoldSound.lean` | **conditionally proved** | [constant-body](#law-constant-body) | 0 of 24 | 0 |  |
-| unpack-loops | [opt](#opt) | `runModule_refines` in `Passes/UnpackLoopsPass.lean` | **conditionally proved** | [obj-setter](#law-obj-setter), [obj-delete](#law-obj-delete), [nat-word](#law-nat-word), [range-shim](#law-range-shim), [unpack-lawful](#law-unpack-lawful), [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [obj-ext](#law-obj-ext), [adm-start](#law-adm-start) (`unpackAdm ∧ objAdm`), [obs-closed](#law-obs-closed) (of the contract) | 4 of 24 | 12 |  |
-| inline-cases (stage 1) | [opt](#opt) | `guardForward_modRefines` in `Passes/InlineForward.lean` | **conditionally proved** | [ext-norm](#law-ext-norm), [adm-pass](#law-adm-pass) (`inlineAdm`), [obs-closed](#law-obs-closed) (of the contract) | 24 of 24 | 368 | the theorem is about this stage and the `copy-forward` after it, together |
-| copy-forward (stage 2 and 8) | [opt](#opt) | `copyForward_passSound` in `Passes/CopyForwardProofs.lean` | **proved** | [obs-closed](#law-obs-closed) (of the contract) | 24 of 24 | 378 | the count is over both stages |
+| unpack-loops | [opt](#opt) | `runModule_refines` in `Passes/UnpackLoopsPass.lean` | **conditionally proved** | [obj-setter](#law-obj-setter), [obj-delete](#law-obj-delete), [nat-word](#law-nat-word), [range-shim](#law-range-shim), [unpack-lawful](#law-unpack-lawful), [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [obj-ext](#law-obj-ext), [adm-start](#law-adm-start) (`unpackAdm ∧ objAdm`), [obs-closed](#law-obs-closed) (of the contract) | 6 of 24 | 22 |  |
+| inline-cases (stage 1) | [opt](#opt) | `guardForward_modRefines` in `Passes/InlineForward.lean` | **conditionally proved** | [ext-norm](#law-ext-norm), [adm-pass](#law-adm-pass) (`inlineAdm`), [obs-closed](#law-obs-closed) (of the contract) | 24 of 24 | 361 | the theorem is about this stage and the `copy-forward` after it, together |
+| copy-forward (stage 2 and 8) | [opt](#opt) | `copyForward_passSound` in `Passes/CopyForwardProofs.lean` | **proved** | [obs-closed](#law-obs-closed) (of the contract) | 24 of 24 | 370 | the count is over both stages |
 | fold-scalar-init (stage 3) | [opt](#opt) | `foldScalarInit_passSound` in `Passes/FoldScalarInitProofs.lean` | **conditionally proved** | [setter](#law-setter), [obs-closed](#law-obs-closed) (of the contract) | 0 of 24 | 0 |  |
 | scalar-join-args (stage 4) | [opt](#opt) | `factor_passSound` in `Passes/ScalarJoinArgsProofs.lean` | **conditionally proved** | [setter](#law-setter), [obs-closed](#law-obs-closed) (of the contract) | 6 of 24 | 10 |  |
-| unbox-scalar-tuple (stage 5 and 9) | [opt](#opt) | `unbox_passSoundFrom` in `Passes/UnboxPass.lean` | **conditionally proved** | [ext-rename-from](#law-ext-rename-from), [ext-norm](#law-ext-norm), [adm-pass](#law-adm-pass) (`startsFrom N unboxAdm`), [obs-closed](#law-obs-closed) (of the contract) | 6 of 24 | 19 | the count is over both stages |
+| unbox-scalar-tuple (stage 5 and 9) | [opt](#opt) | `unbox_passSoundFrom` in `Passes/UnboxPass.lean` | **conditionally proved** | [ext-rename-from](#law-ext-rename-from), [ext-norm](#law-ext-norm), [adm-pass](#law-adm-pass) (`startsFrom N unboxAdm`), [obs-closed](#law-obs-closed) (of the contract) | 6 of 24 | 20 | the count is over both stages |
 | unbox-scalar-array (stage 6) | [opt](#opt) | `unboxScalarArray_contractFrom` in `Passes/UnboxScalarArrayProofs.lean` | **conditionally proved** | [ext-rename-from](#law-ext-rename-from), [array-shim](#law-array-shim), [adm-pass](#law-adm-pass) (`startsFrom N unboxAdm`), [obs-closed](#law-obs-closed) (of the contract) | 0 of 24 | 0 |  |
 | bitpack-array (stage 7) | [opt](#opt) | `bitpackArray_contractFrom` in `Passes/BitpackArrayProofs.lean` | **conditionally proved** | [ext-rename-from](#law-ext-rename-from), [array-shim](#law-array-shim), [adm-pass](#law-adm-pass) (`startsFrom N unboxAdm`), [obs-closed](#law-obs-closed) (of the contract) | 0 of 24 | 0 |  |
-| perceus-reuse (stage 10) | [opt](#opt) | `perceus_upFrom_contract` in `Passes/PassContract.lean` | **conditionally proved** | [ext-rename-from](#law-ext-rename-from), [ext-dead-from](#law-ext-dead-from), [adm-pass](#law-adm-pass) (`startsFrom n₀ perceusAdm`), [obs-up](#law-obs-up) | 22 of 24 | 65 | the theorem gives `PassContractUp` only; `PassContract`, so `ModRefines` for all postconditions in `ObsClosed`, is refuted for the entry state `strongAdm` by `perceus_not_contract_of_heapAlias` (`PassContract.lean`), for every `ext` |
+| perceus-reuse (stage 10) | [opt](#opt) | `perceus_upFrom_contract` in `Passes/PassContract.lean` | **conditionally proved** | [ext-rename-from](#law-ext-rename-from), [ext-dead-from](#law-ext-dead-from), [adm-pass](#law-adm-pass) (`startsFrom n₀ perceusAdm`), [obs-up](#law-obs-up) | 22 of 24 | 67 | the theorem gives `PassContractUp` only; `PassContract`, so `ModRefines` for all postconditions in `ObsClosed`, is refuted for the entry state `strongAdm` by `perceus_not_contract_of_heapAlias` (`PassContract.lean`), for every `ext` |
 | range-spec (stage 11) | [opt](#opt) | `runModule_passSound` in `Passes/RangeSpecProofs.lean` | **conditionally proved** | [range-shim](#law-range-shim), [obj-ext](#law-obj-ext), [adm-pass](#law-adm-pass) (`entryAdm`), [obs-closed](#law-obs-closed) (of the contract) | 15 of 24 | 50 | for every plan. If a loop `f` has a way back from its slow part, and another function calls `f` with literals for the parameters that the loop reads up to its first choice, the pass may put the slow part into a function `f._slow` of its own; its checks must succeed |
 | kway-loop-reassoc (stage 12) | [opt](#opt) | `kwayLoopReassoc_passSound` in `Passes/KWayLoopReassocProofs.lean` | **proved** | [obs-closed](#law-obs-closed) (of the contract) | 1 of 24 | 1 |  |
 | simd-loop-specialize (stage 13) | [opt](#opt) | `simdLoopSpecialize_passSound` in `Passes/SimdLoopSpecializeProofs.lean` | **proved** | [obs-closed](#law-obs-closed) (of the contract) | 1 of 24 | 2 |  |
 | select-convert (stage 14) | [opt](#opt) | `selectConvert_passSound` in `Passes/SelectConvertProofs.lean` | **conditionally proved** | [ext-norm](#law-ext-norm), [adm-pass](#law-adm-pass) (`wpAdm`), [obs-closed](#law-obs-closed) (of the contract) | 2 of 24 | 6 |  |
-| word-peephole (stage 15) | [opt](#opt) | `wordPeephole_passSound` in `Passes/WordPeepholePass.lean` | **conditionally proved** | [ext-norm](#law-ext-norm), [adm-pass](#law-adm-pass) (`wpAdm`), [obs-closed](#law-obs-closed) (of the contract) | 6 of 24 | 13 |  |
+| word-peephole (stage 15) | [opt](#opt) | `wordPeephole_passSound` in `Passes/WordPeepholePass.lean` | **conditionally proved** | [ext-norm](#law-ext-norm), [adm-pass](#law-adm-pass) (`wpAdm`), [obs-closed](#law-obs-closed) (of the contract) | 5 of 24 | 12 |  |
 | signed-div-branch (stage 16) | [opt](#opt) | `signedDivBranch_passSound` in `Passes/SignedDivBranchProofs.lean` | **proved** | [obs-closed](#law-obs-closed) (of the contract) | 0 of 24 | 0 |  |
 | closeNativeCone | [cone](#cone) | `retained_lookup` in `Continuity/SelectionAndLookup.lean`, `closeNativeCone_eq_fastCone` in `Continuity/EmitContinuity.lean` | **conditionally proved** | [names-nodup](#law-names-nodup), [roundtrip-ok](#law-roundtrip-ok) | 24 of 24 | 32 | "changes": functions that lose their native code |
 
@@ -135,7 +135,7 @@ The rule, decided by `MeasureLevels.lean`: a kernel is a function of the table a
 
 No kernel meets these conditions: `callsLawful`, laws `ext-rename` and `ext-dead`; laws with `-from`, `apply_*` and `l_*` refused; `pipeOwnFrontOK`, rows of `ownership.json`, and `callsLawful` for the module; `pipeOwnFrontOK`, empty table; `pipeOwnOK`, rows of `ownership.json`, and `callsLawful` for the module; `pipeOwnOK`, empty table; words only; the theorems with `HeapMem`; `rtEmitOK`, `countsOK`; **later edges**: `pipeline_emit_llvm_sim_fn_from`, laws assumed for `apply_*` and `l_*`; one of these two, `apply_*` and `l_*` refused.
 
-In the optimized modules 123 functions are on a cycle of direct calls, with those that a pass added; direct calls lead from `main` to 114 of them.
+In the optimized modules 124 functions are on a cycle of direct calls, with those that a pass added; direct calls lead from `main` to 115 of them.
 
 ### Complete programs
 
@@ -1470,7 +1470,7 @@ The 12 native functions of words alone have 2 names: `l_next` in 11 programs, `l
 
 By construct, from `MeasureIngestBlockers.lean`. A construct counts if the checks of the fragment fail with it and all others taken out; where they fail for another reason too, it counts if it is in the body. "Nothing else is in the way" is an optimistic bound for what a rule for it alone would add: it supposes that the code is then lowered and validated and that the theorem can still be proved.
 
-Measured at commit `2cc947836633` on 2027-01-01.
+Measured at commit `8e98f2d7fd67` on 2027-01-02.
 
 | What keeps a native function out of `ingest` | own body has it (size) | it or a function that it reaches has it | nothing else is in the way |
 |---|---|---|---|
