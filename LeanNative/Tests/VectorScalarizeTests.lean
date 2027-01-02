@@ -140,6 +140,24 @@ def lookalikes : String := "
   let u : Vector UInt64 2 := #v[dbgTrace \"unselected\" fun _ => a, b]
   let v : Vector UInt64 2 := (#v[b, b] : Vector UInt64 2).set 0 u[1]
   v[0]
+
+-- Type-alias (`abbrev`) residual `Nat.fold` over `Vector` must also be refused (Astra R2-01 / Carbon R2 #1 / Opus R2 #1 / MiniMax R2 #1):
+abbrev PairState2 := Vector UInt64 2
+@[noinline] def opaqueAliasStep (s : PairState2) : PairState2 := s.set 0 (s[1] + 9)
+@[noinline] def n11 (v : PairState2) (x : UInt64) : UInt64 :=
+  let a : PairState2 := #v[x, x + 1]
+  let w : PairState2 := Nat.fold 3 (fun _ _ (s : PairState2) => opaqueAliasStep s) v
+  a[0] + w[0]
+
+-- Non-`let` residual `Vector`-returning call `(opaqueAliasStep v)[0]` must be refused (Carbon R2 #1):
+@[noinline] def n12 (v : PairState2) (x : UInt64) : UInt64 :=
+  let a : Vector UInt64 2 := (#v[x, x + 1] : Vector UInt64 2).set 0 (x + 2)
+  a[0] + (opaqueAliasStep v)[0]
+
+-- Unlisted residual `Vector` operation `(v.swapIfInBounds 0 1)[0]` must be refused (Carbon R2 #1):
+@[noinline] def n13 (v : Vector UInt64 2) (x : UInt64) : UInt64 :=
+  let a : Vector UInt64 2 := (#v[x, x + 1] : Vector UInt64 2).set 0 (x + 2)
+  a[0] + (v.swapIfInBounds 0 1)[0]
 "
 
 /-- RFC 8439 Section 2.3.2 ChaCha20 block test vector check + positive/negative evaluation! -/
@@ -157,6 +175,7 @@ def runs : String := "
   IO.println s!\"y4: {y4 100 1234567 7654321} y5: {y5 50 9} y6: {y6 100 1234567 7654321 11 29} y7: {(y7 10).toArray}\"
   IO.println s!\"n1: {(n1 5).toArray} n2: {(n2 3 1 2 3 4).toArray} n3: {(n3 ⟨2, by omega⟩ 10 20 30 40).toArray} n5: {(n5 3 1 2 3 4).toArray} n6: {n6 5 8}\"
   IO.println s!\"n7: {(n7 3 1 2 3 4).toArray} n8: {(n8 2 3 4 5 1 2 3 4).toArray} n9: {n9 #v[1, 2] 7}\"
+  IO.println s!\"n11: {n11 #v[1, 2] 7} n12: {n12 #v[1, 2] 7} n13: {n13 #v[1, 2] 7}\"
   IO.println s!\"n4: {(n4 1 2 3 4).toArray} n10: {n10 5 9}\"
 "
 
@@ -168,7 +187,10 @@ def reasons : List (String × String) := [
   ("n7", "could not be statically scalarized"),
   ("n8", "could not be statically scalarized"),
   ("n9", "completely eliminated"),
-  ("n10", "dbgTrace")]
+  ("n10", "dbgTrace"),
+  ("n11", "completely eliminated"),
+  ("n12", "completely eliminated"),
+  ("n13", "completely eliminated")]
 
 run_cmd Elab.Command.liftCoreM do
   let fullSrc := forms ++ lookalikes ++ runs
@@ -260,5 +282,21 @@ run_cmd Elab.Command.liftTermElabM do
       return some (c, ← Meta.mkEqRefl c)) 64
     unless res0.isNone do
       throwError "expected budget=0 on 1-update Vector.set to refuse"
+
+-- Non-`VectorScalarize` `@[csimp]` helper preservation check (`unfoldUserNonRec?` must unfold plain helpers but refuse non-`VectorScalarize` `csimp` helpers, Opus R2 / MiniMax R2):
+def plainVecHelper (s : Vector UInt32 2) : Vector UInt32 2 := s.set 0 (s[0] + s[1])
+def csimpVecHelper (s : Vector UInt32 2) : Vector UInt32 2 := s.set 0 (s[0] + s[1])
+@[noinline] def csimpVecFast (s : Vector UInt32 2) : Vector UInt32 2 := s.set 0 (s[0] + s[1])
+@[csimp] theorem csimpVecHelper_eq : @csimpVecHelper = @csimpVecFast := rfl
+
+run_cmd Elab.Command.liftTermElabM do
+  let vecTy := mkApp2 (.const ``Vector [0]) (mkConst ``UInt32) (mkNatLit 2)
+  Meta.withLocalDeclD `s vecTy fun s => do
+    let plainCall := mkApp (.const ``plainVecHelper []) s
+    let csimpCall := mkApp (.const ``csimpVecHelper []) s
+    unless (← VectorScalarize.unfoldUserNonRec? plainCall).isSome do
+      throwError "expected plainVecHelper to unfold in unfoldUserNonRec?"
+    unless (← VectorScalarize.unfoldUserNonRec? csimpCall).isNone do
+      throwError "expected non-VectorScalarize @[csimp] helper csimpVecHelper NOT to unfold"
 
 end LeanNative.Tests.VectorScalarize

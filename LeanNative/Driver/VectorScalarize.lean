@@ -627,47 +627,56 @@ def hasVectorWork (e : Expr) : MetaM Bool := do
     if (← fixedVecType? ty).isSome then return true
   return false
 
-/-- True when `e` still contains any local `Vector` construction, update, `Vector`-typed `let` binding, or `Vector`-state fold
-    (used to fail closed on scalar-returning functions whose local `Vector` pipeline was only partially eliminated). -/
-def hasResidualVectorPipeline (e : Expr) : Bool :=
-  if e.getUsedConstants.any (fun c =>
-      c == ``Vector.mk || c == ``Vector.set || c == ``Vector.zipWith ||
-      c == ``Vector.ofFn || c == ``Vector.map || c == ``Vector.replicate) then
-    true
-  else
-    let rec go (t : Expr) (fuel : Nat) : Bool :=
-      match fuel with
-      | 0 => true
-      | fuel + 1 =>
-        let t := t.consumeMData
-        if t.isAppOfArity ``Nat.fold 4 && t.getAppArgs[0]!.getUsedConstants.contains ``Vector then
-          true
-        else
-          match t with
-          | .letE _ ty v b _ =>
-            ty.getUsedConstants.contains ``Vector || go v fuel || go b fuel
-          | .app f a => go f fuel || go a fuel
-          | .lam _ _ b _ => go b fuel
-          | .proj _ _ s => go s fuel
-          | _ => false
-    go e 4096
+/-- True when `ty` reduces under `whnfR` or `whnf` to `Vector ...` (catching `abbrev` and `def` aliases). -/
+def isVectorType (ty : Expr) : MetaM Bool := do
+  let r ← whnfR ty
+  if r.isAppOf ``Vector then return true
+  if [``Nat, ``Bool, ``UInt8, ``UInt16, ``UInt32, ``UInt64, ``USize,
+      ``Int, ``Int8, ``Int16, ``Int32, ``Int64].any r.isConstOf then return false
+  return (← whnf r).isAppOf ``Vector
 
-/-- Mark carried `VectorLaws.slet` as `@[macro_inline]` so `toLCNF` lowers arbitrarily deep `slet` chains
-    into flat SSA `let` bindings in a single linear pass before `LCNF simp`. -/
+/-- True when `e` still contains any non-parameter runtime `Vector` value, `Vector`-typed `let`/lambda binder, or `Vector`-state fold. -/
+def hasResidualVectorPipeline (e : Expr) : MetaM Bool :=
+  let rec go (t : Expr) : Nat → MetaM Bool
+    | 0 => return true
+    | fuel + 1 => do
+      let t := t.consumeMData
+      if ← DivisorFold.isErased t then return false
+      if !t.isFVar then
+        if ← isVectorType (← inferType t) then return true
+      match t with
+      | .letE nm ty v b _ =>
+        if ← isVectorType ty then return true
+        if ← go v fuel then return true
+        withLocalDeclD nm ty fun fv => go (b.instantiate1 fv) fuel
+      | .lam nm ty b bi =>
+        if ← isVectorType ty then return true
+        withLocalDecl nm bi ty fun fv => go (b.instantiate1 fv) fuel
+      | .forallE nm ty b bi =>
+        if ← go ty fuel then return true
+        withLocalDecl nm bi ty fun fv => go (b.instantiate1 fv) fuel
+      | .app .. =>
+        if ← go t.getAppFn fuel then return true
+        t.getAppArgs.anyM (go · fuel)
+      | .proj _ _ s => go s fuel
+      | _ => return false
+  go e 4096
+
+/-- Mark carried `VectorLaws.slet` as `@[macro_inline]` so `toLCNF` lowers `slet` chains linearly. -/
 def ensureMacroInlineSlet : CoreM Unit := do
   let g := Carried.here ``VectorLaws.slet
   if (Compiler.getInlineAttribute? (← getEnv) g).isNone then
     setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) g .macroInline))
 
-/-- Top-level `VectorScalarize` recognizer for a definition body (or subexpression) `e`. -/
-def vectorize? (mode : TreeWalk.Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) : MetaM (Option Hit) := do
+/-- Top-level `VectorScalarize` recognizer (`allowVecReturn = false` permits only `Vector-K-elim`). -/
+def vectorize? (allowVecReturn : Bool) (mode : TreeWalk.Mode) (rules : Rules) (log : IO.Ref Log) (e : Expr) :
+    MetaM (Option Hit) := do
   unless e.hasFVar && !e.hasLevelParam do return none
   let ty ← inferType e
-  -- Either `e` itself returns a fixed-size `Vector α K` (`1 ≤ K ≤ 16`) with nontrivial vector updates/folds
-  -- (such as `block`), OR `e` is a scalar-returning `.letE` binding a fixed-size `Vector α K`!
-  let fixedRet? ← fixedVecType? ty
-  let hasWork ← hasVectorWork e
-  unless hasWork do return none
+  let fixedRet? ← if allowVecReturn then fixedVecType? ty else pure none
+  if !allowVecReturn then
+    if ← isVectorType ty then return none
+  unless ← hasVectorWork e do return none
   let refuse (why : String) : MetaM (Option Hit) := do
     log.modify fun l => { l with left := s!"vector-scalarize: {why}" :: l.left }
     return none
@@ -710,7 +719,7 @@ def vectorize? (mode : TreeWalk.Mode) (rules : Rules) (log : IO.Ref Log) (e : Ex
       let some (_, _, k) ← fixedVecType? lTy | return none
       let some (newScalar, some pf) ← normScalar budget e 4096
         | return ← refuse "fixed-size Vector let-pipeline could not be scalarized"
-      if hasResidualVectorPipeline newScalar then
+      if ← hasResidualVectorPipeline newScalar then
         return ← refuse "fixed-size Vector let-pipeline could not be completely eliminated"
       ensureMacroInlineSlet
       if let .walk loops := mode then loops.modify (·.push loop)
@@ -724,13 +733,18 @@ def vectorize? (mode : TreeWalk.Mode) (rules : Rules) (log : IO.Ref Log) (e : Ex
 def rewrite (mode : TreeWalk.Mode) (rules : Rules) (body : Expr) : MetaM Result := do
   -- Check top-level body first (avoiding quadratic re-entry into already-scalarized `slet` chains!):
   let logRef ← IO.mkRef ({} : Log)
-  if let some h ← vectorize? mode rules logRef body then
+  let bodyIsScalar := !(← isVectorType (← inferType body))
+  if let some h ← vectorize? true mode rules logRef body then
     let l ← logRef.get
     return { found := [(h.rule, h.parts)], left := l.left.reverse.eraseDups, new := h.new, proof := h.proof }
-  let r ← everywhere (vectorize? mode rules) (← IO.mkRef 0) body body
+  let r ← everywhere (vectorize? (!bodyIsScalar) mode rules) (← IO.mkRef 0) body body
+  let topLeft := (← logRef.get).left.reverse
   if r.found.isEmpty then
-    let topLeft := (← logRef.get).left.reverse
     return { r with left := (topLeft ++ r.left).eraseDups, new := body, proof := ← mkEqRefl body }
-  else return r
+  if bodyIsScalar then
+    if ← hasResidualVectorPipeline r.new then
+      let why := "vector-scalarize: fixed-size Vector let-pipeline could not be completely eliminated"
+      return { found := [], left := (topLeft ++ r.left ++ [why]).eraseDups, new := body, proof := ← mkEqRefl body }
+  return r
 
 end LeanNative.Driver.VectorScalarize
