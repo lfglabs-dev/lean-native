@@ -1,5 +1,7 @@
 import LeanNative.Driver.BucketTable
 import LeanNative.Driver.TreeWalk
+import LeanNative.Driver.DivisorFold
+import LeanNative.Driver.SegmentScan
 import LeanNative.Driver.Silent
 
 /-! # Proved rewrites of a program's definitions, while the program is elaborated
@@ -23,6 +25,10 @@ def takesName (f : Name) : Name := .num (f ++ `_takes) 1
 def keyedName (f : Name) : Name := .num (f ++ `_keyed) 1
 def apartName (f : Name) (k : Nat) : Name := .num (f ++ `_apart) k
 def theoremName (f : Name) : Name := .num (f ++ `_fused_eq) 1
+
+/-- Rewrites that `define?` installed in this environment, in order: `(f, theoremName f, usedTakes)`. `BuildExe.whileCopies`
+replays only these equations and `_takes` marks when it compiles a definition again in a fresh toolchain environment. -/
+initialize installedExt : EnvExtension (Array (Name × Name × Bool)) ← registerEnvExtension (pure #[])
 
 /-- What became of one function. -/
 structure Entry where
@@ -50,8 +56,9 @@ def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 def checked {α : Type} (act : CoreM α) : CoreM α := withOptions (fun _ => {}) act
 
 /-- The constants that a new loop drops or adds, besides the functions of the program. -/
-def moved : List Name := BucketTable.added ++ TreeWalk.added ++ [``Array.map, ``Array.filter, ``Array.filterMap, ``List.map, ``List.filter, ``List.filterMap,
-  ``ite, ``instDecidableEqBool, ``Option.elim]
+def moved : List Name := BucketTable.added ++ TreeWalk.added ++ DivisorFold.added ++ SegmentScan.added ++
+  [``Array.map, ``Array.filter, ``Array.filterMap, ``List.map, ``List.filter, ``List.filterMap,
+   ``ite, ``instDecidableEqBool, ``Option.elim]
 
 /-- The loops at which the rules start. -/
 def starts : List Name := [``Array.foldl, ``List.foldl, ``Array.range, ``List.range, ``Array.ofFn, ``Nat.fold, ``Nat.repeat]
@@ -93,8 +100,11 @@ def define? (tried : IO.Ref (List String)) (out : List String) (f : Name) : Core
     let r ← use "fold-fusion" (FoldFusion.rewrite rules) t.new
     let loops ← IO.mkRef #[]
     let w ← use "tree-walk" (TreeWalk.rewrite (.walk loops) rules) r.new
-    let found := t.found ++ r.found ++ w.found
-    let left := t.left ++ r.left ++ w.left
+    let dv ← use "divisor-fold" (DivisorFold.rewrite (.walk loops) rules) w.new
+    let sg ← use "segment-scan" (SegmentScan.rewrite (.walk loops) rules) dv.new
+    let algFound := w.found ++ dv.found ++ sg.found
+    let found := t.found ++ r.found ++ algFound
+    let left := t.left ++ r.left ++ w.left ++ dv.left ++ sg.left
     if found.isEmpty then
       return if left.isEmpty then none else some { fn := f, refused := some ("; ".intercalate left) }
     let keep (why : String) : MetaM (Option Entry) := return some { fn := f, refused := some why }
@@ -102,8 +112,10 @@ def define? (tried : IO.Ref (List String)) (out : List String) (f : Name) : Core
     let inlined := (Compiler.getInlineAttribute? env f).any (· != .noinline)
     if inlined || Compiler.hasSpecializeAttribute env f || isInstanceCore env f || (← (xs.push body).anyM fun x => return (← isClass? (← inferType x)).isSome) then
       return ← keep "it is copied into its callers"
-    -- not only what the rules move: Lean can compute the rest of the function at another time too
+    -- not only what the rules move: Lean can compute the rest of the function at another time too, and every helper of the
+    -- new body must be silent as well
     if let some why ← Silent.still? moved body then return ← keep why
+    if let some why ← Silent.still? [] sg.new then return ← keep why
     let fused := fusedName f
     let us := info.levelParams.map mkLevelParam
     let define (fused : Name) (value : Expr) : MetaM Unit := do
@@ -119,30 +131,34 @@ def define? (tried : IO.Ref (List String)) (out : List String) (f : Name) : Core
       -- also the numbers of new variables, on which the order depends in which Lean releases objects
       set core; set types
       unless computed do return ← keep "Lean leaves out a test, and a table would compute its key"
-    -- a walk is compared with the loop that it stands for (`TreeWalk`), and all the rest with this loop as a function in its place
-    unless w.found.isEmpty do
+    -- an extracted loop (`TreeWalk`, `DivisorFold`, `SegmentScan`) is checked on its own domain, and all the rest with
+    -- this loop as a function in its place
+    unless algFound.isEmpty do
       let (core, types) := (← getThe Core.State, ← getThe Meta.State)
       let why ← do
         let apart (name : Name) (e : Expr) : MetaM Bool := do
-          let new ← TreeWalk.rewrite (.apart f (← loops.get)) rules e
-          define name new.new
-          return new.found.length == w.found.length
+          let ls ← loops.get
+          let nw ← TreeWalk.rewrite (.apart f ls) rules e
+          let nd ← DivisorFold.rewrite (.apart f ls) rules nw.new
+          let ns ← SegmentScan.rewrite (.apart f ls) rules nd.new
+          define name ns.new
+          return nw.found.length + nd.found.length + ns.found.length == algFound.length
         if !(← apart (apartName f 1) body) || !(← Silent.sameApart f (apartName f 1)) then pure (some "Lean knows more at a loop than it would in the walk")
         else if t.found.isEmpty && r.found.isEmpty then pure none
         else if !(← apart (apartName f 2) r.new) then pure (some "a loop is not there any more")
         else Silent.moreWork? f (apartName f 2)
       set core; set types
       if let some why := why then return ← keep why
-    define fused w.new
+    define fused sg.new
     -- a caller must not see that the new function gives back an array that the old one used up
     let lent := (← Silent.onlyLent f fused).filterMap (xs[·]?)
     unless lent.isEmpty do
       setEnv before
-      define fused (← takes (takesName f) lent w.new)
+      define fused (← takes (takesName f) lent sg.new)
     unless ← Silent.sameArguments f fused do return ← keep "its callers would compute other arguments"
     unless ← Silent.sameToCallers f fused do return ← keep "Lean would know less about it in its callers"
-    if w.found.isEmpty then if let some why ← Silent.moreWork? f fused then return ← keep why
-    let mut pf ← mkEqTrans (← mkEqTrans t.proof r.proof) w.proof
+    if algFound.isEmpty then if let some why ← Silent.moreWork? f fused then return ← keep why
+    let mut pf ← mkEqTrans (← mkEqTrans (← mkEqTrans (← mkEqTrans t.proof r.proof) w.proof) dv.proof) sg.proof
     for x in xs.reverse do pf ← mkAppM ``funext #[← mkLambdaFVars #[x] pf]
     let thm := theoremName f
     addDecl <| .thmDecl {
@@ -150,6 +166,7 @@ def define? (tried : IO.Ref (List String)) (out : List String) (f : Name) : Core
     for a in ← collectAxioms thm do
       unless allowedAxioms.contains a do throwError "the equation rests on the axiom {a}"
     Compiler.CSimp.add thm .global
+    modifyEnv (installedExt.modifyState · (·.push (f, thm, !lent.isEmpty)))
     return some { fn := f, rules := found, left }
 
 /-- Try the rewrite of `f` within limits of its own. After a failure the environment and the messages are as before. `early`: there is
@@ -176,7 +193,9 @@ def attempt (f : Name) (early : Bool) : CoreM (Option Entry) := do
   let some why := first.bind (·.refused) | return first
   if early then return first
   let found ← tried.get
-  for out in [["tree-walk"], ["bucket-table"], ["tree-walk", "bucket-table"]] do
+  for out in [["tree-walk"], ["divisor-fold"], ["segment-scan"], ["bucket-table"],
+      ["tree-walk", "divisor-fold", "segment-scan"],
+      ["tree-walk", "divisor-fold", "segment-scan", "bucket-table"]] do
     unless out.all found.contains do continue
     if let some e ← one out then
       if e.refused.isNone then return some { e with left := s!"without {" and ".intercalate out}: {why}" :: e.left }
