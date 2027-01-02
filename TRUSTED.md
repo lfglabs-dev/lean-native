@@ -300,7 +300,7 @@ output with stock's; `verification/par-threads` and `verification/par-bytes` are
   The `driver_main.c` of `--backend=lnir` runs the initializer of `Init` and none of the program's module. So that backend refuses a
   module that imports any other module than the toolchain's `Init`, or loads one that is not the toolchain's with it
   (`BuildExe.refuseImports`), that has an entry in Lean's tables
-  of `[init]` and `[builtin_init]` which it does not mark `meta` (`BuildExe.refuseStartup`), or that has a constant with Lean code that stock's C code would
+  of `[init]` and `[builtin_init]` (`BuildExe.refuseStartup`; not if the file is a `module` and the entry is marked `meta`), or that has a constant with Lean code that stock's C code would
   compute at start-up. Of those, only boxed values that the compiler makes for a closed term are left out without a refusal, and
   only if no native code reads them. `LCNFIngest.isCompilerConst` tells closed terms and these values from the program's constants.
   An `unsafe` declaration is not lowered, with one closed exception (`LCNFIngest.loopTemplates`):
