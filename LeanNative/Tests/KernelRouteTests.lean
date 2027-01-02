@@ -315,22 +315,32 @@ run_cmd
       (← shell "kill -9 $$", "137 ", false),
       (← shell "sleep 100" (gate := none'), "limit: the gate took more than 0 s", false),
       -- only the limit of its own part holds
-      (← shell ": > $1/accepted; sleep 100" (link := none'), "limit: the link took more than 0 s", false),
-      (← shell (mark ++ "sleep 0.3; echo late") (link := none'), "0 late\n", true)] do
+      (← shell ": > $1/accepted; sleep 100" (link := none'), "limit: the link took more than 0 s", false)] do
     unless got == want do throwError "{got}, not {want}"
   -- a process left behind holds the output open; it is ended, so its text does not come
-  let (got, _) ← shell "(sleep 100; echo late) & echo early"
-  unless got == "0 early\n" do throwError "{got}"
+  if (← KernelRoute.lister?).isSome then
+    let (got, _) ← shell "(sleep 100; echo late) & echo early"
+    unless got == "0 early\n" do throwError "{got}"
 
--- both ways to list the processes show this one and its memory; `ps` need not be there where `/proc` is
+-- no limit after the mark: the clock here is far beyond every limit as soon as the mark is there
+run_cmd
+  let probe (dir : System.FilePath) : KernelRoute.Probe := { clock := do
+    return (← IO.monoMsNow) + if ← (dir / KernelRoute.doneFile).pathExists then 10 ^ 9 else 0 }
+  let wide : KernelRoute.Limit := { seconds := 600, mib := 4096 }
+  let (got, marked) ← shell "sleep 0.2; mv $1/permit $1/installed; sleep 0.3; echo late" wide wide probe
+  unless got == "0 late\n" && marked do throwError "{got}"
+
+-- both ways to list the processes show this one and its memory. `ps` need not be there where `/proc` is, and a system
+-- may have neither: then `supervise` has no list
 run_cmd
   let self := (← IO.Process.getPID).toNat
-  let lists ← [KernelRoute.procsOfProc 0, KernelRoute.procsOfPs].mapM fun list => do return (← list.toBaseIO).toOption.getD #[]
-  unless lists.any (·.any (·.1 == self)) do throwError "no list of the processes"
-  for list in lists do
-    unless list.isEmpty || list.any (·.1 == self) do throwError "a list without this process"
-  if let some (_, group, _) := lists.head!.find? (·.1 == self) then
+  let proc ← System.FilePath.pathExists "/proc/self/stat"
+  let ps := (← KernelRoute.procsOfPs.toBaseIO).toOption.getD #[]
+  unless ps.isEmpty || ps.any (·.1 == self) do throwError "a list without this process"
+  if proc then
+    let some (_, group, _) := (← KernelRoute.procsOfProc 0).find? (·.1 == self) | throwError "a list without this process"
     unless (← KernelRoute.procsOfProc group).any (fun p => p.1 == self && p.2.2.any (· > 1000)) do throwError "no memory"
+  unless (← KernelRoute.lister?).isSome == (proc || !ps.isEmpty) do throwError "the list of `supervise`"
 
 /-! ## The memory of a process -/
 
@@ -401,7 +411,7 @@ def shells : IO (List (Array String)) := do
 
 -- every shell ends the whole group, and a status that says otherwise is not lost
 run_cmd
-  for shell in ← shells do
+  if (← KernelRoute.lister?).isSome then for shell in ← shells do
     withGroup fun leader below => do
       if let some why ← KernelRoute.killGroup leader shell then throw (IO.userError s!"{shell}: {why}")
       unless ← ends below do throw (IO.userError s!"{shell}: the process below lives on")
@@ -409,7 +419,7 @@ run_cmd
 
 -- no signal unless the process leads the group
 run_cmd
-  withGroup fun leader below => do
+  if (← KernelRoute.lister?).isSome then withGroup fun leader below => do
     for group in [some (leader + 1), none] do
       if (← KernelRoute.endGroup leader group #["bash"]).isNone then
         throw (IO.userError s!"a signal, with group {group} of {leader}")
@@ -432,10 +442,10 @@ def leftBehind (lister : IO (Option (Nat → IO (Array (Option Nat))))) : IO Boo
 
 -- after the leader was collected its number can be another's: without a list no signal is sent
 run_cmd
-  unless ← leftBehind (pure none) do throwError "a signal without a list"
+  if (← KernelRoute.lister?).isSome then unless ← leftBehind (pure none) do throwError "a signal without a list"
 
 run_cmd
-  unless ← leftBehind (pure (some fun _ => throw (.userError "no list"))) do
+  if (← KernelRoute.lister?).isSome then unless ← leftBehind (pure (some fun _ => throw (.userError "no list"))) do
     throwError "a signal without a list, after an error"
 
 -- a rename of the permit that fails for another reason than its absence: the mark can still come

@@ -3,7 +3,8 @@
 `kernel-install` and with small limits, and the real one with a theorem that makes Lean's kernel run without end.
 Usage: limits.py [path of lean-native] [the directory with the .olean files of this repository]. Linux. Needs lean (elan).
 `build-exe` takes neither a stand-in nor limits from outside. So it runs here in Lean's interpreter, which calls `runMain`
-with them, from a copy of `lean` beside which the library of this repository lies, as beside `lean-native`."""
+with them, from a copy of `lean` beside which the library of this repository lies, as beside `lean-native`.
+A limit that has to be met is wide enough for a machine ten times slower than a fast one: a fast one does not wait for it."""
 import hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
@@ -29,7 +30,7 @@ for p in (SYSROOT / "lib").iterdir():
 
 (WORK / "sum.lean").write_text((HERE / "divisor_sum.naive.lean").read_text() + (HERE / "main.lean.tail").read_text())
 OUT, REC = WORK / "sum", WORK / "sum.json"
-GATE, LINK = (60, 8192), (60, 16384)
+GATE, LINK = (600, 8192), (600, 16384)
 def start(child, *flags, gate=GATE, link=LINK, old=None, env={}):
     """`build-exe` with `child` in place of `kernel-install`."""
     for p in [OUT, REC, Path(f"{OUT}.lnir.ll")]: p.unlink(missing_ok=True)
@@ -45,13 +46,19 @@ run_cmd do
 """)
     return subprocess.Popen([HOST / "bin/lean", "-DstderrAsMessages=false", "run.lean"], cwd=WORK, env=dict(ENV, **env), stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-def build(child, *flags, wait=100, **kw):
+def sweep():
+    """Ends what a failed test may leave: a process that names the work directory."""
+    for c in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            if str(WORK).encode() in c.read_bytes() and int(c.parent.name) != os.getpid(): os.kill(int(c.parent.name), signal.SIGKILL)
+        except OSError: pass
+def build(child, *flags, wait=1000, **kw):
     """Exit code (`None`: no end), what it says, the kernel in the receipt, the executable, and the seconds."""
     t, p = time.time(), start(child, *flags, **kw)
     try: said = "".join(reversed(p.communicate(timeout=wait)))
     except subprocess.TimeoutExpired: said = ""
     code = p.poll()
-    if code is None: os.killpg(p.pid, signal.SIGKILL); p.wait()
+    if code is None: os.killpg(p.pid, signal.SIGKILL); sweep(); p.wait()
     return (code, said, json.loads(REC.read_text()).get("kernel", {}) if REC.exists() else None,
             OUT.read_bytes() if OUT.exists() else None, time.time() - t)
 def right(): return subprocess.run([OUT, "6", "28", "360"], capture_output=True, text=True).stdout == "12\n56\n1170\n"
@@ -86,12 +93,19 @@ error("mark over an old program", build(script("old", mark), old=b"old"), "sum i
 error("damaged mark", build(script("damaged", f"{put}; mv $dir/permit $dir/installed")), "mark of kernel-install is damaged", NEW)
 code, said, _, exe, _ = build(script("good", f"{put}; {mark}"))
 if code != 0 or exe != NEW: bad(f"mark and its program: exit {code}, {said}")
+# a `sha256sum` of the user's `PATH` is not asked: this one says that every file is `NEW`
+def liar(name, digest):
+    d = WORK / name; d.mkdir()
+    (d / "sha256sum").write_text(f'#!/bin/sh\necho "{digest}  -"\n'); (d / "sha256sum").chmod(0o755)
+    return {"PATH": f"{d}:{os.environ['PATH']}"}
+error("mark over an old program, sha256sum of PATH lies", build(script("old", mark), old=b"old", env=liar("liar", sha(NEW))),
+      "sum is not the program", b"old")
 error("error after the mark", build(script("late", f"{put}; {mark}; echo planted >&2; exit 1")), "planted", NEW)
 
 # 2. without end: a limit ends it before the mark, and none does after the mark
 SPIN = "while :; do :; done"
 ordinary("no end", build(script("spin", SPIN), gate=(2, 8192)), "limit: the gate took more than 2 s")
-ordinary("no end in the link", build(script("spinlink", f": > $dir/accepted; {SPIN}"), gate=(20, 8192), link=(2, 8192)),
+ordinary("no end in the link", build(script("spinlink", f": > $dir/accepted; {SPIN}"), gate=(60, 8192), link=(2, 8192)),
          "limit: the link took more than 2 s")
 code, said, _, exe, took = build(script("slow", f"{put}; {mark}; head -c 900000000 /dev/zero | tail -c 800000000 > /dev/null; sleep 5"),
                                    gate=(2, 400), link=(2, 400))
@@ -135,53 +149,101 @@ def main (args : List String) : IO Unit := do
     | c => c
   saveModuleData args[1]! `KernelProof { d with constants, constTrie? := some (.ofArrays d.constNames constants) }
 """)
-# the real one after `before`, and `after` it
-def real(name, before="", after=""): return script(name, f'{before}\n"{CC}" "$@"; code=$?\n{after}\nexit $code')
+# the real one after `before`, and `after` it. Without `after` it takes the place of the shell, and leads the group
+def real(name, before="", after=None):
+    if after is None: return script(name, f'{before}\nexec "{CC}" "$@"')
+    return script(name, f'{before}\n"{CC}" "$@"; code=$?\n{after}\nexit $code')
 FORGE = f"""lean --run {WORK}/forge.lean $dir/KernelProof.olean $dir/Forged.olean && cp $dir/Forged.olean $dir/KernelProof.olean || exit 99
 new=$(sha256sum < $dir/KernelProof.olean | cut -c1-64)
 sed -i 's/"proof":"[0-9a-f]*"/"proof":"'$new'"/' $dir/table.json; : > {WORK}/forged"""
-ordinary("theorem without end, time", build(real("loop", FORGE), gate=(6, 20000)), "limit: the gate took more than 6 s")
+# the forging counts against the limit of the gate; the file `accepted` then puts the theorem under that of the link
+ordinary("theorem without end, time", build(real("loop", FORGE + "\n: > $dir/accepted"), link=(3, 20000)),
+         "limit: the link took more than 3 s")
 if not (WORK / "forged").exists(): bad("theorem without end: not forged")
-ordinary("theorem without end, memory", build(real("loop", FORGE), gate=(90, 2048)), "limit: the gate took more than 2048 MiB")
+ordinary("theorem without end, memory", build(real("loop", FORGE), gate=(900, 2048)), "limit: the gate took more than 2048 MiB")
+
+# a `clang` of the tests: it hangs when `kernel-install` compiles the program while the file `hang-on` is there, and says whether the mark is there at
+# the remarks run. It is told in files, which need no environment
+FAKE = WORK / "sysroot"; (FAKE / "bin").mkdir(parents=True)
+for p in SYSROOT.iterdir():
+    if p.name != "bin": (FAKE / p.name).symlink_to(p)
+for p in (SYSROOT / "bin").iterdir():
+    if p.name != "clang": (FAKE / "bin" / p.name).symlink_to(p)
+REMARKS, HAND, HANG, HANG_ON = (WORK / n for n in ["remarks-run", "hand", "hang", "hang-on"])
+(FAKE / "bin/clang").write_text(f"""#!/bin/sh
+case "$*" in
+  *-fsave-optimization-record*) if [ -e "$(cat {HAND})/installed" ]; then echo after; else echo before; fi >> {REMARKS};;
+  *exe.lnir.ll*) if [ -e {HANG_ON} ]; then echo $$ > {HANG}; sleep 100; fi;;
+esac
+exec '{SYSROOT}/bin/clang' "$@"
+"""); (FAKE / "bin/clang").chmod(0o755)
+
 # `build-exe` killed in the middle: the group does not go on without it
-(WORK / "forged").unlink(missing_ok=True)
-p = start(real("loop", FORGE + "\necho $$ > " + str(PID)), gate=(90, 20000))
-for _ in range(600):
-    if PID.exists() and PID.read_text().strip(): break
-    time.sleep(.1)
-time.sleep(1); leader = int(PID.read_text()); PID.unlink()
-def group():
+def members(leader):
     found = []
     for s in Path("/proc").glob("[0-9]*/stat"):
         try: f = s.read_bytes().rsplit(b")", 1)[1].split()
         except OSError: continue
         if int(f[2]) == leader and f[0] not in (b"Z", b"X"): found.append(int(s.parent.name))
     return found
-before = group(); p.kill(); p.communicate(); time.sleep(3)
-if not before or group(): bad(f"build-exe killed: {before} before, {group()} after")
-for pid in group(): os.kill(pid, signal.SIGKILL)
-for d in left(): shutil.rmtree(d if d.is_dir() else d.parent)
-print(f"build-exe killed: {len(before)} processes before, {len(group())} after", flush=True)
+def waited(path, p):
+    """The number in `path`, or 0 if `build-exe` ends first or nothing comes."""
+    for _ in range(10000):
+        if path.exists() and path.read_text().strip(): return int(path.read_text())
+        if p.poll() is not None: break
+        time.sleep(.1)
+    return 0
+def killed(name, before, ready, env={}):
+    """`ready` is a file that a process of the group writes when the kill is to come; it must be a member of it."""
+    LEADER = WORK / "leader"
+    for f in [LEADER, ready, WORK / "forged"]: f.unlink(missing_ok=True)
+    p = start(real("killed", f"echo $$ > {LEADER}\n{before}"), gate=(900, 20000), env=env)
+    leader, member = waited(LEADER, p), waited(ready, p)
+    time.sleep(1); had = members(leader) if member else []
+    p.kill(); p.communicate()
+    for _ in range(600):
+        if not members(leader): break
+        time.sleep(.1)
+    left_over = members(leader) if leader else []
+    if member not in had or (member == leader) != (ready == LEADER_AGAIN) or left_over: bad(f"{name}: {had} before, {left_over} after")
+    for pid in left_over: os.kill(pid, signal.SIGKILL)
+    for d in left(): shutil.rmtree(d if d.is_dir() else d.parent)
+    print(f"{name}: {len(had)} processes before, {len(left_over)} after", flush=True)
+LEADER_AGAIN = WORK / "leader-again"
+# in the theorem, with the real `kernel-install` alone
+killed("build-exe killed in the gate", FORGE + f"\necho $$ > {LEADER_AGAIN}", LEADER_AGAIN)
+# in `clang`, with a process below `kernel-install` that would live on, under two shells as `sh`
+for shell in ["dash", "bash"]:
+    d = WORK / f"sh-{shell}"; d.mkdir(); (d / "sh").symlink_to(shutil.which(shell))
+    HANG_ON.touch()
+    killed(f"build-exe killed in clang, sh is {shell}", "", HANG,
+           env=dict(LEAN_SYSROOT=str(FAKE), PATH=f"{d}:{os.environ['PATH']}"))
+    HANG_ON.unlink()
 
-# 6. the honest build: the kernel stays, with and without the remarks, also if clang is slow after the mark
-FAKE = WORK / "sysroot"; (FAKE / "bin").mkdir(parents=True)
-for p in SYSROOT.iterdir():
-    if p.name != "bin": (FAKE / p.name).symlink_to(p)
-for p in (SYSROOT / "bin").iterdir():
-    if p.name != "clang": (FAKE / "bin" / p.name).symlink_to(p)
-(FAKE / "bin/clang").write_text(f"""#!/bin/sh
-case "$*" in *-fsave-optimization-record*) sleep 7;; esac
-exec '{SYSROOT}/bin/clang' "$@"
-"""); (FAKE / "bin/clang").chmod(0o755)
+# after the mark, the output that cannot be moved into place: a missing and an old program are errors
+BLOCK = f"mkdir -p {OUT}.lnir.ll/x"
+for name, old, why in [("no rename, no program", None, "sum is missing"), ("no rename, old program", b"old", "sum is not the program")]:
+    code, said, _, exe, _ = build(real("block", BLOCK), old=old)
+    if not code or not re.search(why, said) or exe != old: bad(f"{name}: exit {code}, {said[-300:]}")
+    print(f"{name}: exit {code}, {said.strip()[-200:]}", flush=True)
+    shutil.rmtree(f"{OUT}.lnir.ll", ignore_errors=True)
+
+# 6. the honest build: the kernel stays, with and without the remarks, and whatever `sha256sum` is in `PATH`. The remarks
+# run comes after the mark, so no limit holds for it
 SAW = WORK / "saw"
-see = real("honest", after=f'cat $dir/installed > {SAW}; [ -e $dir/permit ] && echo permit >> {SAW}')
+see = real("honest", before=f"echo $dir > {HAND}", after=f'cat $dir/installed > {SAW}; [ -e $dir/permit ] && echo permit >> {SAW}')
 programs = []
 for name, flags, env in [("honest", [], {}), ("honest, remarks", [f"--clang-remarks={WORK / 'remarks.json'}"], {}),
-                         ("honest, slow remarks", ["--lto=off", f"--clang-remarks={WORK / 'slow.json'}"], dict(LEAN_SYSROOT=str(FAKE)))]:
-    code, said, kernel, exe, took = build(see, *flags, gate=(20, 8192), link=(6, 16384), env=env)
+                         ("honest, remarks after the mark", ["--lto=off", f"--clang-remarks={WORK / 'after.json'}"], dict(LEAN_SYSROOT=str(FAKE))),
+                         ("honest, sha256sum of PATH lies", [], liar("liar0", "0" * 64))]:
+    REMARKS.unlink(missing_ok=True)
+    code, said, kernel, exe, took = build(see, *flags, env=env)
     if code != 0 or (kernel or {}).get("path") != "kernel" or not right() or left(): bad(f"{name}: exit {code}, {kernel}, {said[-300:]}, {left()}"); continue
     if SAW.read_text() != sha(exe) or kernel["executable_sha256"] != sha(exe): bad(f"{name}: the mark is not the digest of the program")
+    if kernel["source_sha256"] != sha((WORK / "sum.lean").read_bytes()): bad(f"{name}: not the digest of the source")
     if flags and not Path(flags[-1].split("=")[1]).exists(): bad(f"{name}: no remarks")
+    if "LEAN_SYSROOT" in env and (not REMARKS.exists() or set(REMARKS.read_text().split()) != {"after"}):
+        bad(f"{name}: the remarks run is not after the mark")
     programs.append(exe)
     print(f"{name}: kernel, {took:.1f} s", flush=True)
 if len(set(programs)) != 1: bad("honest: other programs with the remarks")
