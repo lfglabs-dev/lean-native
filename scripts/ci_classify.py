@@ -17,7 +17,7 @@ import sys
 from collections import deque
 from pathlib import Path
 
-IMPORT_RE = re.compile(r"^(?:(?:public|private|meta)\s+)*import(?:\s+all)?\s+([A-Za-z0-9_'.]+)", re.MULTILINE)
+IMPORT_RE = re.compile(r"^[ \t]*(?:(?:public|private|meta)\s+)*import(?:\s+all)?\s+([A-Za-z0-9_'.]+)", re.MULTILINE)
 
 OPTIN_ROOTS = {
     "amdgpu": "LeanNativeAMDGPU",
@@ -417,9 +417,9 @@ def self_test(root: Path) -> None:
     )
     if not deleted_dep["optin_embedded"]:
         raise SystemExit(f"deleted imported dep: {deleted_dep}")
-    sample = "public import Foo.Bar\nprivate meta import all Foo.Baz\n"
+    sample = "public import Foo.Bar\nprivate meta import all Foo.Baz\n  import Foo.Indented\n"
     extracted = [module_to_rel(m.group(1)) for m in IMPORT_RE.finditer(sample)]
-    if extracted != ["Foo/Bar.lean", "Foo/Baz.lean"]:
+    if extracted != ["Foo/Bar.lean", "Foo/Baz.lean", "Foo/Indented.lean"]:
         raise SystemExit(f"IMPORT_RE extracted {extracted}")
     split = split_tests({
         "LeanNative/Tests/A.lean": ["LeanNative/Tests/B.lean"],

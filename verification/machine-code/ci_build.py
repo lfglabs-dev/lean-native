@@ -7,7 +7,7 @@ At the end every Lean file of the repository below this directory must have been
 names. That an `.olean` is of today's source is true in a clean clone, as in CI; an old one that lies about is not told apart.
 
 `ci_build.py --bridge` does the same for `../lean-mlir-bridge`, which has its own toolchain: every module of it, since
-its default target leaves some out.
+its default target leaves some out. Each must have its own `.olean` at the end: two paths can spell one module name.
 """
 
 import os
@@ -184,6 +184,9 @@ def self_test() -> None:
         ("a script that is gone", found, sources[:-1], built, ["Audit.lean"]),
         ("a script that is built", found, sources, built + [f"a/b/{lib}/Run.olean"], ["a/b/test/Run.lean"]),
         ("no lakefile", no_b, sources, built[:1], ["a/b/B.lean", "a/b/Main.lean", "a/b/test/Wrong/W.lean"]),
+        ("a dot in a file name", found, sources + ["a/b/Wrong.W.lean"], built, ["a/b/Wrong.W.lean"]),
+        ("a dot in a file name, package at the top", {".": {"lean_lib": [{"name": "B"}]}}, ["B/C.lean", "B.C.lean"], [f"{lib}/B/C.olean"],
+         [*sorted(scripts), "B.C.lean"]),
         ("an old olean", found, sources[1:], built, [built[0]]),
     ):
         got = not_built(config, [Path(f) for f in sources_], {Path(o) for o in oleans}, scripts)
@@ -191,9 +194,9 @@ def self_test() -> None:
             fail(f"self-test, {label}: {got}")
 
 
-def check_all_built(found: dict[str, dict]) -> None:
-    built = {p.relative_to(HERE) for name in found for p in (HERE / name / ".lake/build/lib/lean").rglob("*.olean")}
-    wrong = not_built(found, files(HERE, "*.lean"), built, SCRIPTS)
+def check_all_built(root: Path, found: dict[str, dict], scripts: set[str]) -> None:
+    built = {p.relative_to(root) for name in found for p in (root / name / ".lake/build/lib/lean").rglob("*.olean")}
+    wrong = not_built(found, files(root, "*.lean"), built, scripts)
     if wrong:
         fail("\n".join(["", *wrong]))
 
@@ -229,8 +232,10 @@ def audit_test(package: Path) -> None:
 def bridge() -> None:
     modules = [".".join(p.with_suffix("").parts) for p in files(BRIDGE, "*.lean")]
     run(["lake", "build", *modules], BRIDGE)
+    config = tomllib.loads((BRIDGE / "lakefile.toml").read_text(encoding="utf-8"))
+    check_all_built(BRIDGE, {".": config}, set())
     audit_test(BRIDGE)
-    audit(BRIDGE, {})
+    audit(BRIDGE, config)
     print(f"ci_build: ok, lean-mlir-bridge, {len(modules)} modules", flush=True)
 
 
@@ -260,7 +265,7 @@ def main() -> None:
                 run(["lake", "env", "lean", str(HERE / test)], HERE / where)
         print("::endgroup::", flush=True)
         print(f"{name}: ok in {time.monotonic() - start:.0f} s", flush=True)
-    check_all_built(found)
+    check_all_built(HERE, found, SCRIPTS)
     print(f"ci_build: ok, {len(found)} packages", flush=True)
 
 

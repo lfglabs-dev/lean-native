@@ -494,7 +494,7 @@ jobs:
           lean LeanNativeTests.lean
 
   # The Lake packages below verification/machine-code and what they prove. Runs on a pull request only when a
-  # file that they read changed (`machine_code_cone` in scripts/ci_classify.py), and if that is not known.
+  # file that their build reads changed (`machine_code_cone` in scripts/ci_classify.py), and if that is not known.
   # It builds the part of the root that they import itself: to take the modules of `tier0` it would have to
   # wait for that job, and the programs of the packages need C files that its artifact does not hold.
   machine-code:
