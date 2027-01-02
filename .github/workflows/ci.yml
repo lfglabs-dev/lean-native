@@ -980,7 +980,7 @@ jobs:
       contents: write
       id-token: write
     runs-on: ${{ vars.LEAN_NATIVE_LEAN_RUNNERS == 'true' && github.repository == 'lfglabs-dev/lean-native' && needs.changes.outputs.bridges != 'true' && 'lean-auto-max8c-max16g-ubuntu-2604' || 'ubuntu-24.04' }}
-    # It builds only what the cache ships. The tier-0 jobs, which it needs, compile every module. No check depends on this limit.
+    # It builds only what the cache ships. The tier-0 jobs, which it needs, compile every module that it built before. No check depends on this limit.
     timeout-minutes: 60
     steps:
       - name: Checkout lean-native
@@ -1027,6 +1027,8 @@ jobs:
           LEAN_NUM_THREADS: "2"
           # Parallel builds exhausted a 15 GiB limit on a cold cache; one job fit.
           TURBO_LEAN_JOBS: "1"
+          # The executable of tier 0 needs the C files of these modules, and an entry without them is another key.
+          TURBO_LEAN_EMIT_C: "1"
         run: |
           set -euo pipefail
           export TURBO_LEAN_HOME="${RUNNER_TEMP}/turbo-lean-home"
