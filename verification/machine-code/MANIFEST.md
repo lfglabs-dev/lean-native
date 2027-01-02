@@ -69,7 +69,11 @@ The job `machine-code` of `ci.yml`: fetch both trees, check, then `ci_build.py`,
 directory and audits their axioms (`Audit.lean`). So a proof such as `emit_forms` is checked again there. It runs on every push to `main`, and on a pull request
 that changes a file of this directory other than Markdown, a file of the root that these packages import (`machine_code_cone` in `scripts/ci_classify.py`),
 or a build file of the root or of CI. It does not run the packages' test scripts (`run.sh`, `link.sh`, the programs `cases`, `tamper` and `gate`),
-the hardware tests, `difftest/` or `leanchecker`, and it does not build `verification/lean-mlir-bridge`.
+the hardware tests, `difftest/` or `leanchecker`.
+
+The job `lean-mlir-bridge` of `ci.yml` runs `ci_build.py --bridge`: it builds every module of `verification/lean-mlir-bridge` with that package's own
+toolchain, Mathlib from source, and audits the axioms of what these modules declare. It runs on every push to `main`, and on a pull request that changes
+a file of that directory other than Markdown, `Audit.lean`, `ci_build.py`, or a build file of the root or of CI.
 
 ## What a manifest does not show
 - **That the model is right.** It shows which text is trusted, that it is the reviewed one, and which evidence exists.
