@@ -559,11 +559,11 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Nat → Cells → SEnv
   | f + 1, g, n, s, env, jps, K, c =>
     if P.limit < n then .error .stop else
     match c with
-    | .letLit x _ l k => emit P decls f g n s (env.set x (.lit l)) jps K k
+    | .letLit x _ l k => emit P decls f g (n + 1) s (env.set x (.lit l)) jps K k
     | .letOp x ty op args k => do
       let vs ← lift (args.mapM env.get)
       match fold s op (vs.map (norm s)) with
-      | some v => emit P decls f g n s (env.set x v) jps K k
+      | some v => emit P decls f g (n + 1) s (env.set x v) jps K k
       | none =>
         let (ys, a, n, s) ← lift (holdAll 100 n s vs)
         let (k', n') ← emit P decls f g (n + 1) s (env.set x (.var n)) jps K k
@@ -594,7 +594,7 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Nat → Cells → SEnv
       let vs ← lift (args.mapM env.get)
       let outside := decls.all (·.name != fn)
       match (if outside && (0 < g || fn == setter) then shim fn s (vs.map (norm s)) else none) with
-      | some s => emit P decls f g n s (env.set x (.lit .unit)) jps K k
+      | some s => emit P decls f g (n + 1) s (env.set x (.lit .unit)) jps K k
       | none =>
       match (if outside && 1 < g && !(virtuals s).isEmpty then natOp? fn else none) with
       | some op => do

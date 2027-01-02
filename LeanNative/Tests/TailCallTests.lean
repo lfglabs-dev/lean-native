@@ -7,6 +7,7 @@ import LeanNative.Tests.StockCodegenPrograms
 `LLVMLower.markFn` writes `musttail` before a self call whose result the block returns (`LowerTail.lowerDeclToFn_musttail`). Here:
 which calls get the word, that it is printed and read back, and a program whose recursions go ten million deep with a stack of 8 MB,
 also at `-O0`, where LLVM removes no tail call on its own: four that carry the word, and one over `Nat` that is a loop before lowering.
+A second program is a loop with tests for small `Nat`s that always fail, a million rounds with a stack of 256 KB.
 -/
 namespace LeanNative.Tests.TailCall
 open Lean LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
@@ -137,6 +138,55 @@ run_cmd withHarness fun h => do
       env := #[("LEAN_STACK_SIZE_KB", some "8192"), ("LEAN_BACKTRACE", some "0")] }
     unless out.exitCode == 0 && out.stdout == want.stdout do
       h.fail s!"{opt} {lto}: {out.exitCode} {(out.stdout ++ out.stderr).take 400}, want {want.stdout}"
+
+/-- A loop that `UnpackLoops` gives tests for small operands: the pair waits over the operations of a round. Where an operand is
+not small, the code goes to a join point that builds the pair, calls the runtime and has the rest of the round, with a self call
+of its own and its `ret`. `k` counts the rounds and is small; `n` goes down from `2 ^ 63 - 1` or more, so that every round goes
+to the join of the first operation. `less` is not a tail call and shows that the stack is small. -/
+def slow := "
+@[noinline] def mk (n acc : Nat) : Nat × Nat := (n, acc)
+@[noinline] def keep (p : Nat × Nat) : Nat := p.1 % 1000 + p.2
+@[noinline] def down (k n acc : Nat) : Nat :=
+  if k = 0 then acc else
+    let p := mk n acc
+    let m := n + k
+    if m % 1000003 = 5 then down (k - 1) (n - 1) (keep p)
+    else down (k - 1) (p.1 - 1) ((p.2 + 3) % 1000003)
+termination_by k
+@[noinline] def less (n : Nat) : List UInt64 → Nat
+  | [] => n
+  | x :: xs => (less n xs * 3 + x.toNat) % 1000003
+def main (as : List String) : IO Unit := do
+  let k := (as.getD 0 \"1000000\").toNat!
+  if as.length == 2 then IO.println s!\"{less k (List.replicate k 5)}\"
+  for n in [2 ^ 63 - 1, 2 ^ 63, 2 ^ 63 + k / 2, 2 ^ 64 + 1, 2 ^ 200, 2 * k] do
+    IO.println s!\"{down k n 1}\"
+"
+
+run_cmd withHarness fun h => do
+  let src := h.path "Main.lean"
+  IO.FS.writeFile src slow
+  let want ← IO.Process.output { cmd := h.lean, env := h.env, args := #["--run", src, "1000000"] }
+  unless want.exitCode == 0 do h.fail s!"stock: {want.stdout}{want.stderr}"
+  for opt in ["-O0", "-O3"] do
+    let r ← IO.Process.output {
+      cmd := h.lean, env := h.env
+      args := #["--run", h.path "Cli.lean", "build-exe", src, "--backend=hybrid", s!"--opt={opt}", "--lto=off", "-o", h.path "slow"] }
+    unless r.exitCode == 0 do h.fail s!"{opt}: {(r.stdout ++ r.stderr).take 2000}"; continue
+    -- every copy of the self call has the word, in the joins too
+    let selfCalls := ((← IO.FS.readFile (h.path "slow.lnir.ll")).splitOn "\n").filter fun l =>
+      (l.splitOn "call ").length == 2 && (l.splitOn "@l_down(").length == 2
+    let tails := selfCalls.filter fun l => (l.splitOn "= musttail call ").length == 2
+    -- one call comes from `main`; without the tests there would be two self calls and no join with a third one
+    unless 2 < tails.length && selfCalls.length == tails.length + 1 do
+      h.fail s!"{opt}: {tails.length} of {selfCalls.length} calls of `down` are `musttail`"
+    let run (args : String) := IO.Process.output {
+      cmd := "sh", args := #["-c", s!"ulimit -s 256; exec \"$0\" {args}", h.path "slow"]
+      env := #[("LEAN_STACK_SIZE_KB", some "256"), ("LEAN_BACKTRACE", some "0")] }
+    let out ← run "1000000"
+    unless out.exitCode == 0 && out.stdout == want.stdout do
+      h.fail s!"{opt}: {out.exitCode} {(out.stdout ++ out.stderr).take 400}, want {want.stdout}"
+    if (← run "1000000 less").exitCode == 0 then h.fail s!"{opt}: a million frames fit, so the run shows nothing"
 
 -- LLVM leaves no call at `-O0`, on x86-64 and on both kinds of ARM64. A mismatch of the attributes would leave one or stop the build.
 run_cmd withHarness fun h => do

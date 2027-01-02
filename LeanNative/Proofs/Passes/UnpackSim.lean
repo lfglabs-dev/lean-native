@@ -182,7 +182,9 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       simp only [emit] at h
       split at h
       · cases h
-      exact ih.2 W G s hO _ jps' K R f g c' n' H (envOK_set (sv := .lit _) he _ rfl) hj hK h
+      have le := W.le_skip (Nat.le_succ W.n)
+      exact ih.2 (W.skip (W.n + 1)) G s hO _ jps' K R f g c' n' (H.skip (Nat.le_succ _))
+        (envOK_set (sv := .lit _) (envOK_mono le he) _ rfl) (jsr_mono le hj) (kok_mono le hK) h
   | @letOp env jps h dst ty op args argVals v k Q hm he _ ih =>
     constructor
     · intro ρ hO envO jpsO H hE hJ hC
@@ -201,7 +203,10 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       rw [hm] at h2; cases h2
       split at h
       · rename_i sv hf
-        exact ih.2 W G s hO _ jps' K R f g c' n' H (envOK_set hE _ (fold_ok hf H (norms_ok H hvs) he)) hj hK h
+        have le := W.le_skip (Nat.le_succ W.n)
+        exact ih.2 (W.skip (W.n + 1)) G s hO _ jps' K R f g c' n' (H.skip (Nat.le_succ _))
+          (envOK_set (envOK_mono le hE) _ (svRel_mono le (fold_ok hf H (norms_ok H hvs) he))) (jsr_mono le hj)
+          (kok_mono le hK) h
       · obtain ⟨⟨ys, a, n1, s1⟩, h3, h⟩ := bind_ok h
         obtain ⟨⟨k', n2⟩, h4, h⟩ := bind_ok h
         cases h
@@ -415,7 +420,9 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
         split at hst
         case isFalse => cases hst
         obtain ⟨hR', q, H'⟩ := shim_ok hs.spec hst H (norms_ok H hvs) hx
-        exact (ihk _ _ q).2 W G s1 hO' _ jps' K R f g c' n' H' (envOK_set (sv := .lit .unit) hE _ rfl) hj hK h
+        have le := W.le_skip (Nat.le_succ W.n)
+        exact (ihk _ _ q).2 (W.skip (W.n + 1)) G s1 hO' _ jps' K R f g c' n' (H'.skip (Nat.le_succ _))
+          (envOK_set (sv := .lit .unit) (envOK_mono le hE) _ rfl) (jsr_mono le hj) (kok_mono le hK) h
       split at h
       · rename_i op hop
         split at hop
