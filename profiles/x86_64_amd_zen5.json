@@ -1,6 +1,6 @@
 {
   "profile_id": "x86_64_amd_zen5",
-  "provenance": "AMD Ryzen 9 9950X (Zen 5, Granite Ridge, Family 26 Model 68) calibrated profile for lean.ci hosted runners: 8-wide dispatch, dual 512-bit AVX-512 execution pipes, VPCLMULQDQ, AVX512-VBMI2, 48 KiB 12-way L1D, 1 MiB 16-way L2, 64 MiB L3 (2x32 MiB CCD)",
+  "provenance": "datasheet/ISA specification profile (not yet microbenchmark-calibrated via calibrate-cost): AMD Ryzen 9 9950X (Zen 5, Granite Ridge, Family 26 Model 68) on lean.ci hosted runners — 8-wide dispatch, dual 512-bit AVX-512 pipes, VPCLMULQDQ, AVX512-VBMI2, 48 KiB L1D, 1 MiB L2, 32 MiB L3 per CCD (64 MiB package L3 across 2 CCDs)",
   "target": "x86_64",
   "llvm_target_cpu": "znver5",
   "llvm_target_features": "+avx512f,+avx512bw,+avx512dq,+avx512vl,+avx512vbmi,+avx512vbmi2,+avx512vpopcntdq,+vpclmulqdq,+vaes,+bmi,+bmi2,+lzcnt,+popcnt,+fma,+movbe",
@@ -23,7 +23,8 @@
     "simd_gpr_regs": 32,
     "l1d_bytes": 49152,
     "l2_bytes": 1048576,
-    "l3_bytes": 67108864,
+    "l3_per_ccd_bytes": 33554432,
+    "l3_total_bytes": 67108864,
     "cacheline_bytes": 64,
     "gemm_mr": 12,
     "gemm_nr": 32,

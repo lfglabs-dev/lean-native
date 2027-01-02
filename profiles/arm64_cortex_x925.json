@@ -1,6 +1,6 @@
 {
   "profile_id": "arm64_cortex_x925",
-  "provenance": "ARM Cortex-X925 (ARMv9.2-A on NVIDIA GB10 Grace-Blackwell Superchip, DGX Spark) calibrated profile: 10-wide decode, 6x128-bit NEON/SVE2 execution pipes, SVE2 + SVE2-BitPerm + PMULL/AES + SHA3/EOR3/XAR + CRC32C, 64 KiB L1D, 2 MiB private L2, 16 MiB shared cluster L3",
+  "provenance": "datasheet/ISA specification profile (not yet microbenchmark-calibrated via calibrate-cost): ARM Cortex-X925 P-core cluster (ARMv9.2-A on NVIDIA GB10 Grace-Blackwell Superchip, DGX Spark; 10x Cortex-X925 + 10x Cortex-A725) — 10-wide decode, 6x128-bit NEON/SVE2 pipes, SVE2 + SVE2-BitPerm + PMULL/AES + SHA3/EOR3/XAR + CRC32C, 64 KiB L1D, 2 MiB private L2, 16 MiB shared cluster L3",
   "target": "arm64",
   "llvm_target_cpu": "cortex-x925",
   "llvm_target_features": "+v9.2a,+sve,+sve2,+sve2-bitperm,+aes,+sha2,+sha3,+crc,+lse,+dotprod,+i8mm,+bf16",
@@ -24,7 +24,8 @@
     "simd_gpr_regs": 32,
     "l1d_bytes": 65536,
     "l2_bytes": 2097152,
-    "l3_bytes": 16777216,
+    "l3_per_ccd_bytes": 16777216,
+    "l3_total_bytes": 33554432,
     "cacheline_bytes": 64,
     "gemm_mr": 6,
     "gemm_nr": 16,

@@ -1,9 +1,9 @@
 {
   "profile_id": "cuda_gb10_sm121",
-  "provenance": "NVIDIA GB10 Blackwell GPU (Compute Capability 12.1 / sm_121 on DGX Spark) calibrated profile: 128 GiB coherent unified LPDDR5x-9400 (~273 GB/s), zero-copy managed memory / HMM, PTX ISA 8.7+, 256-thread blocks, 4-8 warps/block occupancy target",
+  "provenance": "datasheet/ISA specification profile (not yet microbenchmark-calibrated via calibrate-cost): NVIDIA GB10 Blackwell GPU (Compute Capability 12.1 / sm_121 on DGX Spark) — 128 GiB coherent unified LPDDR5x (~273 GB/s), zero-copy managed memory / HMM, PTX ISA 8.8+ (CUDA 12.9+), 256-thread blocks, 4-8 warps/block occupancy target",
   "target": "cuda",
   "llvm_target_cpu": "sm_121",
-  "llvm_target_features": "+ptx87,+sm_121",
+  "llvm_target_features": "+ptx88,+sm_121",
   "add_sub_cost": 1,
   "bitwise_cost": 1,
   "shift_cost": 1,

@@ -121,7 +121,8 @@ def isTrivialVecElem (v : Expr) : MetaM Bool := do
       Silent.toolchain env nm || (env.find? nm).any (· matches .thmInfo _)
     return constsOk && (← Silent.still? [] c).isNone
   if c.isAppOfArity ``Fin.mk 3 && c.getAppArgs[1]!.consumeMData.rawNatLit?.isSome then
-    return (← DivisorFold.onlyFixedScalarOps c.getAppArgs[0]!)
+    return (← DivisorFold.onlyFixedScalarOps c.getAppArgs[0]!) &&
+           (← DivisorFold.onlyFixedScalarOps c.getAppArgs[1]!)
   return false
 
 /-- Beta-apply `fnBody` to `args` safely: erased arguments, atomic variables, and verified closed toolchain literals
@@ -146,13 +147,18 @@ def safeBetaVec? (fnBody : Expr) (args : List Expr) : MetaM (Option Expr) := do
     | other => return some (mkAppN other (a :: rest).toArray)
 
 /-- Bounded non-recursive user helper unfolding (e.g., `initial`, `quarter`, `doubleRound`, `rotl`, `keyByte`), zero `partial`.
-    Respects `@[noinline]`, and when `requireFixedBody = true` (in `normScalar`) unfolds only fixed-cost scalar helpers (never loops). -/
+    Respects `@[noinline]` and preserves any non-`VectorScalarize` `csimp` rewrite installed on `fn`; when
+    `requireFixedBody = true` (in `normScalar`), unfolds only fixed-cost scalar helpers (never loops). -/
 def unfoldUserNonRec? (e : Expr) (requireFixedBody : Bool := false) : MetaM (Option Expr) := do
   let t := e.consumeMData
   let .const fn us := t.getAppFn | return none
   let env ← getEnv
   if Silent.toolchain env fn || (← isRecursiveDefinition fn) then return none
   if Compiler.getInlineAttribute? env fn == some .noinline then return none
+  if let some cEntry := (Compiler.CSimp.ext.getState env).map.find? fn then
+    let isOwnVecRewrite := ((env.find? cEntry.toDeclName).bind (·.value?)).any fun v =>
+      v.getUsedConstants.contains (Carried.here ``VectorLaws.slet)
+    unless isOwnVecRewrite do return none
   let some (.defnInfo info) := env.find? fn | return none
   if requireFixedBody then
     let bodyFixed ← lambdaTelescope info.value fun _ fnBody => DivisorFold.onlyFixedScalarOps fnBody
@@ -334,19 +340,19 @@ def normScalar (budget : IO.Ref Nat) (e : Expr) (fuel : Nat) : MetaM (Option (Ex
     return some (unf', some totalPf)
   return some (if changed then outExpr else e, argsPf?)
 
-/-- Linear-time forward CPS symbolic evaluator for a `Vector elemTy k`-valued expression `e` inside continuation
-    `ctxFn : Vector elemTy k → resTy`. Every `VectorLaws.slet` binder is opened once (`withLocalDeclD`) and closed
-    once (`mkLambdaFVars` + `slet_congr`) on return, avoiding `O(M^2)` re-traversal of accumulated `slet` spines.
-    Returns `(outTerm, proof : (ctxFn e).headBeta = outTerm)`. -/
+/-- Forward CPS symbolic evaluator for a `Vector elemTy k`-valued expression `e` inside continuation
+    `ctxFn : Vector elemTy k → resTy`. Each `VectorLaws.slet` binder is opened once (`withLocalDeclD`) and closed
+    once (`mkLambdaFVars` + `slet_congr`) on return, eliminating the repeated top-down `overSletVec` re-traversal
+    (note: `mkLambdaFVars` abstraction over nested downstream `slet_congr` proof terms remains superlinear in total
+    update depth `M`, measured at ~1.65 s for 256 chained updates and ~14 s for 667-op 20-round ChaCha20 vs 87.35 s
+    prior to CPS). Returns `(outTerm, proof : (ctxFn e).headBeta = outTerm)`. -/
 def evalVecCPS (budget : IO.Ref Nat)
     (elemTy : Expr) (uElem : Level) (k : Nat)
     (resTy : Expr) (uRes : Level)
     (e : Expr) (ctxFn : Expr)
     (onCanon : Array Expr → MetaM (Option (Expr × Expr)))
-    (fuel : Nat) : MetaM (Option (Expr × Expr)) := do
+    (fuel : Nat) (chargeCanonBinds : Bool := true) : MetaM (Option (Expr × Expr)) := do
   let fuel + 1 := fuel | return none
-  let rem ← budget.get
-  if rem == 0 then return none
   let e ← instantiateMVars e
   let t := e.consumeMData
   let kLit := mkNatLit k
@@ -383,13 +389,17 @@ def evalVecCPS (budget : IO.Ref Nat)
           cPf ← mkCongr cPf xPf
         let pfCanon ← mkExpectedTypeHint cPf (← mkEq e canonTerm)
         mkCongrArg ctxFn pfCanon
-    -- Bind every non-trivial element `normXs[j]` via `VectorLaws.slet` once up front, then invoke `onCanon`:
+    -- Bind every non-trivial element `normXs[j]` via `VectorLaws.slet` once up front, charging 1 credit per generated
+    -- scalar binding (unless already charged by `Vector.zipWith`), then invoke `onCanon`:
     let rec bindNonTrivialCPS (j : Nat) (curXs : Array Expr) : MetaM (Option (Expr × Expr)) := do
       if h : j < curXs.size then
         let xj := curXs[j]
         if ← isTrivialVecElem xj then
           bindNonTrivialCPS (j + 1) curXs
-        else
+        else do
+          if chargeCanonBinds then
+            if (← budget.get) == 0 then return none
+            budget.modify (· - 1)
           withLocalDeclD ((`ve).appendIndexAfter j) elemTy fun fv => do
             let subXs := curXs.set! j fv
             let some (subTerm, subPf) ← bindNonTrivialCPS (j + 1) subXs | return none
@@ -419,9 +429,11 @@ def evalVecCPS (budget : IO.Ref Nat)
         | return none
       return some (outTerm, ← mkExpectedTypeHint outPf (← mkEq lhsGoal outTerm))
     else
-      -- Scalar `let nm : ty := val; body`: normalize `val` and wrap in `VectorLaws.slet` once!
+      -- Scalar `let nm : ty := val; body`: normalize `val` and wrap in `VectorLaws.slet` once (charging 1 credit)!
       let some (val', vPf?) ← normScalar budget val fuel | return none
       unless ← DivisorFold.onlyFixedScalarOps val' do return none
+      if (← budget.get) == 0 then return none
+      budget.modify (· - 1)
       let uVal ← getDecLevel ty
       return ← withLocalDeclD nm ty fun x => do
         let bInst := body.instantiate1 x
@@ -517,6 +529,7 @@ def evalVecCPS (budget : IO.Ref Nat)
         let ctxZPf ← mkCongrArg ctxFn zPf
         let outVec := mkCanonicalVec uElem elemTy k cs
         let some (boundVec, outPf) ← evalVecCPS budget elemTy uElem k resTy uRes outVec ctxFn onCanon fuel
+          (chargeCanonBinds := false)
           | return none
         return some (boundVec, ← mkExpectedTypeHint (← mkEqTrans ctxZPf outPf) (← mkEq leafLhs boundVec))) fuel) fuel
       | return none
@@ -526,6 +539,7 @@ def evalVecCPS (budget : IO.Ref Nat)
   if t.isAppOfArity ``Nat.fold 4 then
     let #[foldTy, bndExpr, step3, initVec] := t.getAppArgs | return none
     unless ← isDefEq foldTy vecTy do return none
+    unless ← DivisorFold.stepClosureAtomicArgs step3 do return none
     unless ← DivisorFold.onlyFixedScalarOps bndExpr do return none
     let bndWhnf ← whnf bndExpr
     let some cRounds := bndWhnf.rawNatLit? | return none
@@ -613,6 +627,31 @@ def hasVectorWork (e : Expr) : MetaM Bool := do
     if (← fixedVecType? ty).isSome then return true
   return false
 
+/-- True when `e` still contains any local `Vector` construction, update, `Vector`-typed `let` binding, or `Vector`-state fold
+    (used to fail closed on scalar-returning functions whose local `Vector` pipeline was only partially eliminated). -/
+def hasResidualVectorPipeline (e : Expr) : Bool :=
+  if e.getUsedConstants.any (fun c =>
+      c == ``Vector.mk || c == ``Vector.set || c == ``Vector.zipWith ||
+      c == ``Vector.ofFn || c == ``Vector.map || c == ``Vector.replicate) then
+    true
+  else
+    let rec go (t : Expr) (fuel : Nat) : Bool :=
+      match fuel with
+      | 0 => true
+      | fuel + 1 =>
+        let t := t.consumeMData
+        if t.isAppOfArity ``Nat.fold 4 && t.getAppArgs[0]!.getUsedConstants.contains ``Vector then
+          true
+        else
+          match t with
+          | .letE _ ty v b _ =>
+            ty.getUsedConstants.contains ``Vector || go v fuel || go b fuel
+          | .app f a => go f fuel || go a fuel
+          | .lam _ _ b _ => go b fuel
+          | .proj _ _ s => go s fuel
+          | _ => false
+    go e 4096
+
 /-- Mark carried `VectorLaws.slet` as `@[macro_inline]` so `toLCNF` lowers arbitrarily deep `slet` chains
     into flat SSA `let` bindings in a single linear pass before `LCNF simp`. -/
 def ensureMacroInlineSlet : CoreM Unit := do
@@ -643,41 +682,44 @@ def vectorize? (mode : TreeWalk.Mode) (rules : Rules) (log : IO.Ref Log) (e : Ex
     let new := mkAppN (← TreeWalk.alone (← TreeWalk.fresh (f ++ `_loop)) loop) fvs
     return some { rule := "apart", parts := [], new, proof := ← mkExpectedTypeHint (← mkEqRefl e) (← mkEq e new) }
   if let some why ← rules.still? e then return ← refuse why
-  let budget ← IO.mkRef 1024
-  match fixedRet? with
-  | some (elemTy, uElem, k) =>
-    let vecTy := mkApp2 (.const ``Vector [uElem]) elemTy (mkNatLit k)
-    let idCtx ← withLocalDeclD `v vecTy fun v => mkLambdaFVars #[v] v
-    let some (newTerm, pf) ← evalVecCPS budget elemTy uElem k vecTy uElem e idCtx (fun xs => do
-      let canon := mkCanonicalVec uElem elemTy k xs
-      return some (canon, ← mkEqRefl canon)) 4096
-      | return ← refuse "fixed-size Vector pipeline could not be statically scalarized within budget"
-    let used := 1024 - (← budget.get)
-    if used == 0 then return none
-    ensureMacroInlineSlet
-    if let .walk loops := mode then loops.modify (·.push loop)
-    return some {
-      rule := "vector-scalarize"
-      parts := [s!"Vector-{k}", s!"ops={used}"]
-      new := newTerm
-      proof := ← mkExpectedTypeHint pf (← mkEq e newTerm)
-    }
-  | none =>
-    -- Scalar-returning `.letE` binding a fixed `Vector α K` (requiring complete elimination of intermediate `Vector` ops):
-    let .letE _ lTy _ _ _ := e.consumeMData | return none
-    let some (_, _, k) ← fixedVecType? lTy | return none
-    let some (newScalar, some pf) ← normScalar budget e 4096
-      | return ← refuse "fixed-size Vector let-pipeline could not be scalarized"
-    if newScalar.getUsedConstants.any (fun c => c == ``Vector.mk || c == ``Vector.set || c == ``Vector.zipWith) then
-      return ← refuse "fixed-size Vector let-pipeline could not be completely eliminated"
-    ensureMacroInlineSlet
-    if let .walk loops := mode then loops.modify (·.push loop)
-    return some {
-      rule := "vector-scalarize"
-      parts := [s!"Vector-{k}-elim"]
-      new := newScalar
-      proof := ← mkExpectedTypeHint pf (← mkEq e newScalar)
-    }
+  let maxBudget : Nat := 1024
+  let budget ← IO.mkRef maxBudget
+  withOptions (fun opts => Lean.maxRecDepth.set opts (max (Lean.maxRecDepth.get opts) 32768)) <|
+  withTheReader Core.Context (fun ctx => { ctx with maxRecDepth := max ctx.maxRecDepth 32768 }) do
+    match fixedRet? with
+    | some (elemTy, uElem, k) =>
+      let vecTy := mkApp2 (.const ``Vector [uElem]) elemTy (mkNatLit k)
+      let idCtx ← withLocalDeclD `v vecTy fun v => mkLambdaFVars #[v] v
+      let some (newTerm, pf) ← evalVecCPS budget elemTy uElem k vecTy uElem e idCtx (fun xs => do
+        let canon := mkCanonicalVec uElem elemTy k xs
+        return some (canon, ← mkEqRefl canon)) 4096
+        | return ← refuse "fixed-size Vector pipeline could not be statically scalarized within budget"
+      let used := maxBudget - (← budget.get)
+      if used == 0 then return none
+      ensureMacroInlineSlet
+      if let .walk loops := mode then loops.modify (·.push loop)
+      return some {
+        rule := "vector-scalarize"
+        parts := [s!"Vector-{k}", s!"ops={used}"]
+        new := newTerm
+        proof := ← mkExpectedTypeHint pf (← mkEq e newTerm)
+      }
+    | none =>
+      -- Scalar-returning `.letE` binding a fixed `Vector α K` (requiring complete elimination of intermediate `Vector` ops):
+      let .letE _ lTy _ _ _ := e.consumeMData | return none
+      let some (_, _, k) ← fixedVecType? lTy | return none
+      let some (newScalar, some pf) ← normScalar budget e 4096
+        | return ← refuse "fixed-size Vector let-pipeline could not be scalarized"
+      if hasResidualVectorPipeline newScalar then
+        return ← refuse "fixed-size Vector let-pipeline could not be completely eliminated"
+      ensureMacroInlineSlet
+      if let .walk loops := mode then loops.modify (·.push loop)
+      return some {
+        rule := "vector-scalarize"
+        parts := [s!"Vector-{k}-elim"]
+        new := newScalar
+        proof := ← mkExpectedTypeHint pf (← mkEq e newScalar)
+      }
 
 def rewrite (mode : TreeWalk.Mode) (rules : Rules) (body : Expr) : MetaM Result := do
   -- Check top-level body first (avoiding quadratic re-entry into already-scalarized `slet` chains!):
