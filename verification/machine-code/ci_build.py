@@ -60,6 +60,8 @@ SCRIPTS = {
     "x86-64/lower/test/Tamper.lean",
     "x86-64/lower/test/Text.lean",
     "x86-64/plans/test/Axioms.lean",
+    "x86-64/plans/test/ByteCodes.lean",
+    "x86-64/plans/test/ByteExpected.lean",
     "x86-64/plans/test/Codes.lean",
     "x86-64/plans/test/time/Time.lean",
 }

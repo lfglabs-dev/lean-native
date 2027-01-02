@@ -98,7 +98,7 @@ theorem two_array {xs : Array UInt32} {p : U64} (few : xs.size ≤ 5) (low : 0x2
       fun i hi => (rd _ 8 (by omega) (by omega)).trans (a5 i hi)⟩, few, by omega⟩
 
 /-- The heap of the two arrays is in memory; the return address goes to 0x3000. -/
-theorem two_holds : Holds twoWorld twoHeap footprint (view v₀) 0x3000#64 (memory twoData stack) where
+theorem two_holds : HeapHolds twoWorld twoHeap footprint (view v₀) 0x3000#64 (memory twoData stack) where
   low c l := by rcases two_live l with rfl | rfl <;> decide
   apart c d q l l' h h' := by have := two_in l h; have := two_in l' h'; show @Eq Nat c d; omega
   slotApart c q l h := fun s => by have := two_in l h; have : 0x3000 ≤ q := s.1; omega
@@ -145,7 +145,7 @@ def startArgs : List Val := [.ptr 0, sizeWord (8 * five.size), .ptr 1, sizeWord 
 /-- **`machineCall` is not empty**: what it asks of a state is true of this one. -/
 theorem call_met : AtCall program entryCode report 0 loaded 0x4000b8 footprint (view v₀) back start (memory twoData stack) ∧
     twoWorld.Args startArgs start ∧
-    Holds twoWorld twoHeap footprint (view v₀) (slot (isCall loaded (0 + 0x4000b8)) start) (memory twoData stack) ∧
+    HeapHolds twoWorld twoHeap footprint (view v₀) (slot (isCall loaded (0 + 0x4000b8)) start) (memory twoData stack) ∧
     FeatureWordTrue host wideWord :=
   ⟨at_call rfl rfl, ⟨_, _, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl⟩, slot_two (a := start) rfl ▸ two_holds,
     feature_word_true (wide_valid (by decide)) 0 fun _ => rfl⟩
