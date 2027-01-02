@@ -302,27 +302,33 @@ def runSelfTest : IO UInt32 := do
 /-- Choose the input once and run census / plan / optimize on the exact module `IngestValidate`
     admitted, in one environment. The input is a fresh `--from-olean <M>` import when `fromOlean?`
     names one, otherwise `srcPath` elaborated as `modName` (never the `build-exe`-only automatic
-    prebuilt lookup). Inside that environment `prep pkgPfx` runs first (e.g. `emitC`), then
+    prebuilt lookup). Inside that environment `BuildExe.readUserCode` runs first and can stop, then `prep pkgPfx` (e.g. `emitC`), then
     `IngestValidate.ingestValidatedModule ingestName pkgPfx mutate`; any rejection is returned as
     `.error rejected` and is final, otherwise `act label pkgPfx prepResult validatedModule fallbacks`
     runs on the validated module. The input choice is `BuildExe.withIngestInput`: the source route is
-    taken after a fresh `.olean` only when its import failed before validation started, so no input is
+    taken after a fresh `.olean` only when that failed before validation started, so no input is
     ever validated twice and an exception after validation starts always propagates. -/
 def withValidatedIngest {α β : Type} (srcPath : String) (fromOlean? : Option Lean.Name)
     (modName : Lean.Name) (ingestName? : Option String) (mutate : LNIR0.Module → LNIR0.Module)
     (prep : String → Lean.CoreM β)
     (act : String → String → β → LNIR0.Module → List (String × String) → Lean.CoreM α) (refuse := true) :
     IO (Except (List String) α) := do
-  let run (validationStarted : IO.Ref Bool) (label pkgPfx : String) (loops : List Lean.Name) : Lean.CoreM (Except (List String) α) := do
+  let run (validationStarted : IO.Ref Bool) (label pkgPfx : String) (loops : List Lean.Name)
+      (user : Option LCNFIngest.UserCode) : Lean.CoreM (Except (List String) α) := do
     let pre ← prep pkgPfx
     validationStarted.set true
-    let (m, fbs, rejected) ← IngestValidate.ingestValidatedModule (ingestName?.getD label) pkgPfx mutate refuse loops
+    let (m, fbs, rejected) ←
+      IngestValidate.ingestValidatedModule (ingestName?.getD label) pkgPfx mutate refuse loops user
     unless rejected.isEmpty do return .error rejected
     return .ok (← act label pkgPfx pre m fbs)
   withIngestInput srcPath (some (fromOlean?.getD .anonymous))
-    (fun validationStarted label targetMod =>
-      withImportedOlean targetMod fun pkgPfx _ _ => run validationStarted label pkgPfx [])
-    fun effSrc => do withElaboratedFile effSrc modName (do run (← IO.mkRef false) effSrc "" (← acceptedCopies))
+    (fun validationStarted label targetMod => do
+      let user ← IO.mkRef none
+      withImportedOlean targetMod (before := do user.set (← readUserCode validationStarted)) fun pkgPfx _ _ => do
+        run validationStarted label pkgPfx [] (← user.get))
+    fun effSrc => withElaboratedFile effSrc modName do
+      let started ← IO.mkRef false
+      run started effSrc "" (← acceptedCopies) (← readUserCode started)
 
 /-- Report an ingest rejection of command `cmd` on stderr and map the result to the CLI exit path. -/
 def reportRejected {α : Type} (cmd : String) : Except (List String) α → IO (Option α)

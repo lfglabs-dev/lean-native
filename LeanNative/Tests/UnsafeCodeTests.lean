@@ -4,7 +4,7 @@ import LeanNative.Tests.WhileLoopTests
 # Code of the user's `unsafe` definitions in declarations that Lean marks safe
 
 `LCNFIngest.policyDecls` keeps it on stock C. `cases` pin what is refused and what stays native, from the source and from the
-compiled module; `kernels` what the replacement gate is offered; `StockCodegen.programs` has the programs for dataflow and threads.
+compiled module; `forged` what stops the build; `kernels` what the replacement gate is offered; `StockCodegen.programs` has the programs for dataflow and threads.
 `crashes` gave a wrong result or none before the check. A definition is refused if it reaches an `unsafe` one, also if the compiler
 would leave the code apart.
 -/
@@ -33,6 +33,7 @@ def main : List String → IO Unit
     | .ok o => IO.println s!\"{f} {o.fn}\"
     | .error e => IO.println s!\"{f} refused: {e}\"
   | \"source\" :: files => for f in files do withElaboratedFile s!\"{f}.lean\" f.toName (say f \"\")
+  | \"olean\" :: files => for f in files do withImportedOlean f.toName fun pkgPfx _ _ => say f pkgPfx
   | files => for f in files do
     withElaboratedFile s!\"{f}.lean\" f.toName (say s!\"{f} source\" \"\")
     withImportedOlean f.toName fun pkgPfx _ _ => say s!\"{f} olean\" pkgPfx
@@ -155,13 +156,6 @@ elab \"first \" x:term : term => return .proj ``Array 0 (← Lean.Elab.Term.elab
 structure Holder where (xs : Array UInt8) (n : Nat)
 def bad (h : Holder) : List UInt8 := first h.xs
 ", ["bad", "_aux_Case8___elabRules_termFirst__1", "_aux_Case8___elabRules_termFirst__1._redArg"], [])
-  -- Lean compiles `bad` from the second definition and calls the result safe because of the first; such a name refuses every
-  -- definition
-  , ("a body under the name `_unsafe_rec`", "
-def other (_ : Nat) : Nat := 0
-@[implemented_by other] def bad (_ : Nat) : Nat := 0
-unsafe def bad.«_unsafe_rec» (x : Nat) : Nat := (ptrAddrUnsafe x).toNat + 42
-", ["bad", "other", "other._redArg"], [])
   -- the instance in their types is a variable or a proof
   , ("safe functions beside unsafe ones", "
 unsafe def aside : Nat := 0
@@ -172,20 +166,16 @@ class Sized (α : Type) where size : α → Nat
 @[noinline] def choose (F : Bool → Type) (b : Bool) (x : F b) : F b := x
 def least (n : Nat) (h : ∃ m, m = n) : { m : Nat // ∃ k, k = m } := ⟨n, h⟩
 ", ["least._redArg"], ["mkSub", "getSub", "size", "choose", "least"])
-  , ("forged names", "
+  , ("names as the compiler makes them, of no constant", "
 @[specialize] def one (f : Nat → Nat) : Nat → Nat → Nat | 0, a => a | n + 1, a => one f n (a + f n)
 unsafe def outer (x n : Nat) : Nat := one (fun k => k + (ptrAddrUnsafe x).toNat) n 0
-def one._at_.outer.spec_1 (n : Nat) : Nat := n + 9
+def ghost._at_.outer.spec_1 (n : Nat) : Nat := n + 9
 def «_at_».f (n : Nat) : Nat := n + 7
 def good (n : Nat) : Nat := one (fun k => k * 3) n 0
-def good.«_lam_x» (n : Nat) : Nat := n + 11
-def good.«_redArg» (n : Nat) : Nat := n + 12
-def good.«_boxed_const_1» : Nat := 13
-", ["one._at_.outer.spec_0", "one._at_.outer.spec_1", "_at_.f", "good._lam_x", "good._redArg"], ["good"])
-  , ("a forged name with unsafe code", named ++ "
-def good (n : Nat) : Nat := n + 1
-def good.«_redArg» (n : Nat) : Nat := name n
-", ["good", "good._redArg"], [])
+def ghost.«_lam_x» (n : Nat) : Nat := n + 11
+def ghost.«_redArg» (n : Nat) : Nat := n + 12
+def ghost.«_boxed_const_1» : Nat := 13
+", ["one._at_.outer.spec_0", "ghost._at_.outer.spec_1", "_at_.f", "ghost._lam_x", "ghost._redArg"], ["good"])
   , ("unsafe code of the toolchain", "
 @[implemented_by ptrEq] def same {α : Type u} (_ _ : α) : Bool := false
 def bad (xs ys : List Nat) : Nat := if same xs ys then 1 else 2
@@ -207,7 +197,7 @@ public def alsoBad (x : Nat) : Nat := short x + 1
 def hidden (x : Nat) : Nat := veiled x + 2
 public def good (n : Nat) : Nat := n * n + 3
 public def viaPartial (n : Nat) : Nat := climb n + 1
-", ["bad", "alsoBad", "_private.Case16.0.hidden"], ["good", "viaPartial"])
+", ["bad", "alsoBad", "_private.Case14.0.hidden"], ["good", "viaPartial"])
   , ("no unsafe code", "
 class Sized (α : Type) where size : α → Nat
 inductive T | a | b | c deriving Repr, BEq
@@ -216,6 +206,26 @@ instance : Sized T := ⟨T.name⟩
 @[specialize] def one (f : Nat → Nat) : Nat → Nat → Nat | 0, a => a | n + 1, a => one f n (a + f n)
 def «_at_».f (n : Nat) : Nat := one (· + n) 3 0
 ", [], ["T.name", "_at_.f", "T.a.elim"]) ]
+
+private def forgedPart (owner : String) := s!"has a name that Lean's compiler gives to parts that it makes of '{owner}'"
+
+/-- `(label, text, the constant, what is said about it)`. A constant that the compiler can take for one of its own stops the build, from the source and from
+the compiled module. -/
+def forged : List (String × String × String × String) :=
+  -- Lean compiles `bad` from the second definition and calls the result safe because of the first
+  [ ("a body under the name `_unsafe_rec`", "
+def other (_ : Nat) : Nat := 0
+@[implemented_by other] def bad (_ : Nat) : Nat := 0
+unsafe def bad.«_unsafe_rec» (x : Nat) : Nat := (ptrAddrUnsafe x).toNat + 42
+", "bad._unsafe_rec", "stands where Lean puts the code of 'bad'")
+  , ("a forged copy", "
+@[specialize] def one (f : Nat → Nat) : Nat → Nat → Nat | 0, a => a | n + 1, a => one f n (a + f n)
+def one._at_.outer.spec_1 (n : Nat) : Nat := n + 9
+", "one._at_.outer.spec_1", forgedPart "one")
+  , ("a forged name with unsafe code", named ++ "
+def good (n : Nat) : Nat := n + 1
+def good.«_redArg» (n : Nat) : Nat := name n
+", "good._redArg", forgedPart "good") ]
 
 /-- A sum over the divisors, which the replacement gate knows. -/
 def divisors (more : String) := named.replace "Nat" "UInt64" |>.replace "(ptrAddrUnsafe x).toNat" "(ptrAddrUnsafe x).toUInt64"
@@ -290,12 +300,21 @@ run_cmd withHarness fun h => do
       unless isRefused w == isRefused fn || !names.contains fn do h.fail s!"{label}, {how}: {w} differs from its function"
     unless ((names.filter fun n => isRefused n && !wrappers.contains n).map (s!"{·}: {policy}")).mergeSort == (refused.map (s!"{·}: {policy}")).mergeSort &&
         native.all (lines.contains s!"{·}: native") do h.fail s!"{label}, {how}: {"\n".intercalate lines}"
-  -- without the private part of a library everything is refused; Lean itself does not read the part here
+  -- without the private part of a library its names cannot be checked; Lean itself does not read the part here
   IO.FS.writeFile (h.path "Whole.lean") mainFile
   let whole ← run ["source", "Whole"]
   IO.FS.removeFile (h.path "Bare.olean.private")
-  let part ← run ["source", "Whole"]
-  unless whole.contains "Whole good: native" && part.contains s!"Whole good: {policy}" do h.fail s!"private part: {whole} {part}"
+  let part ← IO.Process.output { cmd := h.lean, env := h.env, cwd := some h.dir, args := #["--run", "Judge.lean", "source", "Whole"] }
+  unless whole.contains "Whole good: native" && part.exitCode != 0 &&
+      (part.stderr.splitOn "[lean-native] fail-closed: a library cannot be checked for names of the compiler").length > 1 do
+    h.fail s!"private part: {whole} {part.stdout}{part.stderr}"
+  for ((label, text, name, why), i) in forged.zipIdx do
+    h.compile s!"Forged{i}" text
+    for how in ["source", "olean"] do
+      let r ← IO.Process.output { cmd := h.lean, env := h.env, cwd := some h.dir, args := #["--run", "Judge.lean", how, s!"Forged{i}"] }
+      let has (part : String) := ((r.stdout ++ r.stderr).splitOn part).length > 1
+      unless r.exitCode != 0 && has s!"[lean-native] fail-closed: '{name}'" && has why do
+        h.fail s!"{label}, {how}: exit={r.exitCode} {r.stdout}{r.stderr}"
   for ((text, _), i) in kernels.zipIdx do IO.FS.writeFile (h.path s!"Kernel{i}.lean") text
   let offers ← run ("kernel" :: (List.range kernels.length).map (s!"Kernel{·}"))
   for ((_, want), i) in kernels.zipIdx do

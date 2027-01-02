@@ -13,6 +13,9 @@ import Lean.Compiler.CSimpAttr
 import Lean.Compiler.ImplementedByAttr
 import Lean.Util.ForEachExpr
 import Lean.Elab.Term
+import Lean.Elab.PreDefinition.Structural.Eqns
+import Lean.Elab.PreDefinition.WF.Eqns
+import Lean.Elab.PreDefinition.PartialFixpoint.Eqns
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
 import LeanNative.IR.SignedPrim
@@ -1016,34 +1019,73 @@ def isCtorIdxImpl (env : Environment) (info : ConstantInfo) : Bool := Id.run do
   let some (type, body) := info.value?.map (lastBinder (.bvar 0)) | return false
   return type.isAppOf t && body.isAppOfArity ``getObjTagNat 2 && body.appArg! == .bvar 0
 
-/-- Whether the compiler gives such names to the parts that it makes of a definition (Lean 4.37.1). -/
+/-- Whether `s` begins as a part that the compiler appends to the name of a definition to name a part that it makes of it (Lean
+    4.37.1). The policy for `unsafe` code goes by this, which holds for more names than the compiler makes. -/
+def isMadePart (s : String) : Bool :=
+  s.front == '_' && ["_redArg", "_at_", "_boxed", "_lam_", "_elam_", "_closed_"].any (s.startsWith ·)
+
+/-- Whether `s` is `stem` and a number as the compiler prints it. -/
+def isNumbered (stem s : String) : Bool :=
+  (s.dropPrefix? stem).any fun n => n.toNat?.any (toString · == n.toString)
+
+/-- Whether the compiler gives such names to the parts that it makes of a definition. -/
 def isMadeName : Name → Bool
-  | .str p s =>
-    s.front == '_' && ["_redArg", "_at_", "_boxed", "_lam_", "_elam_", "_closed_"].any (s.startsWith ·) || isMadeName p
+  | .str p s => isMadePart s || isMadeName p
   | .num p _ => isMadeName p
   | .anonymous => false
 
+/-- Whether `type` is a proposition, so that what has this type is a proof. -/
+def isProposition (env : Environment) (type : Expr) : Bool :=
+  match Kernel.check env {} type >>= Kernel.whnf env {} with
+  | .ok (.sort u) => u.isAlwaysZero
+  | _ => false
+
+/-- Whether the constant is a proof for which the compiler makes no code. It makes some for what is `extern` or `export`. -/
+def isCodelessProof (env : Environment) (info : ConstantInfo) : Bool :=
+  isProposition env info.type && !isExtern env info.name && !isExport env info.name
+
+/-- The constant of which the compiler could make a part with the name `fn`. It appends `_boxed` and `_at_ … spec_N`, and puts
+    the other parts in front of the marks of a macro, if the name ends in them. Between `_at_` and `spec_N` stands the name of a
+    function. A part can be made of a part, so that the marks can stand before the last one. -/
+partial def madeOwner? (env : Environment) (fn : Name) : Option Name :=
+  let view := extractMacroScopes fn
+  let owner? (p : Name) : Option Name :=
+    let p := { view with name := p }.review
+    if (env.find? p).any (!isCodelessProof env ·) then some p else madeOwner? env p
+  let rec special : Name → Option Name
+    | .str p s => (if s == "_at_" then owner? p else none) <|> special p
+    | .num p _ => special p
+    | .anonymous => none
+  match view.name with
+  | .str p s =>
+    if s == "_redArg" || s == "_boxed" || ["_lam_", "_elam_", "_closed_", "_boxed_const_"].any (isNumbered · s) then owner? p
+    else if isNumbered "spec_" s then special (if p matches .str _ "_at_" then p.getPrefix else p) else none
+  | _ => none
+
 /-- What the guard reads of the program and its libraries. -/
 structure UserCode where
-  /-- The environment of the file, and which of the imported modules are the toolchain's. If the file is a `module`, libraries
-      hide code from it: then its environment, without that list, counts only for its own definitions, and a second one, which
-      hides nothing, for the imported ones. -/
-  views : List (Environment × Option (Array Bool))
+  /-- The environment of the file, and which of the imported modules are the toolchain's; `none` for one that does not count there. If
+      the file is a `module`, libraries hide code from it: then its environment counts only for its own definitions, and a second one,
+      which hides nothing, for the imported ones. If there is no such environment, see `libraryViews`. -/
+  views : List (Environment × Array (Option Bool))
+  /-- Whether the file is a `module`. -/
+  isModule : Bool
   /-- For `f` the right sides of all constants with a type `f = g`: an attribute `csimp` can have been in force for a part of the
       file. The toolchain counts as one definition, with the name `.anonymous`, which no definition has. -/
   equations : NameMap (Array Name) := {}
   /-- Whether there is an `unsafe` definition. -/
   hasUnsafe : Bool := false
-  /-- Whether every definition is refused: a part of a library cannot be read, or a constant `f._unsafe_rec` does not have the
-      form that Lean gives it. -/
+  /-- Whether every definition is refused: no one environment shows all of the libraries, or `isForgedRec` holds of a constant. -/
   refuseAll : Bool := false
+  /-- A constant outside the toolchain that the compiler can take for another, and what to say about it; or, with the name
+      `.anonymous`, why the libraries cannot be read. -/
+  taken : Option (Name × String) := none
 
 /-- What the views have under a name, and whether it is the toolchain's. -/
 def UserCode.find (user : UserCode) (fn : Name) : List (Environment × ConstantInfo × Bool) :=
-  user.views.filterMap fun (env, toolchain?) => do
+  user.views.filterMap fun (env, toolchain) => do
     let info ← env.find? fn
-    let some i := env.getModuleIdxFor? fn | return (env, info, false)
-    return (env, info, (← toolchain?)[i.toNat]!)
+    return (env, info, ← (env.getModuleIdxFor? fn).elim (some false) (toolchain[·]!))
 
 def UserCode.isToolchain (user : UserCode) (fn : Name) : Bool :=
   let found := user.find fn
@@ -1052,45 +1094,194 @@ def UserCode.isToolchain (user : UserCode) (fn : Name) : Bool :=
 def isUnsafeInfo (env : Environment) (info : ConstantInfo) : Bool :=
   info.isUnsafe && !isCtorIdxImpl env info
 
-/-- Whether `info` has a name `f._unsafe_rec`, but not the form that Lean gives it for a recursive `f`: a definition with the mark
-    `partial` beside `f`, in the same module. The compiler takes any constant with such a name for the code of `f`. -/
-def isForgedRec (env : Environment) (info : ConstantInfo) : Bool :=
-  match Compiler.isUnsafeRecName? info.name, info with
-  | none, _ => false
-  | some f, .defnInfo d =>
-    !(d.safety == .partial && env.contains f && env.getModuleIdxFor? f == env.getModuleIdxFor? info.name)
-  | some _, _ => true
+/-- Whether `a` is `b`, where anything can stand in place of a theorem of `b` with its arguments, and a `let` of a `have`. If both
+    have the same type, they differ only in proofs: Lean and its kernel refuse a theorem whose type is no proposition. The state
+    holds the pairs that were found equal. -/
+partial def sameButProofs (env : Environment) (a b : Expr) : StateM (Std.HashSet (Expr × Expr)) Bool := do
+  let all (pairs : List (Expr × Expr)) := pairs.allM fun (a, b) => sameButProofs env a b
+  if a == b || (b.getAppFn.constName?.bind env.find?) matches some (.thmInfo _) || (← get).contains (a, b) then return true
+  let same ← match a, b with
+    | .mdata _ a, b | a, .mdata _ b => all [(a, b)]
+    | .app f x, .app g y => all [(f, g), (x, y)]
+    | .lam _ t x _, .lam _ u y _ | .forallE _ t x _, .forallE _ u y _ => all [(t, u), (x, y)]
+    | .letE _ t v x _, .letE _ u w y _ => all [(t, u), (v, w), (x, y)]
+    | .proj s i x, .proj t j y => if s == t && i == j then all [(x, y)] else pure false
+    | _, _ => pure false
+  if same then modify (·.insert (a, b))
+  return same
+
+/-- Whether `info` has a name `f._unsafe_rec`, which the compiler takes for the code of `f`, and can give other values than `f` has.
+    It can not if it is marked `partial` as Lean marks it, has the type of an `f` of the same module that is neither `unsafe` nor
+    marked `partial`, and one of these holds:
+    - That type is a proposition.
+    - The body is the one that Lean keeps as the source of `f` for its equations, with the recursive calls renamed, up to proofs.
+      This trusts that record, into which a metaprogram can write.
+    - There is no such record, `f` is `opaque`, as Lean makes it for a `partial def`, and the body names only such `partial` constants
+      as are checked here too. The body may then be any. But no theorem knows more of `f` than its type, which the body has: every
+      `_unsafe_rec` that it can call has the type of a constant that exists. -/
+def isForgedRec (env : Environment) (info : ConstantInfo) : Bool := Option.isSome do
+  let f ← Compiler.isUnsafeRecName? info.name
+  let plain (e : Expr) := e.replace fun e => do return .const (← Compiler.isUnsafeRecName? (← e.constName?)) e.constLevels!
+  let same (a b : Expr) : Bool := (sameButProofs env a b).run' {}
+  let good : Option Bool := do
+    let .defnInfo d := info | none
+    let owner ← env.find? f
+    guard (d.safety == .partial && !owner.isUnsafe && !owner.isPartial && env.getModuleIdxFor? f == env.getModuleIdxFor? d.name)
+    guard (owner.levelParams == d.levelParams && same d.type owner.type) -- Lean makes each `let` in the type of `f` a `have`
+    if isProposition env d.type then return true
+    if let some source := (Elab.Structural.eqnInfoExt.find? env f).map (·.value) <|> (Elab.WF.eqnInfoExt.find? env f).map (·.value) <|>
+      (Elab.PartialFixpoint.eqnInfoExt.find? env f).map (·.value) then return same (plain d.value) source
+    guard (owner matches .opaqueInfo _)
+    return d.value.getUsedConstants.all fun n => (Compiler.isUnsafeRecName? n).isSome || !(env.find? n).any (·.isPartial)
+  guard !(good.getD false)
+
+/-- Whether the code names the constant `fn`. `toExpr` would also write constants that the code does not name: `cases`, and the
+    ones for a literal and for what is erased. -/
+def codeNames (fn : Name) (code : Lean.Compiler.LCNF.Code .pure) : Bool := Id.run <| (·.2) <$> StateT.run (s := false) do
+  let names (e : Expr) := (e.find? fun | .const n _ | .proj n .. => n == fn | _ => false).isSome
+  let anyArg (args : Array (Lean.Compiler.LCNF.Arg .pure)) := args.any fun | .type e _ => names e | _ => false
+  code.forM fun c => modify (· || match c with
+    | .let d _ => names d.type || match d.value with
+      | .const n _ args _ => n == fn || anyArg args
+      | .proj n .. => n == fn
+      | .fvar _ args => anyArg args
+      | _ => false
+    | .fun d _ _ | .jp d _ => names d.type
+    | .jmp _ args => anyArg args
+    | .unreach type => names type
+    | .cases c => c.typeName == fn || names c.resultType || c.alts.any fun | .alt n ps _ _ => n == fn || ps.any (names ·.type) | _ => false
+    | _ => false)
+
+/-- Whether code of module `m`, as `env` has it, or an `implemented_by` there names `fn`. -/
+def namesInCode (env : Environment) (m fn : Name) : Bool := (env.getModuleIdx? m).any fun i =>
+  (Compiler.implementedByAttr.ext.getModuleEntries env i).any (·.2 == fn) ||
+  [baseExt, monoExt].any fun ext => (ext.getModuleEntries env i).any fun d => match d.value with | .code c => codeNames fn c | _ => false
+
+/-- The modules that Lean reads for a file with these imports, by the rules of `importModulesCore`. With each, and for the file as `how`:
+    0 if it reads only what the module shows, 1 for all of the module, 2 for all of it and of what it imports. -/
+partial def readFor (dataOf : Name → Option ModuleData) (how : Nat) (imports : Array Import) : StateM (Std.HashMap Name Nat) Unit := do
+  for i in imports do
+    if how == 0 && !i.isExported then continue
+    let next := if how == 2 || i.isMeta then 2 else if how == 1 && i.importAll then 1 else 0
+    if (← get)[i.module]?.all (· < next) then
+      modify (·.insert i.module next)
+      if let some data := dataOf i.module then readFor dataOf next data.imports
+
+/-- The environment of a file with these imports, into which `read` has the modules that are read already. -/
+def environmentOf (read : ImportState) (imports : Array Import) (level := OLeanLevel.private) (loadExts := false)
+    (isModule := level != .private) : IO Environment := do
+  let (_, all) ← (importModulesCore imports level).run read
+  finalizeImport all imports {} (leakEnv := false) (loadExts := loadExts) (level := level) (isModule := isModule)
+
+/-- The environment of a module `m` that is compiled already, with what Lean showed it then: to a `module`, not what libraries hide. It
+    does not count as a `module` itself: `emitC` would write other initializers than `BuildExe.rewriteSelfInitInEmitC` corrects. -/
+def importCompiled (m : Name) : IO Environment := do
+  let level := if (← readModuleData (← findOLean m)).1.isModule then .exported else .private
+  withImporting <| environmentOf default #[{ module := m, importAll := true }] level (loadExts := true) (isModule := false)
+
+/-- Whether the compiler can take the constant `fn` of one file for what another file has under this name, or makes of its own. `none`
+    is the file of the program, any other a module. It can if both are one file or of one package, whose symbols have one prefix, or
+    if for some file the name can mean both. For a file it can mean what a module has that Lean reads for the file, and what it means for
+    a module that shows the file code with this name. -/
+partial def UserCode.clash (user : UserCode) (read : ImportState) (fn : Name) (one other : Option Name) : IO Bool := do
+  let at? {α} (m : Name) (get : Environment → ModuleIdx → α) : Option α := user.views.findSome? fun (v, _) => (v.getModuleIdx? m).map (get v)
+  let (program, _) :: _ := user.views | return true
+  let package (file : Option Name) := file.elim program.getModulePackage? fun m => (at? m (·.getModulePackageByIdx? ·)).join
+  if package one == package other then return true
+  let dataOf (m : Name) := at? m (·.header.moduleData[·]!)
+  let modules := user.views.flatMap fun (v, toolchain) => (v.header.moduleNames.zip toolchain).toList
+  let naming := (modules.filter fun (m, _) => user.views.any fun (v, _) => namesInCode v m fn).map (·.1)
+  let rec means (file home : Option Name) : StateT (Std.HashMap (Option Name × Option Name) Bool) IO Bool := do
+    if file == home then return true
+    if let some known := (← get)[(file, home)]? then return known
+    let (isModule, imports) := (file.bind dataOf).elim (user.isModule, program.header.imports) fun d => (d.isModule, d.imports)
+    let (_, reads) := (readFor dataOf (if isModule then 1 else 2) imports).run {}
+    -- if Lean reads for the file what `m` does not show, then also what `m` imports
+    let found ← pure (home.any reads.contains) <||> naming.anyM fun m => pure (reads.contains m) <&&> means m home <&&>
+      return namesInCode (← environmentOf read #[{ module := m }] .exported) m fn
+    modify (·.insert (file, home) found)
+    return found
+  let files := none :: modules.filterMap fun (m, toolchain) => if toolchain == some false then some (some m) else none
+  (files.anyM fun file => means file one <&&> means file other).run' {}
+
+/-- For what the compiler takes the constant `info` of a file, if `clash` holds of it: the file of that, and what to say. A proof gives no
+    code, so its name can stand for none of the compiler's, unless it is `extern` or `export`; Lean itself also lets two modules
+    declare one such name with one type. -/
+def UserCode.rivals (user : UserCode) (env : Environment) (home : Option Name) (info : ConstantInfo) : List (Option Name × String) :=
+  let fn := info.name
+  let found := user.views.flatMap fun (view, _) =>
+    let fileOf (n : Name) := (view.getModuleIdxFor? n).map (view.header.moduleNames[·]!)
+    let owner? := madeOwner? view fn
+    let known := (fileOf fn).filter (some · != home) |>.map fun m =>
+      (some m, s!"has a name that Lean's compiler already knows from module '{m}'{owner?.elim "" (s!", as a part of '{·}'")}")
+    known.toList ++ owner?.toList.map fun f => (fileOf f, s!"has a name that Lean's compiler gives to parts that it makes of '{f}'")
+  if !found.isEmpty && isCodelessProof env info then [] else found
 
 /-- A definition that is not found counts as `unsafe`. -/
 def UserCode.isUnsafe (user : UserCode) (fn : Name) : Bool :=
   let found := user.find fn
   found.isEmpty || found.any fun (env, info, _) => isUnsafeInfo env info
 
+/-- The library `m` and those that it imports, in environments that hide nothing of them, with the modules not to read there. Two
+    packages can hide constants with one name from each other, so that no environment shows both; then `m` stands in the one that
+    it was compiled in. Fails if a part of a library is missing. The state holds the libraries that were met. -/
+partial def libraryViews (read : ImportState) (m : Name) : StateT NameSet IO (List (Environment × Array (Option Bool))) := do
+  if (← get).contains m || (← isToolchainModule m) then return []
+  try
+    let full ← environmentOf read #[{ module := m }]
+    modify fun met => full.header.moduleNames.foldl (·.insert ·) met
+    return [(full, ← full.header.moduleNames.mapM (some <$> isToolchainModule ·))]
+  catch _ =>
+    modify (·.insert m)
+    let own ← environmentOf read #[{ module := m, importAll := true }] .exported
+    let some i := own.getModuleIdx? m | return []
+    let imports := own.header.moduleData[i]!.imports
+    return (own, own.header.moduleNames.map (some <| · != m)) :: (← imports.toList.flatMapM (libraryViews read ·.module))
+
 def UserCode.read (env : Environment) : IO UserCode := do
   let env := env.setExporting false
-  let toolchain (env : Environment) : IO (Array Bool) := env.header.moduleNames.mapM (isToolchainModule ·)
-  let own ← toolchain env
-  let mut user : UserCode := { views := [(env, some own)] }
-  if env.header.isModule && !own.all (·) then
-    try -- fails if a part of a library is missing
-      let full ← importModules env.header.imports {}
-      user := { views := [(full, some (← toolchain full)), (env, none)] }
-    catch _ => user := { user with refuseAll := true }
-  let add (user : UserCode) (env : Environment) (info : ConstantInfo) : UserCode := Id.run do
-    let mut user := user
-    if isUnsafeInfo env info then user := { user with hasUnsafe := true }
-    if isForgedRec env info then user := { user with refuseAll := true }
-    let link (user : UserCode) (f g : Name) :=
-      { user with equations := user.equations.insert f ((user.equations.getD f #[]).push g) }
-    -- the compiler can take the code under such a name for a part that it made of any definition
-    if isMadeName info.name then user := link user .anonymous info.name
-    if let some (_, .const f _, .const g _) := info.type.eq? then
-      user := link user (if user.isToolchain f then .anonymous else f) g
-    return user
-  for (env, toolchain?) in user.views do
-    for (_, info) in env.constants.map₂.toList do user := add user env info
-    for data in env.header.moduleData, toolchain in toolchain?.getD #[] do
-      unless toolchain do user := data.constants.foldl (add · env) user
+  let names := env.header.moduleNames
+  let own ← names.mapM (isToolchainModule ·)
+  -- `importCompiled` imports the program's own module, and it alone. The libraries can hide constants with its names.
+  let compiled := env.header.imports.size == 1 && env.header.imports.all fun i => i.importAll && i.module == env.mainModule
+  let program? := if compiled then (env.getModuleIdx? env.mainModule).map (env.header.moduleData[·]!) else none
+  let (isModule, imports) := program?.elim (env.header.isModule, env.header.imports) fun d => (d.isModule, d.imports)
+  let mut user : UserCode := { views := [(env, own.map some)], isModule }
+  let mut (_, read) ← (importModulesCore #[]).run
+  let mine := names.map fun m => if compiled && m == env.mainModule then some false else none
+  if isModule && (own.zip mine).any (· == (false, none)) then
+    -- once for all environments, since each time takes as much memory as its files have
+    (_, read) ← (importModulesCore ((names.zip own).filterMap fun (m, toolchain) => if toolchain then some { module := m } else none)).run
+    try -- fails also if two libraries hide constants with one name
+      let full ← environmentOf read imports
+      user := { user with views := [(env, mine), (full, ← full.header.moduleNames.mapM (some <$> isToolchainModule ·))] }
+    catch _ =>
+      user := { user with refuseAll := true }
+      try
+        user := { user with views := (env, mine) :: (← (imports.toList.flatMapM (libraryViews read ·.module)).run' {}) }
+      catch e => user := { user with taken := some (.anonymous, s!"a library cannot be checked for names of the compiler: {e}") }
+  let mut found : Array (Name × Option Name × List (Option Name × String)) := #[]
+  for (env, toolchain) in user.views do
+    let modules := (toolchain.zipIdx.filter (·.1 == some false)).map fun (_, i) => (some env.header.moduleNames[i]!, env.header.moduleData[i]!.constants)
+    for (home, constants) in modules.push (none, env.constants.map₂.toList.toArray.map (·.2)) do
+      for info in constants do
+        let fn := info.name
+        let forged := isForgedRec env info
+        let rivals := if forged then [(home, s!"stands where Lean puts the code of '{fn.getPrefix}', and nothing shows that it agrees with it")]
+          else user.rivals env home info
+        unless rivals.isEmpty do found := found.push (fn, home, rivals)
+        user := { user with hasUnsafe := user.hasUnsafe || isUnsafeInfo env info, refuseAll := user.refuseAll || forged }
+        let link (user : UserCode) (f g : Name) :=
+          { user with equations := user.equations.insert f ((user.equations.getD f #[]).push g) }
+        -- the compiler can take the code under such a name for a part that it made of any definition
+        if isMadeName fn then user := link user .anonymous fn
+        if let some (_, .const f _, .const g _) := info.type.eq? then
+          user := link user (if user.isToolchain f then .anonymous else f) g
+  -- the first name in their order, so that the message does not depend on that of a hash map
+  for (fn, home, rivals) in found.toList.mergeSort fun a b => !b.1.lt a.1 do
+    if user.taken.isSome then break
+    if let some (_, why) ← rivals.findM? fun (other, _) => user.clash read fn home other then
+      user := { user with taken := some (fn, s!"'{fn}'{home.elim "" (s!" of module '{·}'")} {why}; rename it") }
   return user
 
 /-- The definitions whose code the compiler can put into code that uses `fn`: what its body names, and what takes its place. -/
@@ -1145,10 +1336,10 @@ def nameOwner? (env : Environment) : Name → Option Name
     `reachUnsafe` does not give it and its name is none that the compiler makes. A part that the compiler made has no definition: it
     is accepted if accepted code calls it and the definition in whose name it begins is not refused, or if it is the `_boxed` part
     of an accepted function and calls no other. -/
-def policyDecls : CoreM (List (Lean.Compiler.LCNF.Decl .impure)) := do
+def policyDecls (read? : Option UserCode := none) : CoreM (List (Lean.Compiler.LCNF.Decl .impure)) := do
   let env := (← getEnv).setExporting false
   let decls := ConstFold.localImpureDecls env
-  let user ← UserCode.read env
+  let user ← match read? with | some user => pure user | none => UserCode.read env
   let (defined, made) := decls.partition (env.contains ·.name)
   let bad ← user.reachUnsafe (defined.map (·.name)).toArray
   if !user.hasUnsafe && bad.isEmpty then return decls
@@ -1175,9 +1366,10 @@ def policyDecls : CoreM (List (Lean.Compiler.LCNF.Decl .impure)) := do
     recording both accepted `LNIR0.Decl`s and explicit per-declaration fallback reasons. Unsafe declarations, as
     `policyDecls` marks them, are refused unless they are in `loops`. -/
 def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
-    (pkgPfx : String := "") (loops : List Lean.Name := []) : Lean.CoreM (LNIR0.Module × List (String × String)) := do
+    (pkgPfx : String := "") (loops : List Lean.Name := []) (read? : Option UserCode := none) :
+    Lean.CoreM (LNIR0.Module × List (String × String)) := do
   let env ← getEnv
-  let impureDecls ← policyDecls
+  let impureDecls ← policyDecls read?
   let localNames := impureDecls.map (·.name)
   let mut calleeNames : List Lean.Name := []
   for d in impureDecls do
