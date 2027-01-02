@@ -54,13 +54,18 @@ nothing after this check would see it. `Tests/KernelRouteTests.lean` has a row f
 
 Until `kernel-install` marks its work as done, `build-exe` limits its time and the memory of its process group, with `clang`, `lld`
 and `sha256sum`: 120 s and 8 GiB until the gate has accepted the theorem, 30 min and 16 GiB from there to the mark (`KernelRoute.Limits`).
-At a limit it ends the group, waits until none of it is left, and makes the ordinary build; the receipt has the reason.
+At a limit it ends the group, waits until none of it is left, and makes the ordinary build; the receipt has the reason. If `build-exe`
+itself is killed, `kernel-install` ends its group.
 The mark is a file that only one of the two can rename: `kernel-install` to the mark, or `build-exe` to take it away before it ends
 the group. So no limit applies after the mark. The mark holds the SHA-256 of the linked program. If `kernel-install` reports success and its program is not in place,
 the build is an error, and no other build is made.
 
-Memory is looked at ten times a second at most, so more can be used in between. It needs `/proc` or `ps`: without them only the time is limited, and the reason at a limit says so, and only the first process is waited for.
-A process that leaves the group escapes the limit; `kernel-install` starts none. `verification/first-kernel/limits.py` puts other programs in the place of `kernel-install`, and has Lean's kernel
+Memory is looked at ten times a second at most, so more can be used in between. It needs `/proc` or `ps`: without them only the time is
+limited, and the reason at a limit says so; only the first process is waited for, and what it leaves behind is not signalled and can live
+on. A process whose memory cannot be read is not counted: `build-exe` says so on standard error and in the reason of a limit.
+A process that leaves the group escapes the limit. `kernel-install` starts none before the mark; after it, with telemetry on, `curl`
+is started in a session of its own. Of two builds at once with the same output path, as with every `build-exe`, the second can replace
+the program between the comparison with the mark and the end of the first. `verification/first-kernel/limits.py` puts other programs in the place of `kernel-install`, and has Lean's kernel
 check a false theorem that would run 10^12 steps. On macOS none of this is tested. The search for a kernel in `build-exe` itself is outside these limits.
 
 ## Unchecked
