@@ -6,7 +6,7 @@ import Plans.Reduce
 
 `BFold w` is a loop over bytes: some state words of width `w` with their first values, a list of assignments for each byte, and a term for the
 result. `BFold.den` is its meaning as a function of the bytes. `foldBytesK` is the kernel for it, and `bytes_base` its correctness, for every `BFold`
-and every byte array. The loop after the blocks of the vector form is the same loop (`tail_run`), so it is proved once.
+and every byte array. The loop after the blocks of the vector form is the same loop (`rest_run`), so it is proved once.
 -/
 
 namespace Entry
@@ -175,7 +175,7 @@ theorem byte_exec (h0 : inp 0 = b) {i : Nat} (hi : i < b.size) (hb : b.size < 2 
   exact (get_setVar _ _ _).trans (congrArg (BitVec.setWidth w.bits) (get_setVar s (.int .i8, 3) (byteAt b i)))
 
 /-- **The bytes from `k` on.** -/
-theorem tail_run (h0 : inp 0 = b) (hb : b.size < 2 ^ 64) {k : Nat} (hk : k ≤ b.size) {lo : Exp .i64} (h : HoldsSt w b (F.after b k) s)
+theorem rest_run (h0 : inp 0 = b) (hb : b.size < 2 ^ 64) {k : Nat} (hk : k ≤ b.size) {lo : Exp .i64} (h : HoldsSt w b (F.after b k) s)
     (hlo : lo.eval s.vars = BitVec.ofNat 64 k) :
     HoldsSt w b (F.after b b.size) ((byteLoop F lo).exec inp s) ∧ ((byteLoop F lo).exec inp s).vars.get (.int w, 3) = 0 := by
   refine ⟨?_, get_setVar _ _ _⟩
@@ -233,7 +233,7 @@ theorem out_run {k : K} (hp : k.params = [.bytes]) (ho : k.out = foldOut F)
 theorem bytes_base {name : String} (F : BFold w) (hb : b.size < 2 ^ 64) :
     (foldBytesK name F).inBounds [.bytes b] = true ∧
       (foldBytesK name F).denote [.bytes b] = .word .i64 ((F.den (bytesIn b)).setWidth 64) := by
-  have := tail_run (F := F) (inp := inputBuf [.bytes b]) rfl hb (Nat.zero_le _) (init_run (inp := inputBuf [.bytes b]) b) (lo := c64 0) rfl
+  have := rest_run (F := F) (inp := inputBuf [.bytes b]) rfl hb (Nat.zero_le _) (init_run (inp := inputBuf [.bytes b]) b) (lo := c64 0) rfl
   exact out_run rfl rfl this.1 this.2
 
 end Entry

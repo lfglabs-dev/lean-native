@@ -3,6 +3,7 @@ import Plans.JoinUser
 import Plans.Name
 import Plans.Narrow
 import Plans.Witness
+import Plans.ByteWitness
 
 /-! `lake env lean test/Axioms.lean`: only propext, Classical.choice and Quot.sound may appear. -/
 open Entry
@@ -31,3 +32,83 @@ open Entry
 #print axioms premises_met
 #print axioms filter_unique
 #print axioms filter_not
+#print axioms Entry.bit_mask
+#print axioms Entry.dist
+#print axioms Entry.bitExp_eval
+#print axioms Entry.ofNat_xor
+#print axioms Entry.rows_mod
+#print axioms Entry.rows_entry
+#print axioms Entry.rowsExp_eval
+#print axioms Entry.chainExp_eval
+#print axioms Entry.BTerm.bits_den
+#print axioms Entry.BTerm.exp_eval
+#print axioms Entry.BFold.after_succ
+#print axioms Entry.HoldsSt.other
+#print axioms Entry.HoldsSt.vec
+#print axioms Entry.stateVar_ne
+#print axioms Entry.HoldsSt.put
+#print axioms Entry.assign_exec
+#print axioms Entry.init_exec
+#print axioms Entry.for_exec_le
+#print axioms Entry.byte_exec
+#print axioms Entry.rest_run
+#print axioms Entry.bytesIn_range
+#print axioms Entry.BFold.den_after
+#print axioms Entry.init_run
+#print axioms Entry.zero_ext
+#print axioms Entry.out_run
+#print axioms Entry.bytes_base
+#print axioms Entry.ComputesWord.mono
+#print axioms Entry.ByteObject.call
+#print axioms Entry.step_mxcsr
+#print axioms Entry.byte_rdi
+#print axioms Entry.byte_rsi
+#print axioms Entry.byte_rdx
+#print axioms Entry.byte_runs
+#print axioms Entry.ByteCall.ready
+#print axioms Entry.came_of
+#print axioms Entry.computes_word
+#print axioms Entry.foldl_loop
+#print axioms Entry.foldl_part
+#print axioms Entry.foldl_bytes
+#print axioms Entry.forIn_loop
+#print axioms Entry.forIn_bytes
+#print axioms Entry.index_bytes
+#print axioms Entry.range_bytes
+#print axioms Entry.is_fold
+#print axioms Entry.is_fold_one
+#print axioms Entry.entry32
+#print axioms Entry.entry64
+#print axioms Entry.digits_get
+#print axioms Entry.length_digits
+#print axioms Entry.bits_digits
+#print axioms Entry.computes_digits
+#print axioms Entry.computes_found
+#print axioms Entry.no_fast
+#print axioms Entry.table_is
+#print axioms Entry.crc32_fold
+#print axioms Entry.crc32_is
+#print axioms Entry.crc32c_is
+#print axioms Entry.le_wide
+#print axioms Entry.hash_is
+#print axioms Entry.reduce_den
+#print axioms Entry.assign_cons
+#print axioms Entry.adler_step
+#print axioms Entry.adler_fold
+#print axioms Entry.adler_is
+#print axioms Entry.crc32_computes
+#print axioms Entry.crc32c_computes
+#print axioms Entry.hash_computes
+#print axioms Entry.adler_computes
+#print axioms Entry.hash_program
+#print axioms Entry.byte_agree
+#print axioms Entry.byte_shown
+#print axioms Entry.byte_object
+#print axioms Entry.byte_call
+#print axioms Entry.byte_served
+#print axioms Entry.hash_le
+#print axioms Entry.hash_jmp
+#print axioms Entry.bytes_premises
+#print axioms Entry.hash_run
+#print axioms Entry.hash_unique
+#print axioms Entry.hash_not
