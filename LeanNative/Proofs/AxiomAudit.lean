@@ -242,6 +242,8 @@ import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Decision.Pipeline
 import LeanNative.Transform.Eligible.Pipeline
 import LeanNative.Driver.ClangRemarks
+import LeanNative.Driver.DivisorLaws
+import LeanNative.Driver.SegmentLaws
 import LeanNative.Transform.Replace.Decode
 import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Lowering.LowerNoAlloca
@@ -1303,6 +1305,143 @@ def pureKernelTheoremsPart1 : List Name :=
   , ``LeanNative.Analysis.RangePlan.plan_eq
   , ``LeanNative.Transform.Decision.FoldScalarInit.fill_changes
   , ``LeanNative.Transform.Decision.RangeSpec.choose_accepted
+  , ``LeanNative.Driver.DivisorLaws.ivFold_zero
+  , ``LeanNative.Driver.DivisorLaws.ivFold_one
+  , ``LeanNative.Driver.DivisorLaws.ivFold_succ
+  , ``LeanNative.Driver.DivisorLaws.ivFold_add
+  , ``LeanNative.Driver.DivisorLaws.ivFold_comm_op
+  , ``LeanNative.Driver.DivisorLaws.ivFold_false
+  , ``LeanNative.Driver.DivisorLaws.nat_sqrt_unique
+  , ``LeanNative.Driver.DivisorLaws.isqrtStepU64_inv
+  , ``LeanNative.Driver.DivisorLaws.isqrtU64_eq_sqrt
+  , ``LeanNative.Driver.DivisorLaws.isqrtStepNat_inv
+  , ``LeanNative.Driver.DivisorLaws.isqrtNat_eq_sqrt
+  , ``LeanNative.Driver.DivisorLaws.le_div_of_sq_le
+  , ``LeanNative.Driver.DivisorLaws.unique_cofactor_in_tail
+  , ``LeanNative.Driver.DivisorLaws.peel_step
+  , ``LeanNative.Driver.DivisorLaws.sqrt_pairing_core
+  , ``LeanNative.Driver.DivisorLaws.odd_skip_even_candidates
+  , ``LeanNative.Driver.DivisorLaws.sqrt_u64_lt
+  , ``LeanNative.Driver.DivisorLaws.toU64_toNat_of_lt
+  , ``LeanNative.Driver.DivisorLaws.pairStepU64_eq
+  , ``LeanNative.Driver.DivisorLaws.sqrt_u32_lt
+  , ``LeanNative.Driver.DivisorLaws.toU32_toNat_of_lt
+  , ``LeanNative.Driver.DivisorLaws.pairStepU32_eq
+  , ``LeanNative.Driver.DivisorLaws.nat_fold
+  , ``LeanNative.Driver.DivisorLaws.list_range_eq_fold
+  , ``LeanNative.Driver.DivisorLaws.array_range_eq_fold
+  , ``LeanNative.Driver.DivisorLaws.uint64_fold
+  , ``LeanNative.Driver.DivisorLaws.uint32_fold
+  , ``LeanNative.Driver.DivisorLaws.rcomm_const
+  , ``LeanNative.Driver.DivisorLaws.rcomm_nat_add
+  , ``LeanNative.Driver.DivisorLaws.rcomm_nat_mul
+  , ``LeanNative.Driver.DivisorLaws.rcomm_nat_max
+  , ``LeanNative.Driver.DivisorLaws.rcomm_nat_min
+  , ``LeanNative.Driver.DivisorLaws.rcomm_int_add
+  , ``LeanNative.Driver.DivisorLaws.rcomm_int_mul
+  , ``LeanNative.Driver.DivisorLaws.rcomm_int_max
+  , ``LeanNative.Driver.DivisorLaws.rcomm_int_min
+  , ``LeanNative.Driver.DivisorLaws.rcomm_u64_add
+  , ``LeanNative.Driver.DivisorLaws.rcomm_u64_mul
+  , ``LeanNative.Driver.DivisorLaws.rcomm_u64_xor
+  , ``LeanNative.Driver.DivisorLaws.rcomm_u64_or
+  , ``LeanNative.Driver.DivisorLaws.rcomm_u64_and
+  , ``LeanNative.Driver.DivisorLaws.rcomm_u32_add
+  , ``LeanNative.Driver.DivisorLaws.rcomm_u32_mul
+  , ``LeanNative.Driver.DivisorLaws.rcomm_u32_xor
+  , ``LeanNative.Driver.DivisorLaws.rcomm_u32_or
+  , ``LeanNative.Driver.DivisorLaws.rcomm_u32_and
+  , ``LeanNative.Driver.DivisorLaws.rcomm_i64_add
+  , ``LeanNative.Driver.DivisorLaws.rcomm_i32_add
+  , ``LeanNative.Driver.DivisorLaws.ite_beq_zero_swap
+  , ``LeanNative.Driver.DivisorLaws.ite_bne_swap
+  , ``LeanNative.Driver.DivisorLaws.ite_prop_eq_beq
+  , ``LeanNative.Driver.DivisorLaws.ite_prop_eq_swap_beq
+  , ``LeanNative.Driver.DivisorLaws.one_add_nat
+  , ``LeanNative.Driver.DivisorLaws.one_add_u64
+  , ``LeanNative.Driver.DivisorLaws.one_add_u32
+  , ``LeanNative.Driver.DivisorLaws.succ_toU64_of_lt
+  , ``LeanNative.Driver.DivisorLaws.one_add_toU64_of_lt
+  , ``LeanNative.Driver.DivisorLaws.succ_toU32_of_lt
+  , ``LeanNative.Driver.DivisorLaws.one_add_toU32_of_lt
+  , ``LeanNative.Driver.DivisorLaws.comm_nat_add
+  , ``LeanNative.Driver.DivisorLaws.comm_nat_mul
+  , ``LeanNative.Driver.DivisorLaws.comm_int_add
+  , ``LeanNative.Driver.DivisorLaws.comm_int_mul
+  , ``LeanNative.Driver.DivisorLaws.comm_u64_add
+  , ``LeanNative.Driver.DivisorLaws.comm_u64_mul
+  , ``LeanNative.Driver.DivisorLaws.comm_u64_xor
+  , ``LeanNative.Driver.DivisorLaws.comm_u64_or
+  , ``LeanNative.Driver.DivisorLaws.comm_u64_and
+  , ``LeanNative.Driver.DivisorLaws.comm_u32_add
+  , ``LeanNative.Driver.DivisorLaws.comm_u32_mul
+  , ``LeanNative.Driver.DivisorLaws.comm_u32_xor
+  , ``LeanNative.Driver.DivisorLaws.comm_u32_or
+  , ``LeanNative.Driver.DivisorLaws.comm_u32_and
+  , ``LeanNative.Driver.DivisorLaws.comm_i64_add
+  , ``LeanNative.Driver.DivisorLaws.comm_i32_add
+  , ``LeanNative.Driver.SegmentLaws.pickMaxInt_assoc
+  , ``LeanNative.Driver.SegmentLaws.pickMaxInt_rcomm
+  , ``LeanNative.Driver.SegmentLaws.pickMaxInt_add_right
+  , ``LeanNative.Driver.SegmentLaws.segSumInt_zero
+  , ``LeanNative.Driver.SegmentLaws.segSumInt_succ
+  , ``LeanNative.Driver.SegmentLaws.suffPairInt_succ
+  , ``LeanNative.Driver.SegmentLaws.suffPairInt_fst
+  , ``LeanNative.Driver.SegmentLaws.suffPairInt_snd_max
+  , ``LeanNative.Driver.SegmentLaws.bestEndZeroInt_raw
+  , ``LeanNative.Driver.SegmentLaws.slowMaxInt_step
+  , ``LeanNative.Driver.SegmentLaws.kadanePairInt_inv
+  , ``LeanNative.Driver.SegmentLaws.slowMaxInt_eq_kadaneMaxInt
+  , ``LeanNative.Driver.SegmentLaws.pickMinInt_neg
+  , ``LeanNative.Driver.SegmentLaws.suffMinPairInt_eq_neg
+  , ``LeanNative.Driver.SegmentLaws.slowMinInt_eq_kadaneMinInt
+  , ``LeanNative.Driver.SegmentLaws.worker_max_int_eq
+  , ``LeanNative.Driver.SegmentLaws.worker_min_int_eq
+  , ``LeanNative.Driver.SegmentLaws.int64_toInt_bounds
+  , ``LeanNative.Driver.SegmentLaws.int64_add_toInt
+  , ``LeanNative.Driver.SegmentLaws.pickMaxI64_toInt
+  , ``LeanNative.Driver.SegmentLaws.bestEndZeroInt_attained
+  , ``LeanNative.Driver.SegmentLaws.slowMaxI64_eq_kadaneMaxI64_of_fits
+  , ``LeanNative.Driver.SegmentLaws.segSumInt_abs_bound
+  , ``LeanNative.Driver.SegmentLaws.slowMaxI64_eq_fastBoundedMaxI64
+  , ``LeanNative.Driver.SegmentLaws.int32_toInt64_bounded
+  , ``LeanNative.Driver.SegmentLaws.int16_toInt64_bounded
+  , ``LeanNative.Driver.SegmentLaws.int8_toInt64_bounded
+  , ``LeanNative.Driver.SegmentLaws.nonneg_int64_toUInt64_toNat
+  , ``LeanNative.Driver.SegmentLaws.magCap64_spec
+  , ``LeanNative.Driver.SegmentLaws.addSat63_mono_le
+  , ``LeanNative.Driver.SegmentLaws.slowMaxI64_eq_fastGeneralMaxI64
+  , ``LeanNative.Driver.SegmentLaws.worker_max_i64_eq
+  , ``LeanNative.Driver.SegmentLaws.list_range_eq_fold
+  , ``LeanNative.Driver.SegmentLaws.array_range_eq_fold
+  , ``LeanNative.Driver.SegmentLaws.uint32_toInt64_bounded
+  , ``LeanNative.Driver.SegmentLaws.uint16_toInt64_bounded
+  , ``LeanNative.Driver.SegmentLaws.uint8_toInt64_bounded
+  , ``LeanNative.Driver.SegmentLaws.pickMaxI64_gt
+  , ``LeanNative.Driver.SegmentLaws.pickMaxI64_lt_swap
+  , ``LeanNative.Driver.SegmentLaws.pickMaxI64_ge
+  , ``LeanNative.Driver.SegmentLaws.pickMaxI64_le
+  , ``LeanNative.Driver.SegmentLaws.pickMaxI64_le_swap
+  , ``LeanNative.Driver.SegmentLaws.pickMaxInt_gt
+  , ``LeanNative.Driver.SegmentLaws.pickMaxInt_lt_swap
+  , ``LeanNative.Driver.SegmentLaws.pickMaxInt_ge
+  , ``LeanNative.Driver.SegmentLaws.pickMaxInt_le
+  , ``LeanNative.Driver.SegmentLaws.pickMaxInt_le_swap
+  , ``LeanNative.Driver.SegmentLaws.pickMaxInt_max
+  , ``LeanNative.Driver.SegmentLaws.pickMaxInt_max_swap
+  , ``LeanNative.Driver.SegmentLaws.pickMinInt_gt
+  , ``LeanNative.Driver.SegmentLaws.pickMinInt_gt_swap
+  , ``LeanNative.Driver.SegmentLaws.pickMinInt_le
+  , ``LeanNative.Driver.SegmentLaws.pickMinInt_ge_swap
+  , ``LeanNative.Driver.SegmentLaws.pickMinInt_min
+  , ``LeanNative.Driver.SegmentLaws.pickMinInt_min_swap
+  , ``LeanNative.Driver.SegmentLaws.worker_to_bounded_max_i64
+  , ``LeanNative.Driver.SegmentLaws.worker_to_general_max_i64
+  , ``LeanNative.Driver.SegmentLaws.worker_to_max_int
+  , ``LeanNative.Driver.SegmentLaws.worker_to_min_int
+  , ``LeanNative.Driver.SegmentLaws.nested_to_bounded_max_i64
+  , ``LeanNative.Driver.SegmentLaws.nested_to_general_max_i64
+  , ``LeanNative.Driver.SegmentLaws.nested_to_max_int
   , ``LeanNative.Transform.Decision.PerceusReuse.sink_applied
   , ``LeanNative.Transform.Decision.PerceusReuse.fusion_applied
   , ``LeanNative.Transform.Decision.SignedDivBranch.judge_applied

@@ -655,8 +655,11 @@ private def agreed? (env : Lean.Environment) (name : Lean.Name) : Option Lean.Co
 /-- `name` and the definitions of this file that it uses, each one after those that it uses; or a name that is no safe
     definition, theorem or type. `isStock` says which imported constants are the toolchain's own. A definition of the file under a name that
     `base`, the toolchain alone, has, too, is refused: a `module` file does not see the private names of `Init` and can declare
-    them itself. Where Lean keeps the module of a name does not tell, because it lists names there that the file does not see. -/
-private partial def localDefinitions (env base : Lean.Environment) (isStock : Lean.Name → Bool) (name : Lean.Name) :
+    them itself. Where Lean keeps the module of a name does not tell, because it lists names there that the file does not see.
+    When `SourceRewrite` installed a theorem `thm` for `f`, later definitions were compiled with `thm` active, so `thm` and the
+    definitions it depends on follow `f`. -/
+private partial def localDefinitions (env base : Lean.Environment) (isStock : Lean.Name → Bool)
+    (installed : Array (Lean.Name × Lean.Name × Bool) := #[]) (root : Lean.Name := .anonymous) (name : Lean.Name) :
     ExceptT Lean.Name (StateM (Lean.NameSet × Array Lean.ConstantInfo)) Unit := do
   if (← get).1.contains name then return
   let some ci := agreed? env name | throw name
@@ -666,18 +669,21 @@ private partial def localDefinitions (env base : Lean.Environment) (isStock : Le
   match ci with
   | .defnInfo { safety := .safe, .. } | .thmInfo _ =>
     -- `casesOn` comes with its type, as a recursor does
-    if let .str t "casesOn" := name then if agreed? env t matches some (.inductInfo _) then return ← localDefinitions env base isStock t
-    for n in ci.getUsedConstantsAsSet do localDefinitions env base isStock n
-  | .ctorInfo c => return ← localDefinitions env base isStock c.induct
-  | .recInfo { all := t :: _, .. } => return ← localDefinitions env base isStock t
+    if let .str t "casesOn" := name then if agreed? env t matches some (.inductInfo _) then return ← localDefinitions env base isStock installed root t
+    for n in ci.getUsedConstantsAsSet do localDefinitions env base isStock installed root n
+  | .ctorInfo c => return ← localDefinitions env base isStock installed root c.induct
+  | .recInfo { all := t :: _, .. } => return ← localDefinitions env base isStock installed root t
   | .inductInfo { isUnsafe := false, all, .. } =>
     modify fun s => (all.foldl (·.insert ·) s.1, s.2)
     for t in all do
       let some (.inductInfo t) := agreed? env t | throw name
       let some ctors := t.ctors.mapM (agreed? env) | throw name
-      for n in t.type.getUsedConstants ++ ctors.toArray.flatMap (·.type.getUsedConstants) do localDefinitions env base isStock n
+      for n in t.type.getUsedConstants ++ ctors.toArray.flatMap (·.type.getUsedConstants) do localDefinitions env base isStock installed root n
   | _ => throw name
   modify fun s => (s.1, s.2.push ci)
+  if name != root then
+    if let some (_, thm, _) := installed.find? (·.1 == name) then
+      localDefinitions env base isStock installed root thm
 
 /-- Which toolchain `LoopTemplate` `name` is a specialized `_at_` copy (or lifted part) of, when `name` is not itself a
     declared constant in `env`. -/
@@ -743,6 +749,10 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
     if toolchain.contains m then s else d.constNames.foldl (·.insert ·) s
   let isStock (n : Lean.Name) := base.contains n && !foreign.contains n
   let shape? (n : Lean.Name) := if Lean.isSparseCasesOn env n then Lean.Meta.getSparseCasesOnInfoCore env n else none
+  let installed := SourceRewrite.installedExt.getState env
+  let isTakes (n : Lean.Name) := installed.any fun (f, _, ut) => ut && n == SourceRewrite.takesName f
+  let isRewriteThm (n : Lean.Name) := installed.any fun (f, thm, _) =>
+    thm == n && ((Lean.Compiler.CSimp.ext.getState env).map.find? f).any fun e => e.thmName == n && e.toDeclName == SourceRewrite.fusedName f
   let mut fresh := base
   let mut found : Lean.NameMap (Option String) := {}
   for n in copies do
@@ -754,7 +764,7 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
       copies.contains n && isWhileCopy env n && (refusalForCopy? n).isNone
     if reached.all fun n => (found.find? n).any (·.isNone) then continue
     let mut reason := none
-    match (localDefinitions env base isStock name).run ({}, #[]) with
+    match (localDefinitions env base isStock installed name name).run ({}, #[]) with
     | (.error n, _) => reason := some s!"copy: {name} uses {n}, which is neither the toolchain's nor a safe definition of the file"
     | (.ok _, _, needed) =>
       let compiled : Lean.CoreM _ := do
@@ -778,10 +788,20 @@ def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
             Lean.addDecl (.defnDecl { d with value })
             if let some mark := Lean.Compiler.getInlineAttribute? env d.name then
               Lean.setEnv (← Lean.ofExcept <| Lean.Compiler.setInlineAttribute (← Lean.getEnv) d.name mark)
+            if Lean.Compiler.nospecializeAttr.hasTag env d.name then
+              Lean.Compiler.nospecializeAttr.setTag d.name
             if let some args := Lean.Compiler.specializeAttr.getParam? env d.name then
               Lean.setEnv (← Lean.ofExcept <| Lean.Compiler.specializeAttr.setParam (← Lean.getEnv) d.name args)
-            if impure.contains d.name then Lean.Compiler.LCNF.main #[d.name] {}
-          | .thmInfo t => Lean.addDecl (.thmDecl t)
+            if isTakes d.name then
+              let exported := Lean.exportAttr.ext.getState (← Lean.getEnv)
+              for n in [d.name, d.name ++ `_redArg] do
+                Lean.setEnv (← Lean.ofExcept (Lean.exportAttr.setParam (← Lean.getEnv) n `taken))
+              Lean.Compiler.LCNF.main #[d.name] {}
+              Lean.modifyEnv (Lean.exportAttr.ext.setState · exported)
+            else if impure.contains d.name then Lean.Compiler.LCNF.main #[d.name] {}
+          | .thmInfo t =>
+            Lean.addDecl (.thmDecl t)
+            if isRewriteThm t.name then Lean.Compiler.CSimp.add t.name .global
           | .inductInfo t =>
             let types ← t.all.mapM fun n => do
               let t ← Lean.ofExcept <| (agreed? env n).elim (.error "no type") .ok
