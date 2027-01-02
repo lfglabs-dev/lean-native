@@ -63,6 +63,7 @@ private def refused : List (String × String × String) := [
   ("unreadBoolMacro", unreadBool "macro \"gen\" : command => `(@[init initC] opaque c : Bool)\ngen\n", init),
   ("unreadBoolCommand", unreadBool "initialize c : Bool ← mkC 3\n", init),
   ("moduleFile", program "initialize bad 3\n" "module\n", init),
+  ("besideMeta", program "meta initialize pure ()\ninitialize bad 3\n" "module\n", init),
   ("plain", program (slow "my_set"), constant),
   ("closedName", program (slow "my_closed_set"), constant),
   ("initName", program (slow "a___init_b"), constant),
@@ -73,7 +74,10 @@ private def refused : List (String × String × String) := [
 private def honest : List (String × String) := [
   ("honest", program ""),
   ("importsInit", program "" "import Init\n"),
-  ("honestModule", program "" "module\n")]
+  ("honestModule", program "" "module\n"),
+  -- what is marked `meta` runs in the compiler only, also for stock
+  ("metaAction", program "meta initialize pure ()\n" "module\n"),
+  ("metaConstant", program "meta initialize x : Nat ← pure 3\n" "module\n")]
 
 private def has (text part : String) : Bool := part.isEmpty || (text.splitOn part).length > 1
 
@@ -136,6 +140,8 @@ run_cmd withHarness fun h => do
       ("QuietModule", program "initialize bad 1\n" "module\n", some init),
       ("Builtin", program "@[builtin_init] private def act : IO Unit := bad 3\n" "module\n", some builtin),
       ("Honest", program "", none),
+      ("MetaAction", program "meta initialize pure ()\n" "module\n", none),
+      ("BesideMeta", program "meta initialize pure ()\ninitialize bad 1\n" "module\n", some init),
       ("ClosedTerm", program "@[noinline] def less (x : UInt32) : UInt32 := x - 5\n@[noinline] def mk (y : UInt32) : UInt32 := y + less 8\n", none),
       ("ClosedName", program (slow "my_closed_set"), some constant),
       ("ClosedNumber", program (slow "none._closed_0") "module\n", some constant),
@@ -154,8 +160,8 @@ run_cmd withHarness fun h => do
   compile "Loud" "module\nbuiltin_initialize IO.println \"X\"\n"
   compile "Main" "module\npublic def marker : UInt32 := 1\n"
   for (name, head) in [("ImportsMain", "import Main\nimport Loud\n"), ("ImportsMainOnly", "import Main\n"),
-      ("ImportsAllMain", "module\nimport all Main\nimport Loud\n")] do
-    IO.FS.writeFile (h.path s!"{name}.lean") (program "" head)
+      ("ImportsAllMain", "module\nimport all Main\nimport Loud\n"), ("OnlyAllMain", "module\nprelude\nimport all Main\n")] do
+    IO.FS.writeFile (h.path s!"{name}.lean") ((program "initialize bad 3\n" head).replace "public def main" "def main")
     stops name ["build-exe", h.path s!"{name}.lean", "--backend=lnir", "-o", h.path "out"] onlyInit
     stops s!"{name}, plan" ["backend-plan", h.path s!"{name}.lean", "--backend=lnir"] onlyInit
   -- The toolchain's `Init`, in which one module is another one with an action.

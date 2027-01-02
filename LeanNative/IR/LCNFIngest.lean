@@ -290,13 +290,16 @@ def compiledModule? (env : Environment) : Option ModuleIdx :=
 
 /-- The declarations of the compiled module with `[init]` or `[builtin_init]`, and which of the two. `initialize` and
     `builtin_initialize` set them too. This asks the two extensions, not the module's constants: after `--from-olean` the module is an
-    imported one, and the exported entries of a `module` file do not have its `initialize` actions. A `meta initialize` is in
-    the list as well, although the initializer that stock's `main` calls leaves it out. -/
+    imported one, and the exported entries of a `module` file do not have its `initialize` actions. What a `module` file marks
+    `meta` is not in the list: the initializer that stock's `main` calls leaves it out (`EmitC.emitInitFn`). -/
 def startupActions (env : Environment) : List (Lean.Name × String) :=
+  let idx? := compiledModule? env
+  let isModule := idx?.elim env.header.isModule (env.header.moduleData[·]!.isModule)
   [(Lean.regularInitAttr, "init"), (Lean.builtinInitAttr, "builtin_init")].flatMap fun (attr, what) =>
-    let read := (compiledModule? env).elim #[] fun idx =>
+    let read := idx?.elim #[] fun idx =>
       attr.ext.getModuleEntries env idx ++ attr.ext.getModuleEntries env idx (level := .private) ++ attr.ext.getModuleIREntries env idx
-    ((attr.ext.getState env).1.reverse ++ read.toList.map (·.1)).eraseDups.map (·, what)
+    let all := ((attr.ext.getState env).1.reverse ++ read.toList.map (·.1)).eraseDups
+    (all.filter fun n => !(isModule && isMarkedMeta env n)).map (·, what)
 
 /-- The module has start-up actions. -/
 def hasStartup (env : Environment) : Bool := !(startupActions env).isEmpty

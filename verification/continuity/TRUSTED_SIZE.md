@@ -3,10 +3,10 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 41 files with 20,240 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 41 files with 20,243 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
-**Without any option 34 files with 17,137 lines of these matter.** The others act only with an option, which stands beside them
+**Without any option 34 files with 17,140 lines of these matter.** The others act only with an option, which stands beside them
 in the table below. `--backend`, which chooses the route, does not count as an option here.
 
 ## In use by the product
@@ -15,11 +15,11 @@ The entries of `TRUSTED.md`.
 | Entry | Files | Lines |
 |---|---:|---:|
 | `runtime/lean_native_rt.c` | 1 | 577 |
-| `LeanNative/IR/LCNFIngest.lean` | 1 | 1,422 |
+| `LeanNative/IR/LCNFIngest.lean` | 1 | 1,425 |
 | `LeanNative/Driver/BuildExe.lean` | 1 | 1,556 |
 | `LeanNative/Driver/Silent.lean` | 1 | 673 |
 | `LeanNative/Driver/ReplaceGate.lean` | 1 | 1,020 |
-| **Total** | **5** | **5,248** |
+| **Total** | **5** | **5,251** |
 
 ## Experimental, not relied on yet
 Models of processors for the machine code backend. No claim about the product uses them, and `TRUSTED.md` does not
@@ -77,8 +77,8 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |  |
 | `LeanNative/Transform/SimdLoopSpecialize.lean` | 1 | 1,494 | `--simd` |
 | **Total** | **36** | **14,992** | |
-| **Entries and named files** | **41** | **20,240** | |
-| **The same without any option** | **34** | **17,137** | |
+| **Entries and named files** | **41** | **20,243** | |
+| **The same without any option** | **34** | **17,140** | |
 
 Not counted, although `TRUSTED.md` names them:
 
