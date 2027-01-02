@@ -276,8 +276,10 @@ def tryRecursiveWorker? (accTyConst : Name) (container n step3 rawStepFn b0 : Ex
       let mut idxS? : Option Nat := none
       for k in [:args.size] do
         if k != idxJ && k != idxB && idxS?.isNone then
-          if (← isDefEq (← inferType args[k]!) accTy) && (← DivisorFold.onlyFixedScalarOps args[k]!) && (← isDefEq args[k]! zeroExpr) then
-            idxS? := some k
+          if ← isDefEq (← inferType args[k]!) accTy then
+            if ← DivisorFold.onlyFixedScalarOps args[k]! then
+              if ← isDefEq args[k]! zeroExpr then
+                idxS? := some k
       let some idxS := idxS? | return .error s!"{workerName}: running sum does not start at 0"
       for k in [:args.size] do
         if k != idxJ && k != idxB && k != idxS then
@@ -539,7 +541,11 @@ def tryNestedFold? (accTyConst : Name) (container n step3 rawStepFn b0 : Expr) (
           unless (← fixedModContainer sNext) && (← fixedModContainer bNext) do
             return .error "element projection is not a fixed-cost scalar step"
           let some (addL, addR) := addArgs? sNext | return .error "nested running sum is not `p.1 + elem`"
-          unless (← DivisorFold.onlyFixedScalarOps addL) && (← isDefEq addL p1) && !addR.containsFVar p.fvarId! do
+          if addR.containsFVar p.fvarId! then
+            return .error "nested increment depends on loop state"
+          unless ← DivisorFold.onlyFixedScalarOps addL do
+            return .error "nested increment depends on loop state"
+          unless ← isDefEq addL p1 do
             return .error "nested increment depends on loop state"
           let iPlusD ← mkAppM ``HAdd.hAdd #[i, d]
           -- Abstract `i + d` (and any proof of `i + d < n`) into `(k : Nat) (hk : k < n)`:
@@ -550,7 +556,9 @@ def tryNestedFold? (accTyConst : Name) (container n step3 rawStepFn b0 : Expr) (
                 let fuel + 1 := fuel | return t
                 let t ← instantiateMVars t
                 if t == iPlusD then return k
-                if !t.hasLooseBVars && (← isProof t) && (← isDefEq (← inferType t) candPfTy) then return hk
+                if !t.hasLooseBVars then
+                  if ← isProof t then
+                    if ← isDefEq (← inferType t) candPfTy then return hk
                 match t with
                 | .app f a => return .app (← substIdx f fuel) (← substIdx a fuel)
                 | .proj nm idx s => return .proj nm idx (← substIdx s fuel)
