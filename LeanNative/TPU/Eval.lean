@@ -852,7 +852,10 @@ def resultTypeOf (tenv : TypeEnv) : StableHLOOp → Option TensorType
   | .convert _ s e => tenv s |>.map fun ty => { ty with elem := e }
   | .returnOp _ => none
 
-def bindResult (tenv : TypeEnv) (op : StableHLOOp) : TypeEnv :=
+/-- Pass the environment after `op` to `k`. `TypeEnv` is a function, so a definition returning it
+is compiled to take the looked-up name as well, and every lookup would then infer the type of `op`
+again, which is exponential in the length of a chain. -/
+def withResult {α : Type} (tenv : TypeEnv) (op : StableHLOOp) (k : TypeEnv → α) : α :=
   match op, resultTypeOf tenv op with
   | .constant d _, some ty | .add d _ _, some ty | .subtract d _ _, some ty
   | .multiply d _ _, some ty | .divide d _ _, some ty | .remainder d _ _, some ty
@@ -863,8 +866,16 @@ def bindResult (tenv : TypeEnv) (op : StableHLOOp) : TypeEnv :=
   | .select d _ _ _, some ty | .broadcastInDim d _ _ _, some ty
   | .reshape d _ _, some ty | .slice d _ _ _ _, some ty
   | .dynamicSlice d _ _ _, some ty | .dotGeneral d _ _ _ _ _ _ _, some ty
-  | .reduce d _ _ _ _ _, some ty | .convert d _ _, some ty => tenv.bind d ty
-  | _, _ => tenv
+  | .reduce d _ _ _ _ _, some ty | .convert d _ _, some ty => k (tenv.bind d ty)
+  | _, _ => k tenv
+
+def bindResult (tenv : TypeEnv) (op : StableHLOOp) : TypeEnv :=
+  withResult tenv op id
+
+theorem withResult_eq {α : Type} (tenv : TypeEnv) (op : StableHLOOp) (k : TypeEnv → α) :
+    withResult tenv op k = k (bindResult tenv op) := by
+  unfold bindResult withResult
+  split <;> rfl
 
 def ppTyped (dst : String) (op : String) (ty : Option TensorType) : String :=
   match ty with
@@ -1000,7 +1011,7 @@ def ppStableHLOOp (tenv : TypeEnv) (op : StableHLOOp) : String :=
 def ppBody (tenv : TypeEnv) : List StableHLOOp → List String
   | [] => []
   | op :: rest =>
-    ("    " ++ ppStableHLOOp tenv op) :: ppBody (bindResult tenv op) rest
+    withResult tenv op fun next => ("    " ++ ppStableHLOOp tenv op) :: ppBody next rest
 
 def ppFuncOp (f : FuncOp) : String :=
   let params := String.intercalate ", " (f.params.map fun (n, ty) => s!"%{n}: {ppTensorType ty}")
@@ -1263,7 +1274,7 @@ def parseBody (tenv : TypeEnv) : List String → Option (List StableHLOOp)
   | line :: rest => do
     let ' ' :: ' ' :: ' ' :: ' ' :: chars := line.toList | none
     let op ← parseStableHLOOp tenv (String.ofList chars)
-    return op :: (← parseBody (bindResult tenv op) rest)
+    withResult tenv op fun next => do return op :: (← parseBody next rest)
 
 /-- Parse the single-line function signature and newline-separated covered operations. -/
 def parseFuncOp (text : String) : Option FuncOp := do
