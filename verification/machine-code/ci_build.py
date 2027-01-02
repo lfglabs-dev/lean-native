@@ -2,6 +2,9 @@
 
 Run `x86-64/fetch.sh` first. Packages, their order and their targets (every `lean_lib` and `lean_exe`) come from the
 lakefiles, so a new package or library is built without a change here.
+
+`ci_build.py --bridge` does the same for `../lean-mlir-bridge`, which has its own toolchain: every module of it, since
+its default target leaves some out.
 """
 
 import os
@@ -13,6 +16,7 @@ import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+BRIDGE = HERE.parent / "lean-mlir-bridge"
 ALLOWED = {"propext", "Classical.choice", "Quot.sound"}
 NOT_OURS = {".lake", "port", "upstream"}
 # Tests of the audit of a fetched model: (package that builds the model, directory of the model, module that the test
@@ -59,11 +63,11 @@ def in_order(found: dict[str, dict]) -> list[str]:
 
 
 def run(argv: list[str], cwd: Path, env: dict | None = None) -> str:
-    print(f"$ (cd {cwd.relative_to(HERE)} && {' '.join(argv)})", flush=True)
+    print(f"$ (cd {os.path.relpath(cwd, HERE)} && {' '.join(argv)})", flush=True)
     proc = subprocess.run(argv, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     print(proc.stdout, end="", flush=True)
     if proc.returncode:
-        fail(f"{cwd.relative_to(HERE)}: {' '.join(argv)}: exit {proc.returncode}")
+        fail(f"{os.path.relpath(cwd, HERE)}: {' '.join(argv)}: exit {proc.returncode}")
     return proc.stdout
 
 
@@ -98,7 +102,19 @@ def audit(package: Path, config: dict) -> None:
                 fail(f"{package}: the audit did not answer")
 
 
+def bridge() -> None:
+    modules = sorted(".".join(p.relative_to(BRIDGE).with_suffix("").parts) for p in BRIDGE.rglob("*.lean")
+                     if ".lake" not in p.relative_to(BRIDGE).parts)
+    run(["lake", "build", *modules], BRIDGE)
+    audit(BRIDGE, {})
+    print(f"ci_build: ok, lean-mlir-bridge, {len(modules)} modules", flush=True)
+
+
 def main() -> None:
+    if sys.argv[1:] == ["--bridge"]:
+        return bridge()
+    if sys.argv[1:]:
+        fail(f"arguments: {sys.argv[1:]}")
     found = packages()
     for name in in_order(found):
         start = time.monotonic()
