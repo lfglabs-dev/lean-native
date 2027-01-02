@@ -226,7 +226,7 @@ theorem word_entry {size bytes mask : Nat} {f : ByteArray → β} (computes : Co
         rw [rdi]; exact at_offset low (by omega)
       have hin : W.In src (a.int.gpr.get .rdi + BitVec.ofNat 64 (24 + i) : U64).toNat := ⟨by omega, by omega⟩
       exact ⟨⟨Nat.lt_of_lt_of_le hin.2 low, map.readable _ _ ls hin⟩, fun _ j c hj l l' => push_apart map ls hin l' hj l⟩
-  refine (computes file name allowed callers rep p.file p.machine _ n m loaded site hsite cfg fp v mem (by rwa [size_bytesOf] at agree) a back xs rip
+  refine (computes.2 file name allowed callers rep p.file p.machine _ n m loaded site hsite cfg fp v mem (by rwa [size_bytesOf] at agree) a back xs rip
     bytes).trans fun b mem' ans => .done ?_
   have still : ∀ {ran}, Came ran (f xs) v (isCall m (n + site)) (n + site) back a mem b mem' →
       HeapHolds W h fp v (slot (isCall m (n + site)) a) mem' := fun c => holds_still hold fun k hk => c.memory k fun _ => hk

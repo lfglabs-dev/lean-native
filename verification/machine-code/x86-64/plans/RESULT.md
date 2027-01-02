@@ -66,7 +66,7 @@ for whole machines, with interrupts and page faults, there is `call_total`, whic
 
 ## Ordered folds over the bytes of a `ByteArray`
 
-**`ComputesWord size bytes mask f`** (`Plans/ByteComputes.lean`): the machine code `bytes` computes `f : ByteArray → β`, for a word type `β`. Like `ComputesArray` it speaks of every
+**`ComputesWord size bytes mask f`** (`Plans/ByteComputes.lean`): the machine code `bytes` computes `f : ByteArray → β`, where `β` is a word of at most 64 bits (this bound is part of the statement). Like `ComputesArray` it speaks of every
 file that `Image.check` accepts with these bytes, every load and every checked call, and names no plan, term or search. RDI is the object, RSI its length, RDX the feature word.
 Each execution comes back with the word in RAX, extended with zeros, and status 1 in RDX; or, only if a bit of `mask` is missing, with 0 in both. Nothing is written but the return address of a `call`; the
 callee-saved registers and DF are kept. It holds for every length, 0 too, and no byte behind the array has to be readable. The head of the module lists the differences from `ComputesArray`.
@@ -74,10 +74,10 @@ MXCSR is not among the registers that `Vec.Reaches` names: `step_mxcsr` says of 
 
 | theorem | what it says |
 |---|---|
-| `computes_word` | **the class**: for every loop `F : BFold` and every `f` that it is (`F.Is f`), bytes that `Entry.check` accepts compute `f`, with mask 3 (SSE2, CMOV). The second kernel may be any one with `Right F k` |
+| `computes_word` | **the class**: for every loop `F : BFold` and every `f` that it is (`F.Is f`) with a result of at most 64 bits, bytes that `Entry.check` accepts compute `f`, with mask 3 (SSE2, CMOV). The second kernel may be any one with `Right F k` |
 | `split_right` | every kernel that `splitK` makes is right: blocks of 64 bytes in lanes of AVX-512, for a step `s ↦ φ s ⋄ g b` where `φ` is a product and `⋄` is `+`, or `φ` is linear over GF(2) and `⋄` is exclusive or |
 | `foldl_bytes`, `forIn_bytes`, `index_bytes`, `range_bytes` | `xs.foldl`, `for b in xs`, and index loops are folds over the bytes |
-| `table_is` | the table loop `T[(c ^^^ b) &&& 255]! ^^^ (c >>> 8)` is in the class, for any table and any two constants. The theorem is about the value of `T[i]!`: for a table with fewer than 256 entries the compiled function also calls the panic handler, and the code does not |
+| `table_is` | the table loop `T[(c ^^^ b) &&& 255]! ^^^ (c >>> 8)` is in the class, for any table and any two constants. The theorem is about the value of `T[i]!`: with fewer than 256 entries a lookup can be out of bounds; then the compiled function also calls the panic handler, and the code does not |
 | `crc32_computes`, `crc32c_computes`, `hash_computes`, `adler_computes` | 477, 480, 168 and 150 bytes compute the functions of `Plans/ByteLoops.lean`, one byte at a time |
 | `crc32Lanes_computes`, `crc32cLanes_computes`, `hashLanes_computes` | 8235, 8241 and 1550 bytes compute them, with a kernel for blocks. `crc32c` differs from `crc32` in one constant |
 | `bytes_premises`, `hash_unique`, `hash_not` | the premises hold together in one state; the bytes of the hash compute only functions with one certain value on 4 given bytes, so not a wrong function |

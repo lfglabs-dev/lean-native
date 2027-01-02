@@ -105,7 +105,7 @@ theorem bytes_premises : Image.check hashProgram tailName (bytesOf 168 hashNumbe
 theorem hash_run {mask : Nat} {f : ByteArray → UInt32} (c : ComputesWord 168 hashNumber mask f) :
     Vec.Reaches host footprint (view v₀) (Came true (f word4) (view v₀) false 0x4000b0 0x5000 byteStart (byteMemory hashProgram))
       byteStart (byteMemory hashProgram) := by
-  have r := c hashProgram tailName [passName] [passObject] _ hash_program rfl 4096 0 _ (tail_loaded hash_le (by decide)) 0x4000b0 (.head _) host
+  have r := c.2 hashProgram tailName [passName] [passObject] _ hash_program rfl 4096 0 _ (tail_loaded hash_le (by decide)) 0x4000b0 (.head _) host
     footprint (view v₀) _ (byte_agree (by decide)) byteStart 0x5000 word4 rfl (by rw [hash_jmp]; exact byte_call)
   rw [hash_jmp] at r
   exact r.trans fun _ _ d => .done (d.resolve_right fun n => n.1 byte_served)

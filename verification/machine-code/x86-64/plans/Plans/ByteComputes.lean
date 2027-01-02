@@ -18,9 +18,11 @@ The differences from `ComputesArray`:
 * The result is the whole of RAX: `f xs` extended with zeros. So nothing is read from memory after the call, and no byte but the return address that
   `call` pushes is written, if the code runs or not.
 * If the code declines, RAX is 0.
-* The result type is every word of `Word` of at most 64 bits (`Came.fits`: a wider one would not fit into RAX), with `β` in place of `Array UInt32`.
-* Nothing is said about MXCSR (see below), and nothing about the registers that the calling convention of x86-64 Linux lets a function change: RCX, RSI, RDI, R8 to
-  R11, the flags but DF, and all of the vector registers. A caller must not have anything in them that it still needs.
+* The result type is a word of `Word` of at most 64 bits, with `β` in place of `Array UInt32`. A wider one would not fit into RAX. The bound is the first
+  part of `ComputesWord`, and `Came.fits` gives it after every call, also a declined one.
+* Nothing is said about MXCSR (see below). The calling convention of x86-64 Linux lets a function change RCX, RSI, RDI, R8 to R11, the flags but DF, and all
+  vector and mask registers. Of these the statement says one thing (`Came.upper`): bits 128 to 511 of each of ZMM0 to ZMM15 are as before, or all 0. So a
+  caller must not have anything in them that it still needs.
 
 The object may be persistent or shared: nobody writes to it, and the premise does not speak of its reference count (`ByteObject.call`).
 -/
@@ -77,11 +79,11 @@ def CameBack (mask : Nat) (v : View) (call : Bool) (site : Nat) (back : U64) (r 
     (b : Vec.Registers) (mem' : Contents) : Prop :=
   Came true r v call site back a mem b mem' ∨ ¬ Served mask a ∧ Came false r v call site back a mem b mem'
 
-/-- **The code `bytes` computes `f`.** `file` is a program or library in which `Image.check` finds these bytes under the name `symbol`; it is loaded at
+/-- **The code `bytes` computes `f`**, and the word has at most 64 bits. `file` is a program or library in which `Image.check` finds these bytes under the name `symbol`; it is loaded at
 `n`, and memory is as loaded where the entry and the call are (`Agree`). The CPU is at a checked call site and the caller has done what `ByteCall` says.
 Then every execution comes back to the caller, as `CameBack` says: with the word `f xs` if the feature word has all bits of `mask`; otherwise with
 this word or with status 0. -/
-def ComputesWord (size bytes mask : Nat) (f : ByteArray → β) : Prop :=
+def ComputesWord (size bytes mask : Nat) (f : ByteArray → β) : Prop := m ≤ 64 ∧
   ∀ (file symbol : ByteArray) (allowed callers : List ByteArray) (rep : Image.Report),
     Image.check file symbol (bytesOf size bytes) allowed callers = .ok rep → rep.view.machine = .x86_64 →
   ∀ (P n : Nat) (l : Image.Memory), Image.Loaded P file rep.view n l →
@@ -94,8 +96,9 @@ def ComputesWord (size bytes mask : Nat) (f : ByteArray → β) : Prop :=
 /-- A larger mask says less. -/
 theorem ComputesWord.mono {size bytes mask mask' : Nat} {f : ByteArray → β} (h : ComputesWord size bytes mask f) (le : mask' &&& mask = mask) :
     ComputesWord size bytes mask' f := by
+  refine ⟨h.1, ?_⟩
   intro file symbol allowed callers rep hk hv P n l hl site hs h' fp v mem hm a back xs rip s
-  refine (h file symbol allowed callers rep hk hv P n l hl site hs h' fp v mem hm a back xs rip s).trans fun _ _ d => .done ?_
+  refine (h.2 file symbol allowed callers rep hk hv P n l hl site hs h' fp v mem hm a back xs rip s).trans fun _ _ d => .done ?_
   refine d.imp_right fun d => ⟨fun t => d.1 ?_, d.2⟩
   unfold Served at t ⊢
   rw [← le, BitVec.ofNat_and, ← BitVec.and_assoc, t]
@@ -230,6 +233,7 @@ find: if the checker of the entry accepts the bytes, they compute `f`. The mask 
 theorem computes_word {f : ByteArray → β} (is : F.Is f) (right : ∀ k, fast = some k → Right F k) {g g' : Found} {size bytes : Nat}
     (hc : check (bytePlan name F fast) g g' (bits (bytesOf size bytes)) = true)
     (fits : m ≤ 64 := by decide) : ComputesWord size bytes 3 f := by
+  refine ⟨fits, ?_⟩
   intro file symbol allowed callers rep hk hv P n l hl site hs h fp v mem hm a back xs rip s
   refine (call_correct (r := byteRule name F fast right) hc hk hv hl hs ((size_bytesOf size bytes).symm ▸ hm) rip s.ready).trans
     fun _ _ d => .done ?_
