@@ -225,7 +225,8 @@ the runtime.
 - **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
   `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
   it: `withElaboratedFile` before it elaborates a user's `.lean` file, with `BuildExe.elaborateFile` or
-  `SourceRewrite.elaborate`, and `withImportedOlean` and `toolchainOnly` before `Lean.importModules`. Each import that
+  `SourceRewrite.elaborate`, and `withImportedOlean` before `LCNFIngest.importCompiled` and `toolchainOnly` before
+  `Lean.importModules`. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
   that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate's
   `accept` import with `loadExts := false`, which runs no initializer.
@@ -241,8 +242,8 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1203 lines\
-`LeanNative/Driver/BuildExe.lean`, 1505 lines
+`LeanNative/IR/LCNFIngest.lean`, 1395 lines\
+`LeanNative/Driver/BuildExe.lean`, 1519 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -282,9 +283,9 @@ the runtime.
   of a type, and every constant whose type is an equation `f = g`, whether `csimp` is in force or not. It does not ask
   whether the compiler really moves the code. Types and proofs inside a definition's body count too, so it also
   refuses definitions that hold no such code. It refuses every definition in three cases: an equation for a function
-  of the toolchain, or a definition under a name that the compiler gives to its own parts, leads to `unsafe` code; it
-  cannot read a library; or the program or a library has a constant `f._unsafe_rec` that is not a `partial`-marked
-  definition beside `f` in the same module, the form that Lean gives it. When none of the three holds, and no
+  of the toolchain, or a definition under a name that the compiler gives to its own parts, leads to `unsafe` code; no
+  one environment shows all code of the libraries; or the program or a library has a constant `f._unsafe_rec` of which
+  `LCNFIngest.isForgedRec` holds. When none of the three holds, and no
   definition of the program or of a library is `unsafe` or itself leads by one of those steps to an `unsafe` definition
   of the toolchain, nothing is refused. If anything is refused, then so is each definition under a name that the compiler gives to its own
   parts, and a part that the compiler made is accepted only if accepted code calls it and the definition whose name it
@@ -294,9 +295,24 @@ the runtime.
   copy that the compiler made of a safe definition of the toolchain can hold such code and be compiled natively. A
   definition of the program or of a library that itself leads by one of those steps to an `unsafe` definition of the
   toolchain is refused.
+  Before this, `IngestValidate.refuseTakenName` stops the build on a constant outside the toolchain that the compiler can
+  take for another: one of which `isForgedRec` holds, or one with a name that the compiler gives to a part of an existing
+  constant or knows from another module (`LCNFIngest.UserCode.rivals`), if the two are of one package or some file outside the
+  toolchain can mean both by that name (`LCNFIngest.UserCode.clash`). A name that a library of another package hides from a
+  file is therefore ignored there, unless code or an `implemented_by` that the file can see names it. A proof passes this test
+  by names, however it is declared, and counts as a constant without parts, unless it is `extern` or `export`; for
+  `isForgedRec` see below. The build also stops if the code of a library cannot be read.
+  The check goes by names; it does not establish what Lean generated. `isForgedRec` accepts a `partial`-marked `f._unsafe_rec`
+  only beside an `f` of the same module and type that is neither `unsafe` nor marked `partial`. If that type is a proposition,
+  any body passes: both are proofs, and Lean's compiler erases these. For any other type it relies on a record: if
+  `Lean.Elab.Structural.eqnInfoExt`, `Lean.Elab.WF.eqnInfoExt` or `Lean.Elab.PartialFixpoint.eqnInfoExt` has an entry for `f`,
+  the body must be the one in the entry, up to proofs. A metaprogram that changes this entry or the compiler's own tables
+  passes. Lean keeps an entry also for an `opaque` `f` that is recursive by itself. Beside an `opaque` `f` without an entry any
+  body passes that names no other `partial`-marked definition than an `_unsafe_rec`.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
-  `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
-  (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
+  `LCNFIngest.importCompiled` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
+  (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`): this imports the program's module with all that it holds itself and,
+  if it is a `module`, without what its libraries hide. And
   `BuildExe.toolchainOnly` does so before it imports the toolchain's modules alone, to compile a
   definition again with the toolchain's own passes: for dataflow and the replacement gate below
   (`stockCandidates`), and for the eight toolchain loop templates (`whileCopies`). There is no second import for a
