@@ -229,7 +229,8 @@ def audit_test(package: Path) -> None:
             ({"Planted": planted("True", "True.intro")}, "Planted", "audit: "),
             ({"Other": right, "Planted": planted("True", "False"), "Both": both}, "Planted Both", mismatch),
             ({"Other": right, "Planted": planted("True", "True.intro"), "Both": both}, "Planted Both", "audit: "),
-            ({"Other": right, "Planted": "theorem planted : True := sorry\n", "Both": both}, "Planted Other Both", "sorryAx")):
+            ({"Other": right, "Planted": "theorem planted : True := sorry\n", "Both": both}, "Planted Other Both", "sorryAx"),
+            ({"Planted": right, "Other": "import Planted\ntheorem other : True := planted\n", "Both": "import Other\n"}, "Planted Both", "audit: ")):
         with tempfile.TemporaryDirectory() as tmp:
             for name, text in sources.items():
                 (Path(tmp) / f"{name}.lean").write_text(text, encoding="utf-8")

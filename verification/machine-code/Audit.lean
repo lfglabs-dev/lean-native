@@ -24,13 +24,17 @@ run_cmd do
     for c in env.header.moduleData[i.toNat]!.constNames do
       todo := todo.push (c, c)
   let declared := todo
-  let inside := NameSet.ofList modules
+  let audited := NameSet.ofList modules
+  -- A module from elsewhere may import one of these: the bridge has its own version of two files of LeanMLIR. It is checked again too. `moduleNames`
+  -- lists each module after its imports.
+  let mut inside := audited
   let mut imports : Array Import := #[]
-  for m in modules do
-    let some i := env.getModuleIdx? m | throwError "{m} is not imported"
-    for imp in env.header.moduleData[i.toNat]!.imports do
-      unless inside.contains imp.module || imports.any (·.module == imp.module) do
-        imports := imports.push { module := imp.module }
+  for (m, data) in env.header.moduleNames.zip env.header.moduleData do
+    if inside.contains m || data.imports.any (inside.contains ·.module) then
+      inside := inside.insert m
+      for imp in data.imports do
+        unless inside.contains imp.module || imports.any (·.module == imp.module) do
+          imports := imports.push { module := imp.module }
   -- Lean makes the lemmas that it needs about a definition, such as `f.eq_2`, where it needs them. So two modules may declare the same theorem,
   -- and `env` shows only one of the two. Each is taken from its own module here. The second one is checked under another name.
   let usedBy (c : ConstantInfo) : Array Name := c.type.getUsedConstants ++ match c with
@@ -39,11 +43,11 @@ run_cmd do
   let base ← importModules imports {}
   let mut once : Std.HashMap Name ConstantInfo := {}
   let mut twice : Std.HashMap Name ConstantInfo := {}
-  for m in modules do
-    let some i := env.getModuleIdx? m | throwError "{m} is not imported"
-    for c in env.header.moduleData[i.toNat]!.constants do
+  for (m, data) in env.header.moduleNames.zip env.header.moduleData do
+    unless inside.contains m do continue
+    for c in data.constants do
       -- `unsafe` and `partial` constants are never declared twice (below), so the walk finds them in `env`
-      unless c.isUnsafe || c.isPartial do todo := todo ++ (usedBy c).map (·, c.name)
+      if audited.contains m && !c.isUnsafe && !c.isPartial then todo := todo ++ (usedBy c).map (·, c.name)
       let some first := (base.find? c.name).or once[c.name]? | once := once.insert c.name c
       let (.thmInfo here, .thmInfo there) := (c, first) | throwError "{c.name} is declared twice, and not as a theorem"
       unless here.type == there.type && here.levelParams == there.levelParams do throwError "{c.name} is declared twice, with two statements"
