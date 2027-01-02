@@ -3,7 +3,7 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 20 files with 8,836 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 20 files with 9,039 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
 ## In use by the product
@@ -42,7 +42,7 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Driver/FoldFusion.lean` | 1 | 371 |
 | `LeanNative/Driver/KernelBase.lean` | 1 | 35 |
 | `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |
-| `LeanNative/Driver/KernelRoute.lean` | 1 | 220 |
+| `LeanNative/Driver/KernelRoute.lean` | 1 | 423 |
 | `LeanNative/Driver/ParRecognise.lean` | 1 | 472 |
 | `LeanNative/Driver/SourceRewrite.lean` | 1 | 317 |
 | `LeanNative/Driver/TreeWalk.lean` | 1 | 388 |
@@ -52,8 +52,8 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |
 | `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` | 1 | 93 |
 | `scripts/check_runtime_abi_sync.py` | 1 | 180 |
-| **Total** | **15** | **3,652** |
-| **Entries and named files** | **20** | **8,836** |
+| **Total** | **15** | **3,855** |
+| **Entries and named files** | **20** | **9,039** |
 
 ## Trusted without a size here
 These are not in this repository. They are far larger than everything above.
