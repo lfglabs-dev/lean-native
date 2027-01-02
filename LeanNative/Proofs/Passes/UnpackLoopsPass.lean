@@ -11,8 +11,8 @@ stays as it is.
 What the theorem asks of the functions outside the module:
 
 * `UnpackShims`: `lean_native_rt_ctor_set` stores an object in the named field of an object that nobody shares,
-  `lean_native_rt_del_object` frees one object and does nothing else, and `RangeShimSpec` for the test, the conversions and
-  the operations on small `Nat`s;
+  `lean_native_rt_del_object` frees one object and does nothing else, `lean_native_rt_uint64_of_nat` gives the word of a
+  small `Nat`, and `RangeShimSpec` for the test, the box and the operations on small `Nat`s;
 * `ExtRenameOn A`, which the other stages need too: a function in `A` does not depend on addresses;
 * `ObjExt`, which the last stages need too: these functions keep to their C signatures.
 -/
@@ -71,7 +71,7 @@ theorem build_externSigs {P : Plan} {m m' : Module} (hb : build P m = some m') :
   cases hb; rfl
 
 /-- **The pass is right for every plan**, for callers that hold only addresses in `N`. -/
-theorem runModule_refines_at {ext : ExtOracle} {N : Nat → Prop} (hset : UnpackShims ext)
+theorem runModule_refines_at {ext : ExtOracle} {N : Nat → Prop} (hset : RuntimeStep (wide ext))
     (hloc : ∀ n₀, N n₀ → ExtLocal n₀ ext) (plan : Module → Plan) {m : Module} (objects : ObjExt m.externSigs ext) :
     ModRefines ext (fun f ps r e h => (unpackAdm f ps r e h ∧ N h.nextAddr) ∧ objAdm f ps r e h) m
       (runModule plan m) := by
@@ -85,7 +85,7 @@ theorem runModule_refines_at {ext : ExtOracle} {N : Nat → Prop} (hset : Unpack
       rw [Bool.and_eq_true, Bool.and_eq_true] at ty
       replace ty := ty.1
       intro fn d hd
-      obtain ⟨d', hd', hp, hr⟩ := build_refines_at (wide_step hset) (fun n₀ hn => wide_local (hloc n₀ hn)) hb fn d hd
+      obtain ⟨d', hd', hp, hr⟩ := build_refines_at hset (fun n₀ hn => wide_local (hloc n₀ hn)) hb fn d hd
       refine ⟨d', hd', hp, fun roots env h Q hA hQ hE => ?_⟩
       have X := wide_objExt objects
       have run := hr roots env h Q hA.1 hQ (OmniEval.mono (typed_run (runs_rules _) ty.1 X.1
@@ -102,7 +102,7 @@ theorem runModule_refines {A : String → Bool} {ext : ExtOracle} (hset : Unpack
     (hCalls : extCallsIn A m = true) (objects : ObjExt m.externSigs ext) :
     ModRefines ext (fun f ps r e h => unpackAdm f ps r e h ∧ objAdm f ps r e h) m (runModule plan m) :=
   modRefines_of_extOn hCalls fun fn d hd =>
-    have ⟨d', h1, h2, h3⟩ := runModule_refines_at (N := fun _ => True) (shims_extOn hA hset)
+    have ⟨d', h1, h2, h3⟩ := runModule_refines_at (N := fun _ => True) (wide_step hA hset)
       (fun n₀ _ => extLocal_extOn (hX n₀)) plan (objExt_extOn A objects) fn d hd
     ⟨d', h1, h2, fun roots env h Q ha => h3 roots env h Q ⟨⟨ha.1, trivial⟩, ha.2⟩⟩
 

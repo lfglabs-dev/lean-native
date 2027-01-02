@@ -404,8 +404,8 @@ def rangePrograms : List Program := [
     ["declaration 0 runtime-function-redefined"],
   unplanned (looped (next (nat "add") (again [5, 1, 5])) ++ [mistyped]) "object-types-not-certain",
   unplanned (looped (.call 4 u64 "lean_native_rt_unbox" [0] (next (nat "add") (again [5, 1, 5])))) "tag-already-read",
-  -- the test of one operation (tag first, then the word) leaves the others to this pass
-  rewrites rangeSpec (looped (.call 3 (.scalar .i8) "lean_native_rt_is_scalar" [0] (.call 4 u64 "lean_native_rt_unbox" [0]
+  -- the test that `UnpackLoops` puts around one operation leaves the others to this pass
+  rewrites rangeSpec (looped (.call 3 (.scalar .i8) "lean_native_rt_is_scalar" [0] (.call 4 u64 "lean_native_rt_uint64_of_nat" [0]
     (next (nat "add") (again [5, 1, 5]))))) ["declaration 0 applied"],
   unplanned [decl "f" [word 0] (.ret 0)] "no-nat-operation",
   unplanned (looped ((List.range 257).foldr (fun _ k => .rcInc 2 1 k) (.ret 2))) "too-large",

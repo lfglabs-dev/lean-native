@@ -1,6 +1,7 @@
 import LeanNative.Proofs.Passes.UnpackWorker
 import LeanNative.Proofs.Passes.ExtOn
 import LeanNative.Proofs.Passes.RangeSpecRules
+import LeanNative.Proofs.Passes.NatCountdownSpecProofs
 import LeanNative.Proofs.Passes.ObjTypesProofs
 
 /-!
@@ -16,7 +17,8 @@ It speaks only of what a constructor object can hold: an object, in an object wi
 checks for both. The proof goes through `wide`, an oracle whose setter stores every value.
 
 `ObjDeleteSpec` says what `lean_native_rt_del_object` did in the old code when the object that it frees was never built
-in the new code. The guards around an operation on `Nat` use the laws of `RangeShimSpec`, as the range copies do.
+in the new code. The guards around an operation on `Nat` use the laws of `RangeShimSpec`, as the range copies do, and
+`NatWordSpec` for the word of a small `Nat`.
 -/
 
 namespace LeanNative.Proofs.Passes.UnpackExt
@@ -63,10 +65,19 @@ def ObjDeleteSpec (ext : ExtOracle) : Prop :=
   ∀ (a : Addr) (h : Heap) (o : HeapObj) (Q : Val → Heap → Prop), h.lookup? a = some o → o.pers = false →
     ext deleter [.ptr a] h Q → Q .unit (h.eraseCell a)
 
+/-- **The word of a small `Nat`**: `lean_native_rt_uint64_of_nat` gives it, changes nothing, and returns. This is one
+    direction of the registered law `NatShimSpec.cast` (`natWord_of_cast`). -/
+def NatWordSpec (ext : ExtOracle) : Prop :=
+  ∀ n, n < 2 ^ 63 → ∀ (h : Heap) (Q : Val → Heap → Prop), Q (RangeFactsProofs.word64 n) h → ext wordSym [.imm n] h Q
+
+theorem natWord_of_cast {ext : ExtOracle} (S : NatCountdownSpecProofs.NatShimSpec ext) : NatWordSpec ext :=
+  fun n hn h Q => (S.cast n hn h Q).2
+
 /-- The functions of the runtime that the new code calls, or whose work it does without a call. -/
 structure UnpackShims (ext : ExtOracle) : Prop where
   store : ObjSetterSpec ext
   delete : ObjDeleteSpec ext
+  word : NatWordSpec ext
   range : RangeShimSpec ext
 
 /-- `ext`, with a setter that stores a value that is no object, too. What `ext` does with such a value is dropped. And the
@@ -103,22 +114,28 @@ theorem wide_store {ext : ExtOracle} (hs : ObjSetterSpec ext) : SetterStep (wide
       exact he.2.2 ▸ hv
     | false => exact .inr (.inl ⟨rfl, a, w, v, o, rfl, hv, hl, hr, hi, hq⟩)
 
-/-- **The laws that the simulation uses** hold for `wide ext`. -/
-theorem wide_step {ext : ExtOracle} (S : UnpackShims ext) : RuntimeStep (wide ext) where
-  store := wide_store S.store
-  del a h o Q hl hp hc := S.delete a h o Q hl hp (of_wide (by decide) (by decide) hc)
+/-- The setter's contract for an oracle that offers only the functions in `A`. -/
+theorem setter_extOn {A : String → Bool} {ext : ExtOracle} (hA : A setter = true) (hs : ObjSetterSpec ext) :
+    ObjSetterSpec (extOn A ext) := fun a w v h o Q hl hr hi ht hn hv =>
+  ⟨fun hc => (hs a w v h o Q hl hr hi ht hn hv).1 hc.2, fun hq => ⟨hA, (hs a w v h o Q hl hr hi ht hn hv).2 hq⟩⟩
+
+/-- **The laws that the simulation uses** hold for `wide (extOn A ext)`, if `A` has the functions that the new code calls. -/
+theorem wide_step {A : String → Bool} {ext : ExtOracle} (hA : ∀ fn ∈ reserved, A fn = true) (S : UnpackShims ext) :
+    RuntimeStep (wide (extOn A ext)) where
+  store := wide_store (setter_extOn (hA _ (by decide)) S.store)
+  del a h o Q hl hp hc := S.delete a h o Q hl hp (of_wide (by decide) (by decide) hc).2
   test v h Q hq := by
     cases hv : isObjVal v with
-    | true => exact wide_of (by decide) (S.range.test v hv h Q hq)
+    | true => exact wide_of (by decide) ⟨hA _ (by decide), S.range.test v hv h Q hq⟩
     | false => cases v with
       | word _ _ | unit => exact .inr (.inr ⟨rfl, _, rfl, hv, hq⟩)
       | _ => cases hv
-  word _ hn _ _ hq := wide_of (by decide) (S.range.unbox_imm hn hq)
-  box n hn h Q hq := wide_of (by decide) (S.range.box n hn h Q hq)
+  word n hn h Q hq := wide_of (by decide) ⟨hA _ (by decide), S.word n hn h Q hq⟩
+  box n hn h Q hq := wide_of (by decide) ⟨hA _ (by decide), S.range.box n hn h Q hq⟩
   arith op n m h1 h2 h3 h Q hc :=
-    S.range.arith op n m h1 h2 h3 h Q (of_wide (by cases op <;> decide) (by cases op <;> decide) hc)
+    S.range.arith op n m h1 h2 h3 h Q (of_wide (by cases op <;> decide) (by cases op <;> decide) hc).2
   cmp op n m h1 h2 h Q hc :=
-    S.range.cmp op n m h1 h2 h Q (of_wide (by cases op <;> decide) (by cases op <;> decide) hc)
+    S.range.cmp op n m h1 h2 h Q (of_wide (by cases op <;> decide) (by cases op <;> decide) hc).2
 
 /-- What the arguments of the setter are after a renaming. -/
 theorem setter_args {ρ : AMap} {a : Addr} {w : BitVec 64} {v : Val} {args' : List Val}
@@ -191,23 +208,6 @@ theorem runs_rules (prog : ProgEnv) : Rules prog (OmniEval prog) where
   jmp a b c _ d := .jmp a b c d
   guardTrue a b := .guardTrue a b
   guardFalse a b := .guardFalse a b
-
-/-- The laws for an oracle that offers only the functions in `A`. -/
-theorem shims_extOn {A : String → Bool} {ext : ExtOracle} (hA : ∀ fn ∈ reserved, A fn = true) (S : UnpackShims ext) :
-    UnpackShims (extOn A ext) where
-  store a w v h o Q hl hr hi ht hn hv :=
-    ⟨fun hc => (S.store a w v h o Q hl hr hi ht hn hv).1 hc.2,
-      fun hq => ⟨hA _ (by decide), (S.store a w v h o Q hl hr hi ht hn hv).2 hq⟩⟩
-  delete a h o Q hl hp hc := S.delete a h o Q hl hp hc.2
-  range :=
-    { test := fun v hv h Q hq => ⟨hA _ (by decide), S.range.test v hv h Q hq⟩
-      unbox := fun v h Q hq => ⟨hA _ (by decide), S.range.unbox v h Q hq⟩
-      box := fun n hn h Q hq => ⟨hA _ (by decide), S.range.box n hn h Q hq⟩
-      arith := fun op n m h1 h2 h3 h Q hc => S.range.arith op n m h1 h2 h3 h Q hc.2
-      cmp := fun op n m h1 h2 h Q hc => S.range.cmp op n m h1 h2 h Q hc.2
-      ofNat := fun f s hf n hn h Q hc => S.range.ofNat f s hf n hn h Q hc.2
-      toNat := fun f s hf v h Q hc => S.range.toNat f s hf v h Q hc.2
-      size := fun f hi hf v h Q hc => ⟨hc.1, S.range.size f hi hf v h Q hc.2⟩ }
 
 theorem objExt_extOn {sigs} {ext : ExtOracle} (A : String → Bool) (X : ObjExt sigs ext) : ObjExt sigs (extOn A ext) :=
   fun f s hs vs h Q hv hh hc => ⟨hc.1, X f s hs vs h Q hv hh hc.2⟩

@@ -1675,7 +1675,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.UnpackExt.wide_step
   , ``LeanNative.Proofs.Passes.UnpackExt.wide_local
   , ``LeanNative.Proofs.Passes.UnpackExt.wide_objExt
-  , ``LeanNative.Proofs.Passes.UnpackExt.shims_extOn
+  , ``LeanNative.Proofs.Passes.UnpackExt.setter_extOn
+  , ``LeanNative.Proofs.Passes.UnpackExt.natWord_of_cast
   , ``LeanNative.Proofs.Passes.UnpackExt.wide_store
   , ``LeanNative.Proofs.Passes.UnpackGuard.wordOp_ok
   , ``LeanNative.Proofs.Passes.UnpackGuard.tails_ok

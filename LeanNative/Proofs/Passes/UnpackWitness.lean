@@ -36,7 +36,7 @@ theorem unpackLoops_refinesUpFrom {ext : ExtOracle} {m : Module} {A : String →
   rcases hU with h | ⟨hs, hA, hCalls⟩
   · rw [h]; exact ModRefines.up (ModRefines.refl _ _ _)
   · refine ModRefinesUp.mono_adm (fun _ _ _ _ _ ha => ?_) (ModRefines.up (modRefines_of_extOn hCalls
-      (runModule_refines_at (N := (N ≤ ·)) (shims_extOn hA hs) (fun n₀ hn => extLocal_extOn (hX n₀ hn))
+      (runModule_refines_at (N := (N ≤ ·)) (wide_step hA hs) (fun n₀ hn => extLocal_extOn (hX n₀ hn))
         (Analysis.UnpackPlan.plan optimizeModuleCore) (objExt_extOn A objects))))
     exact ⟨⟨⟨ha.1.2.1.1, ha.1.2.1.2.1, ha.1.2.1.2.2.1, ha.1.2.2.1⟩, ha.2⟩, ha.1.2.2.2⟩
 
@@ -108,6 +108,7 @@ theorem model2_range : RangeShimSpec model2 where
 theorem model2_shims : UnpackShims model2 where
   store := model2_store
   delete a h o Q _ _ hc := by rw [model2_off (by decide)] at hc; exact hc.elim
+  word _ _ h Q hq := by rw [model2_off (by decide)]; exact hq
   range := model2_range
 
 theorem model2_setter : ScalarSetter.SetterSpec model2 := by

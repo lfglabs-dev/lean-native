@@ -342,6 +342,11 @@ theorem joint_unpack : UnpackShims joint where
     obtain ⟨h', e, hq⟩ := hc
     simp only [store, deleter, ↓reduceIte, heapDelShallow, hl, Option.bind_some, hp, Bool.false_eq_true] at e
     cases e; exact hq
+  word n hn h Q hq := by
+    have h1 : (ofNat.lookup UnpackLoops.wordSym) = some .i64 := by decide
+    have h2 : UnpackLoops.wordSym ≠ "lean_native_rt_is_scalar" := by decide
+    exact .inr (.inr (.inr ⟨_, by simp only [nat, h1, h2, hn, ↓reduceIte, Option.map_some,
+      LeanNative.Proofs.Passes.AiPccJoinProofs.i64_clamp]; rfl, hq⟩))
   range := joint_range
 
 /-- Renaming keeps what `unbox` may give. -/

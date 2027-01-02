@@ -108,12 +108,12 @@ theorem unchanged_eq {m : Module} (h : unchanged m = true) : unpackLoops m = m :
       a.constReads = b.constReads → a = b := by rintro ⟨⟩ ⟨⟩ rfl rfl rfl rfl; rfl
   exact e _ _ h1 (sameDecls_eq h2) h3 h4
 
-/-- The premise `UnpackLawful` of `optimizeAll_refinesUp`, without the contract of the setter. -/
-def unpackOK (A : String → Bool) (m : Module) : Bool := unchanged m || A UnpackLoops.setter && extCallsIn A m
+/-- The premise `UnpackLawful` of `optimizeAll_refinesUp`, without the contracts of the runtime's functions. -/
+def unpackOK (A : String → Bool) (m : Module) : Bool := unchanged m || UnpackLoops.reserved.all A && extCallsIn A m
 
-example {A : String → Bool} {ext : _} {m : Module} (hs : LeanNative.Proofs.Passes.UnpackExt.ObjSetterSpec ext)
+example {A : String → Bool} {ext : _} {m : Module} (hs : LeanNative.Proofs.Passes.UnpackExt.UnpackShims ext)
     (h : unpackOK A m = true) : UnpackLawful A ext m := by
-  simp only [unpackOK, Bool.or_eq_true, Bool.and_eq_true] at h
+  simp only [unpackOK, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true] at h
   exact h.imp unchanged_eq fun h => ⟨hs, h⟩
 
 /-- The conditions of `lower_sim_callJ_closed` and `superset_execFn_eq` for the functions `T` that a function reaches.

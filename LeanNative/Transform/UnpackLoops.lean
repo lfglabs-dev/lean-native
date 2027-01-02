@@ -327,7 +327,9 @@ def store (s : Cells) (vs : List SV) : Option Cells :=
 
 def deleter : String := "lean_native_rt_del_object"
 def scalarSym : String := "lean_native_rt_is_scalar"
-def wordSym : String := "lean_native_rt_unbox"
+/-- The word of a small `Nat`. Not `lean_native_rt_unbox`: for a pointer that gives a number made from the address, so the
+    laws by which a stage may move or drop an object can not hold for it. -/
+def wordSym : String := "lean_native_rt_uint64_of_nat"
 def boxSym : String := "lean_native_rt_box"
 
 /-- The parts of the runtime that the new code calls. No function of the module may have such a name. -/
