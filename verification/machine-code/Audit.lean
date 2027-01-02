@@ -1,12 +1,17 @@
 import Lean
+import Lean.Replay
 
-/-! `MODULES="A B" lake env lean Audit.lean`: every constant that these modules declare rests on `propext`,
-`Classical.choice` and `Quot.sound` only, through types and values, except `lcProof` in `unsafe` and `partial` code, which
-may not state anything: none of it has a proposition as its type. That the kernel accepted the constants is not checked again here; `ci_build.py`, which runs
-this for each package, refuses sources that switch the kernel off. -/
+/-! `MODULES="A B" lake env lean Audit.lean`, which `ci_build.py` runs for each package.
+
+1. The kernel checks again every safe constant that these modules declare, over what they import from elsewhere. So it does not matter
+   how a constant came into an `.olean`: with `debug.skipKernelTC`, from a lakefile, or with `addDeclCore … (doCheck := false)`.
+2. Every constant that they declare rests on `propext`, `Classical.choice` and `Quot.sound` only, through types and values.
+   One exception: `unsafe` and `partial` code may name `lcProof`. Such code proves nothing. No safe constant can use it, for 1 does not know it.
+   As a further caution none of it may have a proposition as its type. -/
 
 open Lean
 
+set_option linter.deprecated false in -- the bridge has an older Lean, where `replay` has no other name
 run_cmd do
   let some text := (← IO.getEnv "MODULES") | throwError "MODULES is not set"
   let modules := (text.splitOn " ").filter (!·.isEmpty) |>.map String.toName
@@ -19,6 +24,18 @@ run_cmd do
     for c in env.header.moduleData[i.toNat]!.constNames do
       todo := todo.push (c, c)
   let declared := todo
+  let inside := NameSet.ofList modules
+  let mut imports : Array Import := #[]
+  for m in modules do
+    let some i := env.getModuleIdx? m | throwError "{m} is not imported"
+    for imp in env.header.moduleData[i.toNat]!.imports do
+      unless inside.contains imp.module || imports.any (·.module == imp.module) do
+        imports := imports.push { module := imp.module }
+  let mut constants : Std.HashMap Name ConstantInfo := {}
+  for (name, _) in declared do
+    let some c := env.find? name | throwError "{name} is not in the environment"
+    constants := constants.insert name c
+  let _ ← (← importModules imports {}).replay constants
   let mut seen : NameSet := {}
   let mut bad : Array String := #[]
   while !todo.isEmpty do

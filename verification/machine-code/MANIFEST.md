@@ -66,15 +66,15 @@ Two places. One step of `roadmap-conformance.yml`, for every pull request agains
 check the size and print its change against `main`. No Lean build.
 
 The job `machine-code` of `ci.yml`: fetch both trees, check, then `ci_build.py`, which builds every `lean_lib` and `lean_exe` of every package below this
-directory and audits their axioms (`Audit.lean`). So a proof such as `emit_forms` is checked again there. A Lean file that no target builds
-is an error, unless it is a script below `test` or `difftest` or one of the four that `ci_build.py` names. It runs on every push to `main`, and on a pull request
+directory; then the kernel checks every safe constant of their modules a second time, and their axioms are audited (`Audit.lean`). So a proof such as `emit_forms` is
+checked again there. A Lean file that no target builds is an error, unless it is one of the scripts that `ci_build.py` names one by one. It runs on every push to `main`, and on a pull request
 that changes a file of this directory other than Markdown, a file of the root that these packages import (`machine_code_cone` in `scripts/ci_classify.py`),
 or a build file of the root or of CI. It does not run the packages' test scripts (`run.sh`, `link.sh`, the programs `cases`, `tamper` and `gate`),
-the hardware tests, `difftest/` or `leanchecker`.
+the hardware tests or `difftest/`. What the packages import from the root or from a fetched model is not checked a second time.
 
 The job `lean-mlir-bridge` of `ci.yml` runs `ci_build.py --bridge`: it builds every module of `verification/lean-mlir-bridge` with that package's own
-toolchain, Mathlib from source, and audits the axioms of what these modules declare. It runs on every push to `main`, and on a pull request that changes
-a file of that directory other than Markdown, `Audit.lean`, `ci_build.py`, or a build file of the root or of CI.
+toolchain, Mathlib from source, and checks and audits what these modules declare in the same way, Mathlib itself not a second time. It runs on every push to `main`, and on a pull request that changes
+a file of that directory other than Markdown (also its copies of root modules, which another check holds equal to the root), `Audit.lean`, `ci_build.py`, or a build file of the root or of CI.
 
 ## What a manifest does not show
 - **That the model is right.** It shows which text is trusted, that it is the reviewed one, and which evidence exists.
