@@ -103,7 +103,7 @@ def program():
     return data
 
 
-TREE = 'ee9b54226fc1a6a5bf51f186f1a3c1849dbfa76997b192b0520a034337633d3d'
+TREE = '6349f5bc83a79c4d71117c164a08226664951d16313e8737494f497d83e0b1ef'
 MACHINE_TREE = 'd362df43171d1cc4b89b73494b83987935f2c276e0c7efabcabe6286a714f584'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -651,8 +651,8 @@ NOT_TRUSTED_MODULES = (
     ('the code of a proved kernel: `lower_ok`', 'LeanNative/Transform/Replace/Lower.lean'),
     ('operations on signed words: `signed_lookup` says that each gives what the function of Lean gives',
      'LeanNative/IR/SignedPrim.lean'),
-    ('theorems only; the kernel checks them again in every program that uses them',
-     'LeanNative/Driver/WalkLaws.lean'),
+    ('theorems and pure target definitions only; Lean\'s kernel checks them again in every program that uses them',
+     'LeanNative/Driver/WalkLaws.lean LeanNative/Driver/DivisorLaws.lean LeanNative/Driver/SegmentLaws.lean'),
     ('reports and times; the output of the second run of clang is thrown away',
      'LeanNative/Driver/ClangRemarks.lean LeanNative/Driver/OptFacts.lean LeanNative/Driver/Telemetry.lean'),
     ('only the command optimize, which writes a source file with theorems that Lean checks when it is compiled',
@@ -675,7 +675,7 @@ NOT_TRUSTED_MODULES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '3ad0540a4f9161eb581fbda3eaf62baf270082fb60c27500c33b232ab70705b7'
+TRUSTED_TEXT = 'f42d5fac92eb6101d0663a63a27dd0ffe01c0260d4121cf922814c9d7abbc132'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
