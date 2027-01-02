@@ -146,30 +146,53 @@ if rec.get("cpu", {}).get("level") != "native" or level["summary"].get("cpu") !=
 if "cpu" in stage4["replaced"]["summary"]: bad("--cpu: a level in the receipt of a default build")
 print("--cpu=native with the kernel:", rec.get("cpu", {}).get("resolved"), flush=True)
 
-# 2c. no `sha256sum` on PATH: a replacement is refused before anything is linked, and every build is the ordinary one
+# 2c. the `sha256sum` of PATH is not asked for a replacement: the digests are those of `/usr/bin/sha256sum`, as in the gate.
+# Without one in PATH, and with one that lies, the kernel is installed and the receipt names the right files
 TOOLS = WORK / "tools"; TOOLS.mkdir()
 for d in ENV["PATH"].split(":"):
     for tool in (sorted(Path(d).iterdir()) if Path(d).is_dir() else []):
         if tool.name != "sha256sum" and not (TOOLS / tool.name).is_symlink(): (TOOLS / tool.name).symlink_to(tool)
-def without_digests(name, why, **kw):
+def other_digests(name, lies):
+    if lies: (TOOLS / "sha256sum").write_text('#!/bin/sh\necho "%064d  $3"\n' % 0); (TOOLS / "sha256sum").chmod(0o755)
     PATH, ENV["PATH"] = ENV["PATH"], str(TOOLS)
-    if shutil.which("sha256sum", path=ENV["PATH"]): sys.exit("sha256sum is still on PATH")
-    exe, rec, ll = build(name, **kw)
-    ENV["PATH"], keep = PATH, exe.read_bytes()
-    if not re.fullmatch(why, rec.get("kernel", {}).get("reason", ""), flags=re.S) or path(rec) != "ordinary": bad(f"no sha256sum, {name}: {rec.get('kernel')}")
-    exe, _, off = build(name, "--no-kernel")
-    if off != ll or exe.read_bytes() != keep: bad(f"no sha256sum, {name}: not the build of --no-kernel")
-    print(f"no sha256sum, {name}: {rec.get('kernel')}", flush=True)
-without_digests("divisor_sum", r"internal: .*no such file or directory.*sha256sum.*")
-without_digests("hello", "recognition", src='def main : IO Unit := IO.println "hello"')
+    if not lies and shutil.which("sha256sum", path=ENV["PATH"]): sys.exit("sha256sum is still on PATH")
+    exe, rec, ll_ = build("divisor_sum")
+    ENV["PATH"] = PATH
+    k = rec.get("kernel", {})
+    if path(rec) != "kernel" or ll_ != ll or k.get("source_sha256") != hashlib.sha256((WORK / "divisor_sum.lean").read_bytes()).hexdigest() or k.get("executable_sha256") != hashlib.sha256(exe.read_bytes()).hexdigest():
+        bad(f"{name}: {k}")
+    (TOOLS / "sha256sum").unlink(missing_ok=True)
+    print(f"{name}: {k.get('path')}", flush=True)
+other_digests("no sha256sum on PATH", False)
+other_digests("a lying sha256sum on PATH", True)
+PATH, ENV["PATH"] = ENV["PATH"], str(TOOLS)
+exe, rec, there = build("hello", src='def main : IO Unit := IO.println "hello"')
+ENV["PATH"], keep = PATH, exe.read_bytes()
+if not refused(rec, "recognition"): bad(f"no sha256sum, hello: {rec.get('kernel')}")
+exe, _, off = build("hello", "--no-kernel")
+if off != there or exe.read_bytes() != keep: bad("no sha256sum, hello: not the build of --no-kernel")
 
-# 2d. nothing is published before the kernel stays: the last step that can refuse it, the digest of the linked program, fails
+# 2d. nothing is published before the kernel stays: the last step that can refuse it, the digest of the linked program, fails.
+# The linker of a sysroot of the test puts a directory in place of the program it has just linked
 OUT, KEPT, SEEN = WORK / "out", WORK / "kept", WORK / "seen"
-(TOOLS / "sha256sum").write_text(f'''#!/bin/sh
-case "$*" in *.stage-*) ls "{OUT}" "{WORK}" > "{SEEN}"; exit 1;; esac
-exec {shutil.which("sha256sum")} "$@"
+SYSROOT = Path(run(["lean", "--print-prefix"]).stdout.strip())
+LINKER, SPOIL = WORK / "link-sysroot", WORK / "spoil"
+(LINKER / "bin").mkdir(parents=True)
+for p in SYSROOT.iterdir():
+    if p.name != "bin": (LINKER / p.name).symlink_to(p)
+for p in (SYSROOT / "bin").iterdir():
+    if p.name not in ("clang", "leanc"): (LINKER / "bin" / p.name).symlink_to(p)
+for tool in ["clang", "leanc"]:
+    (LINKER / "bin" / tool).write_text(f'''#!/bin/sh
+"{SYSROOT}/bin/{tool}" "$@" || exit
+[ -e "{SPOIL}" ] || exit 0
+last=
+for a; do
+  case "$last $a" in "-o "*.stage-*/exe) /bin/ls "{OUT}" "{WORK}" > "{SEEN}"; /bin/rm "$a"; /bin/mkdir "$a";; esac
+  last=$a
+done
 ''')
-(TOOLS / "sha256sum").chmod(0o755)
+    (LINKER / "bin" / tool).chmod(0o755)
 STAGE4 = WORK / "late.stage4.json"
 def late(*flags):
     for p in [OUT / "divisor_sum", OUT / "divisor_sum.lnir.ll", WORK / "divisor_sum.json", STAGE4, SEEN]: p.unlink(missing_ok=True)
@@ -181,11 +204,16 @@ def late(*flags):
     return exe.read_bytes(), text, (KEPT / "lnir.o").read_bytes(), json.loads(STAGE4.read_text())["receipt_key"], rec.get("kernel", {})
 with_kernel, plain = late(), late("--no-kernel")
 if with_kernel[4].get("path") != "kernel" or any(a == b for a, b in zip(with_kernel[:4], plain[:4])): bad("late: not the build with the kernel")
-PATH, ENV["PATH"] = ENV["PATH"], str(TOOLS)
+before = ENV.get("LEAN_SYSROOT")
+ENV["LEAN_SYSROOT"] = str(LINKER)
+ordinary_there = late("--no-kernel")
+SPOIL.write_text("")
 failed = late()
-ENV["PATH"] = PATH
-if failed[:4] != plain[:4]: bad("late: not the build of --no-kernel")
-if not re.fullmatch(r"internal: .*sha256sum failed on .*\.stage-\d+/exe.*", failed[4].get("reason", ""), flags=re.S): bad(f"late: {failed[4]}")
+SPOIL.unlink()
+if before is None: del ENV["LEAN_SYSROOT"]
+else: ENV["LEAN_SYSROOT"] = before
+if failed[:4] != ordinary_there[:4]: bad("late: not the build of --no-kernel")
+if not re.fullmatch(r"internal: .*sha256sum: .*\.stage-\d+/exe: Is a directory.*", failed[4].get("reason", ""), flags=re.S): bad(f"late: {failed[4]}")
 seen = SEEN.read_text().split() if SEEN.exists() else None
 if seen is None or {"divisor_sum", "divisor_sum.lnir.ll", "divisor_sum.json", STAGE4.name, KEPT.name} & set(seen): bad(f"late: published before the refusal: {seen}")
 print(f"late refusal: {failed[4]}", flush=True)
