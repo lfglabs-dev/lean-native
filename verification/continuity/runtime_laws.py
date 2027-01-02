@@ -196,7 +196,6 @@ NO_ROW = {
     'LeanNative.Analysis.UnpackPlan.sunk': PLAN,
     'LeanNative.Analysis.UnpackPlan.sizeLimit': PLAN,
     'LeanNative.Analysis.UnpackPlan.settleSunk': PLAN,
-    'LeanNative.Analysis.UnpackPlan.planWith': PLAN,
     'LeanNative.Transform.UnpackLoops.Plan.keep': 'a field of a plan of the compiler: whether an object stays virtual. It gives a `Bool` and only has the form of outside functions',
     'LeanNative.Transform.UnpackLoops.Plan.share': 'a field of a plan of the compiler: whether a join point stays one. It gives a `Bool` and only has the form of outside functions',
 }

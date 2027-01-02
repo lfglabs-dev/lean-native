@@ -526,7 +526,8 @@ def sunk (m : Module) (P : Plan) : List String :=
     | .error _ => false).map (·.name)
 
 /-- `later` are the stages that run on the result. -/
-def planWith (guards : Nat) (later : Module → Module) (m : Module) : Plan :=
+def plan (later : Module → Module) (m : Module) : Plan :=
+  let guards := 13
   let loops := (m.decls.filter fun d => d.body.callees.contains d.name).map (·.name)
   let P := settle guards later m (2 * loops.length + 1) loops
   let P := if P.workers.isEmpty then { planOf guards m [] [] with decls := [] } else P
@@ -537,7 +538,5 @@ def planWith (guards : Nat) (later : Module → Module) (m : Module) : Plan :=
   let P := { P with plain := gs ++ P.plain }
   let fs := fs ++ gs
   if fs.isEmpty then P else settleSunk later m (later m) P 4 fs
-
-def plan (later : Module → Module) (m : Module) : Plan := planWith 13 later m
 
 end LeanNative.Analysis.UnpackPlan

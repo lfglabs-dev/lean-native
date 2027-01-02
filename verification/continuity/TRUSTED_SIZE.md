@@ -3,7 +3,7 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 20 files with 8,630 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 20 files with 8,631 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
 ## In use by the product
@@ -50,10 +50,10 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/IR/ToolchainOrigin.lean` | 1 | 158 |
 | `LeanNative/Transform/Replace/Decode.lean` | 1 | 285 |
 | `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |
-| `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` | 1 | 93 |
+| `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` | 1 | 94 |
 | `scripts/check_runtime_abi_sync.py` | 1 | 180 |
-| **Total** | **15** | **3,652** |
-| **Entries and named files** | **20** | **8,630** |
+| **Total** | **15** | **3,653** |
+| **Entries and named files** | **20** | **8,631** |
 
 ## Trusted without a size here
 These are not in this repository. They are far larger than everything above.
