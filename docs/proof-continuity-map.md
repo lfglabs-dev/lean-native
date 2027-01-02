@@ -260,7 +260,7 @@ What the code refuses at each edge, and what becomes of it. Gathered by reading 
 | [opt](#opt) | A module for which `unpackLoops` has no plan that `build` accepts | left as it was | `runModule` in `LeanNative/Transform/UnpackLoops.lean` |
 | [opt](#opt) | Code that no rule of a stage matches | left as it was | `defaultPasses` in `LeanNative/Transform/Pipeline.lean` |
 | [offer](#offer) | A function for which no kernel term is found, or whose equation or program the gate refuses | another route | `kernelOf?`, `accept`, `programRefusal` in `LeanNative/Driver/KernelOffer.lean`, `LeanNative/Driver/ReplaceGate.lean` |
-| [handover](#handover) | A kernel that cannot be installed in the second process, or an error there before the program is finished: the reason goes into the file `refusal`, and the build goes on without the kernel | another route | `attempt`, `runKernelInstall` in `LeanNative/Driver/KernelRoute.lean`, `LeanNative/Driver/Main.lean` |
+| [handover](#handover) | A kernel that cannot be installed in the second process, or an error, a signal or a limit of time or memory there before the program is finished: `build-exe` ends the process and, where it can list them, the others of its group, and the build goes on without the kernel and with the reason in the receipt | another route | `attempt`, `runKernelInstall`, `supervise`, `outcome` in `LeanNative/Driver/KernelRoute.lean`, `LeanNative/Driver/Main.lean` |
 | [install](#install) | A module or a text in which something else than the kernel, or no call of it, is left | another route | `closedRefusal`, `textRefusal`, `install` in `LeanNative/Driver/ReplaceGate.lean`, `LeanNative/Driver/KernelRoute.lean` |
 | [cone](#cone) | `_lean_main`, initializers, a function that calls one of stock C without a known signature, and one that the lowering refuses | stock C | `closeNativeCone` in `LeanNative/Driver/BuildExe.lean` |
 | [whole](#whole) | A program with one function that is not native, a constant that is read, or a `main` with more than one argument | the build stops | `classifyFromIngested`, `planBackendDispatch` in `LeanNative/Driver/BuildExe.lean`, `LeanNative/Driver/BackendMode.lean` |
@@ -624,7 +624,7 @@ Done by:
 
 Assumed: `kernel-install` reads the program that `build-exe` wrote. The receipt says so itself: `program_authenticated: false`.
 
-Tests: `LeanNative/Tests/KernelRouteTests.lean`.
+Tests: `LeanNative/Tests/KernelRouteTests.lean`; `verification/first-kernel/check.py`; `verification/first-kernel/limits.py`.
 
 ### install
 

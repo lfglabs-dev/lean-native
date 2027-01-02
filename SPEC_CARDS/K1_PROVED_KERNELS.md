@@ -41,7 +41,7 @@ These are about `LNIR0`. For each program, Lean's kernel checks `f = K.denote k`
 
 `verification/first-kernel/check.py`: functions that print, or whose code is changed by `@[implemented_by]`, `@[extern]`,
 `@[csimp]` or `@[export]`; a C symbol of the same name; a startup initializer; loops outside the family. The build is then
-the ordinary one, byte for byte, with the stage-4 key of `--no-kernel`; so it is where `sha256sum` is not on `PATH`. The
+the ordinary one, byte for byte, with the stage-4 key of `--no-kernel`. The `sha256sum` in `PATH` is not asked. The
 stage-4 receipt of a replacement has another key, and its signature binds the fields of the kernel. With a kernel, the functions other than `f` and its callers are too. Theorems made for another program or function, files changed after hashing, a forged name
 index, `sorry` and axioms are refused by the gate. `Replace.sample_refused`: modules in which `f` has another type, is
 there twice, or has its address taken. The route refuses a kernel without parameters, a symbol that does not start with `l_`, and a module in
@@ -49,6 +49,26 @@ which a value has another `LNIR0` type than the one declared where it is bound: 
 calls, arguments of calls and jumps, constructor fields (at the type that the read names) and return values. Calls of the runtime and of other functions
 outside the module are included; one without a known signature is refused. `usize` and `i64` are one type for LLVM, so
 nothing after this check would see it. `Tests/KernelRouteTests.lean` has a row for each. The program `reach` of `check.py`: a startup constant, a boxed closure and an `@[export]` caller run the kernel.
+
+## Limits and the mark (tested, no theorem)
+
+Until `kernel-install` marks its work as done, `build-exe` limits its time and the memory of its process group, with `clang`, `lld`
+and `sha256sum`: 120 s and 8 GiB until the gate has accepted the theorem, 30 min and 16 GiB from there to the mark (`KernelRoute.Limits`).
+At a limit it ends the group, waits until none of it is left, and makes the ordinary build; the receipt has the reason. If `build-exe`
+itself is killed, `kernel-install` ends its group; not on a file system without locks, where it does not notice and goes on, and without a list of
+the processes only itself.
+The mark is a file that only one of the two can rename: `kernel-install` to the mark, or `build-exe` to take it away before it ends
+the group. So no limit applies after the mark. The mark holds the SHA-256 of the linked program. If `kernel-install` reports success and its program is not in place,
+the build is an error, and no other build is made.
+
+Memory is looked at ten times a second at most, so more can be used in between. It needs `/proc` or `ps`: without them only the time is
+limited, and the reason at a limit says so; only the first process is waited for, and what it leaves behind is not signalled and can live
+on; standard error says so. A process that the system hides from the user of `build-exe` is not seen. A process whose memory cannot be read is not counted: `build-exe` says so on standard error and in the reason of a limit.
+If the list fails again and again after the first process has ended, what it left behind is not ended, and standard error says so.
+A process that leaves the group escapes the limit. `kernel-install` starts none before the mark; after it, with telemetry on, `curl`
+is started in a session of its own. Of two builds at once with the same output path, as with every `build-exe`, the second can replace
+the program between the comparison with the mark and the end of the first. `verification/first-kernel/limits.py` puts other programs in the place of `kernel-install`, and has Lean's kernel
+check a false theorem that would run 10^12 steps. On macOS none of this is tested. The search for a kernel in `build-exe` itself is outside these limits.
 
 ## Unchecked
 

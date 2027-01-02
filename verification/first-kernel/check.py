@@ -65,6 +65,7 @@ ns += [rnd.randrange(1, 10 ** 6) for _ in range(60)] + [rnd.randrange(10 ** 6, 1
 TAIL = (HERE / "main.lean.tail").read_text()
 SOURCE = (HERE / "divisor_sum.naive.lean").read_text() + TAIL
 exe, rec, ll = build("divisor_sum", src=SOURCE)
+replaced = exe.read_bytes()
 if path(rec) != "kernel" or rec["kernel"]["decl"] != "l_divisorSum": bad(f"divisor_sum: {rec.get('kernel')}")
 ref = stock("divisor_sum")
 if out(ref, ns)[0].split() != [str(sigma(n)) for n in ns]: bad("divisor_sum: stock Lean differs from the oracle")
@@ -162,30 +163,69 @@ if rec.get("cpu", {}).get("level") != "native" or level["summary"].get("cpu") !=
 if "cpu" in stage4["replaced"]["summary"]: bad("--cpu: a level in the receipt of a default build")
 print("--cpu=native with the kernel:", rec.get("cpu", {}).get("resolved"), flush=True)
 
-# 2c. no `sha256sum` on PATH: a replacement is refused before anything is linked, and every build is the ordinary one
+# 2c. the `sha256sum` of PATH is not asked for a replacement: the digests are those of `/usr/bin/sha256sum`, as in the gate.
+# Without one in PATH, and with one that lies, the kernel is installed and the receipt names the right files
 TOOLS = WORK / "tools"; TOOLS.mkdir()
 for d in ENV["PATH"].split(":"):
     for tool in (sorted(Path(d).iterdir()) if Path(d).is_dir() else []):
         if tool.name != "sha256sum" and not (TOOLS / tool.name).is_symlink(): (TOOLS / tool.name).symlink_to(tool)
-def without_digests(name, why, **kw):
+def other_digests(name, lies):
+    # one line for each file, as the real one prints it, and every digest is wrong
+    if lies: (TOOLS / "sha256sum").write_text('#!/bin/sh\nfor f; do [ "$f" = -- ] || echo "%064d  $f"; done\n' % 0); (TOOLS / "sha256sum").chmod(0o755)
     PATH, ENV["PATH"] = ENV["PATH"], str(TOOLS)
-    if shutil.which("sha256sum", path=ENV["PATH"]): sys.exit("sha256sum is still on PATH")
-    exe, rec, ll = build(name, **kw)
-    ENV["PATH"], keep = PATH, exe.read_bytes()
-    if not re.fullmatch(why, rec.get("kernel", {}).get("reason", ""), flags=re.S) or path(rec) != "ordinary": bad(f"no sha256sum, {name}: {rec.get('kernel')}")
-    exe, _, off = build(name, "--no-kernel")
-    if off != ll or exe.read_bytes() != keep: bad(f"no sha256sum, {name}: not the build of --no-kernel")
-    print(f"no sha256sum, {name}: {rec.get('kernel')}", flush=True)
-without_digests("divisor_sum", r"internal: .*no such file or directory.*sha256sum.*")
-without_digests("hello", "recognition", src='def main : IO Unit := IO.println "hello"')
+    if not lies and shutil.which("sha256sum", path=ENV["PATH"]): sys.exit("sha256sum is still on PATH")
+    exe, rec, ll_ = build("divisor_sum")
+    ENV["PATH"] = PATH
+    k = rec.get("kernel", {})
+    if path(rec) != "kernel" or ll_ != ll or exe.read_bytes() != replaced or k.get("source_sha256") != hashlib.sha256((WORK / "divisor_sum.lean").read_bytes()).hexdigest() or k.get("executable_sha256") != hashlib.sha256(exe.read_bytes()).hexdigest():
+        bad(f"{name}: {k}")
+    (TOOLS / "sha256sum").unlink(missing_ok=True)
+    print(f"{name}: {k.get('path')}", flush=True)
+other_digests("no sha256sum on PATH", False)
+other_digests("a lying sha256sum on PATH", True)
+PATH, ENV["PATH"] = ENV["PATH"], str(TOOLS)
+exe, rec, there = build("hello", src='def main : IO Unit := IO.println "hello"')
+ENV["PATH"], keep = PATH, exe.read_bytes()
+if not refused(rec, "recognition"): bad(f"no sha256sum, hello: {rec.get('kernel')}")
+exe, _, off = build("hello", "--no-kernel")
+if off != there or exe.read_bytes() != keep: bad("no sha256sum, hello: not the build of --no-kernel")
 
-# 2d. nothing is published before the kernel stays: the last step that can refuse it, the digest of the linked program, fails
+# 2d. nothing is published before the kernel stays: the last step that can refuse it, the digest of the linked program, fails.
+# The linker of a sysroot of the test puts a pipe in place of the program it has just linked. Opening it for writing waits until
+# a process reads it. That has to be `sha256sum`; what is published at that moment is written down, and then it is killed
 OUT, KEPT, SEEN = WORK / "out", WORK / "kept", WORK / "seen"
-(TOOLS / "sha256sum").write_text(f'''#!/bin/sh
-case "$*" in *.stage-*) ls "{OUT}" "{WORK}" > "{SEEN}"; exit 1;; esac
-exec {shutil.which("sha256sum")} "$@"
+SYSROOT = Path(run(["lean", "--print-prefix"]).stdout.strip())
+LINKER, SPOIL, WATCH = WORK / "link-sysroot", WORK / "spoil", WORK / "watch.py"
+(LINKER / "bin").mkdir(parents=True)
+for p in SYSROOT.iterdir():
+    if p.name != "bin": (LINKER / p.name).symlink_to(p)
+for p in (SYSROOT / "bin").iterdir():
+    if p.name not in ("clang", "leanc"): (LINKER / "bin" / p.name).symlink_to(p)
+for tool in ["clang", "leanc"]:
+    (LINKER / "bin" / tool).write_text(f'''#!/bin/sh
+"{SYSROOT}/bin/{tool}" "$@" || exit
+[ -e "{SPOIL}" ] || exit 0
+last=
+for a; do
+  case "$last $a" in "-o "*.stage-*/exe) /bin/rm "$a"; "{sys.executable}" -I "{WATCH}" "$a" </dev/null >/dev/null 2>&1;; esac
+  last=$a
+done
 ''')
-(TOOLS / "sha256sum").chmod(0o755)
+    (LINKER / "bin" / tool).chmod(0o755)
+WATCH.write_text(f'''import os, signal, sys
+from pathlib import Path
+pipe = sys.argv[1]
+os.mkfifo(pipe)
+if os.fork(): os._exit(0)
+held = os.open(pipe, os.O_WRONLY)
+there = [p.name for d in [{str(OUT)!r}, {str(WORK)!r}] for p in Path(d).iterdir()]
+for p in Path("/proc").iterdir():
+    try: cmd = (p / "cmdline").read_bytes().split(b"\\0")[:-1] if p.name.isdigit() else []
+    except OSError: continue
+    if cmd[:1] == [b"/usr/bin/sha256sum"] and cmd[-1] == os.fsencode(pipe):
+        Path({str(SEEN)!r}).write_text("\\n".join(there))
+        os.kill(int(p.name), signal.SIGKILL)
+''')
 STAGE4 = WORK / "late.stage4.json"
 def late(*flags):
     for p in [OUT / "divisor_sum", OUT / "divisor_sum.lnir.ll", WORK / "divisor_sum.json", STAGE4, SEEN]: p.unlink(missing_ok=True)
@@ -197,11 +237,16 @@ def late(*flags):
     return exe.read_bytes(), text, (KEPT / "lnir.o").read_bytes(), json.loads(STAGE4.read_text())["receipt_key"], rec.get("kernel", {})
 with_kernel, plain = late(), late("--no-kernel")
 if with_kernel[4].get("path") != "kernel" or any(a == b for a, b in zip(with_kernel[:4], plain[:4])): bad("late: not the build with the kernel")
-PATH, ENV["PATH"] = ENV["PATH"], str(TOOLS)
+before = ENV.get("LEAN_SYSROOT")
+ENV["LEAN_SYSROOT"] = str(LINKER)
+ordinary_there = late("--no-kernel")
+SPOIL.write_text("")
 failed = late()
-ENV["PATH"] = PATH
-if failed[:4] != plain[:4]: bad("late: not the build of --no-kernel")
-if not re.fullmatch(r"internal: .*sha256sum failed on .*\.stage-\d+/exe.*", failed[4].get("reason", ""), flags=re.S): bad(f"late: {failed[4]}")
+SPOIL.unlink()
+if before is None: del ENV["LEAN_SYSROOT"]
+else: ENV["LEAN_SYSROOT"] = before
+if failed[:4] != ordinary_there[:4]: bad("late: not the build of --no-kernel")
+if not re.fullmatch(r"internal: .*sha256sum: .*", failed[4].get("reason", ""), flags=re.S): bad(f"late: {failed[4]}")
 seen = SEEN.read_text().split() if SEEN.exists() else None
 if seen is None or {"divisor_sum", "divisor_sum.lnir.ll", "divisor_sum.json", STAGE4.name, KEPT.name} & set(seen): bad(f"late: published before the refusal: {seen}")
 print(f"late refusal: {failed[4]}", flush=True)
@@ -533,6 +578,7 @@ def install(name, fn="f", thm="forF", main=old, proof=proofs, program=PROGRAM, s
     (d / "Main.olean").write_bytes(main); (d / "KernelProof.olean").write_bytes(proof)
     table = dict(fn=fn, thm=thm, main=digest(d / "Main.olean"), proof=digest(d / "KernelProof.olean"), program=program)
     (d / "table.json").write_text(json.dumps(table))
+    (d / "permit").write_text("")  # what becomes the mark; `build-exe` makes it
     spoil(d)
     exe = d / "exe"
     (d / "stage").mkdir()
@@ -540,6 +586,7 @@ def install(name, fn="f", thm="forF", main=old, proof=proofs, program=PROGRAM, s
                        text=True, env=dict(ENV, LEAN_ABORT_ON_PANIC="1"))
     done = r.returncode == 0 and (d / "installed").exists()
     if done != exe.exists(): bad(f"table {name}: a program without its mark, or the mark without a program")
+    if done and ((d / "installed").read_text() != digest(exe) or (d / "permit").exists()): bad(f"table {name}: the mark is not the digest")
     return exe if done else None, (d / "refusal").read_text() if (d / "refusal").exists() else f"exit {r.returncode}"
 want = out(stock("Main"), small)
 for name, fn, thm in [("f", "f", "forF"), ("g", "g", "forG")]:
@@ -609,6 +656,7 @@ for name, (why, args) in {
  "no such code": ("install: not one definition in C", dict(program=dict(PROGRAM, stockC=PROGRAM["stockC"].replace("l_f(", "l_e(")))),
  "no parameter": ("install: no parameter", dict(fn="c", thm="constant")),
  **{"usize " + way: ("install: a value without its declared type", dict(program=make(USIZE))) for way, make in WAYS.items()},
+ "no permit": (r"internal: no such file or directory .*permit", dict(spoil=lambda d: (d / "permit").unlink())),
  "no table": (r"internal: no such file or directory .*table\.json", dict(spoil=lambda d: (d / "table.json").unlink())),
 }.items():
     exe, got = install(name, **args)

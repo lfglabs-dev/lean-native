@@ -1348,8 +1348,8 @@ def compileGenerated (clangBin optFlag : String) (rtSrc : System.FilePath) (ltoF
   compileWithRuntime clangBin optFlag ltoFlags workDir ll rtBc obj cpuFlags
 
 /-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`. With `cpu?`
-    all of it, the runtime included, is compiled for that processor. With `remarksOut` clang runs
-    again for its remarks, after the program is linked and after `linked`. -/
+    all of it, the runtime included, is compiled for that processor. `linked` runs once, when the program is linked. With
+    `remarksOut` clang runs again for its remarks after that. -/
 def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendReceipt)
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
     (optFlag : String := "-O3") (ltoMode : String := "off")
@@ -1531,8 +1531,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     let link := linkWithLeanRuntime sysroot clangBin arch receipt.staticRuntime
     let linkArgs := #[optFlag] ++ cpuLinkFlags ++ ltoFlags ++ fatFlags ++ linkInputs ++ #["-o", outBin]
     link linkArgs
+    linked
     remarksOut.forM fun sink => do
-      linked
       let mut remarks ← compiles.flatMapM (ClangRemarks.collect (fun args => discard <| runCheckedCmd clangBin args) · false)
       -- with ThinLTO the loops are vectorized in the link. Without `fatLto` only `lnir.o` is bitcode, and with no native
       -- function there is none: then the link has nothing to say, and `compiles` has all

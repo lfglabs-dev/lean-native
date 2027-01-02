@@ -455,10 +455,10 @@ def needsFatLto (rest : List String) (mode : BackendMode) : Bool :=
 
 /-- Links a classified module and reports it: the stage-4 receipt, the backend receipt and telemetry. Only a build with a
     kernel has its LLVM text already, `text?`, and a `stage`: it links there and takes the digest of the executable, and
-    then `begin` says that the kernel stays. Before that no output is touched. -/
+    then `begin`, which gets the digest, says that the kernel stays. Before that no output is touched. -/
 def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (recp : BackendReceipt) (stockC : String)
     (text? : Option String) (kernel : Option KernelRoute.Outcome)
-    (parRefused : Option String := none) (stage : Option (System.FilePath × IO Unit) := none)
+    (parRefused : Option String := none) (stage : Option (System.FilePath × (String → IO Unit)) := none)
     (facts remarks : Option OptFacts.Sink := none) : IO Unit := do
   let fromOlean? := parseFromOleanArg? rest
   let srcPath := (positionalInput? rest).getD ""
@@ -472,21 +472,24 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let cpu? ← (← IO.ofExcept (CpuLevel.ofArgs rest mode arch)).mapM fun level => do
     let clang ← resolveClangBin (← resolveLeanSysroot)
     CpuLevel.resolve (fun args input => runCheckedCmd clang args input) level arch
-  let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode text? (cpu? := cpu?)
-    (remarksOut := remarks)
-    -- the remarks cannot refuse the kernel any more: an error there is an error of the build
-    (linked := match stage with | some (_, begin) => begin | none => pure ())
+  -- before the link, so that an error here can still refuse the kernel
   let targetDigest ← computeTargetDigest srcPath fromOlean?
   let policy := ArtifactCache.computePolicyBlake3 mode arch (← policyLtoMode mode ltoMode arch) optFlag
     (rest.contains "--enable-dataflow") (cpu?.elim "" (·.key))
   let policy := if rest.contains "--simd" then ArtifactCache.blake3Str (policy ++ "|simd") else policy
-  let installed : List (String × Lean.Json) ← match kernel with
-    | some (.ok fields) => pure (fields ++ [("executable_sha256", .str (← Par.sha256Of exe))])
-    | _ => pure []
-  if let some (_, begin) := stage then
-    begin
+  let digest ← IO.mkRef ""
+  let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode text? (cpu? := cpu?)
+    (remarksOut := remarks)
+    -- the remarks cannot refuse the kernel any more: an error there is an error of the build
+    (linked := stage.forM fun (_, begin) => do
+      digest.set (← KernelRoute.sha256Of exe)
+      begin (← digest.get))
+  if stage.isSome then
     IO.FS.rename (exe ++ ".lnir.ll") (outBin ++ ".lnir.ll")
     IO.FS.rename exe outBin
+  let installed : List (String × Lean.Json) ← match kernel with
+    | some (.ok fields) => pure (fields ++ [("executable_sha256", .str (← digest.get))])
+    | _ => pure []
   let _ ← ArtifactCache.emitStage4Receipt targetDigest (KernelRoute.policyDigest policy kernel) recp
     {} (findFlagVal rest "--receipt-out" "") (kernel := installed) (cpu? := cpu?.map (·.json))
   let json ← Par.sequentialJson recp.toJson outBin parRefused
@@ -503,26 +506,28 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   Telemetry.emit recp ((← IO.monoMsNow) - start)
 
 /-- `kernel-install <dir> <stage> <arguments of build-exe>`: started by `build-exe`, and before anything enables
-    initializers. -/
+    initializers. It ends with `IO.Process.exit`, which does not wait for the task of `endWithParent`. -/
 def runKernelInstall (dir stage : System.FilePath) (rest : List String) : IO UInt32 := do
   let start ← IO.monoMsNow
+  KernelRoute.endWithParent dir
   -- a replaced function keeps `off` unless told: ThinLTO copies it into its callers, where it cannot be inspected
   let rest := if (findFlagVal rest "--lto" "").isEmpty then rest ++ ["--lto=off"] else rest
   try
     let ltoMode := findFlagVal rest "--lto" "off"
     let (facts, remarks) ← ClangRemarks.sinks rest (early := false)
-    match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode facts).run with
+    match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode facts
+        (accepted := IO.FS.writeFile (dir / KernelRoute.acceptedFile) "")).run with
     | .ok i =>
       finishBuild rest start i.module i.receipt i.stockC (some i.text) (some (.ok i.fields))
-        (stage := (stage, IO.FS.writeFile (dir / KernelRoute.doneFile) "")) (facts := facts) (remarks := remarks)
-      return 0
+        (stage := (stage, KernelRoute.begin dir)) (facts := facts) (remarks := remarks)
+      IO.Process.exit 0
     | .error why => IO.FS.writeFile (dir / KernelRoute.refusalFile) why
   catch e =>
     -- a refusal only if there is surely no mark; the caller looks for the mark itself
     match ← (KernelRoute.present (dir / KernelRoute.doneFile)).toBaseIO with
     | .ok false => IO.FS.writeFile (dir / KernelRoute.refusalFile) s!"internal: {e}"
     | _ => IO.eprintln s!"{e}"
-  return 1
+  IO.Process.exit 1
 
 def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
@@ -540,7 +545,8 @@ def printUsage : IO Unit := do
   IO.println "  fast-check [--json]"
   IO.println "  self-test"
 
-def runMain (args : List String) : IO UInt32 := do
+/-- The commands. `child` is what `build-exe` starts to decide about a kernel; only the tests give another one. -/
+def runMain (args : List String) (child : KernelRoute.Child := {}) : IO UInt32 := do
   try
     if args.any CpuLevel.isFlag && args.head? != some "build-exe" then
       throw <| IO.userError s!"[lean-native] {CpuLevel.flagName} is an option of build-exe only"
@@ -690,7 +696,7 @@ def runMain (args : List String) : IO UInt32 := do
               if tryKernel then
                 let state ← get
                 let staticRuntime ← IR.onlyInitAndStd (← Lean.getEnv).header.moduleNames
-                match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC, staticRuntime, rewrites := ← rewrites.get } with
+                match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC, staticRuntime, rewrites := ← rewrites.get } child with
                 | .ok code => waitFatLto; IO.Process.exit code.toUInt8
                 | .error reason => set state; why.set (some reason))
       let simdText? :=

@@ -415,7 +415,9 @@ jobs:
 
       - name: Run the first-kernel end-to-end check
         if: matrix.part == 'proofs'
-        run: python3 -B verification/first-kernel/check.py
+        run: |
+          python3 -B verification/first-kernel/check.py
+          python3 -B verification/first-kernel/limits.py
 
       - name: Check the gate's second form of statement
         if: matrix.part == 'proofs'
