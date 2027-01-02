@@ -48,7 +48,8 @@ every hidden live cell is such an object or is listed (`E`). So nothing is freed
 Profitability is in `UnpackPlan` only. `cost` gives for a body, after the later stages, the fewest and the most fresh cells on a
 path; there is one such pair for the rounds (paths that end in a self call) and one for the paths that return. The least values of
 the old and of the new code are compared, and so are the greatest values. **Paths are not compared one by one**: a path in the
-middle can get dearer without notice. The new code is taken if no bound is worse and the sum of one pair is smaller.
+middle can get dearer without notice. A function without a worker gets its new code if no bound is worse and the sum of one pair is smaller (`saves`); for a
+loop the rounds must not cost more, and in each worker that can run more than once the sum must be smaller (`gain`).
 
 * *Tests that the stage made.* On such a test the operands are taken to be small, because that is the case the code is for. What counts as one is
   exactly the code of `small`: a join, two calls of `is_scalar` on two variables, their `band`, a case on it with the jump to
@@ -56,7 +57,7 @@ middle can get dearer without notice. The new code is taken if no bound is worse
   `boundTest`). A `band` of the user's program is an ordinary case, and both branches count.
 * *Loops and range copies.* An allocation at the exit of a loop happens once, a lost range copy costs in each round. So a plan may not take a loop out of a
   function (a join point that its own body jumps to; `RangeSpec` makes its copies in this form) unless the rounds of this function cost fewer cells
-  (`losesLoop`). A function that fails is tried without tests, then left as it is. The common reason for a loss is that the tests make the
+  (`losesLoop`). A loop with a worker that fails is tried again without tests, then left as it is (`settle`); a function without a worker is left as it is (`settleSunk`). The common reason for a loss is that the tests make the
   function longer than `RangePlan.maxSize`.
 
 ## The time of the search
