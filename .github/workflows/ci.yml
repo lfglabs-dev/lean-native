@@ -48,6 +48,7 @@ jobs:
       bridges: ${{ steps.classify.outputs.bridges }}
       benchmark: ${{ steps.classify.outputs.benchmark }}
       tier1: ${{ steps.classify.outputs.tier1 }}
+      machine_code: ${{ steps.classify.outputs.machine_code }}
     steps:
       - name: Checkout lean-native
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -490,6 +491,53 @@ jobs:
           LEAN_PATH="$(find "$PWD/.lake" -type d -path '*/build/lib/lean' -prune -print | paste -sd :)"
           export LEAN_PATH
           lean LeanNativeTests.lean
+
+  # The Lake packages below verification/machine-code and what they prove. Runs on a pull request only when a
+  # file that they read changed (`machine_code_cone` in scripts/ci_classify.py), and if that is not known.
+  # It builds the part of the root that they import itself: to take the modules of `tier0` it would have to
+  # wait for that job, and the programs of the packages need C files that its artifact does not hold.
+  machine-code:
+    name: Machine-code proofs and their axioms
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.machine_code == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LEAN_NUM_THREADS: "4"
+    steps:
+      - name: Checkout lean-native
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Restore Lean toolchain
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.elan
+          key: ${{ runner.os }}-${{ runner.arch }}-lean-native-elan-v1-${{ hashFiles('lean-toolchain') }}
+
+      - name: Setup Lean 4 toolchain
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$(tr -d '[:space:]' < lean-toolchain)"
+          ELAN_DIR="${ELAN_HOME:-$HOME/.elan}"
+          export ELAN_HOME="$ELAN_DIR"
+          if [ ! -x "$ELAN_DIR/bin/elan" ]; then
+            curl --retry 5 --retry-all-errors -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          "$ELAN_DIR/bin/elan" toolchain list | grep -Fq "$TOOLCHAIN" || "$ELAN_DIR/bin/elan" toolchain install "$TOOLCHAIN"
+          "$ELAN_DIR/bin/elan" default "$TOOLCHAIN"
+          echo "$ELAN_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch the CPU models and check their digests
+        run: |
+          set -euo pipefail
+          verification/machine-code/x86-64/fetch.sh
+          verification/machine-code/arm64/fetch.sh
+          python3 -I -B verification/machine-code/manifest.py
+
+      - name: Build the machine-code packages and audit their axioms
+        run: python3 -I -B verification/machine-code/ci_build.py
 
   turbo-lean-audit:
     name: Tier-0 turbo-lean audit-spec (cached)

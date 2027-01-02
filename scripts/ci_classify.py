@@ -148,6 +148,25 @@ def is_bridge_path(path: str) -> bool:
     return False
 
 
+MACHINE_CODE = "verification/machine-code/"
+NOT_OURS = {".lake", "port", "upstream"}
+
+
+def machine_code_cone(graph: dict[str, list[str]]) -> set[str]:
+    """What the packages below ``verification/machine-code`` import, directly or not, deleted modules too."""
+    return transitive_closure(graph, [
+        rel for rel in graph
+        if rel.startswith(MACHINE_CODE) and not NOT_OURS.intersection(rel.split("/"))
+    ])
+
+
+def is_machine_code_path(path: str, cone: set[str]) -> bool:
+    """A file that the build of those packages reads. Their Markdown is read by ``manifest.py`` only."""
+    if path.startswith(MACHINE_CODE):
+        return not path.endswith(".md")
+    return path in cone
+
+
 def is_benchmark_path(path: str) -> bool:
     if path == "LeanNative/Driver/Optimize.lean":
         return True
@@ -169,6 +188,8 @@ def classify(files: list[str], event_name: str, graph: dict[str, list[str]]) -> 
         for key, mod in OPTIN_ROOTS.items()
     }
     optin = {key: False for key in OPTIN_ROOTS}
+    proofs_cone = machine_code_cone(graph)
+    machine_code = event_name != "pull_request"
     bridges = False
     benchmark = False
     force_all = False
@@ -182,9 +203,12 @@ def classify(files: list[str], event_name: str, graph: dict[str, list[str]]) -> 
             bridges = True
         if is_benchmark_path(path):
             benchmark = True
+        if is_machine_code_path(path, proofs_cone):
+            machine_code = True
     if force_all:
         optin = {key: True for key in OPTIN_ROOTS}
         bridges = True
+        machine_code = True
     optin_any = any(optin.values())
     tier1 = event_name in {"push", "schedule", "workflow_dispatch"} or optin_any or bridges or benchmark
     if event_name != "pull_request":
@@ -202,6 +226,7 @@ def classify(files: list[str], event_name: str, graph: dict[str, list[str]]) -> 
         "bridges": bridges,
         "benchmark": benchmark,
         "tier1": tier1,
+        "machine_code": machine_code,
     }
 
 
@@ -284,6 +309,49 @@ def self_test(root: Path) -> None:
         for key, value in expect.items():
             if got[key] is not value:
                 raise SystemExit(f"{files}: {key}={got[key]!r} expected {value!r} full={got}")
+    # The job of the machine-code proofs: what the packages below `verification/machine-code` read.
+    cone = machine_code_cone(graph)
+    for required in (
+        "LeanNative/Backend/LLVMAst/PP.lean",  # imported by the lowering
+        "LeanNative/Driver/KernelRoute.lean",  # imported by x86-64/entry
+    ):
+        if required not in cone:
+            raise SystemExit(f"machine-code cone missing {required}")
+    for files, expect in (
+        (["verification/machine-code/image/Image/Check.lean"], True),
+        (["verification/machine-code/arm64/lower/test/forms-spark.tsv"], True),
+        (["verification/machine-code/x86-64/port.patch"], True),
+        (["verification/machine-code/x86-64/fetch.sh"], True),
+        (["verification/machine-code/ci_build.py"], True),
+        (["verification/machine-code/x86-64/README.md"], False),
+        (["verification/gate-equation/lakefile.lean"], False),
+        (["LeanNative/Backend/LLVMAst/PP.lean"], True),
+        (["LeanNative/CUDA/NewUnimported.lean"], False),
+        (["README.md", "LeanNative/Driver/KernelRoute.lean"], True),
+        (["lakefile.lean"], True),
+        (["lean-toolchain"], True),
+        (["lake-manifest.json"], True),
+        ([".github/workflows/ci.yml"], True),
+        (["scripts/ci_classify.py"], True),
+        (["README.md"], False),
+    ):
+        if classify(files, "pull_request", graph)["machine_code"] is not expect:
+            raise SystemExit(f"{files}: machine_code expected {expect}")
+    for event in ("push", "schedule", "workflow_dispatch"):
+        if not classify(["README.md"], event, graph)["machine_code"]:
+            raise SystemExit(f"{event}: the machine-code job must run")
+    chain = {
+        "verification/machine-code/p/P.lean": ["LeanNative/A.lean"],
+        "LeanNative/A.lean": ["LeanNative/Deleted.lean"],
+        "verification/machine-code/x86-64/port/M.lean": ["LeanNative/Model.lean"],
+    }
+    for path, expect in (("LeanNative/Deleted.lean", True), ("LeanNative/Model.lean", False)):
+        if classify([path], "pull_request", chain)["machine_code"] is not expect:
+            raise SystemExit(f"{path}: machine_code expected {expect}")
+    # The cone follows `import` lines only: a root module of it that reads a file needs a rule of its own.
+    for rel in sorted(rel for rel in cone if rel.startswith("LeanNative") and (root / rel).is_file()):
+        if re.search(r"\binclude_(str|bytes)\b", (root / rel).read_text(encoding="utf-8")):
+            raise SystemExit(f"{rel}: reads a file when it is built; add that file to is_machine_code_path")
     # Non-PR events are never docs-only, even for an allowlisted path set.
     push = classify(["README.md"], "push", graph)
     if push["docs_only"]:
