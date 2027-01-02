@@ -1318,7 +1318,7 @@
   "machine-code": {
    "title": "machine code from Lean, by hand",
    "how": "no command of `lean-native` goes this way. The packages in `verification/machine-code/` have own commands: `x86-entry offer`, `accept`, `check`, `arm64-code object`, `check` and `image object`, `check`. A person must link the program",
-   "ci": "no build. CI checks the manifests of the CPU models (`manifest.py`), not the theorems"
+   "ci": "the packages are built, with their programs, and their axioms audited (job `machine-code` of `ci.yml`); none of these programs is run, and no program with a kernel in it is linked. The manifests of the CPU models are checked too (`manifest.py`)"
   }
  },
  "edges": [
@@ -15111,9 +15111,9 @@
    "statement": "The machine-code route is part of a program that `lean-native` builds.",
    "where": "Route `machine-code`.",
    "if_false": "Nothing goes wrong. The theorems are true and are about no program that `build-exe` makes.",
-   "today": "False today: no command of `lean-native` calls `x86-entry`, `arm64-code` or `image`, and CI does not build the packages.",
-   "close": "image/BUILD-EXE.md lists what is missing. The first step is a CI job that builds the packages and runs `--check-premises` on them; the owner must add it.",
-   "effort": "S for the job, L for the route",
+   "today": "False today: no command of `lean-native` calls `x86-entry`, `arm64-code` or `image`.",
+   "close": "image/BUILD-EXE.md lists what is missing. CI builds the packages, but its job does not run `--check-premises` on them.",
+   "effort": "L",
    "edges": [
     "mc-wrapper"
    ]
