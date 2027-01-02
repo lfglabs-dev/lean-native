@@ -103,8 +103,8 @@ def program():
     return data
 
 
-TREE = 'd4316d925b845401b4e43f205c7c3aa6d0180ea5c5f9a7a617e9bdadbd89c8c4'
-MACHINE_TREE = '5f3d14def0c38ea751010e4141452425d5567539ea92d535a333a0e5202f25ae'
+TREE = 'ee9b54226fc1a6a5bf51f186f1a3c1849dbfa76997b192b0520a034337633d3d'
+MACHINE_TREE = 'd362df43171d1cc4b89b73494b83987935f2c276e0c7efabcabe6286a714f584'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -567,10 +567,115 @@ NOT_TRUSTED_FILES = (
     'benchmarks/ordinary/programs.c',
     'runtime/lean_native_par_rt.c',
 )
+# The trusted files that act only with an option of `build-exe`, and the option. Everything else that TRUSTED.md names
+# above `## Not trusted` can change a program without any option but `--backend`, which chooses the route. Written by
+# hand: read the driver before changing it.
+ONLY_WITH_OPTION = {
+    'LeanNative/Backend/SimdFnLower.lean': '--simd',
+    'LeanNative/Backend/SimdLower.lean': '--simd',
+    'LeanNative/Transform/SimdLoopSpecialize.lean': '--simd',
+    'LeanNative/Driver/CpuLevel.lean': '--cpu',
+    'LeanNative/Backend/ParLower.lean': '--dataflow-workers',
+    'LeanNative/Driver/ParHeads.lean': '--dataflow-workers',
+    'LeanNative/Driver/ParStack.lean': '--dataflow-workers',
+}
+# Files that the trusted part of TRUSTED.md names although no program depends on them, and why. They do not count.
+NAMED_BUT_NOT_TRUSTED = {
+    'SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md': 'text: names the functions for which two laws are false',
+    'scripts/check_runtime_abi_sync.py': 'a check in CI: if it is wrong, an error stays unseen, but it makes none',
+}
+# The modules that `build-exe` can reach and that TRUSTED.md does not name as trusted, in groups with one reason each:
+# why a program cannot compute something else than its source because of them, without a theorem or an independent check
+# that notices. Written by hand. `check_module_lists` compares them with the imports of the driver. A name in
+# backticks is a theorem, and the check looks that it exists; whether it says enough, a reader has to judge.
+MAIN = 'LeanNative/Driver/Main.lean'
+# The first part of the names of modules outside this repository. Those of Lean are trusted as a whole. `LeanNative/IR/Types.lean`
+# imports `LeanSys.Par` of the package lean-sys, which lakefile.lean fixes to a commit, and gives five of its names
+# on; nothing else in the compiler uses them, so no program depends on that package.
+OUTSIDE = ('Init', 'Std', 'Lean', 'Lake', 'LeanSys')
+NOT_TRUSTED_MODULES = (
+    ('holds imports only',
+     'LeanNative.lean LeanNative/Backend/LLVMAst.lean'),
+    ('a stage of the optimizer, or the list of stages: `optimizeAll_refinesUp` is about the code that a build runs',
+     """LeanNative/Transform/BitpackArray.lean LeanNative/Transform/CopyForward.lean LeanNative/Transform/FoldScalarInit.lean
+     LeanNative/Transform/Guarded.lean LeanNative/Transform/InlineCases.lean LeanNative/Transform/InlineGuard.lean
+     LeanNative/Transform/JoinSink.lean LeanNative/Transform/KWayLoopReassoc.lean LeanNative/Transform/Outline.lean
+     LeanNative/Transform/PerceusReuse.lean LeanNative/Transform/Pipeline.lean LeanNative/Transform/RangeSpec.lean
+     LeanNative/Transform/ScalarJoinArgs.lean LeanNative/Transform/SelectConvert.lean LeanNative/Transform/SignedDivBranch.lean
+     LeanNative/Transform/SinkBoxDrop.lean LeanNative/Transform/UnboxScalarArray.lean
+     LeanNative/Transform/UnboxScalarTuple.lean LeanNative/Transform/UnpackLoops.lean LeanNative/Transform/WordAlg.lean
+     LeanNative/Transform/WordPeephole.lean"""),
+    ('an analysis, a plan or rules that only these stages use: the same theorem `optimizeAll_refinesUp` holds for their result',
+     """LeanNative/Analysis/AiPcc.lean LeanNative/Analysis/ModularDiv.lean LeanNative/Analysis/ObjTypes.lean
+     LeanNative/Analysis/RangeFacts.lean LeanNative/Analysis/RangePlan.lean LeanNative/Analysis/UnpackPlan.lean
+     LeanNative/Roadmap/Loop/Lang.lean LeanNative/Transform/Stop.lean"""),
+    ('no stage of a build; the lowering uses its patterns only to put the hint against unrolling on a loop',
+     'LeanNative/Transform/NatCountdownSpec.lean'),
+    ('reports why a stage changed a function: by `optimizeWith_fst` the report does not change the module',
+     """LeanNative/Transform/Decision/Basic.lean LeanNative/Transform/Decision/BitpackArray.lean
+     LeanNative/Transform/Decision/CopyForward.lean LeanNative/Transform/Decision/FoldScalarInit.lean
+     LeanNative/Transform/Decision/InlineCases.lean LeanNative/Transform/Decision/KWayLoopReassoc.lean
+     LeanNative/Transform/Decision/NatCountdownSpec.lean LeanNative/Transform/Decision/PerceusReuse.lean
+     LeanNative/Transform/Decision/Pipeline.lean LeanNative/Transform/Decision/RangeSpec.lean
+     LeanNative/Transform/Decision/ScalarJoinArgs.lean LeanNative/Transform/Decision/SelectConvert.lean
+     LeanNative/Transform/Decision/SignedDivBranch.lean LeanNative/Transform/Decision/SimdLoopSpecialize.lean
+     LeanNative/Transform/Decision/UnboxScalarArray.lean LeanNative/Transform/Decision/UnboxScalarTuple.lean
+     LeanNative/Transform/Decision/WordPeephole.lean"""),
+    ('reports where a stage could change a function; no program is made from it',
+     """LeanNative/Transform/Eligible/BitpackArray.lean LeanNative/Transform/Eligible/CopyForward.lean
+     LeanNative/Transform/Eligible/FoldRules.lean LeanNative/Transform/Eligible/InlineCases.lean
+     LeanNative/Transform/Eligible/KWayLoopReassoc.lean LeanNative/Transform/Eligible/NatCountdownSpec.lean
+     LeanNative/Transform/Eligible/PerceusReuse.lean LeanNative/Transform/Eligible/Pipeline.lean
+     LeanNative/Transform/Eligible/RangeSpec.lean LeanNative/Transform/Eligible/Scan.lean
+     LeanNative/Transform/Eligible/SelectConvert.lean LeanNative/Transform/Eligible/SignedDivBranch.lean
+     LeanNative/Transform/Eligible/SimdLoopSpecialize.lean LeanNative/Transform/Eligible/UnboxScalarArray.lean
+     LeanNative/Transform/Eligible/UnboxScalarTuple.lean LeanNative/Transform/Eligible/WordPeephole.lean"""),
+    ('recognised loops: `tryCheckedDataflow_sound` covers what --enable-dataflow puts in place of a function, '
+     '`optimizeAll_refinesUp` what the stages do with them; --simd takes only the forms of loops and the choice from here',
+     """LeanNative/Backend/SimdChoose.lean LeanNative/Certs/F2Simd.lean LeanNative/Dataflow/Extract.lean
+     LeanNative/Dataflow/Hardware.lean LeanNative/Dataflow/Lower.lean LeanNative/Dataflow/LowerSimd.lean
+     LeanNative/Dataflow/Partition.lean LeanNative/Dataflow/Progressive.lean LeanNative/Dataflow/Recurrence.lean
+     LeanNative/Dataflow/Schedule.lean LeanNative/Dataflow/ScheduleCost.lean LeanNative/Dataflow/Syntax.lean
+     LeanNative/Transform/CertifiedGate.lean"""),
+    ('the cache of compiled functions: a hit has to equal what the lowering makes afresh; the other two can only refuse one',
+     'LeanNative/Driver/ArtifactCache.lean LeanNative/Backend/FastCheck.lean LeanNative/Backend/VeIRValidator.lean'),
+    ('reads back what was printed: `ppModule_roundtrip`, `ppModuleFast_roundtrip`; no program is made from it',
+     'LeanNative/Backend/LLVMAst/Parse.lean'),
+    ('says for which modules a theorem about the lowering holds; no build asks it',
+     'LeanNative/Backend/LowerFragment.lean'),
+    ('the last check of a parallel module: `threads_ok_checked`, `threads_ok_fold`',
+     'LeanNative/Backend/ParLLVMCheck.lean'),
+    ('data and a meaning that stand between two theorems: what one says about them the other one uses',
+     """LeanNative/IR/LNIR0.lean LeanNative/Semantics/HeapAndPrim.lean LeanNative/Transform/ParFold.lean
+     LeanNative/Transform/ParSum.lean LeanNative/Transform/Replace/Kernel.lean"""),
+    ('the code of a proved kernel: `lower_ok`', 'LeanNative/Transform/Replace/Lower.lean'),
+    ('operations on signed words: `signed_lookup` says that each gives what the function of Lean gives',
+     'LeanNative/IR/SignedPrim.lean'),
+    ('theorems only; the kernel checks them again in every program that uses them',
+     'LeanNative/Driver/WalkLaws.lean'),
+    ('reports and times; the output of the second run of clang is thrown away',
+     'LeanNative/Driver/ClangRemarks.lean LeanNative/Driver/OptFacts.lean LeanNative/Driver/Telemetry.lean'),
+    ('only the command optimize, which writes a source file with theorems that Lean checks when it is compiled',
+     """LeanNative/Driver/Optimize.lean LeanNative/Transform/CongruenceDag.lean LeanNative/Transform/DagEmbed.lean
+     LeanNative/Transform/DagLand.lean LeanNative/Certs/WordCertLemmas.lean"""),
+    ('only the census, the commands backend-plan and ingest-check, and the self-test', 'LeanNative/Driver/Census.lean LeanNative/Driver/Wave1Rows.lean'),
+    ('code for graphics processors; build-exe makes none',
+     """LeanNative/CUDA/Eval.lean LeanNative/CUDA/Syntax.lean LeanNative/GPU/DSL.lean LeanNative/GPU/Ref.lean
+     LeanNative/GPU/Tile/Syntax.lean LeanNative/Metal/Syntax.lean LeanNative/SPIRV/Binary.lean LeanNative/SPIRV/Eval.lean
+     LeanNative/SPIRV/Syntax.lean"""),
+    ('dataflow code that build-exe does not call',
+     """LeanNative/Dataflow/AffineNest.lean LeanNative/Dataflow/DomainPrune.lean LeanNative/Dataflow/F2Affine.lean
+     LeanNative/Dataflow/GPUBridge.lean LeanNative/Dataflow/SegmentScan.lean LeanNative/Dataflow/StreamFuse.lean
+     LeanNative/Dataflow/TiledMatmul.lean LeanNative/Dataflow/TreeCatamorphism.lean"""),
+    ('only the command lint', 'LeanNative/Lint/Runner.lean LeanNative/Lint/TrustedGate.lean LeanNative/Lint/Twins.lean'),
+    ('code that build-exe does not call',
+     'LeanNative/Spec.lean LeanNative/Backend/Semantics.lean LeanNative/Transform/ClosureUnbox.lean'),
+    ('decides which functions get the word cold, a hint for the place of the code', 'LeanNative/IR/ColdName.lean'),
+)
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '8f9381b09a758be64174e17e8eec68c0edfc072ba364fb0aed8d158426a94852'
+TRUSTED_TEXT = '3ad0540a4f9161eb581fbda3eaf62baf270082fb60c27500c33b232ab70705b7'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -748,9 +853,113 @@ def check_manifests():
 FILE_NAME_RE = re.compile(r'`([\w./-]+/[\w.-]+\.[a-z]+)`')
 
 
+HEADER_WORD_RE = re.compile(r"[^\W\d][\w'!?]*(?:\.[^\W\d][\w'!?]*)*")
+HEADER_KEYWORDS = ('module', 'prelude', 'public', 'private', 'meta', 'import', 'all')
+
+
+def after_blanks(rel, source, pos):
+    """The place of the next text in `source` from `pos` on that is neither blank nor a comment."""
+    while True:
+        pos = re.compile(r'\s*').match(source, pos).end()
+        if source.startswith('--', pos):
+            end = source.find('\n', pos)
+            pos = len(source) if end < 0 else end
+        elif source.startswith('/-', pos):
+            depth, pos = 1, pos + 2
+            while depth:
+                mark = re.compile(r'/-|-/').search(source, pos)
+                if not mark:
+                    raise ValueError(f'TRUST_RATCHET: {rel} has a comment without an end')
+                depth, pos = depth + (1 if mark[0] == '/-' else -1), mark.end()
+        else:
+            return pos
+
+
+def header_imports(rel, source):
+    """The imports at the top of a file; Lean takes none after the first other command. Comments may stand between any
+    two words. A word of the header that runs into something else, and a name that is not plain, such as one in `«»`,
+    is an error."""
+    names, pos = [], after_blanks(rel, source, 0)
+
+    def word():
+        """The word at `pos`, or none if something else stands there; moves `pos` to the text after it."""
+        nonlocal pos
+        start, found = pos, HEADER_WORD_RE.match(source, pos)
+        if not found:
+            return None
+        end = found.end()
+        if not (end == len(source) or source[end].isspace() or source.startswith(('/-', '--'), end)):
+            if re.match(r'\w+', found[0])[0] not in HEADER_KEYWORDS and not reading:
+                return None
+            raise ValueError(f'TRUST_RATCHET: {rel} has an import that cannot be read: {source[start:start + 60]!r}')
+        pos = after_blanks(rel, source, end)
+        return found[0]
+
+    while True:
+        reading, start = False, pos
+        found = word()
+        while found in ('public', 'private', 'meta'):
+            found = word()
+        if found in ('module', 'prelude'):
+            continue
+        if found != 'import':
+            return names
+        reading = True
+        name = word()
+        if name == 'all':
+            name = word()
+        if name is None or name in HEADER_KEYWORDS:
+            raise ValueError(f'TRUST_RATCHET: {rel} has an import that cannot be read: {source[start:start + 60]!r}')
+        names.append(name)
+
+
+def reachable_modules(sources):
+    """The modules that the program `lean-native` is made of: MAIN and all that it imports from this repository.
+    `sources` maps the path of each Lean file to its text. An import of something neither here nor in OUTSIDE is an
+    error, also of a module that a library of lakefile.lean keeps in another folder."""
+    found, todo = set(), [MAIN]
+    while todo:
+        rel = todo.pop()
+        if rel in found:
+            continue
+        found.add(rel)
+        for name in header_imports(rel, sources[rel]):
+            path = name.replace('.', '/') + '.lean'
+            if path in sources:
+                todo.append(path)
+            elif name.split('.')[0] not in OUTSIDE:
+                raise ValueError(f'TRUST_RATCHET: {rel} imports {name}, which is neither in this repository nor in OUTSIDE')
+    return found
+
+
+def check_module_lists(text, sources, groups=NOT_TRUSTED_MODULES):
+    """Each module of the compiler is either named above `## Not trusted` in TRUSTED.md or in one of the `groups`, and
+    the lists name nothing else."""
+    def refuse(what, paths):
+        if paths:
+            raise ValueError(f'TRUST_RATCHET: {what}: {" ".join(sorted(paths))}')
+    listed = [path for _, paths in groups for path in paths.split()]
+    refuse('twice in NOT_TRUSTED_MODULES', {path for path in listed if listed.count(path) > 1})
+    named = set(FILE_NAME_RE.findall(text.partition('\n## Not trusted\n')[0]))
+    modules = reachable_modules(sources)
+    refuse('a module of the compiler that is neither named as trusted in TRUSTED.md nor in NOT_TRUSTED_MODULES',
+           modules - named - set(listed))
+    refuse('in NOT_TRUSTED_MODULES, but no module of the compiler', set(listed) - modules)
+    refuse('in NOT_TRUSTED_MODULES, but named as trusted in TRUSTED.md', set(listed) & named)
+    refuse('named as trusted in TRUSTED.md, but no module of the compiler',
+           {path for path in named if path.endswith('.lean')} - modules)
+    refuse('in ONLY_WITH_OPTION, but not named as trusted in TRUSTED.md', set(ONLY_WITH_OPTION) - named)
+    refuse('in NAMED_BUT_NOT_TRUSTED, but not named in TRUSTED.md', set(NAMED_BUT_NOT_TRUSTED) - named)
+    for theorem in {name for reason, _ in groups for name in re.findall('`([^`]+)`', reason)}:
+        stated = re.compile(rf'^(?:@\[[^\]]*\] )?theorem (?:\w+\.)*{re.escape(theorem)}(?![\w.\'])', re.M)
+        if not any(stated.search(source) for source in sources.values()):
+            raise ValueError(f'TRUST_RATCHET: NOT_TRUSTED_MODULES names the theorem {theorem}, which does not exist')
+
+
 def trusted_size(read=lambda path: (ROOT / path).read_bytes() if (ROOT / path).is_file() else None):
     """Files and lines behind each trusted entry, however few the entries are. `read` gives the bytes of a file or None.
-    The manifest of a CPU model stands for all files of the model that our theorems import."""
+    The manifest of a CPU model stands for all files of the model that our theorems import. The files of
+    NAMED_BUT_NOT_TRUSTED are left out, also for an older commit."""
     def lines(path):
         data = read(path)
         if data is None:
@@ -764,6 +973,7 @@ def trusted_size(read=lambda path: (ROOT / path).read_bytes() if (ROOT / path).i
     for path in entries:
         if path in MANIFESTS:
             counted |= {f'{path.rpartition("/")[0]}/{name}' for name in json.loads(read(path))['files']}
+    counted |= set(NAMED_BUT_NOT_TRUSTED)
     named = sorted({path for path in FILE_NAME_RE.findall(text) if path not in counted and read(path) is not None})
     return {'product': product, 'experimental': models, 'named_without_entry': {path: lines(path) for path in named}}
 
@@ -786,6 +996,7 @@ def validate(data):
         if ratchet[metric] > TRUST_RATCHET[limit_key]:
             raise ValueError(f"{metric} count {ratchet[metric]} exceeds TRUST_RATCHET ({TRUST_RATCHET[limit_key]})")
     check_trusted_files(trusted_document(), lean_sources())
+    check_module_lists(trusted_document(), lean_sources())
     check_manifests()
     open_gaps = max(ratchet['open_gaps'], len(data['proof_gap_ledger']))
     if open_gaps > TRUST_RATCHET['max_open_gaps']:

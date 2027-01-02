@@ -16,6 +16,29 @@ Each entry names its files with their exact line counts, which `lean-native lint
 (zero replacement twin declarations or comments retaining replaced code), and `layering`
 (executable Core `LeanNative` modules never import proofs, tests, or opt-in GPU/embedded targets).
 
+**Which files are trusted.** One question decides: if this file were wrong, could a build give a program that
+computes something else than its Lean source, without a theorem or an independent check that notices? These rules
+go with it:
+
+- A test by example is no such check. Another trusted file is one only if the line that checks is known.
+- A theorem is such a check also if it assumes laws about the C file. The laws are then trusted with the C file.
+- A definition that only stands between two theorems is not trusted: what one says about it the other one uses. A
+  definition at the end of the chain is: what LLVM code means, how it is written, what a term of Lean means.
+- A program that runs out of stack or memory and is stopped does not count as computing something else. One that ends
+  early as if it were finished, leaves out an effect or gives another exit code does.
+- That Lean compiles this compiler as its source says is trusted for all files alike.
+
+An entry is a duty, not a file. Five files have a line with their count above "Not trusted"; the other files that
+carry a part of a duty are named where it is described. In all these are 39 files of this repository, the C file among
+them. 32 of them matter without any option but `--backend`, which chooses the route (`lnir` if it is not given). The
+other 7 matter only with `--simd`, `--cpu` or `--dataflow-workers`. `TRUSTED_SIZE.md` in `verification/continuity`
+lists them with their lines. `report.py` there fails if the compiler has a module that is neither named above "Not
+trusted" nor in its own list of modules that are not trusted, with a reason for each. It reads the imports at the top of
+each file that git tracks, starting at `LeanNative/Driver/Main.lean`, and refuses an import that it cannot read. It does
+not look into the packages that it knows by the first part of a name (Lean's own and lean-sys), nor at what Lake builds
+besides, and whether a reason is true, only a reader can tell. Three modules of the package lean-sys are also part of the compiler, because
+`LeanNative/IR/Types.lean` imports `LeanSys.Par`; no code of the compiler uses what they define.
+
 ## Trusted by every Lean program and native build
 
 The Lean 4 (`v4.37.1`) kernel, elaborator, LCNF compiler frontend, and runtime (`lean.h`,
@@ -31,6 +54,9 @@ an inlined runtime C function is dead when that function returns (C semantics, n
 Optimization may eliminate the call before instruction selection.
 A program built with `--cpu` runs correctly only on a CPU of that level: glibc 2.37 or newer refuses to
 start it on a lower x86-64 level (2.33 to 2.36 may overlook missing BMI1 and BMI2); elsewhere it can end with an illegal instruction.
+`LeanNative/Driver/CpuLevel.lean` makes the flags for `--cpu`. Trusted: `-ffp-contract=off` goes with every level but the default `x86-64`, which passes no flag; without it
+clang may compute `a * b + c` with one rounding instead of two, and the level and the features that it passes on are those
+that clang resolved. `CpuLevelTests` and CI build programs at each level of the machine at hand; other processors are not tested.
 On the static link `leanc` chooses what is linked: the toolchain's start-up objects, `libleancpp`,
 `libLean`, `libStd`, `libInit`, `libleanrt` (with mimalloc), `libLake`, `libLeanExport`, `libcadical`,
 `libc++`, `libc++abi`, `libunwind`, `libgmp`, `libuv`, `libssl`, `libcrypto`, the clang builtins, and
@@ -222,6 +248,26 @@ or linked, replaces them. Trusted, beyond the entries above:
 Not covered: other targets, and workers that allocate, count references, write shared memory or call
 the runtime.
 
+These files make that code, only with `--dataflow-workers`. The last check of the module, `threadsOk`, has a theorem;
+what it does not see is trusted here. `StockCodegenWorkerTests` builds programs with the option in CI and compares their
+output with stock's; `verification/par-threads` and `verification/par-bytes` are run by hand.
+
+- `LeanNative/Backend/ParLower.lean` lowers the module with the worker and turns the thread operations into calls of
+  three fixed functions. Trusted: it leaves every other function of the module as the lowering made it. `threadsOk`
+  compares the parallel function, its sequential form, the worker and the three fixed functions with fresh ones. Of
+  the others it checks only which names they use, and the form and the types of each call of the parallel function.
+- `LeanNative/Driver/ParHeads.lean` gives the library loops from which a sum is written back, each as a term for the
+  kernel and as a value for the proof. Trusted: the two are the same (`both%`). The proof takes this from how they are made.
+- `LeanNative/Driver/ParStack.lean` reads the finished program with `objdump` and bounds the stack of a worker.
+  Trusted: the bound, for an overrun need not end in a clean stop. It assumes that `objdump` shows what runs and that
+  the code writes no lower than the red zone allows; it sees a breach only at `rsp` plus a constant. It does not count
+  signal handlers.
+- `LeanNative/Driver/Par.lean` and `LeanNative/Driver/ParRecognise.lean` choose the function, call the checks above
+  and look at the symbols of the linked program. Trusted: that all of this is asked. The code of the chosen function may
+  call only functions without effects (`quiet`), but this is not asked about a function that `markPar` recognises by its
+  definition alone. Both files matter without the option too, see "Replacement
+  gate".
+
 ## Compiler CLI driver
 
 ### Initializer execution for frontend elaboration
@@ -229,7 +275,8 @@ the runtime.
 - **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
   `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
   it: `withElaboratedFile` before it elaborates a user's `.lean` file, with `BuildExe.elaborateFile` or
-  `SourceRewrite.elaborate`, and `withImportedOlean` and `toolchainOnly` before `Lean.importModules`. Each import that
+  `SourceRewrite.elaborate`, and `withImportedOlean` before `LCNFIngest.importCompiled` and `toolchainOnly` before
+  `Lean.importModules`. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
   that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate's
   `accept` import with `loadExts := false`, which runs no initializer.
@@ -245,8 +292,8 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1203 lines\
-`LeanNative/Driver/BuildExe.lean`, 1505 lines
+`LeanNative/IR/LCNFIngest.lean`, 1395 lines\
+`LeanNative/Driver/BuildExe.lean`, 1519 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -286,9 +333,9 @@ the runtime.
   of a type, and every constant whose type is an equation `f = g`, whether `csimp` is in force or not. It does not ask
   whether the compiler really moves the code. Types and proofs inside a definition's body count too, so it also
   refuses definitions that hold no such code. It refuses every definition in three cases: an equation for a function
-  of the toolchain, or a definition under a name that the compiler gives to its own parts, leads to `unsafe` code; it
-  cannot read a library; or the program or a library has a constant `f._unsafe_rec` that is not a `partial`-marked
-  definition beside `f` in the same module, the form that Lean gives it. When none of the three holds, and no
+  of the toolchain, or a definition under a name that the compiler gives to its own parts, leads to `unsafe` code; no
+  one environment shows all code of the libraries; or the program or a library has a constant `f._unsafe_rec` of which
+  `LCNFIngest.isForgedRec` holds. When none of the three holds, and no
   definition of the program or of a library is `unsafe` or itself leads by one of those steps to an `unsafe` definition
   of the toolchain, nothing is refused. If anything is refused, then so is each definition under a name that the compiler gives to its own
   parts, and a part that the compiler made is accepted only if accepted code calls it and the definition whose name it
@@ -298,9 +345,24 @@ the runtime.
   copy that the compiler made of a safe definition of the toolchain can hold such code and be compiled natively. A
   definition of the program or of a library that itself leads by one of those steps to an `unsafe` definition of the
   toolchain is refused.
+  Before this, `IngestValidate.refuseTakenName` stops the build on a constant outside the toolchain that the compiler can
+  take for another: one of which `isForgedRec` holds, or one with a name that the compiler gives to a part of an existing
+  constant or knows from another module (`LCNFIngest.UserCode.rivals`), if the two are of one package or some file outside the
+  toolchain can mean both by that name (`LCNFIngest.UserCode.clash`). A name that a library of another package hides from a
+  file is therefore ignored there, unless code or an `implemented_by` that the file can see names it. A proof passes this test
+  by names, however it is declared, and counts as a constant without parts, unless it is `extern` or `export`; for
+  `isForgedRec` see below. The build also stops if the code of a library cannot be read.
+  The check goes by names; it does not establish what Lean generated. `isForgedRec` accepts a `partial`-marked `f._unsafe_rec`
+  only beside an `f` of the same module and type that is neither `unsafe` nor marked `partial`. If that type is a proposition,
+  any body passes: both are proofs, and Lean's compiler erases these. For any other type it relies on a record: if
+  `Lean.Elab.Structural.eqnInfoExt`, `Lean.Elab.WF.eqnInfoExt` or `Lean.Elab.PartialFixpoint.eqnInfoExt` has an entry for `f`,
+  the body must be the one in the entry, up to proofs. A metaprogram that changes this entry or the compiler's own tables
+  passes. Lean keeps an entry also for an `opaque` `f` that is recursive by itself. Beside an `opaque` `f` without an entry any
+  body passes that names no other `partial`-marked definition than an `_unsafe_rec`.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
-  `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
-  (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
+  `LCNFIngest.importCompiled` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
+  (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`): this imports the program's module with all that it holds itself and,
+  if it is a `module`, without what its libraries hide. And
   `BuildExe.toolchainOnly` does so before it imports the toolchain's modules alone, to compile a
   definition again with the toolchain's own passes: for dataflow and the replacement gate below
   (`stockCandidates`), and for the eight toolchain loop templates (`whileCopies`). There is no second import for a
@@ -355,6 +417,48 @@ the runtime.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
 
+The same duty, from the source to the program, is carried by these files. Unless a line says something else, they are
+tested by programs whose output is compared with that of stock Lean, which is no proof for other programs.
+
+- `LeanNative/Driver/Main.lean` reads the command line and chooses the route. Trusted: that the checks of the chosen
+  route run and that options that exclude each other are refused. Not tested: most pairs of options.
+- `LeanNative/Driver/BackendMode.lean` reads `--backend`. Trusted: that the route is the one that was asked for, for each route
+  rests on other files of this list.
+- `LeanNative/IR/IngestValidate.lean` reads the code of each function a second time and drops a function whose ingested
+  form differs. Trusted: the tables that it shares with `LCNFIngest` (types, primitives, names, callees), for which it is no
+  second opinion; and the refusal of two functions with one symbol (`exportSymbolCollision?`, not for `lake-llvm`, and
+  `toolchainSymbolCollision?`), which it alone makes before the link.
+- `LeanNative/IR/ConstFold.lean` folds constants as described above. Trusted: `foldable` and `localImpureDecls`, which
+  choose the constants; no theorem is about them, and the validator reads the same folded code.
+- `LeanNative/IR/Types.lean` holds the types and the targets. Trusted: the width of each scalar type, and the triple and the
+  data layout of each target; the host is taken for the target. Not tested: the targets that CI does not run.
+- `LeanNative/Backend/LLVMLower.lean` turns a module into LLVM code. Theorems such as `pipeline_emit_llvm_rt_from` cover the
+  functions that meet their premises. Trusted: the lowering of all others. A build does not ask which ones these are.
+- `LeanNative/Backend/LLVMAst/Syntax.lean` and `LeanNative/Backend/TargetIR.lean` hold the LLVM code as data, and sizes,
+  alignments, offsets and memory. Trusted: that these numbers are those of LLVM for our targets.
+- `LeanNative/Backend/LLVMAst/Eval.lean` says what LLVM code means. The theorems about emitted LLVM code end here.
+  Trusted: that LLVM means the same. `verification/lean-mlir-bridge` proves for arithmetic, comparison, conversion and
+  choice of integers that another model of LLVM (`opencompl/lean-mlir`) agrees; CI compares only the copies of our
+  files and the pinned version, and does not build that proof. Not compared with it: floating point, vectors, calls
+  and branches.
+- `LeanNative/Backend/LLVMAst/PP.lean` writes the LLVM text. `ppModule_roundtrip` shows that our own parser reads the
+  same module back if it is `WellFormed`, and the build compares the two itself. Trusted: that LLVM reads it as we do. clang refuses a text with wrong syntax, but not one with
+  another meaning.
+- `LeanNative/Backend/ExtAttrs.lean` marks narrow unsigned arguments and results `zeroext` where the C calling convention
+  of the target extends them. Trusted: the table of targets (`extendsNarrowArgs`). Our semantics does not see these marks.
+- `LeanNative/Backend/SimdFnLower.lean` and `LeanNative/Backend/SimdLower.lean`, only with `--simd`, replace the loops of a
+  function that they recognise by vector code. Trusted: that this code computes the same. Theorems cover some instruction
+  sequences and example functions, not every function that is replaced; for the counting of bits
+  (`swarPopcount64VecInstrs`) only one example. They compare the loop with the forms in
+  `LeanNative/Transform/SimdLoopSpecialize.lean`. Trusted: that each form is the loop that the vector code stands for.
+  `Wave8SimdSelectTests` and `Wave12LoopSimdTests` test the choice and the vector code of loops that they write down
+  themselves. CI builds no program with the option.
+
+Known to be wrong: with `--backend=lnir`, if all declarations are lowered natively, the program does not run the
+`initialize` and `builtin_initialize` actions of its module, and the build gives no warning. That there is such
+an action, whatever it does, is no reason for this route to refuse the build. Compiled by stock Lean or with
+`--backend=hybrid` or `--backend=lake-llvm` the program runs them.
+
 ### Rewrites of definitions
 
 `LeanNative/Driver/Silent.lean`, 673 lines
@@ -378,6 +482,7 @@ the runtime.
   together they stand for the loop over the buckets; what a bucket starts with is counted. On the shortest way this loop has no round by the
   count, but a table has 128 buckets or more, so there the functions of the library are not compared if there is a table. `Array.set` counts
   as a small step, although it copies an array that is shared.
+  The two are `started` and `listed` in `LeanNative/Driver/BucketLaws.lean`.
   A walk (`TreeWalk`) is not compared inside of `f._fused`. For the checks above, each loop that it replaces is a function of its own in
   `f._fused`, and the walk is compared with this function alone (`Silent.longer?`), where no other call that goes away can hide one: for each constructor
   of the tree alone, by the name of each called function, also the small ones, on the longest way and in all branches together. In both, what the
@@ -414,6 +519,11 @@ the runtime.
     Beside a table it has to be one loop more, because the loop over the buckets is gone. A test that could decide without the
     key gets no table (`compares`), for the table computes the key of each element. Nor does one that Lean leaves out: `f` is compiled once
     more with a name for the key, and has to call it in both loops (`inBothLoops`).
+  - `started` and `listed` do what `Silent` takes them for: one loop over the buckets that calls only the function that it gets, and
+    one conversion to a list.
+  - `LeanNative/Driver/Carried.lean` writes the definitions and theorems of these rules into the program's environment, where the
+    kernel checks them again, and compiles `f._fused` and the other new functions. Trusted: a name that it finds there already is the same
+    definition, and each new function keeps the marks `noinline` and `nospecialize`, without which Lean could make other code of it in a caller.
 - **Not tested:** Running out of memory or stack, which the new definition does at other sizes. The count of the calls is no proof of
   the cost: it does not know how often a loop runs or how much work an argument makes.
 
@@ -480,17 +590,19 @@ the runtime.
     must unbox each argument at that type before it calls the function. To reach the right symbol is not
     enough. The theorems take this as a premise (`args`), and no check compares it with the code that enters.
   - `find` (`LeanNative/Driver/KernelOffer.lean`) offers only what `loudCall?` and `followsStock` let pass:
-    they need the environment of the elaboration, which `kernel-install` does not have.
+    they need the environment of the elaboration, which `kernel-install` does not have. It offers nothing for a program
+    with actions that run before `main` (`hasStartup` in `LeanNative/Driver/Par.lean`); nothing asks this again.
   - `K.decode` (`LeanNative/Transform/Replace/Decode.lean`), compiled, computes the function its theorem is
     about. `install` and `callsOnly` (`LeanNative/Transform/Replace/Install.lean`), compiled, are those of
-    the theorem `install_ok`. They stay beside the definitions that the proofs import.
+    the theorem `install_ok`. They stay beside the definitions that the proofs import. `callsOnly` finds the addresses that
+    are taken with `takenAddrs` and `cWords` (`LeanNative/Transform/ParCheck.lean`); no theorem says that these find all.
   - The digests of the toolchain's modules and of `Kernel.olean`, taken when this compiler was built
     (`LeanNative/Driver/KernelBase.lean`), are those of an honest Lean 4.37.1. That file is data, made by
     the build.
   - `reachedCalls`, `stockCandidates` and `extractExportedDefSym?` in `LeanNative/Driver/BuildExe.lean` (the
-    entry above), `addFresh` in `LeanNative/Driver/ParRecognise.lean`, `mangleDeclName` in
-    `LeanNative/IR/LCNFIngest.lean` and `exactEq` in `LeanNative/IR/LNIR0.lean` do what their names say:
-    code that the ordinary or the parallel build uses as well.
+    entry above), `addFresh` in `LeanNative/Driver/ParRecognise.lean` and `mangleDeclName` in
+    `LeanNative/IR/LCNFIngest.lean` do what their names say: code that the ordinary or the parallel build uses as
+    well. `exactEq` is not trusted: `Decl.exactEq_sound` proves that it holds only for equal declarations.
   - The passes after `install`, `assembleModule` and LLVM keep the meaning of the program, as in every build.
 - **Not tested:** CI does not run the attack suite of `accept`, which takes longer than ten minutes. A change
   of the gate needs a run by hand. An elaborator of the user's that attacks the process it runs in, and with
