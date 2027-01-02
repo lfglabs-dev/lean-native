@@ -122,8 +122,16 @@ structure Child where
   cmd : Option String := none
   limits : Limits := {}
 
-/-- A process that has not ended: its number, its group and its memory in KiB. -/
-abbrev Proc := Nat × Nat × Nat
+/-- A process that has not ended: its number, its group and its memory in KiB, or `none` if that cannot be read. -/
+abbrev Proc := Nat × Nat × Option Nat
+
+/-- Resident and swapped memory in KiB of the text of `/proc/<pid>/status`. -/
+def kibOfStatus (text : String) : Option Nat := Id.run do
+  let mut kib := 0
+  for line in text.splitOn "\n" do
+    if line.startsWith "VmRSS:" || line.startsWith "VmSwap:" then
+      kib := kib + ((line.splitOn " ").filterMap (·.toNat?)).sum
+  return some kib
 
 /-- Linux. `group` is the only one whose memory is read. -/
 def procsOfProc (group : Nat) : IO (Array Proc) := do
@@ -138,29 +146,36 @@ def procsOfProc (group : Nat) : IO (Array Proc) := do
       let state :: _ :: pgrp :: _ := text.splitOn " " | continue
       if state == "Z" || state == "X" then continue
       let some pgrp := pgrp.toNat? | continue
-      let mut kib := 0
+      let mut kib := some 0
       if pgrp == group then
-        for line in ← IO.FS.lines (entry.path / "status") do
-          if line.startsWith "VmRSS:" || line.startsWith "VmSwap:" then
-            kib := kib + ((line.splitOn " ").filterMap (·.toNat?)).sum
+        kib := kibOfStatus (← IO.FS.readFile (entry.path / "status"))
       found := found.push (pid, pgrp, kib)
     catch _ => continue -- it has ended
   return found
 
+/-- The lines of `ps -o pid=,pgid=,rss=,stat=`. -/
+def procsOfPsText (text : String) : Array Proc :=
+  (text.splitOn "\n").toArray.filterMap fun line => do
+    let [pid, pgrp, kib, state] := (line.splitOn " ").filter (!·.isEmpty) | none
+    if state.startsWith "Z" then none else return (← pid.toNat?, ← pgrp.toNat?, some (← kib.toNat?))
+
 /-- The same from `ps`, for a system without `/proc`. Swapped memory does not count there. -/
 def procsOfPs : IO (Array Proc) := do
   let out ← IO.Process.output { cmd := "ps", args := #["-A", "-o", "pid=,pgid=,rss=,stat="] }
-  return (out.stdout.splitOn "\n").toArray.filterMap fun line => do
-    let [pid, pgrp, kib, state] := (line.splitOn " ").filter (!·.isEmpty) | none
-    if state.startsWith "Z" then none else return (← pid.toNat?, ← pgrp.toNat?, ← kib.toNat?)
+  return procsOfPsText out.stdout
 
 /-- The way to list the processes of a group with their memory, if there is one: the list has to show this process. -/
-def lister? : IO (Option (Nat → IO (Array Nat))) := do
+def lister? : IO (Option (Nat → IO (Array (Option Nat)))) := do
   let self := (← IO.Process.getPID).toNat
   for list in [procsOfProc, fun _ => procsOfPs] do
     if (← try list self catch _ => pure #[]).any (·.1 == self) then
       return some fun group => return (← list group).filterMap fun (_, pgrp, kib) => if pgrp == group then some kib else none
   return none
+
+/-- What `supervise` asks the system. The tests put others in place. A member with no number: its memory cannot be read. -/
+structure Probe where
+  lister : IO (Option (Nat → IO (Array (Option Nat)))) := lister?
+  clock : IO Nat := IO.monoMsNow
 
 /-- Takes the permit away. `true`: there is no mark and there never will be. -/
 def revoke (dir : System.FilePath) : IO Bool := do
@@ -170,14 +185,14 @@ def revoke (dir : System.FilePath) : IO Bool := do
 /-- Runs `kernel-install` as `spawn` says, in a process group of its own, and ends when no process of the group is left.
     The first part of the result is the limit that stopped it. Where the processes cannot be listed only the time is limited,
     the first process is waited for and the others are only killed. -/
-def supervise (dir : System.FilePath) (limits : Limits) (spawn : IO.Process.SpawnArgs) :
+def supervise (dir : System.FilePath) (limits : Limits) (spawn : IO.Process.SpawnArgs) (probe : Probe := {}) :
     IO (Option String × Except IO.Error IO.Process.Output) := do
   IO.FS.writeFile (dir / permitFile) ""
   let alive ← IO.FS.Handle.mk (dir / aliveFile) .write
   -- a file system without locks: then 2 does not see the end of this process
   let locked ← try alive.lock; pure true catch _ => pure false
   unless locked do IO.FS.removeFile (dir / aliveFile)
-  let list? ← lister?
+  let list? ← probe.lister
   let child ← IO.Process.spawn { spawn with stdin := .null, stdout := .piped, stderr := .piped, setsid := true }
   let group := child.pid.toNat
   try
@@ -185,7 +200,7 @@ def supervise (dir : System.FilePath) (limits : Limits) (spawn : IO.Process.Spaw
     let stdout ← IO.asTask (prio := .dedicated) child.stdout.readToEnd
     let stderr ← IO.asTask (prio := .dedicated) child.stderr.readToEnd
     let mut (limit, what) := (limits.gate, "the gate")
-    let mut start ← IO.monoMsNow
+    let mut start ← probe.clock
     let mut nextLook := start
     let mut code? ← child.tryWait
     while code?.isNone && stopped.isNone do
@@ -194,15 +209,15 @@ def supervise (dir : System.FilePath) (limits : Limits) (spawn : IO.Process.Spaw
         code? := some (← child.wait)
         break
       if what == "the gate" && (← (dir / acceptedFile).pathExists) then
-        (limit, what, start) := (limits.link, "the link", ← IO.monoMsNow)
-      let now ← IO.monoMsNow
+        (limit, what, start) := (limits.link, "the link", ← probe.clock)
+      let now ← probe.clock
       let mut over := none
       if now - start > limit.seconds * 1000 then over := some s!"{limit.seconds} s"
       else if let some list := list? then
         if now ≥ nextLook then
-          if (← try list group catch _ => pure #[]).sum > limit.mib * 1024 then over := some s!"{limit.mib} MiB"
+          if ((← try list group catch _ => pure #[]).map (·.getD 0)).sum > limit.mib * 1024 then over := some s!"{limit.mib} MiB"
           -- a long list of processes must not slow the build down
-          let after ← IO.monoMsNow
+          let after ← probe.clock
           nextLook := after + max 100 (20 * (after - now))
       if let some bound := over then
         if ← revoke dir then
@@ -223,7 +238,8 @@ def supervise (dir : System.FilePath) (limits : Limits) (spawn : IO.Process.Spaw
   finally if locked then alive.unlock
 where
   /-- After the first process: the rest of the group, and the output. -/
-  collect {cfg} (dir : System.FilePath) (child : IO.Process.Child cfg) (list? : Option (Nat → IO (Array Nat))) (group : Nat)
+  collect {cfg} (dir : System.FilePath) (child : IO.Process.Child cfg) (list? : Option (Nat → IO (Array (Option Nat))))
+      (group : Nat)
       (code : UInt32) (stdout stderr : Task (Except IO.Error String)) : IO (Except IO.Error IO.Process.Output) := do
     let _ ← revoke dir
     match list? with
@@ -334,6 +350,17 @@ def begin (dir : System.FilePath) (digest : String) : IO Unit := do
   permit.flush
   IO.FS.rename (dir / permitFile) (dir / doneFile)
 
+/-- SIGKILL to every process of `group`, by the shell `shell`. What failed, if it did. -/
+def killGroup (group : Nat) (shell : Array String := #["sh"]) : IO (Option String) := do
+  let some cmd := shell[0]? | return some "no shell"
+  let _ ← IO.Process.output
+    { cmd, args := shell.extract 1 shell.size ++ #["-c", "kill -9 -- \"-$1\"", "sh", toString group] }
+  return none
+
+/-- SIGKILL to the group of the process `pid`, whose group is `group`. What failed, if it did. -/
+def endGroup (pid : Nat) (_group : Option Nat) (shell : Array String := #["sh"]) : IO (Option String) :=
+  killGroup pid shell
+
 /-- A process group of its own gets no Ctrl-C from the terminal, and no one limits it when `build-exe` is gone. So it
     watches `build-exe`, and ends with all its processes. -/
 def endWithParent (dir : System.FilePath) : IO Unit := do
@@ -342,8 +369,8 @@ def endWithParent (dir : System.FilePath) : IO Unit := do
   let _ ← IO.asTask (prio := .dedicated) do
     repeat
       if ← alive.tryLock then
-        let group := toString (← IO.Process.getPID)
-        try let _ ← IO.Process.output { cmd := "sh", args := #["-c", "kill -9 -- \"-$1\"", "sh", group] } catch _ => pure ()
+        let pid := (← IO.Process.getPID).toNat
+        try let _ ← endGroup pid none catch _ => pure ()
         IO.Process.exit 1
       IO.sleep 250
 
