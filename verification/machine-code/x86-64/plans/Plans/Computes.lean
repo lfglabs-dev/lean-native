@@ -60,13 +60,13 @@ instance (mask : Nat) (xs : Array UInt32) (a : Vec.Registers) : Decidable (Takes
 
 /-- After the call, back at the caller. `Sent True`: status 1, the second object is the array `ys`, and nothing else is written but the return
 address. `Sent False`: status 0, and nothing is written but the return address. The second one only if `Takes` does not hold. -/
-def Back (mask : Nat) (v : View) (call : Bool) (site : Nat) (back : U64) (xs ys : Array UInt32) (a : Vec.Registers) (mem : Contents)
+def SentBack (mask : Nat) (v : View) (call : Bool) (site : Nat) (back : U64) (xs ys : Array UInt32) (a : Vec.Registers) (mem : Contents)
     (b : Vec.Registers) (mem' : Contents) : Prop :=
   Sent True v call site back xs ys a mem b mem' ∨ ¬ Takes mask xs a ∧ Sent False v call site back xs ys a mem b mem'
 
 /-- **The code `bytes` computes `f`.** `file` is a program or library in which `Image.check` finds these bytes under the name `symbol`; it is
 loaded at `n`, and memory is as loaded where the entry and the call are (`Agree`). The CPU is at a checked call site and the
-caller has done what `ObjectCall` says. Then every execution comes back to the caller, as `Back` says: with the array `f xs` if there are fewer than 2^59
+caller has done what `ObjectCall` says. Then every execution comes back to the caller, as `SentBack` says: with the array `f xs` if there are fewer than 2^59
 elements and the feature word has all bits of `mask`; otherwise with this array or with status 0. -/
 def ComputesArray (size bytes mask : Nat) (f : Array UInt32 → Array UInt32) : Prop :=
   ∀ (file symbol : ByteArray) (allowed callers : List ByteArray) (rep : Image.Report),
@@ -76,7 +76,7 @@ def ComputesArray (size bytes mask : Nat) (f : Array UInt32 → Array UInt32) : 
     Agree (Used (n + rep.addr) size (n + site)) m fp v mem →
   ∀ (a : Vec.Registers) (back : U64) (xs : Array UInt32), a.int.rip = Bits.ofNat 64 (n + site) →
     ObjectCall h fp v (isCall m (n + site)) back xs a mem →
-    Vec.Reaches h fp v (Back mask v (isCall m (n + site)) (n + site) back xs (f xs) a mem) a mem
+    Vec.Reaches h fp v (SentBack mask v (isCall m (n + site)) (n + site) back xs (f xs) a mem) a mem
 
 /-! ## Every kernel of the signature -/
 
@@ -88,7 +88,7 @@ theorem ObjectCall.array (s : ObjectCall h fp v call back xs a mem) : ArrayCall 
     s.slotLow, s.slotAligned, s.push, s.tail⟩
 
 theorem Sent.good {r : Prop} [d : Decidable r] {mask site : Nat} (t : Takes mask xs a → r) (s : Sent r v call site back xs ys a mem b mem') :
-    Back mask v call site back xs ys a mem b mem' := by
+    SentBack mask v call site back xs ys a mem b mem' := by
   by_cases hr : r
   · obtain rfl : r = True := eq_true hr
     exact .inl (by rwa [Subsingleton.elim d instDecidableTrue] at s)

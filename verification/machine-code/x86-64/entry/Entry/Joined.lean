@@ -5,13 +5,13 @@ import LeanNative.Proofs.Replace.ArrayWrapperProof
 # The wrapper and the machine code, joined
 
 `arrayWrapper_ok` is about a heap of cells and assumes what the machine code does. `multiplesOf3_correct` is about bytes in memory.
-Here a heap is related to memory (`Holds`), the call of the entry is *defined* by the CPU model (`machineCall`), and the assumption
+Here a heap is related to memory (`HeapHolds`), the call of the entry is *defined* by the CPU model (`machineCall`), and the assumption
 about the machine code is proved from `multiplesOf3_correct` (`machine_entry`). `wrapper_on_machine` is the result: the wrapper
 computes `multiplesOf3`.
 
 **Still assumed:** the ordinary code computes `multiplesOf3`; the other four functions that the wrapper calls do what `Contracts`
 says; and what `machineCall` says of a call: the object code for the wrapper puts the arguments in the registers, and
-the program's memory is as `Holds` says, in particular the runtime stores an array as `IsArray` says. A run that ends because there
+the program's memory is as `HeapHolds` says, in particular the runtime stores an array as `IsArray` says. A run that ends because there
 is no memory for the new array has no result, and nothing is said of it (`Contracts`).
 -/
 
@@ -27,16 +27,16 @@ open Installed (Agree Used Unpushed bits isCall slot returnsTo)
 /-! ## Objects in memory -/
 
 /-- Memory `m` and `m'` have the same `n` bytes from `p` on. -/
-def Same (m m' : FlatMem) (p : U64) (n : Nat) : Prop := ∀ i, i < n → m (p + BitVec.ofNat 64 i) = m' (p + BitVec.ofNat 64 i)
+def SameBytes (m m' : FlatMem) (p : U64) (n : Nat) : Prop := ∀ i, i < n → m (p + BitVec.ofNat 64 i) = m' (p + BitVec.ofNat 64 i)
 
 /-- How the runtime stores what the entry does not touch. Both may be anything that depends on the bytes of the object only. -/
 structure Layout where
   /-- The first 8 bytes of an array with this reference count. -/
   head : Nat → U64 → FlatMem → Prop
-  head_same : ∀ {rc p m m'}, Same m m' p 8 → head rc p m → head rc p m'
+  head_same : ∀ {rc p m m'}, SameBytes m m' p 8 → head rc p m → head rc p m'
   /-- An object that is no array of `UInt32`, with its number of bytes. -/
   other : HeapObj → U64 → Nat → FlatMem → Prop
-  other_same : ∀ {o p n m m'}, Same m m' p n → other o p n m → other o p n m'
+  other_same : ∀ {o p n m m'}, SameBytes m m' p n → other o p n m → other o p n m'
 
 /-- The array `xs` in the `n` bytes from `p` on. -/
 def IsArray (L : Layout) (rc : Nat) (xs : Array UInt32) (p : U64) (n : Nat) (m : FlatMem) : Prop :=
@@ -77,7 +77,7 @@ structure Placed (W : World) (h : Heap) (fp : Footprint) (v : View) (s : U64) : 
     v.kernel.space.lookup .read q' = some k → q' = q
 
 /-- **The heap `h` is in memory.** -/
-structure Holds (W : World) (h : Heap) (fp : Footprint) (v : View) (s : U64) (mem : Contents) : Prop extends Placed W h fp v s where
+structure HeapHolds (W : World) (h : Heap) (fp : Footprint) (v : View) (s : U64) (mem : Contents) : Prop extends Placed W h fp v s where
   object : ∀ c o, h.lookup? c = some o → IsObject W.layout o (W.place c) (W.extent c) (X86Lower.flat v mem)
 
 /-- The register `w` has the value `x`. Nothing is said of the unit value: no code reads it. -/
@@ -125,14 +125,14 @@ structure Back (W : World) (Q : Val → Heap → Prop) (fp : Footprint) (v : Vie
   df : b.int.flags.df = a.int.flags.df
   frame : ∀ k, (∀ c q, .ptr c ∈ args → W.mayWrite c → W.In c q → v.kernel.space.lookup .write q ≠ some k) →
     (call = true → ∀ i, i < 8 → v.kernel.space.lookup .write ((slot call a).toNat + i) ≠ some k) → mem'.get k = mem.get k
-  result : ∃ x h, Q x h ∧ W.Is x (b.int.gpr.get .rax) ∧ Holds W h fp v (slot call a) mem'
+  result : ∃ x h, Q x h ∧ W.Is x (b.int.gpr.get .rax) ∧ HeapHolds W h fp v (slot call a) mem'
 
 /-- **The call of the entry, as the CPU model has it**: from every state at a call site with the arguments in the registers and the
 heap in memory, every execution gets back to the caller, with a result and a heap that `Q` allows. -/
 def machineCall (cfg : UserConfig) (W : World) (file code : ByteArray) (rep : Image.Report) (args : List Val) (h : Heap)
     (Q : Val → Heap → Prop) : Prop :=
   ∀ n m site fp v back a mem, AtCall file code rep n m site fp v back a mem → W.Args args a →
-    Holds W h fp v (slot (isCall m (n + site)) a) mem →
+    HeapHolds W h fp v (slot (isCall m (n + site)) a) mem →
     Vec.Reaches cfg fp v (Back W Q fp v (isCall m (n + site)) (n + site) back args a mem) a mem
 
 /-! ## Cells -/
@@ -150,7 +150,7 @@ theorem isObject_array {L : Layout} {rc : Nat} {xs : Array UInt32} {p : U64} {n 
   obtain ⟨rfl, rfl⟩ := arrayCell_inj e
   exact h
 
-theorem same_read {m m' : FlatMem} (k : Nat) : ∀ {p : U64} {n o : Nat}, Same m m' p n → o + k ≤ n →
+theorem same_read {m m' : FlatMem} (k : Nat) : ∀ {p : U64} {n o : Nat}, SameBytes m m' p n → o + k ≤ n →
     rdN m (p + BitVec.ofNat 64 o) k = rdN m' (p + BitVec.ofNat 64 o) k := by
   induction k with
   | zero => intros; rfl
@@ -159,7 +159,7 @@ theorem same_read {m m' : FlatMem} (k : Nat) : ∀ {p : U64} {n o : Nat}, Same m
     rw [rdN, rdN, s o (by omega), show (1 : BitVec 64) = BitVec.ofNat 64 1 from rfl, LeanNative.Loop.Mach.add_ofNat,
       ih s (by omega)]
 
-theorem IsObject.same {L : Layout} {o : HeapObj} {p : U64} {n : Nat} {m m' : FlatMem} (s : Same m m' p n) :
+theorem IsObject.same {L : Layout} {o : HeapObj} {p : U64} {n : Nat} {m m' : FlatMem} (s : SameBytes m m' p n) :
     IsObject L o p n m → IsObject L o p n m' := by
   refine fun h => ⟨fun rc xs e => ?_, fun no => L.other_same s (h.2 no)⟩
   obtain ⟨hd, cap, ar, le, fit⟩ := h.1 rc xs e
@@ -206,7 +206,7 @@ theorem space_in (m : Placed W h fp v s) (live : Live h out) (room : W.Room out 
   exact ⟨⟨by omega, by omega⟩, by omega⟩
 
 /-- The heap in memory and the arguments in the registers are what `multiplesOf3_correct` asks for. -/
-theorem arrayCall_of (hold : Holds W h fp v (slot call a) mem) {cfg : UserConfig}
+theorem arrayCall_of (hold : HeapHolds W h fp v (slot call a) mem) {cfg : UserConfig}
     (hs : h.lookup? src = some (arrayCell rc xs)) (ho : h.lookup? out = some (arrayCell 1 #[])) (fits : ArrayFits xs)
     (room : W.Room out xs.size) (rdi : a.int.gpr.get .rdi = W.place src)
     (rsi : a.int.gpr.get .rsi = BitVec.ofNat 64 (8 * xs.size)) (rdx : a.int.gpr.get .rdx = W.place out)
@@ -249,11 +249,11 @@ theorem arrayCall_of (hold : Holds W h fp v (slot call a) mem) {cfg : UserConfig
     exact map.slotApart _ _ lo (space q hq).1 (this ▸ inSlot i hi)
 
 /-- After the call the heap in memory is the old one, or the one with the new array. -/
-theorem holds_after {site : Nat} (hold : Holds W h fp v (slot call a) mem) (ho : h.lookup? out = some (arrayCell 1 #[]))
+theorem holds_after {site : Nat} (hold : HeapHolds W h fp v (slot call a) mem) (ho : h.lookup? out = some (arrayCell 1 #[]))
     (room : W.Room out xs.size) (rdx : a.int.gpr.get .rdx = W.place out)
     (ans : Answer v call site back xs (multiplesOf3 xs) a mem b mem') :
-    (b.int.gpr.get .rax = 0 ∧ Holds W h fp v (slot call a) mem') ∨
-    (b.int.gpr.get .rax ≠ 0 ∧ Holds W (h.writeCell out (arrayCell 1 (multiplesOf3 xs))) fp v (slot call a) mem') := by
+    (b.int.gpr.get .rax = 0 ∧ HeapHolds W h fp v (slot call a) mem') ∨
+    (b.int.gpr.get .rax ≠ 0 ∧ HeapHolds W (h.writeCell out (arrayCell 1 (multiplesOf3 xs))) fp v (slot call a) mem') := by
   have lo : Live h out := ⟨_, ho⟩
   have map := hold.toPlaced
   have lowOut := map.low out lo
@@ -276,7 +276,7 @@ theorem holds_after {site : Nat} (hold : Holds W h fp v (slot call a) mem) (ho :
     simp only [X86Lower.flat, shown, hk, this]
   have inside : ∀ c i, Live h c → i < W.extent c → (W.place c + BitVec.ofNat 64 i : U64).toNat = (W.place c).toNat + i :=
     fun c i lc hi => at_offset (map.low c lc) hi
-  have keep : ∀ c, Live h c → (Runs xs a → c ≠ out) → Same (X86Lower.flat v mem) (X86Lower.flat v mem') (W.place c) (W.extent c) := by
+  have keep : ∀ c, Live h c → (Runs xs a → c ≠ out) → SameBytes (X86Lower.flat v mem) (X86Lower.flat v mem') (W.place c) (W.extent c) := by
     intro c lc hne i hi
     have e := inside c i lc hi
     exact byte c _ lc ⟨by omega, by omega⟩ fun r x => hne r x.1
