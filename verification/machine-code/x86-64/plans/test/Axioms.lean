@@ -4,6 +4,7 @@ import Plans.Name
 import Plans.Narrow
 import Plans.Witness
 import Plans.ByteWitness
+import Plans.ByteLanesCodes
 
 /-! `lake env lean test/Axioms.lean`: only propext, Classical.choice and Quot.sound may appear. -/
 open Entry
@@ -112,3 +113,96 @@ open Entry
 #print axioms Entry.hash_run
 #print axioms Entry.hash_unique
 #print axioms Entry.hash_not
+
+#print axioms Entry.onBit_xor
+#print axioms Entry.xor_four
+#print axioms Entry.colsAt_xor
+#print axioms Entry.colsAt_zero
+#print axioms Entry.join_assoc
+#print axioms Entry.join_comm
+#print axioms Entry.join_zero
+#print axioms Entry.zero_join
+#print axioms Entry.act_join
+#print axioms Entry.act_zero
+#print axioms Entry.pow_join
+#print axioms Entry.pow_zero
+#print axioms Entry.pow_add
+#print axioms Entry.pow_comm
+#print axioms Entry.colsNat_ofNat
+#print axioms Entry.colsAt_onBit
+#print axioms Entry.colsAt_through
+#print axioms Entry.colsAt_map
+#print axioms Entry.act_sq
+#print axioms Entry.ok_sq
+#print axioms Entry.ok_pow2
+#print axioms Entry.op_pow2
+#print axioms Entry.act_pow2
+#print axioms Entry.BTerm.free_den
+#print axioms Entry.colsAt_append
+#print axioms Entry.colsAt_zip
+#print axioms Entry.colsAt_replicate
+#print axioms Entry.colsAt_unit
+#print axioms Entry.colsAt_id
+#print axioms Entry.rows_cols
+#print axioms Entry.ofNat_mod
+#print axioms Entry.apart_zero
+#print axioms Entry.BTerm.factor_apart
+#print axioms Entry.BTerm.factor_den
+#print axioms Entry.BTerm.columns_apart
+#print axioms Entry.BTerm.columns_den
+#print axioms Entry.homOf_den
+
+#print axioms Entry.runFrom_add
+#print axioms Entry.runFrom_split
+#print axioms Entry.join_four
+#print axioms Entry.inLanes_congr
+#print axioms Entry.inLanes_run
+#print axioms Entry.inLanes_join
+#print axioms Entry.inLanes_pow
+#print axioms Entry.inLanes_add
+#print axioms Entry.inLanes_half
+#print axioms Entry.inLanes_zero
+#print axioms Entry.inLanes_first
+#print axioms Entry.readLE_byte
+#print axioms Entry.readLE_lt
+#print axioms Entry.readLE_last
+#print axioms Entry.wordAt_byte
+#print axioms Entry.colsAt_drop
+#print axioms Entry.lowFirst_shift
+#print axioms Entry.lowFirst_byte
+#print axioms Entry.lowFirst_pow
+#print axioms Entry.ofNat_join
+#print axioms Entry.lowFirst_run
+
+#print axioms Entry.Lanes.congr
+#print axioms Entry.num_lanes
+#print axioms Entry.onBitV_lanes
+#print axioms Entry.colsV_lanes
+#print axioms Entry.homV_lanes
+#print axioms Entry.joinV_lanes
+#print axioms Entry.shuffle_lanes
+#print axioms Entry.BTerm.toTerm_den
+#print axioms Entry.owed_join
+#print axioms Entry.owed_pow
+#print axioms Entry.owed_zero
+#print axioms Entry.byteV_lanes
+#print axioms Entry.hornerV_lanes
+#print axioms Entry.partOf_lanes
+
+#print axioms Entry.after_run
+#print axioms Entry.InBlocks.scratch
+#print axioms Entry.InBlocks.counter
+#print axioms Entry.InBlocks.set
+#print axioms Entry.load_lanes
+#print axioms Entry.halves_run
+#print axioms Entry.owed_lanes
+#print axioms Entry.splitAt_next
+#print axioms Entry.splitAt_first
+#print axioms Entry.blocks_run
+#print axioms Entry.end_of_blocks
+#print axioms Entry.skip_or
+#print axioms Entry.split_right
+
+#print axioms Entry.crc32Lanes_computes
+#print axioms Entry.crc32cLanes_computes
+#print axioms Entry.hashLanes_computes
