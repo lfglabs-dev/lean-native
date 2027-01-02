@@ -20,7 +20,8 @@ mark the build is that of 2: an error in writing the outputs is the error of `bu
 
 The mark is the permit, a file that 1 makes before it starts 2, renamed by 2 with the digest of the linked program in it
 (`begin`). Before 1 stops 2 it renames the permit too (`revoke`). Only one rename of a file succeeds, so either the mark is
-there and no limit applies any more, or it can never come. -/
+there and no limit applies any more, or it can never come. If the rename of `revoke` fails for another reason, the limit
+stops 2 all the same, and 1 looks for the mark when no process of 2 is left. -/
 
 namespace LeanNative.Driver.KernelRoute
 open Lean LeanNative.IR LeanNative.Replace
@@ -57,6 +58,9 @@ structure Table where
 
 def tableFile := "table.json"
 def refusalFile := "refusal"
+/-- SHA-256 as the gate takes it: `/usr/bin/sha256sum` without an environment, not the one in `PATH`. -/
+def sha256Of (path : System.FilePath) : IO String := do return (← Gate.digests #[path])[0]!
+
 /-- The mark: everything that can refuse the kernel is behind, and publishing begins. It holds the SHA-256 of the linked
     program. The remarks run of `--clang-remarks` comes after it, so its error is the error of the build and not a refusal. -/
 def doneFile := "installed"
@@ -125,13 +129,16 @@ structure Child where
 /-- A process that has not ended: its number, its group and its memory in KiB, or `none` if that cannot be read. -/
 abbrev Proc := Nat × Nat × Option Nat
 
-/-- Resident and swapped memory in KiB of the text of `/proc/<pid>/status`. -/
-def kibOfStatus (text : String) : Option Nat := Id.run do
+/-- Resident and swapped memory in KiB of the text of `/proc/<pid>/status`; `none` if one of their lines cannot be read.
+    The number follows any white space: it is written in eight places, and from 10000000 kB on no blank is before it. -/
+def kibOfStatus (text : String) : Option Nat := do
   let mut kib := 0
   for line in text.splitOn "\n" do
     if line.startsWith "VmRSS:" || line.startsWith "VmSwap:" then
-      kib := kib + ((line.splitOn " ").filterMap (·.toNat?)).sum
-  return some kib
+      let words := (line.map fun c => if c.isWhitespace then ' ' else c).splitOn " "
+      let [_, size, "kB"] := words.filter (!·.isEmpty) | none
+      kib := kib + (← size.toNat?)
+  return kib
 
 /-- Linux. `group` is the only one whose memory is read. -/
 def procsOfProc (group : Nat) : IO (Array Proc) := do
@@ -148,7 +155,9 @@ def procsOfProc (group : Nat) : IO (Array Proc) := do
       let some pgrp := pgrp.toNat? | continue
       let mut kib := some 0
       if pgrp == group then
-        kib := kibOfStatus (← IO.FS.readFile (entry.path / "status"))
+        -- byte by byte, for the name of the process is any bytes
+        let status ← IO.FS.readBinFile (entry.path / "status")
+        kib := kibOfStatus (String.ofList (status.toList.map fun b => Char.ofNat b.toNat))
       found := found.push (pid, pgrp, kib)
     catch _ => continue -- it has ended
   return found
@@ -157,7 +166,7 @@ def procsOfProc (group : Nat) : IO (Array Proc) := do
 def procsOfPsText (text : String) : Array Proc :=
   (text.splitOn "\n").toArray.filterMap fun line => do
     let [pid, pgrp, kib, state] := (line.splitOn " ").filter (!·.isEmpty) | none
-    if state.startsWith "Z" then none else return (← pid.toNat?, ← pgrp.toNat?, some (← kib.toNat?))
+    if state.startsWith "Z" then none else return (← pid.toNat?, ← pgrp.toNat?, kib.toNat?)
 
 /-- The same from `ps`, for a system without `/proc`. Swapped memory does not count there. -/
 def procsOfPs : IO (Array Proc) := do
@@ -177,14 +186,26 @@ structure Probe where
   lister : IO (Option (Nat → IO (Array (Option Nat)))) := lister?
   clock : IO Nat := IO.monoMsNow
 
-/-- Takes the permit away. `true`: there is no mark and there never will be. -/
+/-- Takes the permit away. `true`: this call did it, so there is no mark and there never will be. `false`: the mark is made,
+    or it may still come. -/
 def revoke (dir : System.FilePath) : IO Bool := do
   try IO.FS.rename (dir / permitFile) (dir / revokedFile); return true
-  catch _ => return (← (present (dir / doneFile)).toBaseIO) matches .ok false
+  catch _ => return false
+
+/-- SIGKILL to the group of `child`, only while the number of the group is known to be its own: a process of the group has
+    just been listed, or the first process has not been collected. -/
+def killListed {cfg} (child : IO.Process.Child cfg) (list? : Option (Nat → IO (Array (Option Nat)))) : IO Unit := do
+  let group := child.pid.toNat
+  let listed ← match list? with
+    | none => pure false
+    | some list => try pure !(← list group).isEmpty catch _ => pure false
+  if listed then child.kill
+  else if (← child.tryWait).isNone then child.kill
 
 /-- Runs `kernel-install` as `spawn` says, in a process group of its own, and ends when no process of the group is left.
-    The first part of the result is the limit that stopped it. Where the processes cannot be listed only the time is limited,
-    the first process is waited for and the others are only killed. -/
+    The first part of the result is the limit that stopped it. Where the processes cannot be listed only the time is limited
+    and only the first process is waited for; what it leaves behind is not signalled, for its number may then be another's.
+    A memory that cannot be read is said, on standard error and with the limit; the memory of the other processes counts. -/
 def supervise (dir : System.FilePath) (limits : Limits) (spawn : IO.Process.SpawnArgs) (probe : Probe := {}) :
     IO (Option String × Except IO.Error IO.Process.Output) := do
   IO.FS.writeFile (dir / permitFile) ""
@@ -203,6 +224,7 @@ def supervise (dir : System.FilePath) (limits : Limits) (spawn : IO.Process.Spaw
     let mut start ← probe.clock
     let mut nextLook := start
     let mut code? ← child.tryWait
+    let mut unread := false
     while code?.isNone && stopped.isNone do
       if ← (dir / doneFile).pathExists then
         -- no limit after the mark
@@ -215,24 +237,32 @@ def supervise (dir : System.FilePath) (limits : Limits) (spawn : IO.Process.Spaw
       if now - start > limit.seconds * 1000 then over := some s!"{limit.seconds} s"
       else if let some list := list? then
         if now ≥ nextLook then
-          if ((← try list group catch _ => pure #[]).map (·.getD 0)).sum > limit.mib * 1024 then over := some s!"{limit.mib} MiB"
+          let memory ← try list group catch _ => pure #[none]
+          if memory.contains none && !unread then
+            unread := true
+            IO.eprintln "[lean-native] the memory of a process of kernel-install cannot be read; it is not limited"
+          if (memory.map (·.getD 0)).sum > limit.mib * 1024 then
+            -- the gate may have accepted while the memory was read: then it is held against the limit of the link
+            unless what == "the gate" && (← (dir / acceptedFile).pathExists) do over := some s!"{limit.mib} MiB"
           -- a long list of processes must not slow the build down
           let after ← probe.clock
           nextLook := after + max 100 (20 * (after - now))
       if let some bound := over then
-        if ← revoke dir then
+        -- the limit holds also if the permit cannot be taken away: `outcome` looks for the mark when all have ended
+        if (← revoke dir) || !((← (present (dir / doneFile)).toBaseIO) matches .ok true) then
           stopped := some (s!"limit: {what} took more than {bound}" ++
-            if list?.isNone then "; memory was not limited, for the processes cannot be listed" else "")
+            if list?.isNone then "; memory was not limited, for the processes cannot be listed"
+            else if unread then "; the memory of a process could not be read" else "")
           break
       IO.sleep 5
       code? ← child.tryWait
-    if stopped.isSome then child.kill
+    if stopped.isSome then killListed child list?
     let code ← match code? with | some code => pure code | none => child.wait
     return (stopped, ← collect dir child list? group code stdout stderr)
   catch e =>
     -- nothing may live on after an error here either
     let _ ← revoke dir
-    child.kill
+    killListed child list?
     let _ ← child.wait
     throw e
   finally if locked then alive.unlock
@@ -242,11 +272,10 @@ where
       (group : Nat)
       (code : UInt32) (stdout stderr : Task (Except IO.Error String)) : IO (Except IO.Error IO.Process.Output) := do
     let _ ← revoke dir
-    match list? with
-    | none => child.kill
-    | some list =>
-      -- twice, for a process that starts another and ends can be missed once. The number of the group belongs to no other
-      -- as long as one of its processes lives, so only then a signal is sent
+    -- without a list no signal: the first process is collected, and its number may be another's
+    if let some list := list? then
+      -- the group counts as empty when two looks in a row find nothing, for a process that starts another and ends can
+      -- be missed once. A signal is sent only right after a look that found a process
       let mut empty := 0
       while empty < 2 do
         if (← list group).isEmpty then empty := empty + 1
@@ -267,7 +296,7 @@ def fault? (dir : System.FilePath) (outBin : String) : IO (Option String) := do
   unless digest.length == 64 && digest.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do
     return some "the mark of kernel-install is damaged"
   unless ← present outBin do return some s!"{outBin} is missing after kernel-install marked its work as done"
-  unless (← Par.sha256Of outBin) == digest do return some s!"{outBin} is not the program that kernel-install linked"
+  unless (← sha256Of outBin) == digest do return some s!"{outBin} is not the program that kernel-install linked"
   return none
 
 /-- The mark is there: `out` is what `build-exe` passes on. A success needs the program of the mark at `outBin`. An error of
@@ -353,12 +382,21 @@ def begin (dir : System.FilePath) (digest : String) : IO Unit := do
 /-- SIGKILL to every process of `group`, by the shell `shell`. What failed, if it did. -/
 def killGroup (group : Nat) (shell : Array String := #["sh"]) : IO (Option String) := do
   let some cmd := shell[0]? | return some "no shell"
-  let _ ← IO.Process.output
-    { cmd, args := shell.extract 1 shell.size ++ #["-c", "kill -9 -- \"-$1\"", "sh", toString group] }
+  -- without `--`: the `kill` of dash takes it for a number, and with `-s KILL` that of busybox refuses it
+  let out ← IO.Process.output
+    { cmd, args := shell.extract 1 shell.size ++ #["-c", "kill -KILL \"-$1\"", "sh", toString group] }
+  if out.exitCode == 0 then return none
+  return some s!"{cmd}: kill ended with exit code {out.exitCode}: {out.stderr.trimAscii}"
+
+/-- The group of the process `pid`, if a list shows it. -/
+def groupOf (pid : Nat) : IO (Option Nat) := do
+  for list in [procsOfProc 0, procsOfPs] do
+    if let some (_, group, _) := (← try list catch _ => pure #[]).find? (·.1 == pid) then return some group
   return none
 
-/-- SIGKILL to the group of the process `pid`, whose group is `group`. What failed, if it did. -/
-def endGroup (pid : Nat) (_group : Option Nat) (shell : Array String := #["sh"]) : IO (Option String) :=
+/-- SIGKILL to the group of the process `pid`, whose group is `group`, only if it leads it. What failed, if it did. -/
+def endGroup (pid : Nat) (group : Option Nat) (shell : Array String := #["sh"]) : IO (Option String) := do
+  unless group == some pid do return some s!"process {pid} is not known to lead its group"
   killGroup pid shell
 
 /-- A process group of its own gets no Ctrl-C from the terminal, and no one limits it when `build-exe` is gone. So it
@@ -370,7 +408,11 @@ def endWithParent (dir : System.FilePath) : IO Unit := do
     repeat
       if ← alive.tryLock then
         let pid := (← IO.Process.getPID).toNat
-        try let _ ← endGroup pid none catch _ => pure ()
+        let why ← try endGroup pid (← groupOf pid) catch e => pure (some (toString e))
+        -- a success ends this process too. No one may be left to read this
+        if let some why := why then
+          try IO.eprintln s!"[lean-native] build-exe is gone, and the other processes of kernel-install are not ended: {why}"
+          catch _ => pure ()
         IO.Process.exit 1
       IO.sleep 250
 
@@ -423,7 +465,7 @@ def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (l
       fields := handover.append [("path", "kernel"), ("decl", f), ("source", toString fn), ("theorem", table.thm),
         ("statement", toString a.statement), ("k", (repr a.k).pretty 1000000), ("calls", toJson calls),
         ("table", Json.mkObj [("Main", table.main), (toString proofModule, table.proof)]),
-        ("source_sha256", ← Par.sha256Of srcPath),
+        ("source_sha256", ← sha256Of srcPath),
         ("lnir0_blake3", ArtifactCache.blake3Str (reprStr (lower f a.k))), ("llvm_blake3", ArtifactCache.blake3Str text)] }
   finally try IO.FS.removeDirAll own catch _ => pure ()
 

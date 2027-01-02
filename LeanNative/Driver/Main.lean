@@ -480,7 +480,7 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
     (remarksOut := remarks)
     -- the remarks cannot refuse the kernel any more: an error there is an error of the build
     (linked := stage.forM fun (_, begin) => do
-      digest.set (← Par.sha256Of exe)
+      digest.set (← KernelRoute.sha256Of exe)
       begin (← digest.get))
   if stage.isSome then
     IO.FS.rename (exe ++ ".lnir.ll") (outBin ++ ".lnir.ll")
