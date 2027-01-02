@@ -218,23 +218,26 @@ def audit(package: Path, config: dict) -> None:
 
 
 def audit_test(package: Path) -> None:
-    """The audit refuses a proof that the kernel was told not to check, and takes one that is right. The same when a module from elsewhere,
-    which is not audited, declares the theorem too and has a right proof."""
-    skip = "set_option debug.skipKernelTC true in\n"
-    for before, claim, proof, elsewhere, accepted in ((skip, "False", "True.intro", False, False), ("", "True", "True.intro", False, True),
-                                                      (skip, "True", "False", True, False), ("", "True", "True.intro", True, True)):
-        sources = {"Planted": PLANTED.format(before, claim, proof)}
-        if elsewhere:
-            sources = {"Elsewhere": "theorem planted : True := trivial\n", **sources, "Both": "import Elsewhere\nimport Planted\n"}
+    """The audit refuses a proof that the kernel was told not to check, and takes one that is right. The same when another module
+    declares the theorem too and proves it; and a proof by `sorry` is refused, whichever of the two the environment shows."""
+    def planted(claim: str, proof: str) -> str:
+        return PLANTED.format("" if (claim, proof) == ("True", "True.intro") else "set_option debug.skipKernelTC true in\n", claim, proof)
+    right, mismatch = "theorem planted : True := trivial\n", "declaration type mismatch"
+    both = "import Other\nimport Planted\n"
+    for sources, modules, answer in (
+            ({"Planted": planted("False", "True.intro")}, "Planted", mismatch),
+            ({"Planted": planted("True", "True.intro")}, "Planted", "audit: "),
+            ({"Other": right, "Planted": planted("True", "False"), "Both": both}, "Planted Both", mismatch),
+            ({"Other": right, "Planted": planted("True", "True.intro"), "Both": both}, "Planted Both", "audit: "),
+            ({"Other": right, "Planted": "theorem planted : True := sorry\n", "Both": both}, "Planted Other Both", "sorryAx")):
         with tempfile.TemporaryDirectory() as tmp:
             for name, text in sources.items():
                 (Path(tmp) / f"{name}.lean").write_text(text, encoding="utf-8")
                 run(["lake", "env", "sh", "-c", 'LEAN_PATH="$1:$LEAN_PATH" exec lean -R "$1" -o "$1/$2.olean" "$1/$2.lean"', "sh", tmp, name], package)
             proc = subprocess.run(["lake", "env", "lean", str(HERE / "Audit.lean")], cwd=package, text=True, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT,
-                                  env={**os.environ, "LEAN_PATH": tmp, "MODULES": "Planted Both" if elsewhere else "Planted"})
-        if (proc.returncode == 0) != accepted or ("audit: " if accepted else "declaration type mismatch") not in proc.stdout:
-            fail(f"the audit of a planted proof of {claim} by {proof}: exit {proc.returncode}: {proc.stdout}")
+                                  stderr=subprocess.STDOUT, env={**os.environ, "LEAN_PATH": tmp, "MODULES": modules})
+        if (proc.returncode == 0) != (answer == "audit: ") or answer not in proc.stdout:
+            fail(f"the audit of {sources}, {modules}: exit {proc.returncode}: {proc.stdout}")
 
 
 def bridge() -> None:
