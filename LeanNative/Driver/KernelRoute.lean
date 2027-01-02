@@ -140,10 +140,10 @@ def kibOfStatus (text : String) : Option Nat := do
       kib := kib + (← size.toNat?)
   return kib
 
-/-- Linux. `group` is the only one whose memory is read. -/
-def procsOfProc (group : Nat) : IO (Array Proc) := do
+/-- Linux. `group` is the only one whose memory is read. A process that is there, but whose memory cannot be read, is listed. -/
+def procsOfProc (group : Nat) (root : System.FilePath := "/proc") : IO (Array Proc) := do
   let mut found := #[]
-  for entry in ← System.FilePath.readDir "/proc" do
+  for entry in ← root.readDir do
     let some pid := entry.fileName.toNat? | continue
     try
       -- `pid (name) state parent group …`, and the name is any bytes
@@ -156,8 +156,13 @@ def procsOfProc (group : Nat) : IO (Array Proc) := do
       let mut kib := some 0
       if pgrp == group then
         -- byte by byte, for the name of the process is any bytes
-        let status ← IO.FS.readBinFile (entry.path / "status")
-        kib := kibOfStatus (String.ofList (status.toList.map fun b => Char.ofNat b.toNat))
+        kib ← try
+            let status ← IO.FS.readBinFile (entry.path / "status")
+            pure (kibOfStatus (String.ofList (status.toList.map fun b => Char.ofNat b.toNat)))
+          catch _ =>
+            -- an error here too if it has ended: then it is not listed
+            let _ ← IO.FS.readBinFile (entry.path / "stat")
+            pure none
       found := found.push (pid, pgrp, kib)
     catch _ => continue -- it has ended
   return found
@@ -192,8 +197,9 @@ def revoke (dir : System.FilePath) : IO Bool := do
   try IO.FS.rename (dir / permitFile) (dir / revokedFile); return true
   catch _ => return false
 
-/-- SIGKILL to the group of `child`, only while the number of the group is known to be its own: a process of the group has
-    just been listed, or the first process has not been collected. -/
+/-- SIGKILL to the group of `child`, only if a process of the group has just been listed, or if the first process has not
+    been collected. In the second case the number is surely its own. In the first it is, unless all processes of the group
+    have ended and the system has already given the number to a new group. -/
 def killListed {cfg} (child : IO.Process.Child cfg) (list? : Option (Nat → IO (Array (Option Nat)))) : IO Unit := do
   let group := child.pid.toNat
   let listed ← match list? with
@@ -277,12 +283,21 @@ where
       -- the group counts as empty when two looks in a row find nothing, for a process that starts another and ends can
       -- be missed once. A signal is sent only right after a look that found a process
       let mut empty := 0
-      while empty < 2 do
-        if (← list group).isEmpty then empty := empty + 1
-        else
-          empty := 0
-          child.kill
+      let mut failed := 0
+      while empty < 2 && failed < 20 do
+        match ← (list group).toBaseIO with
+        | .ok members =>
+          if members.isEmpty then empty := empty + 1
+          else
+            empty := 0
+            child.kill
+            IO.sleep 5
+        | .error _ =>
+          -- no signal without a look. The work of the first process is done, so this is not its error
+          failed := failed + 1
           IO.sleep 5
+      if failed == 20 then
+        IO.eprintln "[lean-native] the processes cannot be listed; what kernel-install left behind is not ended"
     -- only a process that has left the group can still hold the pipes
     for _ in [0:2000] do
       if (← IO.hasFinished stdout) && (← IO.hasFinished stderr) then

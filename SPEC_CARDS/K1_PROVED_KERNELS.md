@@ -41,7 +41,7 @@ These are about `LNIR0`. For each program, Lean's kernel checks `f = K.denote k`
 
 `verification/first-kernel/check.py`: functions that print, or whose code is changed by `@[implemented_by]`, `@[extern]`,
 `@[csimp]` or `@[export]`; a C symbol of the same name; a startup initializer; loops outside the family. The build is then
-the ordinary one, byte for byte, with the stage-4 key of `--no-kernel`; so it is where `sha256sum` is not on `PATH`. The
+the ordinary one, byte for byte, with the stage-4 key of `--no-kernel`. The `sha256sum` in `PATH` is not asked. The
 stage-4 receipt of a replacement has another key, and its signature binds the fields of the kernel. With a kernel, the functions other than `f` and its callers are too. Theorems made for another program or function, files changed after hashing, a forged name
 index, `sorry` and axioms are refused by the gate. `Replace.sample_refused`: modules in which `f` has another type, is
 there twice, or has its address taken. The route refuses a kernel without parameters, a symbol that does not start with `l_`, and a module in
@@ -63,6 +63,7 @@ the build is an error, and no other build is made.
 Memory is looked at ten times a second at most, so more can be used in between. It needs `/proc` or `ps`: without them only the time is
 limited, and the reason at a limit says so; only the first process is waited for, and what it leaves behind is not signalled and can live
 on. A process whose memory cannot be read is not counted: `build-exe` says so on standard error and in the reason of a limit.
+If the list fails again and again after the first process has ended, what it left behind is not ended, and standard error says so.
 A process that leaves the group escapes the limit. `kernel-install` starts none before the mark; after it, with telemetry on, `curl`
 is started in a session of its own. Of two builds at once with the same output path, as with every `build-exe`, the second can replace
 the program between the comparison with the mark and the end of the first. `verification/first-kernel/limits.py` puts other programs in the place of `kernel-install`, and has Lean's kernel

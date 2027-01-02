@@ -298,6 +298,10 @@ run_cmd
       unless marked != revoked && marked == (← (dir / KernelRoute.doneFile).pathExists) do
         throw (IO.userError s!"marked {marked}, taken away {revoked}")
 
+/-- What every limit says besides where the processes cannot be listed. -/
+def unlisted : IO String := do
+  return if (← KernelRoute.lister?).isSome then "" else "; memory was not limited, for the processes cannot be listed"
+
 /-- `sh` in place of `kernel-install`, with `dir` as `$1`. -/
 def shell (script : String) (gate link : KernelRoute.Limit := { seconds := 60, mib := 4096 })
     (probe : System.FilePath → KernelRoute.Probe := fun _ => {}) : IO (String × Bool) :=
@@ -309,13 +313,13 @@ def shell (script : String) (gate link : KernelRoute.Limit := { seconds := 60, m
 
 run_cmd
   let none' : KernelRoute.Limit := { seconds := 0, mib := 4096 }
-  let mark := "mv $1/permit $1/installed; "
+  let more ← unlisted
   for (got, want) in [
       (← shell "echo a; echo b >&2; exit 3", "3 a\nb\n", false),
       (← shell "kill -9 $$", "137 ", false),
-      (← shell "sleep 100" (gate := none'), "limit: the gate took more than 0 s", false),
+      (← shell "sleep 100" (gate := none'), "limit: the gate took more than 0 s" ++ more, false),
       -- only the limit of its own part holds
-      (← shell ": > $1/accepted; sleep 100" (link := none'), "limit: the link took more than 0 s", false)] do
+      (← shell ": > $1/accepted; sleep 100" (link := none'), "limit: the link took more than 0 s" ++ more, false)] do
     unless got == want do throwError "{got}, not {want}"
   -- a process left behind holds the output open; it is ended, so its text does not come
   if (← KernelRoute.lister?).isSome then
@@ -358,6 +362,24 @@ run_cmd
   -- `ps` with a size that is no number: the process is listed, its memory is not known
   unless KernelRoute.procsOfPsText "  7  5  ?  S\n  8  5  12  R\n" == #[(7, 5, none), (8, 5, some 12)] do
     throwError "ps: {KernelRoute.procsOfPsText "  7  5  ?  S\n  8  5  12  R\n"}"
+
+-- a process that is there stays in the list when its `status` cannot be read; one without `stat` has ended
+run_cmd
+  within fun dir => do
+    for (pid, stat, status) in [(7, "7 (a ) b) S 1 5 5 0", none), (8, "8 (c) R 1 5 5 0", some "VmRSS:\t 12 kB\n"),
+        (9, "9 (d) S 1 6 6 0", none), (10, "", some "VmRSS:\t 12 kB\n")] do
+      let dir := dir / toString pid
+      IO.FS.createDir dir
+      if stat != "" then IO.FS.writeFile (dir / "stat") stat
+      if let some status := status then IO.FS.writeFile (dir / "status") status
+    let found := (← KernelRoute.procsOfProc 5 dir).qsort (·.1 < ·.1)
+    unless found == #[(7, 5, none), (8, 5, some 12), (9, 6, some 0)] do throw (IO.userError s!"{found}")
+
+-- a list that fails after a finished `kernel-install` does not make its success an error
+run_cmd
+  let probe (_ : System.FilePath) : KernelRoute.Probe := { lister := pure (some fun _ => throw (.userError "no list")) }
+  let (got, marked) ← shell "mv $1/permit $1/installed; echo done" (probe := probe)
+  unless got == "0 done\n" && marked do throwError "{got}"
 
 -- a memory that cannot be read is said with the limit; the rest of the group still counts
 run_cmd
@@ -404,12 +426,11 @@ def withGroup {α} (act : (leader below : Nat) → IO α) : IO α := do
     let _ ← child.wait
 
 def shells : IO (List (Array String)) := do
-  let mut found := [#["dash"], #["bash"], #["sh"]]
-  if (← (IO.Process.output { cmd := "busybox", args := #["true"] }).toBaseIO) matches .ok _ then
-    found := #["busybox", "sh"] :: found
-  return found
+  [#["busybox", "sh"], #["dash"], #["bash"], #["sh"]].filterM fun shell => do
+    let out ← (IO.Process.output { cmd := shell[0]!, args := shell.extract 1 shell.size ++ #["-c", "exit 7"] }).toBaseIO
+    return out matches .ok { exitCode := 7, .. }
 
--- every shell ends the whole group, and a status that says otherwise is not lost
+-- every shell that this system has ends the whole group, and a status that says otherwise is not lost
 run_cmd
   if (← KernelRoute.lister?).isSome then for shell in ← shells do
     withGroup fun leader below => do
@@ -421,7 +442,7 @@ run_cmd
 run_cmd
   if (← KernelRoute.lister?).isSome then withGroup fun leader below => do
     for group in [some (leader + 1), none] do
-      if (← KernelRoute.endGroup leader group #["bash"]).isNone then
+      if (← KernelRoute.endGroup leader group).isNone then
         throw (IO.userError s!"a signal, with group {group} of {leader}")
     IO.sleep 100
     unless ← living below do throw (IO.userError "the group of another was ended")
@@ -465,6 +486,6 @@ run_cmd
     IO.FS.writeFile (dir / KernelRoute.revokedFile / "x") ""
     let (stopped, _) ← KernelRoute.supervise dir { gate := { seconds := 0, mib := 4096 } } { cmd := "sleep", args := #["100"] }
     return (stopped, ← (dir / KernelRoute.doneFile).pathExists)
-  unless got == some "limit: the gate took more than 0 s" && !marked do throwError "{got}"
+  unless got == some ("limit: the gate took more than 0 s" ++ (← unlisted)) && !marked do throwError "{got}"
 
 end LeanNative.Tests.KernelRoute

@@ -65,6 +65,7 @@ ns += [rnd.randrange(1, 10 ** 6) for _ in range(60)] + [rnd.randrange(10 ** 6, 1
 TAIL = (HERE / "main.lean.tail").read_text()
 SOURCE = (HERE / "divisor_sum.naive.lean").read_text() + TAIL
 exe, rec, ll = build("divisor_sum", src=SOURCE)
+replaced = exe.read_bytes()
 if path(rec) != "kernel" or rec["kernel"]["decl"] != "l_divisorSum": bad(f"divisor_sum: {rec.get('kernel')}")
 ref = stock("divisor_sum")
 if out(ref, ns)[0].split() != [str(sigma(n)) for n in ns]: bad("divisor_sum: stock Lean differs from the oracle")
@@ -169,13 +170,14 @@ for d in ENV["PATH"].split(":"):
     for tool in (sorted(Path(d).iterdir()) if Path(d).is_dir() else []):
         if tool.name != "sha256sum" and not (TOOLS / tool.name).is_symlink(): (TOOLS / tool.name).symlink_to(tool)
 def other_digests(name, lies):
-    if lies: (TOOLS / "sha256sum").write_text('#!/bin/sh\necho "%064d  $3"\n' % 0); (TOOLS / "sha256sum").chmod(0o755)
+    # one line for each file, as the real one prints it, and every digest is wrong
+    if lies: (TOOLS / "sha256sum").write_text('#!/bin/sh\nfor f; do [ "$f" = -- ] || echo "%064d  $f"; done\n' % 0); (TOOLS / "sha256sum").chmod(0o755)
     PATH, ENV["PATH"] = ENV["PATH"], str(TOOLS)
     if not lies and shutil.which("sha256sum", path=ENV["PATH"]): sys.exit("sha256sum is still on PATH")
     exe, rec, ll_ = build("divisor_sum")
     ENV["PATH"] = PATH
     k = rec.get("kernel", {})
-    if path(rec) != "kernel" or ll_ != ll or k.get("source_sha256") != hashlib.sha256((WORK / "divisor_sum.lean").read_bytes()).hexdigest() or k.get("executable_sha256") != hashlib.sha256(exe.read_bytes()).hexdigest():
+    if path(rec) != "kernel" or ll_ != ll or exe.read_bytes() != replaced or k.get("source_sha256") != hashlib.sha256((WORK / "divisor_sum.lean").read_bytes()).hexdigest() or k.get("executable_sha256") != hashlib.sha256(exe.read_bytes()).hexdigest():
         bad(f"{name}: {k}")
     (TOOLS / "sha256sum").unlink(missing_ok=True)
     print(f"{name}: {k.get('path')}", flush=True)
@@ -189,10 +191,11 @@ exe, _, off = build("hello", "--no-kernel")
 if off != there or exe.read_bytes() != keep: bad("no sha256sum, hello: not the build of --no-kernel")
 
 # 2d. nothing is published before the kernel stays: the last step that can refuse it, the digest of the linked program, fails.
-# The linker of a sysroot of the test puts a directory in place of the program it has just linked
+# The linker of a sysroot of the test puts a pipe in place of the program it has just linked. Opening it for writing waits until
+# a process reads it. That has to be `sha256sum`; what is published at that moment is written down, and then it is killed
 OUT, KEPT, SEEN = WORK / "out", WORK / "kept", WORK / "seen"
 SYSROOT = Path(run(["lean", "--print-prefix"]).stdout.strip())
-LINKER, SPOIL = WORK / "link-sysroot", WORK / "spoil"
+LINKER, SPOIL, WATCH = WORK / "link-sysroot", WORK / "spoil", WORK / "watch.py"
 (LINKER / "bin").mkdir(parents=True)
 for p in SYSROOT.iterdir():
     if p.name != "bin": (LINKER / p.name).symlink_to(p)
@@ -204,11 +207,25 @@ for tool in ["clang", "leanc"]:
 [ -e "{SPOIL}" ] || exit 0
 last=
 for a; do
-  case "$last $a" in "-o "*.stage-*/exe) /bin/ls "{OUT}" "{WORK}" > "{SEEN}"; /bin/rm "$a"; /bin/mkdir "$a";; esac
+  case "$last $a" in "-o "*.stage-*/exe) /bin/rm "$a"; "{sys.executable}" -I "{WATCH}" "$a" </dev/null >/dev/null 2>&1;; esac
   last=$a
 done
 ''')
     (LINKER / "bin" / tool).chmod(0o755)
+WATCH.write_text(f'''import os, signal, sys
+from pathlib import Path
+pipe = sys.argv[1]
+os.mkfifo(pipe)
+if os.fork(): os._exit(0)
+held = os.open(pipe, os.O_WRONLY)
+there = [p.name for d in [{str(OUT)!r}, {str(WORK)!r}] for p in Path(d).iterdir()]
+for p in Path("/proc").iterdir():
+    try: cmd = (p / "cmdline").read_bytes().split(b"\\0")[:-1] if p.name.isdigit() else []
+    except OSError: continue
+    if cmd[:1] == [b"/usr/bin/sha256sum"] and cmd[-1] == os.fsencode(pipe):
+        Path({str(SEEN)!r}).write_text("\\n".join(there))
+        os.kill(int(p.name), signal.SIGKILL)
+''')
 STAGE4 = WORK / "late.stage4.json"
 def late(*flags):
     for p in [OUT / "divisor_sum", OUT / "divisor_sum.lnir.ll", WORK / "divisor_sum.json", STAGE4, SEEN]: p.unlink(missing_ok=True)
@@ -229,7 +246,7 @@ SPOIL.unlink()
 if before is None: del ENV["LEAN_SYSROOT"]
 else: ENV["LEAN_SYSROOT"] = before
 if failed[:4] != ordinary_there[:4]: bad("late: not the build of --no-kernel")
-if not re.fullmatch(r"internal: .*sha256sum: .*\.stage-\d+/exe: Is a directory.*", failed[4].get("reason", ""), flags=re.S): bad(f"late: {failed[4]}")
+if not re.fullmatch(r"internal: .*sha256sum: .*", failed[4].get("reason", ""), flags=re.S): bad(f"late: {failed[4]}")
 seen = SEEN.read_text().split() if SEEN.exists() else None
 if seen is None or {"divisor_sum", "divisor_sum.lnir.ll", "divisor_sum.json", STAGE4.name, KEPT.name} & set(seen): bad(f"late: published before the refusal: {seen}")
 print(f"late refusal: {failed[4]}", flush=True)

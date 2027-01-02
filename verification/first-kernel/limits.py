@@ -35,7 +35,8 @@ def start(child, *flags, gate=GATE, link=LINK, old=None, env={}):
     """`build-exe` with `child` in place of `kernel-install`."""
     for p in [OUT, REC, Path(f"{OUT}.lnir.ll")]: p.unlink(missing_ok=True)
     if old is not None: OUT.write_bytes(old); OUT.chmod(0o755)
-    args = ["build-exe", "sum.lean", "--backend=hybrid", f"--backend-receipt={REC}", "-o", str(OUT), *flags]
+    # `--no-rewrites`: else a source rewrite takes the loop before a kernel is looked for
+    args = ["build-exe", "sum.lean", "--backend=hybrid", "--no-rewrites", f"--backend-receipt={REC}", "-o", str(OUT), *flags]
     limit = lambda l: "{ seconds := %d, mib := %d }" % l
     (WORK / "run.lean").write_text(f"""import LeanNative.Driver.Main
 open LeanNative.Driver in
